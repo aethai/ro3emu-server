@@ -255,6 +255,11 @@ public sealed partial class DbWriter : IDisposable
         finally { tx?.Dispose(); }
         if (commitFailed && groupError is { } retryable && IsSafeRollbackRetryError(retryable))
             (groupError, commitFailed) = RetryCommittedGroup(db, group, retryable);
+        // Every committed job's snapshot invalidation runs before any job is released: a released job's write-through
+        // (RoleSnapshots.EndSave) must already count a later job of the group that wrote the same part.
+        if (groupError == null)
+            foreach (var pending in group)
+                if (pending.Error == null && pending.Job.Plan.RoleWrites.Count != 0) InvalidateCommitted(pending.Job.Plan);
         foreach (var pending in group) Finish(db, pending, groupError);
         if (groupError != null && (commitFailed || IsTerminalStorageError(groupError)))
         {
@@ -400,7 +405,6 @@ public sealed partial class DbWriter : IDisposable
             if (pending.Error == null && groupError != null) pending.Error = groupError;
             if (pending.Error == null)
             {
-                if (job.Plan.RoleWrites.Count != 0) InvalidateCommitted(job.Plan);
                 try
                 {
                     if (job.Plan.OperationId != null) AfterCommitForTest?.Invoke(job.Plan.Label);

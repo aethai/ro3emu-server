@@ -74,9 +74,9 @@ public sealed class E02KillHooksTests : IAsyncLifetime
             return Task.CompletedTask;
         });
     }
-    private MonsterUnit Monster(GameSession killer) => new()
+    private MonsterUnit Monster(GameSession killer, long uid = 900001) => new()
     {
-        Uid = 900001, SceneEntry = killer.SceneEntry, RuntimeMap = killer.RuntimeMap,
+        Uid = uid, SceneEntry = killer.SceneEntry, RuntimeMap = killer.RuntimeMap,
         Template = Service<MonsterService>().Template(Npc)!, Hp = 0,
         Group = new SpawnGroup(-1, false, 1, 0, [], []), Home = new SpawnPoint(-1, 0, 0, 0, 0, Npc)
     };
@@ -194,6 +194,22 @@ public sealed class E02KillHooksTests : IAsyncLifetime
         await Commit(recovered, replay);
         Assert.Equal(1, Receipts()); Assert.Equal(1, SavedAfk(role).Info.TodayKillCount);
         Assert.Equal(1, SavedCount(role)); Assert.Equal(1, recovered.Items.Single(i => i.Entry == Card).Stack);
+    }
+
+    [ClientDataFact]
+    public async Task KillsAfterOneThatSightsANewCardUnderAKillQuestStillCommit()
+    {
+        // Issue #676: the first kill writes task_followup twice (the card sight, then the kill progress); the cached bytes
+        // must be what SQL holds, or every later kill's guard fails.
+        await using var bot = await Enter("Alice"); await Prepare(bot);
+        var alice = Session(bot);
+        for (int i = 0; i < 4; i++)
+        {
+            var monster = Monster(alice, 900100 + i);
+            await Commit(alice, monster);
+            await OnLoop(() => Service<CombatService>().PublishDurableKillAsync(alice, monster, () => true));
+        }
+        Assert.Equal(4, Receipts());
     }
 
     [ClientDataFact]
