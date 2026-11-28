@@ -108,6 +108,7 @@ public sealed partial class WorldCoreService
         _admissions.Remove(s);
         _lines.Release(s);
         if (s.InstanceId != 0 && _world.PlayersIn(s.WorldScene).Count == 0) _sceneVariables.Remove(s.WorldScene);
-        s.WorldState = new WorldSessionState();
+        // A failed load's recovery (SceneService.RequireReconnect) outlives the disconnect it forces: the relogin reads it.
+        s.WorldState = new WorldSessionState { SceneRecoveryRequired = s.WorldState.SceneRecoveryRequired };
     }
 }

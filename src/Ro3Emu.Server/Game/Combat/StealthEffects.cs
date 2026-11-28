@@ -105,7 +105,7 @@ public sealed class StealthEffects : IGameTicker
                 new AoIProperty { Idx = ShowStealthAttr, Data = now.Radius, BaseData = now.Radius },
             },
         };
-        await s.SendGameAsync(AoiAttrChange, change);
+        if (!s.HoldsOwn(AoiAttrChange)) await s.SendGameAsync(AoiAttrChange, change);
         foreach (var viewer in _world.Viewers(s).Where(v => v != s)) await viewer.SendGameAsync(AoiAttrChange, change);
     }
 

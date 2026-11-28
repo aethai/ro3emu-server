@@ -510,7 +510,7 @@ public sealed partial class WorldCoreService : IGameTicker
     public async Task ToSelfAndViewersAsync(GameSession s, uint id, IMessage body)
     {
         var prepared = new PreparedMessage(id, body);
-        await s.SendPreparedAsync(prepared);
+        if (!s.HoldsOwn(id)) await s.SendPreparedAsync(prepared);
         foreach (var p in _world.Viewers(s)) await p.SendPreparedAsync(prepared);
     }
 

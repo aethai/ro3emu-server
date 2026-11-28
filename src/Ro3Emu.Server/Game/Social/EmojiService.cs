@@ -348,7 +348,7 @@ public sealed partial class EmojiService : IGameTicker
 
     private async Task ToPlayerAndViewersAsync(GameSession p, IMessage body)
     {
-        await p.SendGameAsync(AoiAttrChange, body);
+        if (!p.HoldsOwn(AoiAttrChange)) await p.SendGameAsync(AoiAttrChange, body);
         foreach (var viewer in _world.Viewers(p).Where(v => v != p)) await viewer.SendGameAsync(AoiAttrChange, body);
     }
 
