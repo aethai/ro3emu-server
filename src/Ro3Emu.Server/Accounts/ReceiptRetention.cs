@@ -133,7 +133,13 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         var now = clock.GetUtcNow();
         long cutoff = now.AddDays(-days).ToUnixTimeMilliseconds(), future = now.Add(FutureMargin).ToUnixTimeMilliseconds();
         int batch = Math.Clamp(settings.BatchSize, 1, MaxBatch);
-        var keep = await accounts.ReadAsync<HashSet<string>>(new DungeonKillSourcesRead());
+        HashSet<string> keep;
+        try { keep = await accounts.ReadAsync<HashSet<string>>(new DungeonKillSourcesRead()); }
+        catch (Exception e) when (e is System.Text.Json.JsonException or InvalidDataException)
+        {
+            LogObligationUnreadable(log, e); // which kill it names is unknown: nothing expires this run
+            return 0;
+        }
         for (int round = 1; ; round++)
         {
             ct.ThrowIfCancellationRequested();
@@ -145,6 +151,9 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         if (LastExpired > 0) LogExpired(log, LastExpired, days);
         return LastExpired;
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A dungeon reward obligation cannot be read, so no kill receipt expires this run")]
+    private static partial void LogObligationUnreadable(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Deleted {Count} monster kill receipts older than {Days} days")]
     private static partial void LogExpired(ILogger logger, long count, int days);

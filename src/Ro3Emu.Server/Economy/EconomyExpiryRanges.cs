@@ -59,7 +59,8 @@ internal sealed class EconomyExpiryRanges
             var (from, to, expired) = _ranges[i];
             if (to > fromExclusive) inWindow = true;
             if (to > through) partial = true;
-            else if (_missing[i] != expired)
+            // A split row cannot say how many it deleted before the cut, but never more than its count.
+            if (to > through ? _missing[i] > expired : _missing[i] != expired)
                 issues.Add(new(EconomyIssueKind.Corruption, "ledger/expiry/" + from,
                     "Receipts missing from an expiry range differ from the receipts it deleted."));
         }

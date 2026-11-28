@@ -118,6 +118,37 @@ public sealed class ReceiptExpiryTests : IDisposable
     }
 
     [Fact]
+    public async Task ACutInsideAnExpiryRangeIsCoverageUnlessMoreAreMissingThanItDeleted()
+    {
+        Kill(KillKey(), 10);
+        long kept = Kill("monster:kept", 20);
+        Kill(KillKey(), 30);
+        await ExpireAsync();
+        Assert.Equal(1, Count("SELECT COUNT(*) FROM economy_expiry"));
+
+        var cut = EconomyLedgerReader.Read(_accounts.DatabasePath, Catalog, "auto", 0, kept);
+        Assert.Contains(cut.Issues, i => i.Key == "ledger/expiry-cut");
+        Assert.DoesNotContain(cut.Issues, i => i.Kind == EconomyIssueKind.Corruption);
+
+        FixtureSql.Execute(_accounts, "UPDATE economy_expiry SET expired=1, to_seq=to_seq+5");
+        var short1 = EconomyLedgerReader.Read(_accounts.DatabasePath, Catalog, "auto", 0, kept + 1);
+        Assert.Contains(short1.Issues, i => i.Kind == EconomyIssueKind.Corruption && i.Key.StartsWith("ledger/expiry/", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnUnreadableObligationStopsExpiryForTheRunAndNothingElse()
+    {
+        string kill = KillKey();
+        Kill(kill, 10);
+        FixtureSql.Execute(_accounts, "INSERT INTO dungeon_reward_obligation(source_key,role_id,room_id,activated,completed,state) "
+            + "VALUES('dungeon:broken',$role,1,0,0,X'7B6E6F74')", ("$role", _role));
+        var retention = Retention();
+        await retention.CompactAsync();
+        Assert.Equal(0, await retention.ExpireAsync());
+        Assert.Equal(1, Count("SELECT COUNT(*) FROM operation_receipt WHERE source_key=$op", kill));
+    }
+
+    [Fact]
     public async Task AKillADungeonObligationNamesAndAnyKillAheadOfTheWatermarksStay()
     {
         string terminal = KillKey();
