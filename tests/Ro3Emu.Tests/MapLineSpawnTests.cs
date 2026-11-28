@@ -133,6 +133,36 @@ public sealed class MapLineSpawnTests : IAsyncLifetime
         });
     }
 
+    [ClientDataFact]
+    public async Task AKilledPoolMonsterComesBackAtItsOwnPoint()
+    {
+        var monsters = _app.Services.GetRequiredService<MonsterService>();
+        var world = _app.Services.GetRequiredService<World>();
+        var loop = _app.Services.GetRequiredService<GameLoop>();
+        var line = RuntimeMapKey.Public(10640); // Shipwreck Labyrinth Floor 1: one pool group, 123 of 165 points
+        MonsterUnit dead = null!;
+        await OnLoop(async () =>
+        {
+            await monsters.EnsureSpawnedAsync(line);
+            dead = world.AllUnits().OfType<MonsterUnit>().First(m => m.RuntimeMap == line && m.Group.Pool);
+            await monsters.KillAsync(dead);
+        });
+        // The corpse deadline, then the replacement's: each Tick runs what is due by then.
+        for (int step = 1; step <= 2; step++)
+        {
+            var at = loop.Now + TimeSpan.FromMinutes(step * 10);
+            await OnLoop(() => { monsters.Tick(new GameTime(at, TimeSpan.Zero)); return Task.CompletedTask; });
+            await Until(async () => await loop.InvokeAsync(() => Task.FromResult(!monsters.HasPendingWork(line) || step == 1 &&
+                !world.AllUnits().Contains(dead))));
+        }
+        await OnLoop(() =>
+        {
+            Assert.Contains(world.AllUnits().OfType<MonsterUnit>(), m => m.RuntimeMap == line && m != dead && m.Home.Id == dead.Home.Id
+                && m.Template.NpcId == dead.Template.NpcId);
+            return Task.CompletedTask;
+        });
+    }
+
     private static async Task Until(Func<Task<bool>> condition)
     {
         var end = DateTime.UtcNow + TimeSpan.FromSeconds(10);
