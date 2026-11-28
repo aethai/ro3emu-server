@@ -117,11 +117,11 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         return total;
     }
 
-    /// <summary>Monster kill receipts deleted whole in the last run (<see cref="ReceiptExpiryPlan"/>).</summary>
+    /// <summary>Single-use receipts deleted whole in the last run (<see cref="ReceiptExpiryPlan"/>).</summary>
     internal long LastExpired { get; private set; }
 
     /// <summary>
-    /// Deletes old monster kill receipts whole, behind the compaction and ledger pruning watermarks, after the longest
+    /// Deletes old single-use receipts whole (monster kills, closed quest windows, gathering...), behind the compaction and ledger pruning watermarks, after the longest
     /// retention window (ExpireDays, never before Days, LedgerDays or MailDays). Needs compaction and pruning on.
     /// </summary>
     internal async Task<long> ExpireAsync(CancellationToken ct = default)
@@ -152,10 +152,10 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         return LastExpired;
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "A dungeon reward obligation cannot be read, so no kill receipt expires this run")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A dungeon reward obligation cannot be read, so no receipt expires this run")]
     private static partial void LogObligationUnreadable(ILogger logger, Exception exception);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Deleted {Count} monster kill receipts older than {Days} days")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "Deleted {Count} single-use receipts older than {Days} days")]
     private static partial void LogExpired(ILogger logger, long count, int days);
 
     /// <summary>Where retention stood after its last run (null before the first).</summary>

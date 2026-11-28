@@ -74,18 +74,37 @@ public sealed class ReceiptExpiryTests : IDisposable
         await retention.ExpireAsync();
     }
 
+    /// <summary>2026-11-28 00:00 UTC in milliseconds: the cutoff the quest-window cases are checked against.</summary>
+    private const long Cutoff = 1_795_824_000_000;
+
     [Theory]
     [InlineData("monster-kill", "kill/0123456789abcdef0123456789abcdef/0123456789abcdef0123456789abcdef/0123456789abcdef0123456789abcdef", true)]
     [InlineData("monster-kill", "monster:kill/terminal", false)]
     [InlineData("monster-kill", "kill/0123456789abcdef0123456789abcdef/0123456789abcdef0123456789abcdef", false)]
-    [InlineData("cd13e/quest-award", "kill/0123456789abcdef0123456789abcdef/0123456789abcdef0123456789abcdef/0123456789abcdef0123456789abcdef", false)]
-    public void OnlyAMonsterKillUnderThreeServerGuidsIsSingleUse(string kind, string key, bool expected) =>
-        Assert.Equal(expected, ReceiptExpiryPlan.SingleUse(kind, key));
+    [InlineData("gather-yield", "gather/0123456789abcdef0123456789abcdef/0123456789abcdef0123456789abcdef/0123456789abcdef0123456789abcdef", true)]
+    [InlineData("gather-yield", "gather/direct/0123456789abcdef0123456789abcdef/0123456789abcdef0123456789abcdef", true)]
+    [InlineData("gather-yield", "gather/node-7", false)]
+    [InlineData("cd13e/character-exp", "exp/1000000001/0123456789abcdef0123456789abcdef", true)]
+    [InlineData("cd13e/grant", "grant/1000000001/0123456789abcdef0123456789abcdef", true)]
+    [InlineData("cd13e/grant", "job-exp-catchup/1000000001/3", false)]
+    [InlineData("cd13c/cast-admit", "cd13c/cast-admit/1000000001/0123456789abcdef0123456789abcdef", true)]
+    [InlineData("cd13c/skill-login-reconcile", "cd13c/skill-login-reconcile/1000000001/0123456789abcdef0123456789abcdef", true)]
+    [InlineData("cd13b/emblem-login-reconcile", "cd13b/emblem-login-reconcile/1000000001/0123456789abcdef0123456789abcdef", true)]
+    [InlineData("cd13c/skill-login-reconcile", "cd13c/life-login-reconcile/1000000001/0123456789abcdef0123456789abcdef", false)]
+    [InlineData("cd13a/character-starter-kit", "cd13a/character-starter-kit/1000000001/0123456789abcdef0123456789abcdef", false)]
+    [InlineData("cd13e/daily-reset", "daily-reset/1000000001/1/2/3/4", false)]
+    [InlineData("cd13e/quest-award", "task/1000000001/10200190/3/1795132800/1794787200", true)] // windows closed a week before
+    [InlineData("cd13e/quest-award", "task/1000000001/10200190/3/1795780800/1794787200", false)] // its day ends after the cutoff
+    [InlineData("cd13e/quest-award", "task/1000000001/10200190/3/1795132800/1795305600", false)] // its week ends after the cutoff
+    [InlineData("cd13e/quest-award", "task/1000000001/10200190/1/0/0", false)]
+    [InlineData("monster-kill", "task/1000000001/10200190/3/1795132800/1794787200", false)]
+    public void OnlyListedKindsUnderTheirBuildersKeyShapesExpire(string kind, string key, bool expected) =>
+        Assert.Equal(expected, SingleUseSources.Expirable(kind, key, Cutoff));
 
     [Fact]
     public void TheKillKeyTheServerMintsIsOneExpiryTakes() =>
-        Assert.True(ReceiptExpiryPlan.SingleUse(ReceiptExpiryPlan.Kind,
-            new RewardSourceId(Guid.NewGuid().ToString("N"), RewardSourceId.ProcessRun, Guid.NewGuid().ToString("N")).Key));
+        Assert.True(SingleUseSources.Expirable("monster-kill",
+            new RewardSourceId(Guid.NewGuid().ToString("N"), RewardSourceId.ProcessRun, Guid.NewGuid().ToString("N")).Key, Cutoff));
 
     [Fact]
     public async Task OldKillsAreDeletedWholeAndTheAuditCountsTheirGaps()

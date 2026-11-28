@@ -72,9 +72,13 @@ conflict.
   walks only the receipts recorded since the last run instead of the whole history. Receipts compacted by a version
   that kept child results are walked once more, from `economy_meta.compacted_full_seq`, before new ones.
 - **Expiry** (`Accounts/Persistence/ReceiptExpiryPlan.cs`, option `ExpireDays`, 14, never before `Days`, `LedgerDays` or
-  `MailDays`). A compacted kill still kept about 1 KB forever (issue #667). Once a `monster-kill` receipt is behind both
-  the compaction and the ledger pruning watermarks, past the window, and its key is `kill/{realm}/{run}/{generation}`
-  (three server GUIDs, `RewardSourceId`, which no later kill can reuse), the receipt and its source claim are deleted.
+  `MailDays`). A compacted receipt still kept about 1 KB forever (issue #667). Once a single-use receipt is behind both
+  the compaction and the ledger pruning watermarks and past the window, the receipt and its source claim are deleted.
+  Single use means an explicit kind with the exact key shape its builder mints (`Accounts/Persistence/SingleUseSources.cs`):
+  monster kills `kill/{realm}/{run}/{generation}` (three server GUIDs, `RewardSourceId`), gathering, the per-call
+  `{kind}/{role}/{guid}` keys of login reconciles, item-consuming casts, EXP and bound grants, and quest awards
+  `task/{role}/{quest}/{count}/{daily epoch}/{weekly epoch}` once both windows closed (epochs only move forward and the
+  completion count commits with the award). Starter kits, daily resets, mail and escrow stay compacted.
   Kills a dungeon reward obligation names (`KillSourceKey`) stay. Each batch that deletes something writes
   `economy_expiry(from_seq, to_seq, expired)`; the ledger reader accepts a sequence gap only inside those ranges, requires
   each range to miss exactly its count (a lost kept receipt is still corruption), and reports `ledger/expired` coverage

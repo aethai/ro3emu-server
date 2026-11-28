@@ -68,7 +68,7 @@ internal sealed class EconomyExpiryRanges
             issues.Add(new(EconomyIssueKind.Coverage, "ledger/expiry-cut", "The requested cut ends inside an expiry range."));
         if (inWindow)
             issues.Add(new(EconomyIssueKind.Coverage, "ledger/expired",
-                "Requested range includes monster kill receipts deleted after their retention window."));
+                "Requested range includes single-use receipts deleted after their retention window."));
     }
 
     private int FirstEndingAtOrAfter(long sequence)

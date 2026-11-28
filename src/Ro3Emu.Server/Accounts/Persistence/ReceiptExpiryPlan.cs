@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
 namespace Ro3Emu.Server.Accounts.Persistence;
@@ -6,11 +5,10 @@ namespace Ro3Emu.Server.Accounts.Persistence;
 /// <summary>
 /// One batch of <see cref="ReceiptRetention"/>'s receipt expiry (issue #667): walks the receipts after
 /// <c>economy_meta.expired_seq</c> in commit order, no further than both the compaction and the ledger pruning watermarks,
-/// and deletes whole the old monster kills among them (the receipt and its source claim). A compacted kill still kept
-/// about 1 KB per kill forever, for an idempotency no later request can need:
-/// - **Single use:** the source key is <c>kill/{realm}/{process run}/{spawn generation}</c> (RewardSourceId), three server
-///   GUIDs of which the run changes at every start and the generation at every spawn, so no later kill can claim it again; a
-///   replay of the kill itself comes within seconds of its commit (a lost acknowledgement or a crash).
+/// and deletes whole the old single-use receipts among them (the receipt and its source claim). A compacted monster kill,
+/// quest award or gathering still kept about 1 KB forever, for an idempotency no later request can need:
+/// - **Single use:** the kind and key shapes of <see cref="SingleUseSources"/>, keys no later request can produce again; a
+///   replay of the operation itself comes within seconds of its commit (a lost acknowledgement or a crash).
 /// - **Settled:** only receipts behind both watermarks, so the payload is compacted and the ledger legs are already rolled
 ///   into <c>economy_daily_aggregate</c>; a receipt that still has legs or an owner acknowledgement is skipped.
 /// - **Kept:** every other kind, any key of another shape, and the terminal kills dungeon reward obligations name
@@ -18,21 +16,13 @@ namespace Ro3Emu.Server.Accounts.Persistence;
 /// - **Accounted:** each batch that deleted something records <c>economy_expiry(from_seq, to_seq, expired)</c>, so the ledger
 ///   audit tells the gaps from a lost receipt: a range must miss exactly that many sequences.
 /// </summary>
-internal sealed partial class ReceiptExpiryPlan(long cutoffUtcMs, long futureUtcMs, int batch, IReadOnlySet<string> keep) : DbPlan
+internal sealed class ReceiptExpiryPlan(long cutoffUtcMs, long futureUtcMs, int batch, IReadOnlySet<string> keep) : DbPlan
 {
-    internal const string Kind = "monster-kill";
-
     internal override int Bytes => 256;
     internal override string Label => "economy/receipt-expiry";
 
     /// <summary>A batch's result: receipts deleted, receipts the watermark moved past, whether more may be due.</summary>
     internal readonly record struct Batch(int Expired, int Passed, bool More);
-
-    [GeneratedRegex("^kill/[0-9a-f]{32}/[0-9a-f]{32}/[0-9a-f]{32}$", RegexOptions.CultureInvariant)]
-    private static partial Regex SingleUseKill();
-
-    /// <summary>Whether a receipt may be expired whole: a monster kill under a server-minted single-use key.</summary>
-    internal static bool SingleUse(string commandKind, string sourceKey) => commandKind == Kind && SingleUseKill().IsMatch(sourceKey);
 
     internal override object Execute(SqliteConnection db, SqliteTransaction tx)
     {
@@ -60,7 +50,8 @@ internal sealed partial class ReceiptExpiryPlan(long cutoffUtcMs, long futureUtc
                 long recorded = row.GetInt64(2);
                 // A receipt dated a day ahead was written under a wrong clock: passed and kept, as compaction does.
                 if (recorded < futureUtcMs && recorded >= cutoffUtcMs) { reachedRecent = true; break; }
-                if (recorded < cutoffUtcMs && SingleUse(row.GetString(3), row.GetString(4)) && !keep.Contains(row.GetString(4)))
+                if (recorded < cutoffUtcMs && SingleUseSources.Expirable(row.GetString(3), row.GetString(4), cutoffUtcMs)
+                    && !keep.Contains(row.GetString(4)))
                     due.Add((row.GetString(0), row.GetInt64(1), row.GetString(4)));
                 watermark = row.GetInt64(1);
                 passed++;

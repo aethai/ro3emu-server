@@ -1,0 +1,68 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace Ro3Emu.Server.Accounts.Persistence;
+
+/// <summary>
+/// The receipts <see cref="ReceiptExpiryPlan"/> may delete whole (issue #667): an explicit list of command kinds, each with the
+/// exact shape of the source key its builder mints, so a kind that also carries deterministic keys (cd13e/grant's
+/// job-exp-catchup/..., a ProgressionEconomy call given its own key) never matches by accident. Every key here is single use:
+/// - server GUIDs no later request can produce again: monster kills (RewardSourceId kill/{realm}/{run}/{generation}),
+///   gathering (gather/{run}/{node generation}/{guid}, gather/direct/{run}/{guid}), and the per-call keys
+///   {kind}/{role}/{guid} of login reconciles, item-consuming casts, EXP grants and bound grants;
+/// - quest awards task/{role}/{quest}/{count}/{daily epoch}/{weekly epoch} once both windows closed before the cutoff:
+///   deliveries carry the session's current epochs, which only move forward (DailyActivityService.RolloverAsync), and the
+///   completion count commits with the award, so a closed window's key does not come back.
+/// Not here, and so kept compacted: starter kits (the panel reads them), daily resets, mail, escrow, dungeon obligations,
+/// and anything else.
+/// </summary>
+internal static partial class SingleUseSources
+{
+    private const string Hex = "[0-9a-f]{32}";
+
+    [GeneratedRegex("^kill/" + Hex + "/" + Hex + "/" + Hex + "$", RegexOptions.CultureInvariant)]
+    private static partial Regex Kill();
+
+    [GeneratedRegex("^gather/(" + Hex + "/" + Hex + "|direct/" + Hex + ")/" + Hex + "$", RegexOptions.CultureInvariant)]
+    private static partial Regex Gather();
+
+    [GeneratedRegex("^(exp|grant)/[0-9]+/" + Hex + "$", RegexOptions.CultureInvariant)]
+    private static partial Regex RoleGuid();
+
+    [GeneratedRegex("^/[0-9]+/" + Hex + "$", RegexOptions.CultureInvariant)]
+    private static partial Regex KindRoleGuid();
+
+    [GeneratedRegex("^task/[0-9]+/[0-9]+/[0-9]+/([0-9]+)/([0-9]+)$", RegexOptions.CultureInvariant)]
+    private static partial Regex QuestAward();
+
+    /// <summary>Kinds whose key is {kind}/{role}/{guid} (CharacterInventoryService FamilyEconomy / ProgressionEconomy).</summary>
+    private static readonly HashSet<string> PerCallKinds = new(StringComparer.Ordinal)
+    {
+        "cd13c/skill-login-reconcile", "cd13c/life-login-reconcile", "cd13b/emblem-login-reconcile", "cd13c/cast-admit",
+    };
+
+    private const long DaySeconds = 86_400, WeekSeconds = 7 * DaySeconds;
+
+    /// <summary>Whether a receipt of <paramref name="commandKind"/> under <paramref name="sourceKey"/> may be deleted whole once it
+    /// is older than <paramref name="cutoffUtcMs"/>.</summary>
+    internal static bool Expirable(string commandKind, string sourceKey, long cutoffUtcMs) => commandKind switch
+    {
+        "monster-kill" => Kill().IsMatch(sourceKey),
+        "gather-yield" => Gather().IsMatch(sourceKey),
+        "cd13e/character-exp" => sourceKey.StartsWith("exp/", StringComparison.Ordinal) && RoleGuid().IsMatch(sourceKey),
+        "cd13e/grant" => sourceKey.StartsWith("grant/", StringComparison.Ordinal) && RoleGuid().IsMatch(sourceKey),
+        "cd13e/quest-award" => ClosedQuestWindow(sourceKey, cutoffUtcMs),
+        _ => PerCallKinds.Contains(commandKind) && sourceKey.StartsWith(commandKind, StringComparison.Ordinal)
+            && KindRoleGuid().IsMatch(sourceKey.AsSpan(commandKind.Length)),
+    };
+
+    /// <summary>A quest award whose daily and weekly windows (epochs in seconds) both ended before the cutoff.</summary>
+    private static bool ClosedQuestWindow(string sourceKey, long cutoffUtcMs)
+    {
+        var match = QuestAward().Match(sourceKey);
+        if (!match.Success || !long.TryParse(match.Groups[1].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out long daily)
+            || !long.TryParse(match.Groups[2].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out long weekly)) return false;
+        long cutoff = cutoffUtcMs / 1000;
+        return daily > 0 && weekly > 0 && daily + DaySeconds <= cutoff && weekly + WeekSeconds <= cutoff;
+    }
+}

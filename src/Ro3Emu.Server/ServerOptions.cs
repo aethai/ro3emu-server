@@ -462,9 +462,10 @@ public sealed class ReceiptRetentionOptions
     /// mail_delivery_replay (14); 0 keeps mail receipts whole. A late repeat of a delivery is still answered from the replay key.</summary>
     public int MailDays { get; set; } = 14;
 
-    /// <summary>Age in days after which a monster kill's receipt is deleted whole (14), once it is compacted and its legs are
-    /// pruned; never before <see cref="Days"/>, <see cref="LedgerDays"/> or <see cref="MailDays"/>. Its key cannot recur, so
-    /// nothing can need it back (Accounts.Persistence.ReceiptExpiryPlan, issue #667). 0 keeps every kill compacted forever.</summary>
+    /// <summary>Age in days after which a single-use receipt (a monster kill, a closed quest window, a gathering...) is deleted
+    /// whole (14), once it is compacted and its legs are pruned; never before <see cref="Days"/>, <see cref="LedgerDays"/> or
+    /// <see cref="MailDays"/>. Its key cannot recur, so nothing can need it back (Accounts.Persistence.SingleUseSources, issue
+    /// #667). 0 keeps them compacted forever.</summary>
     public int ExpireDays { get; set; } = 14;
 }
 
