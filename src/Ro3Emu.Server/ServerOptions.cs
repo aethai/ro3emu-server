@@ -191,6 +191,10 @@ public sealed class ServerOptions
     /// <summary>When true (with StartupIntegrityCheck), run full PRAGMA integrity_check(5) instead of quick_check(5) at startup.</summary>
     public bool StartupFullIntegrityCheck { get; set; }
 
+    /// <summary>Check at startup even when the last close was clean and the file is unchanged since (Accounts.CleanShutdown).
+    /// Off by default: after a crash, a restore or any change to the file the check always runs.</summary>
+    public bool StartupIntegrityCheckAfterCleanShutdown { get; set; }
+
     /// <summary>The web panel's update manager (Updates.UpdateManager, docs/guide/panel.md).</summary>
     public UpdateOptions Updates { get; set; } = new();
 
@@ -552,9 +556,13 @@ public sealed class BackupOptions
     /// <summary>Hours between two copies.</summary>
     public double IntervalHours { get; set; } = 6;
 
-    /// <summary>Newest copies left as plain .db files, ready to restore or open; at least 1. Set it to
-    /// <see cref="Keep"/> to compress nothing.</summary>
+    /// <summary>Newest copies left as plain .db files, ready to restore or open. 0 compresses every copy right after its check
+    /// (a large database on a small disk, issue #667); set it to <see cref="Keep"/> to compress nothing.</summary>
     public int Uncompressed { get; set; } = 2;
+
+    /// <summary>Local hour (0-23) of the scheduled copy, once a day instead of every <see cref="IntervalHours"/>; -1 (default)
+    /// keeps the interval. Lets a host put the copy of a large database in its quietest hour.</summary>
+    public int AtHour { get; set; } = -1;
 
     /// <summary>Disk space a backup leaves free for the live database to grow (inferred; server tuning). When a copy and this
     /// do not fit, the oldest copies go first (never the newest two), or the backup is skipped and logged as critical.</summary>

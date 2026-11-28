@@ -26,6 +26,11 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
     /// measured 240 ms). That stays near group commit's 25 ms, the time other game writes are ready to wait.</summary>
     internal const int MaxBatch = 1000;
 
+    /// <summary>Batches one run takes per phase before it leaves the rest to the next run (inferred; server tuning): a realm
+    /// that switches retention on with millions of old rows (issue #667) catches up over a few hourly runs instead of keeping
+    /// the shared writer busy for many minutes at once.</summary>
+    internal const int MaxBatchesPerRun = 600;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try { await Task.Delay(FirstRun, clock, stoppingToken); } catch (OperationCanceledException) { return; }
@@ -69,7 +74,7 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         if (settings.Days > 0)
         {
             long cutoff = now.AddDays(-settings.Days).ToUnixTimeMilliseconds();
-            while (true)
+            for (int round = 1; ; round++)
             {
                 ct.ThrowIfCancellationRequested();
                 var result = await accounts.WriteAsync<ReceiptCompactionPlan.Batch>(new ReceiptCompactionPlan(cutoff, future, batch));
@@ -78,7 +83,7 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
                 misdated += result.Future;
                 backfilled += result.Backfilled;
                 LastPassed = passed;
-                if (!result.More) break;
+                if (!result.More || round >= MaxBatchesPerRun) break;
                 // Game writes share the single writer: leave it room between batches.
                 await Task.Delay(BatchPause, clock, ct);
             }
@@ -87,14 +92,14 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         {
             long ledgerCutoff = settings.LedgerDays > 0 ? now.AddDays(-settings.LedgerDays).ToUnixTimeMilliseconds() : 0;
             long mailCutoff = settings.MailDays > 0 ? now.AddDays(-settings.MailDays).ToUnixTimeMilliseconds() : 0;
-            while (true)
+            for (int round = 1; ; round++)
             {
                 ct.ThrowIfCancellationRequested();
                 var retained = await accounts.WriteAsync<EconomyRetentionPlan.Batch>(
                     new EconomyRetentionPlan(ledgerCutoff, mailCutoff, future, batch));
                 LastMailCompacted += retained.MailCompacted;
                 LastLedgerEntriesPruned += retained.LedgerEntriesPruned;
-                if (!retained.More) break;
+                if (!retained.More || round >= MaxBatchesPerRun) break;
                 await Task.Delay(BatchPause, clock, ct);
             }
         }
@@ -119,6 +124,7 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         var settings = options.Value.ReceiptRetention;
         if (Overdue(status.OldestUncompactedUtcMs, settings.Days) is { } receiptDays) LogLagging(log, "receipts", receiptDays, settings.Days);
         if (Overdue(status.OldestUnprunedEntryUtcMs, settings.LedgerDays) is { } legDays) LogLagging(log, "ledger legs", legDays, settings.LedgerDays);
+        if (Overdue(status.OldestUncompactedMailUtcMs, settings.MailDays) is { } mailDays) LogLagging(log, "mail receipts", mailDays, settings.MailDays);
         return status;
     }
 
@@ -130,7 +136,8 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         return age > windowDays + 1 ? age : null;
     }
 
-    /// <summary>The <c>retention</c> block of /ro3emu/metrics/persistence.</summary>
+    /// <summary>The <c>retention</c> block of /ro3emu/metrics/persistence. The <c>...SinceWatermark</c> counts include the records
+    /// still inside their window, so they never reach 0 on a live realm; the <c>oldest...Hours</c> ages show a backlog.</summary>
     public object Snapshot()
     {
         var s = LastStatus;
@@ -142,10 +149,11 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
             lastPassed = LastPassed,
             lastLedgerEntriesPruned = LastLedgerEntriesPruned,
             lastMailCompacted = LastMailCompacted,
-            receiptsBehindCompaction = s is { } a ? a.LatestSeq - a.CompactedSeq : (long?)null,
+            receiptsSinceCompactionWatermark = s is { } a ? a.LatestSeq - a.CompactedSeq : (long?)null,
             oldestUncompactedReceiptHours = Hours(now, s?.OldestUncompactedUtcMs),
-            receiptsBehindLedgerPruning = s is { } b ? b.LatestSeq - b.PrunedEntrySeq : (long?)null,
+            receiptsSincePruningWatermark = s is { } b ? b.LatestSeq - b.PrunedEntrySeq : (long?)null,
             oldestUnprunedLegHours = Hours(now, s?.OldestUnprunedEntryUtcMs),
+            oldestUncompactedMailHours = Hours(now, s?.OldestUncompactedMailUtcMs),
             databaseMegabytes = s is { } c ? Math.Round(c.PageCount * c.PageSize / 1048576.0, 1) : (double?)null,
             freeMegabytes = s is { } d ? Math.Round(d.FreelistCount * d.PageSize / 1048576.0, 1) : (double?)null,
         };

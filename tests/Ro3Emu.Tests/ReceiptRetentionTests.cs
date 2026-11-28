@@ -320,6 +320,9 @@ public sealed class ReceiptRetentionTests : IDisposable
         Assert.Null(caughtUp.OldestUncompactedUtcMs);
         Assert.Null(caughtUp.OldestUnprunedEntryUtcMs);
         Assert.True(caughtUp.PageCount > 0 && caughtUp.PageSize > 0);
+        var json = System.Text.Json.JsonSerializer.Serialize(retention.Snapshot());
+        Assert.Contains("\"oldestUncompactedReceiptHours\":null", json);
+        Assert.Contains("\"databaseMegabytes\":", json);
 
         Assert.Equal(0L, Scalar<long>("SELECT COUNT(*) FROM economy_entry WHERE operation_id=$op", op));
         using (var db = _accounts.Open())

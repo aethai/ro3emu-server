@@ -238,6 +238,41 @@ public sealed class DatabaseBackupTests : IDisposable
     }
 
     [Fact]
+    public void UncompressedZeroCompressesScheduledCopiesWhileAManualCopyStaysPlainForItsCaller()
+    {
+        using var accounts = Store();
+        new RoleStore(accounts).Create("zero", 1, "Zero", 1, 1000, 1);
+        var backup = Backup(accounts, new BackupOptions { Keep = 4, Uncompressed = 0 });
+        string manual = backup.Backup();
+        Assert.True(File.Exists(manual) && !DatabaseBackup.IsCompressed(manual));
+        backup.Backup(verify: true, scheduled: true);
+        Assert.All(DatabaseBackup.Completed(backup.Directory), f => Assert.True(DatabaseBackup.IsCompressed(f)));
+        Assert.Equal(2, DatabaseBackup.Completed(backup.Directory).Count());
+    }
+
+    [Theory]
+    [InlineData(3, 30, 4, 30)]
+    [InlineData(4, 0, 4, 24 * 60)]
+    [InlineData(23, 0, 4, 5 * 60)]
+    public void AtHourWaitsForTheNextStartOfThatLocalHour(int hour, int minute, int at, int minutes) =>
+        Assert.Equal(TimeSpan.FromMinutes(minutes), DatabaseBackup.UntilHour(new DateTime(2026, 11, 28, hour, minute, 0), at));
+
+    [Fact]
+    public void ACleanCloseSkipsTheNextStartupCheckOnceAndAChangedFileIsCheckedAgain()
+    {
+        string path;
+        using (var accounts = Store()) { new RoleStore(accounts).Create("clean", 1, "Clean", 1, 1000, 1); path = accounts.DatabasePath; }
+        Assert.True(File.Exists(path + ".clean"));
+        Assert.True(CleanShutdown.Consume(path));
+        Assert.False(File.Exists(path + ".clean"));
+        Assert.False(CleanShutdown.Consume(path)); // the marker vouches for one start only
+
+        CleanShutdown.Write(path);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(5)); // a restore or another writer changed the file
+        Assert.False(CleanShutdown.Consume(path));
+    }
+
+    [Fact]
     public void KeepAndUncompressedSetHowManyCopiesStayAndHowManyArePlain()
     {
         using var accounts = Store();
