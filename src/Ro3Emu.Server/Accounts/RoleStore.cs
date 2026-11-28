@@ -540,8 +540,9 @@ public sealed class RoleStore(AccountStore accounts)
 
     private void SaveBlob(long id, string column, byte[] value, RoleItemPlanBuilder? transaction = null, bool force = false)
     {
-        // During the role's selection its default blobs are staged and committed together at the end.
-        if (transaction == null && !force && _accounts.TryStage(id, column, value,
+        // During the role's selection its default blobs are staged and committed together at the end. A forced barrier is
+        // staged too: no lazy write of the part can exist before the login finishes.
+        if (transaction == null && _accounts.TryStage(id, column, value,
             () => _accounts.Snapshots.Unchanged(id, column, value) || _accounts.Snapshots.PersistedEqual(id, column, value)))
             return;
         // A login's Load/normalize often saves back exactly what its snapshot read: nothing to write.
