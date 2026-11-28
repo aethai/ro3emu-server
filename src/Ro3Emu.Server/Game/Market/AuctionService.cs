@@ -343,21 +343,28 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
         using (var scope = await EnterSessionAuctionAsync(s, "auction/self-read", role =>
         {
             long? guildId = req.AuctionType == AuctionType.Guild ? guilds.GuildIdOf(role) : null;
-            return ReadKeys(role, store.ItemsOfType(req.AuctionType).Where(r => Visible(s, r, guildId)
-                && (r.Type == AuctionType.Dungeon || r.Joined.Contains(role) || r.Owner == role)));
+            return ReadKeys(role, store.ItemsOfType(req.AuctionType).Where(r => Visible(s, r, guildId) && SelfListed(r, role)));
         }))
         {
             long roleId = s.Role!.Id;
             long? guildId = req.AuctionType == AuctionType.Guild ? guilds.GuildIdOf(roleId) : null;
             res = new QuerySelfAuctionRes { AuctionType = req.AuctionType };
-            res.SelfAuctions.Add(store.ItemsOfType(req.AuctionType).Where(r => Visible(s, r, guildId)
-                && (r.Type == AuctionType.Dungeon || r.Joined.Contains(roleId) || r.Owner == roleId))
+            res.SelfAuctions.Add(store.ItemsOfType(req.AuctionType).Where(r => Visible(s, r, guildId) && SelfListed(r, roleId))
                 .OrderByDescending(r => r.LastBid).Select(r => View(s, r)));
         }
         // The recovered no_decode_default_array client Lua iterates nil for a truly empty repeated field.
         // No valid server-side encoding can force a zero-length repeated field to be present; never mint a dummy row.
         await SendSessionAuctionAsync(s, requestRole, requestLease, Self, res);
     }
+
+    /// <summary>
+    /// A lot the self list (33xxx QuerySelfAuction) shows: every open dungeon lot the role may see, or a lot of another type
+    /// it bid on or owns. A settled dungeon lot stays out (#665): LC_DAL_Auction._updateDungeonAuctionInfo replaces the
+    /// party auction's live "Bidding" list with this one, and settled lots belong to the history DungeonAuctionDoneNtf fills.
+    /// </summary>
+    private static bool SelfListed(AuctionStore.Item r, long role) => r.Type == AuctionType.Dungeon
+        ? r.State != AuctionState.Settled
+        : r.Joined.Contains(role) || r.Owner == role;
 
     public async Task GetAsync(GameSession s, GetAuctionReq req)
     {

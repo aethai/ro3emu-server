@@ -59,6 +59,17 @@ public sealed partial class AuctionContentTests : AuctionTestsHost
         await outsider.SendGameAsync(AuctionService.Query, new QueryAuctionReq
         { AuctionType = AuctionType.Dungeon, SrcType = 5001, StartIndex = 1, EndIndex = 100 });
         Assert.Empty((await Next(outsider, AuctionService.Query, QueryAuctionRes.Parser)).Auctions);
+
+        // #665: a settled lot (here one that ended without a bid) leaves the party auction's live list, whose history is
+        // DungeonAuctionDoneNtf's; the lots not yet settled stay.
+        var sold = rows.OrderBy(r => r.Id).First();
+        clock.Advance(TimeSpan.FromDays(1));
+        await Service<AuctionService>().SettleAsync(sold.Id);
+        Assert.Equal(AuctionState.Settled, Service<AuctionStore>().Get(sold.Id)!.State);
+        await alice.SendGameAsync(AuctionService.Self, new QuerySelfAuctionReq { AuctionType = AuctionType.Dungeon });
+        var after = await Next(alice, AuctionService.Self, QuerySelfAuctionRes.Parser);
+        Assert.DoesNotContain(after.SelfAuctions, r => r.AuctionId == sold.Id);
+        Assert.Equal(rows.Count - 1, after.SelfAuctions.Count(r => rows.Any(row => row.Id == r.AuctionId)));
     }
 
     [ClientDataFact]
