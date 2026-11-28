@@ -987,10 +987,19 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
             Schedule(state, TimeSpan.FromSeconds(Math.Max(1, m.Group.RespawnSeconds)), async () =>
             {
                 if (state.Retired || _worldData.Map(m.SceneEntry) is not { } map) return;
-                await SpawnAsync(m.RuntimeMap, state, map, m.Group, m.Template.NpcId);
+                await SpawnAsync(m.RuntimeMap, state, map, m.Group, m.Template.NpcId, HomeIfFree(state, m));
             });
         });
     }
+
+    /// <summary>
+    /// A replacement comes back at the dead monster's own spawn point (inferred). A pool group spreads its Total over
+    /// more points than it fills (Shipwreck Labyrinth: 123 of 165), so a replacement at any free point of the map left
+    /// the rooms a player hunts in emptier with every kill. Another replacement may have taken the point meanwhile:
+    /// then any free one.
+    /// </summary>
+    private static SpawnPoint? HomeIfFree(SpawnState state, MonsterUnit m) =>
+        state.UsedPoints.TryGetValue(m.Group.Id, out var used) && used.Contains(m.Home.Id) ? null : m.Home;
 
     public static float Distance(WorldUnit u, GameSession p) => Distance(u.X, u.Z, p.Position.X, p.Position.Z);
 
