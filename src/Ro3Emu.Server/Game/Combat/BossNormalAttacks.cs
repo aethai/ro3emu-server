@@ -138,7 +138,10 @@ public sealed class BossNormalAttacks(GameData data)
         var script = AiScriptAttacks.Where(s => ai.StartsWith(s.Key, StringComparison.OrdinalIgnoreCase) && Variant.IsMatch(ai[s.Key.Length..]))
             .OrderByDescending(s => s.Key.Length).FirstOrDefault();
         if (script.Value != 0) return script.Value;
-        return index.ByMvpAi.GetValueOrDefault(ai);
+        if (index.ByMvpAi.TryGetValue(ai, out long mvp)) return mvp;
+        // Pet Tower bosses run the MVP scripts without "MVP" ("Angeling", "orkhero") or with "PT" ("OrcLordPT"), as
+        // BossSkillSets.Candidates reads them: the Pet Tower Orc Lord 24000109 swings the field Orc Lord's 5204501.
+        return index.ByMvpAi.GetValueOrDefault((ai.EndsWith("PT", StringComparison.Ordinal) ? ai[..^2] : ai) + "MVP");
     }
 
     private Index Build()
