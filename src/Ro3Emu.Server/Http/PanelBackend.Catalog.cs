@@ -221,11 +221,13 @@ public sealed partial class PanelBackend
         /// </summary>
         private List<PanelMonsterDrop> Drops(NPCConfig npc)
         {
+            // The cap is per list: a field MVP's first-strike, ranking and participation rewards fill well over 200 rows,
+            // and one cap for all of them cut the rare winner's (the MVP's own card) off every page.
             var drops = PoolDrops(RewardService.KillDropRows(data: _backend.Tables, npc.Row, bonus: false)
-                .SelectMany(r => RewardService.DropPools(r.Row).Select(pool => (pool, r.Maps))), "", 1);
+                .SelectMany(r => RewardService.DropPools(r.Row).Select(pool => (pool, r.Maps))), "", 1).Take(DetailRows).ToList();
             foreach (var mvp in MVPConfig.All(_backend.Tables).Where(m => m.NPCId == npc.Id).Take(1))
                 drops.AddRange(MvpRewards(mvp));
-            return [.. drops.Take(DetailRows)];
+            return drops;
         }
 
         /// <summary>
@@ -245,7 +247,7 @@ public sealed partial class PanelBackend
             };
             foreach (var (kind, award, chance) in kinds)
                 if (RewardService.AwardPool(data, award) is var pool and > 0)
-                    foreach (var drop in PoolDrops([(pool, [])], kind, chance)) yield return drop;
+                    foreach (var drop in PoolDrops([(pool, [])], kind, chance).Take(DetailRows)) yield return drop;
             int mane = Math.Clamp(_backend.LordsManePercent, 0, 100);
             if (mane > 0 && _items.TryGetValue(LordsMane, out var item))
                 yield return new PanelMonsterDrop(LordsMane, item.Summary.Name, item.Summary.Quality, mane / 100.0, 1, 1, [], "Rare winner", item.Summary.Icon);
