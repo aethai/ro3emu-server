@@ -46,5 +46,13 @@ public sealed class PanelWikiClientDataTests
         Assert.NotEmpty((await browser.GetJsonAsync("/api/events")).GetProperty("events").EnumerateArray());
         Assert.Equal(17, (await browser.GetJsonAsync("/api/mvps")).GetProperty("mvps").GetArrayLength());
         Assert.Equal(21, (await browser.GetJsonAsync("/api/pets/10001")).GetProperty("stars").GetArrayLength());
+
+        // An MVP's own card is its rare winner's reward (MVPConfig _iRareAward 25010 -> group 251010: 10 of 670 at 50%),
+        // listed on its page and on the card's even though its first-strike, ranking and participation rewards come first.
+        var eddga = (await browser.GetJsonAsync("/api/monsters/5020009")).GetProperty("drops").EnumerateArray().ToList();
+        var card = Assert.Single(eddga, d => d.GetProperty("itemId").GetInt64() == 1460500 && d.GetProperty("kind").GetString() == "Rare winner");
+        Assert.Equal(0.5 * 10 / 670, card.GetProperty("chance").GetDouble(), 6);
+        Assert.Contains((await browser.GetJsonAsync("/api/items/1460500")).GetProperty("droppedBy").EnumerateArray(),
+            d => d.GetProperty("monsterId").GetInt64() == 5020009 && d.GetProperty("kind").GetString() == "Rare winner");
     }
 }
