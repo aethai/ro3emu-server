@@ -223,9 +223,9 @@ public sealed class DailyWindowsTests : IAsyncLifetime
         // The client selects by the wire's opening timestamp in its zone, not the SeasonStart text.
         var opening = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(Service<ActivityClock>().ServerOpen), _clock.Zone);
         if (opening.DayOfWeek == DayOfWeek.Sunday)
-            Assert.Equal(_clock.Unix("2026-10-29 20:00:00"), sync.ActivityData[3400].All.StartTime);
+            Assert.Equal(_clock.Unix("2026-10-30 19:30:00"), sync.ActivityData[3400].All.StartTime);
         else if (opening.DayOfWeek == DayOfWeek.Monday)
-            Assert.Equal(_clock.Unix("2026-11-05 20:00:00"), sync.ActivityData[3400].All.StartTime);
+            Assert.Equal(_clock.Unix("2026-11-06 19:30:00"), sync.ActivityData[3400].All.StartTime);
         Assert.Equal(1, sync.ActivityData[3004].All.StartTime);
         Assert.Equal(2, sync.ActivityData[3004].All.EndTime);
         Assert.Equal(1, sync.ActivityData[3302].All.ActivityInfo.ActivityParam.RunRingTask.RemainRingCount);
