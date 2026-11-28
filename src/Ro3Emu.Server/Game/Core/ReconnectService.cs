@@ -332,6 +332,7 @@ public sealed class ReconnectService
         session.TransportLost = false;
         // The client destroyed every unit: what it was sent no longer counts (spec §4.4).
         session.Profile.SentPropertyIds.Clear();
+        session.WorldState.SelfPending = true; // and its own unit: its 31048 waits for the resync's EntitySelf
         ticket.Auth = RandomNumberGenerator.GetBytes(16);
         if (oldOpen) _ = Task.Run(() => CloseAsync(old, ReasonBeReconnected)); // half-open: the old socket never closed
         ticket.ResyncPending = true;

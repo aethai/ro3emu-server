@@ -1265,9 +1265,10 @@ public sealed partial class CombatService : IGameTicker
     internal async Task ToPlayerAndViewersAsync(GameSession p, uint msgId, IMessage body)
     {
         var viewers = _world.Viewers(p);
-        if (viewers.Count == 0) { await p.SendGameAsync(msgId, body); return; }
+        bool own = !p.HoldsOwn(msgId);
+        if (viewers.Count == 0) { if (own) await p.SendGameAsync(msgId, body); return; }
         var prepared = new PreparedMessage(msgId, body);
-        await p.SendPreparedAsync(prepared);
+        if (own) await p.SendPreparedAsync(prepared);
         foreach (var viewer in viewers) await viewer.SendPreparedAsync(prepared);
     }
 }

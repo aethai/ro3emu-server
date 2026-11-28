@@ -230,8 +230,27 @@ public sealed class GameSession(PhonestChannel channel, TrafficLog traffic, Time
     /// <summary>The skill a GM panel cast (GmCastSkill / GmTargetCastSkill) may use unlearned, only while it is admitted.</summary>
     internal int GmCastSkill { get; set; }
 
-    /// <summary>Between sending 70010 and the client's 30005: walks still refer to the old map and are dropped.</summary>
-    public bool SceneLoading { get; set; }
+    /// <summary>Between sending 70010 and the client's 30005: walks still refer to the old map and are dropped. Starting
+    /// it also holds the player's own attribute changes until its new EntitySelf (<see cref="WorldSessionState.SelfPending"/>).</summary>
+    public bool SceneLoading
+    {
+        get => _sceneLoading;
+        set
+        {
+            _sceneLoading = value;
+            if (value) WorldState.SelfPending = true;
+        }
+    }
+
+    private bool _sceneLoading;
+
+    /// <summary>
+    /// Whether a message to this player must wait for its EntitySelf: its own 31048 attribute change while it loads a scene.
+    /// The client creates the player's unit from EntitySelf, which carries the current state; a 31048 for it before then
+    /// lands in no unit (LC_Scene_Sync._propertySync skips it, LC_HeadInfoManager caches it and may lay it over the fresh
+    /// unit later), so the server leaves it out.
+    /// </summary>
+    internal bool HoldsOwn(uint msgId) => msgId == CharacterService.AoiAttrChange && WorldState.SelfPending;
 
     /// <summary>The distance the walk check still lets this client report (SceneService.AcceptWalkAsync).</summary>
     internal WalkAllowance WalkAllowance { get; } = new();

@@ -15,6 +15,10 @@ public sealed class WorldRoleState
 
 public sealed class WorldSessionState
 {
+    /// <summary>From the start of a scene load (GameSession.SceneLoading) until its EntitySelf is sent: the client has no
+    /// unit for the player yet, so its own attribute changes wait (GameSession.HoldsOwn).</summary>
+    public bool SelfPending { get; set; }
+
     public WorldRoleState Saved { get; set; } = new();
     public bool MiniMap { get; set; }
     public ulong NameBoardLimit { get; set; }
@@ -148,6 +152,7 @@ public sealed partial class WorldCoreService : IGameTicker
     {
         s.WorldState = new WorldSessionState
         {
+            SelfPending = s.SceneLoading, // the login's scene load started before this state
             Saved = _roles.LoadWorldState(s.Role!.Id) is { } saved
                 ? JsonSerializer.Deserialize<WorldRoleState>(saved) ?? new() : new(),
         };
@@ -505,7 +510,7 @@ public sealed partial class WorldCoreService : IGameTicker
     public async Task ToSelfAndViewersAsync(GameSession s, uint id, IMessage body)
     {
         var prepared = new PreparedMessage(id, body);
-        await s.SendPreparedAsync(prepared);
+        if (!s.HoldsOwn(id)) await s.SendPreparedAsync(prepared);
         foreach (var p in _world.Viewers(s)) await p.SendPreparedAsync(prepared);
     }
 
