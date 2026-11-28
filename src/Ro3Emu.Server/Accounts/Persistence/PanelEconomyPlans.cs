@@ -93,7 +93,7 @@ internal sealed class PanelEconomyRead(PanelEconomyFilter filter, int offset, in
             exists.Parameters.AddWithValue("$table", table);
             if ((long)exists.ExecuteScalar()! == 0) return (0, 0);
         }
-        var where = new StringBuilder(owned ? "a JOIN role r ON a.owner_kind=1 AND r.id=CAST(a.owner_id AS INTEGER) WHERE 1=1" : "a WHERE 1=1");
+        var where = new StringBuilder(owned ? OwnerJoin + " WHERE 1=1" : "a WHERE 1=1");
         if (filter.Account.Length > 0) where.Append(" AND r.account=$account COLLATE NOCASE");
         if (filter.Character.Length > 0) where.Append(" AND r.name=$character COLLATE NOCASE");
         if (filter.Assets.Count > 0)
@@ -112,6 +112,10 @@ internal sealed class PanelEconomyRead(PanelEconomyFilter filter, int offset, in
         using var row = cmd.ExecuteReader();
         return row.Read() ? (row.GetDouble(0), row.GetDouble(1)) : (0, 0);
     }
+
+    /// <summary>A character's rows by the owner key (owner_id holds the role id as text): CAST on the role side keeps the
+    /// primary key usable instead of scanning the never-pruned table.</summary>
+    internal const string OwnerJoin = "a JOIN role r ON a.owner_kind=1 AND a.owner_id=CAST(r.id AS TEXT)";
 
     /// <summary>TOTAL sums in floating point (SUM would fail on an overflow); the page shows whole numbers.</summary>
     private static long Clamp(double sum) => sum >= long.MaxValue ? long.MaxValue : sum <= long.MinValue ? long.MinValue : (long)Math.Round(sum);

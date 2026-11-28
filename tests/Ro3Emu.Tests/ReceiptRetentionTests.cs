@@ -476,6 +476,25 @@ public sealed class ReceiptRetentionTests : IDisposable
     }
 
     [Fact]
+    public void PerOwnerSumsAreReadThroughTheirIndexesNotByScanningEveryDay()
+    {
+        string Plan(string sql)
+        {
+            using var db = _accounts.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "EXPLAIN QUERY PLAN " + sql;
+            foreach (string name in new[] { "$day", "$zeny", "$character" }) cmd.Parameters.AddWithValue(name, "x");
+            using var rows = cmd.ExecuteReader();
+            var plan = new List<string>();
+            while (rows.Read()) plan.Add(rows.GetString(3));
+            return string.Join(" | ", plan);
+        }
+        Assert.Contains("economy_owner_daily_day_gains", Plan(AntiCheatGainsRead.PrunedGainsSql));
+        string owned = Plan("SELECT TOTAL(a.net_delta) FROM economy_owner_daily_aggregate " + PanelEconomyRead.OwnerJoin + " WHERE r.name=$character");
+        Assert.DoesNotContain("SCAN a", owned);
+    }
+
+    [Fact]
     public void RetentionAndBackupDefaultsStaySafeAndMailScanUsesPartialIndex()
     {
         var defaults = new ServerOptions();

@@ -180,15 +180,19 @@ internal sealed class AntiCheatGainsRead(long fromMs, long fromHour, long zenyId
             names.GetValueOrDefault(p.Key).Account ?? "", p.Value.Zeny, p.Value.Items, p.Value.Exp)).ToList();
     }
 
+    /// <summary>The pruned days' gains, read through the covering day index (economy_owner_daily_day_gains, named: left to itself
+    /// SQLite walks every day of every owner by the primary key, and the table is never pruned).</summary>
+    internal const string PrunedGainsSql = "SELECT owner_id, " +
+        "TOTAL(CASE WHEN asset_kind=2 AND asset_id=$zeny THEN (abs_delta+net_delta)/2.0 END), " +
+        "TOTAL(CASE WHEN asset_kind=1 THEN (abs_delta+net_delta)/2.0 END) " +
+        "FROM economy_owner_daily_aggregate INDEXED BY economy_owner_daily_day_gains WHERE day_utc>=$day AND owner_kind=1 AND leg_kind=1 GROUP BY owner_id";
+
     /// <summary>The positive source legs of pruned days, (abs + net) / 2 per row: the same sum the raw legs give.</summary>
     private void AddPrunedGains(SqliteConnection db, SqliteTransaction tx, Dictionary<long, (long Zeny, long Items, long Exp)> gains)
     {
         using (var exists = DbSql.Command(db, tx, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='economy_owner_daily_aggregate'"))
             if ((long)exists.ExecuteScalar()! == 0) return;
-        using var select = DbSql.Command(db, tx, "SELECT owner_id, " +
-            "TOTAL(CASE WHEN asset_kind=2 AND asset_id=$zeny THEN (abs_delta+net_delta)/2.0 END), " +
-            "TOTAL(CASE WHEN asset_kind=1 THEN (abs_delta+net_delta)/2.0 END) " +
-            "FROM economy_owner_daily_aggregate WHERE day_utc>=$day AND owner_kind=1 AND leg_kind=1 GROUP BY owner_id");
+        using var select = DbSql.Command(db, tx, PrunedGainsSql);
         select.Parameters.AddWithValue("$day", DateTimeOffset.FromUnixTimeMilliseconds(fromMs).UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
         select.Parameters.AddWithValue("$zeny", zenyId);
         using var rows = select.ExecuteReader();

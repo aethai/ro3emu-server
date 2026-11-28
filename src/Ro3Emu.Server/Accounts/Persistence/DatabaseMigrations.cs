@@ -167,7 +167,7 @@ internal static partial class DatabaseMigrations
                 PRIMARY KEY(owner_kind, owner_id, day_utc, asset_kind, asset_id, reason_code, leg_kind)
             );
             CREATE INDEX IF NOT EXISTS economy_owner_daily_day_gains
-                ON economy_owner_daily_aggregate(day_utc, owner_kind, leg_kind, asset_kind, asset_id, owner_id)
+                ON economy_owner_daily_aggregate(day_utc, asset_kind, asset_id, owner_id, net_delta, abs_delta)
                 WHERE owner_kind=1 AND leg_kind=1;
             """);
     }
