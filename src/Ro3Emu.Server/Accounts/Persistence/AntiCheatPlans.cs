@@ -129,7 +129,9 @@ internal sealed record AntiCheatGainRow(long RoleId, string RoleName, string Acc
 /// <summary>
 /// The gains of every character in the window: economy_entry source legs (leg_kind 1) of role holdings since
 /// <paramref name="fromMs"/>, Zeny being currency 1 and items every item asset counted together, and anticheat_exp since
-/// <paramref name="fromHour"/>. A database without the ledger reads EXP only.
+/// <paramref name="fromHour"/>. Legs already pruned (ReceiptRetention LedgerDays) count from their per-owner daily sums, the
+/// whole first day included, so a window older than the raw legs may count up to a day more (inferred; panel tuning). A
+/// database without the ledger reads EXP only.
 /// </summary>
 internal sealed class AntiCheatGainsRead(long fromMs, long fromHour, long zenyId) : DbReadPlan
 {
@@ -152,6 +154,7 @@ internal sealed class AntiCheatGainsRead(long fromMs, long fromHour, long zenyId
             while (rows.Read())
                 if (long.TryParse(rows.GetString(0), NumberStyles.Integer, CultureInfo.InvariantCulture, out long role))
                     gains[role] = (Clamp(rows.GetDouble(1)), Clamp(rows.GetDouble(2)), 0);
+            AddPrunedGains(db, tx, gains);
         }
         using (var select = DbSql.Command(db, tx, "SELECT role_id, SUM(base_exp) FROM anticheat_exp WHERE hour>=$hour GROUP BY role_id"))
         {
@@ -176,6 +179,32 @@ internal sealed class AntiCheatGainsRead(long fromMs, long fromHour, long zenyId
         return gains.Select(p => new AntiCheatGainRow(p.Key, names.GetValueOrDefault(p.Key).Name ?? "",
             names.GetValueOrDefault(p.Key).Account ?? "", p.Value.Zeny, p.Value.Items, p.Value.Exp)).ToList();
     }
+
+    /// <summary>The pruned days' gains, read through the covering day index (economy_owner_daily_day_gains, named: left to itself
+    /// SQLite walks every day of every owner by the primary key, and the table is never pruned).</summary>
+    internal const string PrunedGainsSql = "SELECT owner_id, " +
+        "TOTAL(CASE WHEN asset_kind=2 AND asset_id=$zeny THEN (abs_delta+net_delta)/2.0 END), " +
+        "TOTAL(CASE WHEN asset_kind=1 THEN (abs_delta+net_delta)/2.0 END) " +
+        "FROM economy_owner_daily_aggregate INDEXED BY economy_owner_daily_day_gains WHERE day_utc>=$day AND owner_kind=1 AND leg_kind=1 GROUP BY owner_id";
+
+    /// <summary>The positive source legs of pruned days, (abs + net) / 2 per row: the same sum the raw legs give.</summary>
+    private void AddPrunedGains(SqliteConnection db, SqliteTransaction tx, Dictionary<long, (long Zeny, long Items, long Exp)> gains)
+    {
+        using (var exists = DbSql.Command(db, tx, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='economy_owner_daily_aggregate'"))
+            if ((long)exists.ExecuteScalar()! == 0) return;
+        using var select = DbSql.Command(db, tx, PrunedGainsSql);
+        select.Parameters.AddWithValue("$day", DateTimeOffset.FromUnixTimeMilliseconds(fromMs).UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        select.Parameters.AddWithValue("$zeny", zenyId);
+        using var rows = select.ExecuteReader();
+        while (rows.Read())
+            if (long.TryParse(rows.GetString(0), NumberStyles.Integer, CultureInfo.InvariantCulture, out long role))
+            {
+                var g = gains.GetValueOrDefault(role);
+                gains[role] = (Add(g.Zeny, rows.GetDouble(1)), Add(g.Items, rows.GetDouble(2)), g.Exp);
+            }
+    }
+
+    private static long Add(long sum, double more) => Clamp(sum + more);
 
     private static long Clamp(double sum) => sum >= long.MaxValue ? long.MaxValue : sum <= 0 ? 0 : (long)Math.Round(sum);
 }

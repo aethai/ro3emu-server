@@ -51,12 +51,9 @@ internal sealed class PanelEconomyRead(PanelEconomyFilter filter, int offset, in
             sumIn = Clamp(row.GetDouble(1));
             sumOut = Clamp(row.GetDouble(2));
         }
-        if (filter.Account.Length == 0 && filter.Character.Length == 0)
-        {
-            var (aggIn, aggOut) = ReadDailyAggregateTotals(db, tx);
-            sumIn = Clamp((double)sumIn + aggIn);
-            sumOut = Clamp((double)sumOut + aggOut);
-        }
+        var (aggIn, aggOut) = ReadDailyAggregateTotals(db, tx);
+        sumIn = Clamp((double)sumIn + aggIn);
+        sumOut = Clamp((double)sumOut + aggOut);
         using var select = Bind(DbSql.Command(db, tx, "SELECT e.entry_id,e.recorded_utc_ms,o.actor_account,e.owner_kind,e.owner_id," +
             "COALESCE(r.name,''),o.command_kind,e.reason_code,e.leg_kind,e.asset_kind,e.asset_id,e.delta,e.compartment_kind," +
             "e.counterparty_owner_kind,e.counterparty_owner_id,COALESCE(c.name,''),e.operation_id" + From + where +
@@ -83,18 +80,30 @@ internal sealed class PanelEconomyRead(PanelEconomyFilter filter, int offset, in
         return command;
     }
 
+    /// <summary>The pruned legs' share of the totals: the global daily sums without a filter, a character's or an account's
+    /// per-owner daily sums with one (only legs pruned since that table exists; per day, so a partial first or last day
+    /// counts whole). An account filter there matches the characters it owns, not the receipt's actor.</summary>
     private (double In, double Out) ReadDailyAggregateTotals(SqliteConnection db, SqliteTransaction tx)
     {
         if (filter.ToMs is <= 0) return (0, 0);
-        using (var exists = DbSql.Command(db, tx, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='economy_daily_aggregate'"))
+        bool owned = filter.Account.Length > 0 || filter.Character.Length > 0;
+        string table = owned ? "economy_owner_daily_aggregate" : "economy_daily_aggregate";
+        using (var exists = DbSql.Command(db, tx, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=$table"))
+        {
+            exists.Parameters.AddWithValue("$table", table);
             if ((long)exists.ExecuteScalar()! == 0) return (0, 0);
-        var where = new StringBuilder("WHERE 1=1");
+        }
+        var where = new StringBuilder(owned ? OwnerJoin + " WHERE 1=1" : "a WHERE 1=1");
+        if (filter.Account.Length > 0) where.Append(" AND r.account=$account COLLATE NOCASE");
+        if (filter.Character.Length > 0) where.Append(" AND r.name=$character COLLATE NOCASE");
         if (filter.Assets.Count > 0)
-            where.Append(" AND asset_id IN (").Append(string.Join(',', filter.Assets.Select((_, i) => "$a" + i.ToString(CultureInfo.InvariantCulture)))).Append(')');
-        if (filter.FromMs != null) where.Append(" AND day_utc >= $fromDay");
-        if (filter.ToMs != null) where.Append(" AND day_utc <= $toDay");
+            where.Append(" AND a.asset_id IN (").Append(string.Join(',', filter.Assets.Select((_, i) => "$a" + i.ToString(CultureInfo.InvariantCulture)))).Append(')');
+        if (filter.FromMs != null) where.Append(" AND a.day_utc >= $fromDay");
+        if (filter.ToMs != null) where.Append(" AND a.day_utc <= $toDay");
         using var cmd = DbSql.Command(db, tx,
-            "SELECT TOTAL((abs_delta + net_delta) / 2.0), TOTAL((net_delta - abs_delta) / 2.0) FROM economy_daily_aggregate " + where);
+            "SELECT TOTAL((a.abs_delta + a.net_delta) / 2.0), TOTAL((a.net_delta - a.abs_delta) / 2.0) FROM " + table + " " + where);
+        if (filter.Account.Length > 0) cmd.Parameters.AddWithValue("$account", filter.Account);
+        if (filter.Character.Length > 0) cmd.Parameters.AddWithValue("$character", filter.Character);
         for (int i = 0; i < filter.Assets.Count; i++) cmd.Parameters.AddWithValue("$a" + i.ToString(CultureInfo.InvariantCulture), filter.Assets[i]);
         if (filter.FromMs is { } from)
             cmd.Parameters.AddWithValue("$fromDay", DateTimeOffset.FromUnixTimeMilliseconds(from).UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
@@ -103,6 +112,10 @@ internal sealed class PanelEconomyRead(PanelEconomyFilter filter, int offset, in
         using var row = cmd.ExecuteReader();
         return row.Read() ? (row.GetDouble(0), row.GetDouble(1)) : (0, 0);
     }
+
+    /// <summary>A character's rows by the owner key (owner_id holds the role id as text): CAST on the role side keeps the
+    /// primary key usable instead of scanning the never-pruned table.</summary>
+    internal const string OwnerJoin = "a JOIN role r ON a.owner_kind=1 AND a.owner_id=CAST(r.id AS TEXT)";
 
     /// <summary>TOTAL sums in floating point (SUM would fail on an overflow); the page shows whole numbers.</summary>
     private static long Clamp(double sum) => sum >= long.MaxValue ? long.MaxValue : sum <= long.MinValue ? long.MinValue : (long)Math.Round(sum);

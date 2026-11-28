@@ -72,16 +72,15 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   (`Ro3Emu__StartupIntegrityCheck`, default `true`). Set `Ro3Emu__StartupFullIntegrityCheck=true` (default `false`) to
   run a full `PRAGMA integrity_check(5)` instead.
 - **Database size:** every reward, purchase and activity writes a receipt so a lost or repeated request is never paid
-  twice. A retry comes within seconds, so receipts older than 2 days are trimmed to their hashes every hour, in small
-  batches (`Ro3Emu__ReceiptRetention__Days`, `__BatchSize`, `__IntervalMinutes`; `Days` 0 keeps them whole). Two more
-  windows default to 14 days (`0` turns them off): `Ro3Emu__ReceiptRetention__LedgerDays` rolls `economy_entry` rows older
-  than that many days into `economy_daily_aggregate` and prunes the raw legs (the panel's economy totals include the
-  aggregates; per-character ledger history, and the Zeny and item gains of a suspicion window longer than that, only go
-  back that far), and `Ro3Emu__ReceiptRetention__MailDays`
-  extracts compact replay keys into `mail_delivery_replay` before compacting older `mail/*` receipt payloads.
-  `Ro3Emu__ReceiptRetention__ExpireDays` (14, `0` keeps them) then deletes old single-use receipts whole (monster kills,
-  quest awards of closed daily and weekly windows, gathering): none can come back, and the ledger audit counts the
-  deleted ones. The
+  twice. A retry comes within seconds, so receipts older than a day are trimmed to their hashes every hour, in small
+  batches (`Ro3Emu__ReceiptRetention__Days`, 1, `__BatchSize`, `__IntervalMinutes`; `Days` 0 keeps them whole).
+  `Ro3Emu__ReceiptRetention__LedgerDays` (3) rolls `economy_entry` rows older than that into `economy_daily_aggregate` and,
+  per character or other owner, into `economy_owner_daily_aggregate`, then prunes the raw legs: the panel's economy totals,
+  a character's totals and the suspicion window keep counting them, and only the row-level detail (counterparty, exact
+  time) stops at that age. `Ro3Emu__ReceiptRetention__MailDays` (2) extracts compact replay keys into
+  `mail_delivery_replay` before compacting older `mail/*` receipt payloads. `Ro3Emu__ReceiptRetention__ExpireDays` (3)
+  then deletes old single-use receipts whole (monster kills, quest awards of closed days, gathering): none can come back,
+  and the ledger audit counts the deleted ones. `0` turns each of these off. The
   `retention` block of `/ro3emu/metrics/persistence` shows how far behind compaction and pruning are and how much of the
   file is free, and the log warns when either falls more than a day behind its window. The space
   freed is reused. A realm created by this version returns it to the disk as retention goes (SQLite's incremental
