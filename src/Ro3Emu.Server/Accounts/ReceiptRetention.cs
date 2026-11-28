@@ -44,6 +44,7 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
             {
                 await CompactAsync(stoppingToken);
                 await ReturnFreePagesAsync(await ReadStatusAsync(), stoppingToken);
+                if (LastPagesReturned > 0) await ReadStatusAsync(); // the sizes the metrics show after the pages went back
             }
             catch (OperationCanceledException) { return; }
             catch (Exception e) when (e is SqliteException or IOException or PersistenceException or InvalidOperationException)

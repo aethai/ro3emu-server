@@ -8,8 +8,8 @@ namespace Ro3Emu.Server.Accounts;
 /// - <c>VACUUM INTO</c> writes a compact copy beside the live file from one consistent snapshot (its WAL included), with
 ///   <c>auto_vacuum=INCREMENTAL</c>, so from then on <see cref="ReceiptRetention"/> returns freed pages to the disk as it goes.
 /// - The copy is then swapped in by <see cref="DatabaseRestore"/>: checked, journalled, and the old database with its WAL
-///   moved to <c>restore-saved/</c>, never deleted. A copy that fails, or a server that starts meanwhile, leaves the realm as
-///   it was.
+///   moved to <c>restore-saved/</c>, never deleted. The realm lock is held from the copy through the swap, so no server can
+///   start and write in between; a copy that fails leaves the realm as it was.
 /// - Disk: the copy needs about twice the used part of the file free (the copy, then the restore's prepared copy).
 /// </summary>
 public static class DatabaseVacuum
@@ -42,9 +42,9 @@ public static class DatabaseVacuum
         string live = Path.Combine(dataDir, "ro3emu.db"), copy = live + Suffix;
         if (!File.Exists(live)) throw new IOException($"No database at {live}");
         long before = new FileInfo(live).Length;
-        using (RealmLock.Acquire(dataDir)) // a running server holds it
-        {
-            File.Delete(copy); // a copy left by an interrupted run
+        using var held = RealmLock.Acquire(dataDir); // a running server holds it; kept until the copy is swapped in
+        TryDelete(copy); // a copy left by an interrupted run
+        { // the live connection closes before the swap moves the file
             using var db = new SqliteConnection($"Data Source={live};Pooling=False");
             db.Open();
             long used = (Pragma(db, "page_count") - Pragma(db, "freelist_count")) * Pragma(db, "page_size");
@@ -60,10 +60,16 @@ public static class DatabaseVacuum
         }
         try
         {
-            string? saved = DatabaseRestore.Restore(dataDir, copy);
+            string? saved = DatabaseRestore.Restore(dataDir, copy, null, lockHeld: true);
+            TryDelete(copy);
             return (before, new FileInfo(live).Length, saved);
         }
-        finally { TryDelete(copy); }
+        catch
+        {
+            // A swap cut half way leaves the restore marker, whose recovery help names this copy: it stays for that.
+            if (!File.Exists(DatabaseRestore.MarkerPath(dataDir))) TryDelete(copy);
+            throw;
+        }
     }
 
     private static long FreeBytes(string dir)

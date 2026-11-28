@@ -81,7 +81,8 @@ public static class DatabaseRestore
 
     /// <param name="stepForTest">Called at each step ("copied", "moved", "moved-wal", "moved-shm", "swap", "rollback",
     /// "swapped"); a test throws from it to fail the restore there.</param>
-    internal static string? Restore(string dataDir, string backup, Action<string>? stepForTest)
+    /// <param name="lockHeld">The caller already holds the realm lock and keeps it through the swap (<see cref="DatabaseVacuum"/>).</param>
+    internal static string? Restore(string dataDir, string backup, Action<string>? stepForTest, bool lockHeld = false)
     {
         backup = Path.GetFullPath(backup);
         if (!File.Exists(backup)) throw new IOException($"No backup at {backup}");
@@ -91,7 +92,8 @@ public static class DatabaseRestore
         var live = Path.Combine(dataDir, "ro3emu.db");
         if (string.Equals(Path.GetFullPath(live), backup, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The backup is the live database.");
-        using var held = RealmLock.Acquire(dataDir); // a running server holds it; none may start mid-restore
+        using var held = lockHeld ? null : RealmLock.Acquire(dataDir); // a running server holds it; none may start mid-restore
+        DeleteQuietly(live + ".clean"); // the clean-close marker vouches for the file being replaced, never for this one
 
         // 1. Prepare: a flushed, checked copy beside the live file. Nothing live has been touched yet.
         var incoming = live + IncomingSuffix;
