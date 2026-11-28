@@ -10,7 +10,7 @@ namespace Ro3Emu.Server.Accounts.Persistence;
 /// - server GUIDs no later request can produce again: monster kills (RewardSourceId kill/{realm}/{run}/{generation}),
 ///   gathering (gather/{run}/{node generation}/{guid}, gather/direct/{run}/{guid}), and the per-call keys
 ///   {kind}/{role}/{guid} of login reconciles, item-consuming casts, EXP grants and bound grants;
-/// - quest awards task/{role}/{quest}/{count}/{daily epoch}/{weekly epoch} once both windows closed before the cutoff:
+/// - quest awards task/{role}/{quest}/{count}/{daily epoch}/{weekly epoch} whose daily and weekly windows have closed:
 ///   deliveries carry the session's current epochs, which only move forward (DailyActivityService.RolloverAsync), and the
 ///   completion count commits with the award, so a closed window's key does not come back.
 /// Not here, and so kept compacted: starter kits (the panel reads them), daily resets, mail, escrow, dungeon obligations,
@@ -43,26 +43,27 @@ internal static partial class SingleUseSources
 
     private const long DaySeconds = 86_400, WeekSeconds = 7 * DaySeconds;
 
-    /// <summary>Whether a receipt of <paramref name="commandKind"/> under <paramref name="sourceKey"/> may be deleted whole once it
-    /// is older than <paramref name="cutoffUtcMs"/>.</summary>
-    internal static bool Expirable(string commandKind, string sourceKey, long cutoffUtcMs) => commandKind switch
+    /// <summary>Whether a receipt of <paramref name="commandKind"/> under <paramref name="sourceKey"/> may be deleted whole at
+    /// <paramref name="nowUtcMs"/> (its age is the caller's check). The expiry walk passes every receipt once, so a key must not
+    /// depend on the cutoff: a quest window is judged against now.</summary>
+    internal static bool Expirable(string commandKind, string sourceKey, long nowUtcMs) => commandKind switch
     {
         "monster-kill" => Kill().IsMatch(sourceKey),
         "gather-yield" => Gather().IsMatch(sourceKey),
         "cd13e/character-exp" => sourceKey.StartsWith("exp/", StringComparison.Ordinal) && RoleGuid().IsMatch(sourceKey),
         "cd13e/grant" => sourceKey.StartsWith("grant/", StringComparison.Ordinal) && RoleGuid().IsMatch(sourceKey),
-        "cd13e/quest-award" => ClosedQuestWindow(sourceKey, cutoffUtcMs),
+        "cd13e/quest-award" => ClosedQuestWindow(sourceKey, nowUtcMs),
         _ => PerCallKinds.Contains(commandKind) && sourceKey.StartsWith(commandKind, StringComparison.Ordinal)
             && KindRoleGuid().IsMatch(sourceKey.AsSpan(commandKind.Length)),
     };
 
-    /// <summary>A quest award whose daily and weekly windows (epochs in seconds) both ended before the cutoff.</summary>
-    private static bool ClosedQuestWindow(string sourceKey, long cutoffUtcMs)
+    /// <summary>A quest award whose daily and weekly windows (epochs in seconds) have both ended.</summary>
+    private static bool ClosedQuestWindow(string sourceKey, long nowUtcMs)
     {
         var match = QuestAward().Match(sourceKey);
         if (!match.Success || !long.TryParse(match.Groups[1].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out long daily)
             || !long.TryParse(match.Groups[2].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out long weekly)) return false;
-        long cutoff = cutoffUtcMs / 1000;
-        return daily > 0 && weekly > 0 && daily + DaySeconds <= cutoff && weekly + WeekSeconds <= cutoff;
+        long now = nowUtcMs / 1000;
+        return daily > 0 && weekly > 0 && daily + DaySeconds <= now && weekly + WeekSeconds <= now;
     }
 }

@@ -143,7 +143,7 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         for (int round = 1; ; round++)
         {
             ct.ThrowIfCancellationRequested();
-            var result = await accounts.WriteAsync<ReceiptExpiryPlan.Batch>(new ReceiptExpiryPlan(cutoff, future, batch, keep));
+            var result = await accounts.WriteAsync<ReceiptExpiryPlan.Batch>(new ReceiptExpiryPlan(cutoff, now.ToUnixTimeMilliseconds(), future, batch, keep));
             LastExpired += result.Expired;
             if (!result.More || round >= MaxBatchesPerRun) break;
             await Task.Delay(BatchPause, clock, ct);

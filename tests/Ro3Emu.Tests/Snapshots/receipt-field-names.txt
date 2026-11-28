@@ -460,6 +460,7 @@ Ro3Emu.Server.Accounts.Persistence.ReceiptExpiryPlan/<batch>P
 Ro3Emu.Server.Accounts.Persistence.ReceiptExpiryPlan/<cutoffUtcMs>P
 Ro3Emu.Server.Accounts.Persistence.ReceiptExpiryPlan/<futureUtcMs>P
 Ro3Emu.Server.Accounts.Persistence.ReceiptExpiryPlan/<keep>P
+Ro3Emu.Server.Accounts.Persistence.ReceiptExpiryPlan/<nowUtcMs>P
 Ro3Emu.Server.Accounts.Persistence.RoleAwardStatePlan/_checkTasks
 Ro3Emu.Server.Accounts.Persistence.RoleAwardStatePlan/_daily
 Ro3Emu.Server.Accounts.Persistence.RoleAwardStatePlan/_expectedDaily

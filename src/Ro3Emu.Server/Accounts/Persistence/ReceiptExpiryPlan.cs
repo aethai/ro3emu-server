@@ -16,7 +16,7 @@ namespace Ro3Emu.Server.Accounts.Persistence;
 /// - **Accounted:** each batch that deleted something records <c>economy_expiry(from_seq, to_seq, expired)</c>, so the ledger
 ///   audit tells the gaps from a lost receipt: a range must miss exactly that many sequences.
 /// </summary>
-internal sealed class ReceiptExpiryPlan(long cutoffUtcMs, long futureUtcMs, int batch, IReadOnlySet<string> keep) : DbPlan
+internal sealed class ReceiptExpiryPlan(long cutoffUtcMs, long nowUtcMs, long futureUtcMs, int batch, IReadOnlySet<string> keep) : DbPlan
 {
     internal override int Bytes => 256;
     internal override string Label => "economy/receipt-expiry";
@@ -50,7 +50,7 @@ internal sealed class ReceiptExpiryPlan(long cutoffUtcMs, long futureUtcMs, int 
                 long recorded = row.GetInt64(2);
                 // A receipt dated a day ahead was written under a wrong clock: passed and kept, as compaction does.
                 if (recorded < futureUtcMs && recorded >= cutoffUtcMs) { reachedRecent = true; break; }
-                if (recorded < cutoffUtcMs && SingleUseSources.Expirable(row.GetString(3), row.GetString(4), cutoffUtcMs)
+                if (recorded < cutoffUtcMs && SingleUseSources.Expirable(row.GetString(3), row.GetString(4), nowUtcMs)
                     && !keep.Contains(row.GetString(4)))
                     due.Add((row.GetString(0), row.GetInt64(1), row.GetString(4)));
                 watermark = row.GetInt64(1);

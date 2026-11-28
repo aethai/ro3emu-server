@@ -74,8 +74,8 @@ public sealed class ReceiptExpiryTests : IDisposable
         await retention.ExpireAsync();
     }
 
-    /// <summary>2026-11-28 00:00 UTC in milliseconds: the cutoff the quest-window cases are checked against.</summary>
-    private const long Cutoff = 1_795_824_000_000;
+    /// <summary>2026-11-28 00:00 UTC in milliseconds: the run time the quest-window cases are checked at.</summary>
+    private const long Now = 1_795_824_000_000;
 
     [Theory]
     [InlineData("monster-kill", "kill/0123456789abcdef0123456789abcdef/0123456789abcdef0123456789abcdef/0123456789abcdef0123456789abcdef", true)]
@@ -93,18 +93,18 @@ public sealed class ReceiptExpiryTests : IDisposable
     [InlineData("cd13c/skill-login-reconcile", "cd13c/life-login-reconcile/1000000001/0123456789abcdef0123456789abcdef", false)]
     [InlineData("cd13a/character-starter-kit", "cd13a/character-starter-kit/1000000001/0123456789abcdef0123456789abcdef", false)]
     [InlineData("cd13e/daily-reset", "daily-reset/1000000001/1/2/3/4", false)]
-    [InlineData("cd13e/quest-award", "task/1000000001/10200190/3/1795132800/1794787200", true)] // windows closed a week before
-    [InlineData("cd13e/quest-award", "task/1000000001/10200190/3/1795780800/1794787200", false)] // its day ends after the cutoff
-    [InlineData("cd13e/quest-award", "task/1000000001/10200190/3/1795132800/1795305600", false)] // its week ends after the cutoff
+    [InlineData("cd13e/quest-award", "task/1000000001/10200190/3/1795132800/1794787200", true)] // both windows closed
+    [InlineData("cd13e/quest-award", "task/1000000001/10200190/3/1795780800/1794787200", false)] // its day is still running
+    [InlineData("cd13e/quest-award", "task/1000000001/10200190/3/1795132800/1795305600", false)] // its week is still running
     [InlineData("cd13e/quest-award", "task/1000000001/10200190/1/0/0", false)]
     [InlineData("monster-kill", "task/1000000001/10200190/3/1795132800/1794787200", false)]
     public void OnlyListedKindsUnderTheirBuildersKeyShapesExpire(string kind, string key, bool expected) =>
-        Assert.Equal(expected, SingleUseSources.Expirable(kind, key, Cutoff));
+        Assert.Equal(expected, SingleUseSources.Expirable(kind, key, Now));
 
     [Fact]
     public void TheKillKeyTheServerMintsIsOneExpiryTakes() =>
         Assert.True(SingleUseSources.Expirable("monster-kill",
-            new RewardSourceId(Guid.NewGuid().ToString("N"), RewardSourceId.ProcessRun, Guid.NewGuid().ToString("N")).Key, Cutoff));
+            new RewardSourceId(Guid.NewGuid().ToString("N"), RewardSourceId.ProcessRun, Guid.NewGuid().ToString("N")).Key, Now));
 
     [Fact]
     public async Task OldKillsAreDeletedWholeAndTheAuditCountsTheirGaps()
@@ -134,6 +134,21 @@ public sealed class ReceiptExpiryTests : IDisposable
         FixtureSql.Execute(_accounts, "DELETE FROM operation_receipt WHERE source_key='monster:other-shape'");
         var tampered = EconomyLedgerReader.Read(_accounts.DatabasePath, Catalog, "auto", 0, recent);
         Assert.Contains(tampered.Issues, i => i.Kind == EconomyIssueKind.Corruption && i.Key.StartsWith("ledger/expiry/", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AQuestAwardWhoseWeekClosedAfterTheCutoffStillExpiresAtTheNextRun()
+    {
+        // The walk passes a receipt once: a week that closed between the cutoff (now - 1 day) and now must not keep it forever.
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        long weekly = now - 7 * 86_400 - 43_200, daily = now - 86_400 - 43_200, recorded = (now - 86_400 - 21_600) * 1000;
+        string task = $"task/{_role}/10200190/1/{daily}/{weekly}", kill = KillKey();
+        Kill(kill, 10);
+        FixtureSql.Execute(_accounts, "UPDATE operation_source SET source_key=$task WHERE source_key=$kill", ("$task", task), ("$kill", kill));
+        FixtureSql.Execute(_accounts, "UPDATE operation_receipt SET command_kind='cd13e/quest-award',source_key=$task,recorded_utc_ms=$at "
+            + "WHERE source_key=$kill", ("$task", task), ("$kill", kill), ("$at", recorded));
+        await ExpireAsync();
+        Assert.Equal(0, Count("SELECT COUNT(*) FROM operation_receipt WHERE source_key=$op", task));
     }
 
     [Fact]
