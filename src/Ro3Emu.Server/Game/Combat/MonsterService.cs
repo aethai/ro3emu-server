@@ -689,7 +689,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
         float dist = Distance(m.X, m.Z, target.X, target.Z);
         // A tower boss uses its specials on the pets it fights (inferred: the Pet Tower bosses run the MVP scripts).
         if (m.Template.Skills != null && !m.SpecialsOwnedByMvp && TryBossSkill(m, null, target, dist, now)) return;
-        if (dist <= m.Template.AttackRange + 0.5f)
+        if (dist <= m.Template.AttackRange + 0.5f && LineOfFire(m, target.X, target.Z))
         {
             if (m.Moving)
             {
@@ -710,7 +710,8 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
             m.NextChaseMs = now + 400;
             float dx = target.X - m.X, dz = target.Z - m.Z;
             float go = Math.Min(MaxSegment, dist - m.Template.AttackRange * 0.8f);
-            if (go > 0.2f && !WalkTo(m, map, m.X + dx / dist * go, m.Z + dz / dist * go, 1f)) WalkAround(m, map, target.X, target.Z, now);
+            if (go > 0.2f ? !WalkTo(m, map, m.X + dx / dist * go, m.Z + dz / dist * go, 1f) : dist <= m.Template.AttackRange + ReachSlack)
+                WalkAround(m, map, target.X, target.Z, now);
         }
     }
 
@@ -747,7 +748,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
         }
         float dist = Distance(m, target);
         if (m.Template.Skills != null && !m.SpecialsOwnedByMvp && TryBossSkill(m, target, null, dist, now)) return;
-        bool inReach = dist <= m.Template.AttackRange + 0.5f;
+        bool inReach = dist <= m.Template.AttackRange + 0.5f && LineOfFire(m, target.Position.X, target.Position.Z);
         // AIConfig _iIsSurround: walk to a slot around the target instead, between swings (MonsterService.Surround).
         if (!(inReach && SwingHolds(m, now)) && SurroundSlot(m, target) is { } slot
             && WalksToSlot(m, map, slot, inReach, now)) return;
@@ -764,11 +765,32 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
             float dx = target.Position.X - m.X, dz = target.Position.Z - m.Z;
             float len = MathF.Sqrt(dx * dx + dz * dz);
             float go = Math.Min(MaxSegment, len - m.Template.AttackRange * ApproachShare);
-            // An obstacle on the straight line is walked around, as FightPet does (#398).
-            if (go > MinChaseStep && !WalkTo(m, map, m.X + dx / len * go, m.Z + dz / len * go, 1f))
+            // An obstacle on the straight line is walked around, as FightPet does (#398); so is a wall between a monster
+            // already in range and its target.
+            if (go > MinChaseStep ? !WalkTo(m, map, m.X + dx / len * go, m.Z + dz / len * go, 1f) : len <= m.Template.AttackRange + ReachSlack)
                 WalkAround(m, map, target.Position.X, target.Position.Z, now);
         }
     }
+
+    /// <summary>
+    /// (inferred) A monster swings or shoots only along a line the nav grid lets it walk: an Archer Skeleton shot through
+    /// the wall of the Pyramid at a player in range on the other side. The client data has no line
+    /// of sight for server-driven attacks; a wall is the cells the nav grid does not let anyone stand on.
+    /// </summary>
+    private bool LineOfFire(MonsterUnit m, float x, float z) =>
+        LineOfFire(_worldData.Map(m.SceneEntry)?.Nav, m.X, m.Y, m.Z, x, z);
+
+    internal static bool LineOfFire(NavGrid? nav, float fromX, float fromY, float fromZ, float x, float z)
+    {
+        if (nav == null) return true;
+        // The line stops short of the target, whose own cell may be one the grid does not count as walkable (an edge).
+        float dx = x - fromX, dz = z - fromZ, len = MathF.Sqrt(dx * dx + dz * dz);
+        if (len <= TargetCellSlack) return true;
+        float t = (len - TargetCellSlack) / len;
+        return nav.CanWalk(fromX, fromY, fromZ, fromX + dx * t, fromZ + dz * t);
+    }
+
+    private const float TargetCellSlack = 0.5f;
 
     /// <summary>The swing reach a target in range is given (Fight's and FightPet's in-reach test).</summary>
     private const float ReachSlack = 0.5f;

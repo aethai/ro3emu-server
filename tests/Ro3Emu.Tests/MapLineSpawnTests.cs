@@ -163,6 +163,30 @@ public sealed class MapLineSpawnTests : IAsyncLifetime
         });
     }
 
+    [ClientDataFact]
+    public void AMonsterDoesNotShootThroughAWall()
+    {
+        var nav = _app.Services.GetRequiredService<WorldData>().Map(10550)?.Nav; // Pyramid Floor 1
+        Assert.NotNull(nav);
+        // Two standable cells 4-8 m apart: one pair with open floor between, one with a wall the shortest route goes round.
+        (bool Open, bool Walled) found = (false, false);
+        for (int x = 0; x < nav.Width && !(found.Open && found.Walled); x += 3)
+            for (int z = 0; z < nav.Height && !(found.Open && found.Walled); z += 3)
+            {
+                if (nav.WalkHeight(x + 0.5f, z + 0.5f, 0) is not { } y) continue;
+                foreach (var (ox, oz) in new[] { (6, 0), (0, 6), (5, 4) })
+                {
+                    float tx = x + 0.5f + ox, tz = z + 0.5f + oz;
+                    if (nav.WalkHeight(tx, tz, y) is not { } ty || MathF.Abs(ty - y) > 1) continue;
+                    bool line = MonsterService.LineOfFire(nav, x + 0.5f, y, z + 0.5f, tx, tz);
+                    if (line) found.Open = true;
+                    else if (nav.FindPath(x + 0.5f, y, z + 0.5f, tx, tz) is { Count: > 0 }) found.Walled = true;
+                }
+            }
+        Assert.True(found.Open, "no open pair");
+        Assert.True(found.Walled, "no walled pair");
+    }
+
     private static async Task Until(Func<Task<bool>> condition)
     {
         var end = DateTime.UtcNow + TimeSpan.FromSeconds(10);
