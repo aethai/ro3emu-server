@@ -43,6 +43,7 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
             try
             {
                 await CompactAsync(stoppingToken);
+                await ExpireAsync(stoppingToken);
                 await ReturnFreePagesAsync(await ReadStatusAsync(), stoppingToken);
                 if (LastPagesReturned > 0) await ReadStatusAsync(); // the sizes the metrics show after the pages went back
             }
@@ -116,6 +117,47 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         return total;
     }
 
+    /// <summary>Single-use receipts deleted whole in the last run (<see cref="ReceiptExpiryPlan"/>).</summary>
+    internal long LastExpired { get; private set; }
+
+    /// <summary>
+    /// Deletes old single-use receipts whole (monster kills, closed quest windows, gathering...), behind the compaction and ledger pruning watermarks, after the longest
+    /// retention window (ExpireDays, never before Days, LedgerDays or MailDays). Needs compaction and pruning on.
+    /// </summary>
+    internal async Task<long> ExpireAsync(CancellationToken ct = default)
+    {
+        LastExpired = 0;
+        var settings = options.Value.ReceiptRetention;
+        if (settings.ExpireDays <= 0 || settings.Days <= 0 || settings.LedgerDays <= 0) return 0;
+        int days = Math.Max(Math.Max(settings.ExpireDays, settings.Days), Math.Max(settings.LedgerDays, settings.MailDays));
+        var now = clock.GetUtcNow();
+        long cutoff = now.AddDays(-days).ToUnixTimeMilliseconds(), future = now.Add(FutureMargin).ToUnixTimeMilliseconds();
+        int batch = Math.Clamp(settings.BatchSize, 1, MaxBatch);
+        HashSet<string> keep;
+        try { keep = await accounts.ReadAsync<HashSet<string>>(new DungeonKillSourcesRead()); }
+        catch (Exception e) when (e is System.Text.Json.JsonException or InvalidDataException)
+        {
+            LogObligationUnreadable(log, e); // which kill it names is unknown: nothing expires this run
+            return 0;
+        }
+        for (int round = 1; ; round++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var result = await accounts.WriteAsync<ReceiptExpiryPlan.Batch>(new ReceiptExpiryPlan(cutoff, now.ToUnixTimeMilliseconds(), future, batch, keep));
+            LastExpired += result.Expired;
+            if (!result.More || round >= MaxBatchesPerRun) break;
+            await Task.Delay(BatchPause, clock, ct);
+        }
+        if (LastExpired > 0) LogExpired(log, LastExpired, days);
+        return LastExpired;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A dungeon reward obligation cannot be read, so no receipt expires this run")]
+    private static partial void LogObligationUnreadable(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Deleted {Count} single-use receipts older than {Days} days")]
+    private static partial void LogExpired(ILogger logger, long count, int days);
+
     /// <summary>Where retention stood after its last run (null before the first).</summary>
     internal RetentionStatusRead.Status? LastStatus { get; private set; }
     private DateTimeOffset? _lastStatusUtc;
@@ -176,6 +218,7 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
             lastPassed = LastPassed,
             lastLedgerEntriesPruned = LastLedgerEntriesPruned,
             lastMailCompacted = LastMailCompacted,
+            lastExpired = LastExpired,
             receiptsSinceCompactionWatermark = s is { } a ? a.LatestSeq - a.CompactedSeq : (long?)null,
             oldestUncompactedReceiptHours = Hours(now, s?.OldestUncompactedUtcMs),
             receiptsSincePruningWatermark = s is { } b ? b.LatestSeq - b.PrunedEntrySeq : (long?)null,

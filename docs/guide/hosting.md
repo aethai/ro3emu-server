@@ -78,7 +78,10 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   than that many days into `economy_daily_aggregate` and prunes the raw legs (the panel's economy totals include the
   aggregates; per-character ledger history, and the Zeny and item gains of a suspicion window longer than that, only go
   back that far), and `Ro3Emu__ReceiptRetention__MailDays`
-  extracts compact replay keys into `mail_delivery_replay` before compacting older `mail/*` receipt payloads. The
+  extracts compact replay keys into `mail_delivery_replay` before compacting older `mail/*` receipt payloads.
+  `Ro3Emu__ReceiptRetention__ExpireDays` (14, `0` keeps them) then deletes old single-use receipts whole (monster kills,
+  quest awards of closed daily and weekly windows, gathering): none can come back, and the ledger audit counts the
+  deleted ones. The
   `retention` block of `/ro3emu/metrics/persistence` shows how far behind compaction and pruning are and how much of the
   file is free, and the log warns when either falls more than a day behind its window. The space
   freed is reused. A realm created by this version returns it to the disk as retention goes (SQLite's incremental

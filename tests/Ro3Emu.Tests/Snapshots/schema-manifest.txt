@@ -1,4 +1,4 @@
-user_version=5
+user_version=6
 table account
   col created_utc TEXT nn=1 pk=0 def=
   col name TEXT nn=0 pk=1 def=
@@ -156,10 +156,15 @@ table economy_entry
   col reason_code INTEGER nn=1 pk=0 def=
   col recorded_utc_ms INTEGER nn=1 pk=0 def=
   col source_key TEXT nn=1 pk=0 def=
+table economy_expiry
+  col expired INTEGER nn=1 pk=0 def=
+  col from_seq INTEGER nn=0 pk=1 def=
+  col to_seq INTEGER nn=1 pk=0 def=
 table economy_meta
   col compacted_full_seq INTEGER nn=1 pk=0 def=0
   col compacted_mail_seq INTEGER nn=1 pk=0 def=0
   col compacted_seq INTEGER nn=1 pk=0 def=0
+  col expired_seq INTEGER nn=1 pk=0 def=0
   col next_sequence INTEGER nn=1 pk=0 def=
   col pruned_entry_seq INTEGER nn=1 pk=0 def=0
   col realm_id TEXT nn=1 pk=0 def=

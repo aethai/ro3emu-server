@@ -22,7 +22,8 @@ public static partial class EconomySnapshotReader
         ["role_lifecycle"] = "role_id epoch deleted",
         ["owner_revision"] = "kind id part revision",
         ["owner_operation_receipt"] = "operation_id family result",
-        ["economy_meta"] = "singleton realm_id next_sequence retained_floor compacted_seq compacted_full_seq pruned_entry_seq compacted_mail_seq",
+        ["economy_meta"] = "singleton realm_id next_sequence retained_floor compacted_seq compacted_full_seq pruned_entry_seq compacted_mail_seq expired_seq",
+        ["economy_expiry"] = "from_seq to_seq expired",
         ["operation_receipt"] = "operation_id realm_id commit_seq actor_account actor_role command_kind request_fingerprint "
             + "intent_hash intent_payload source_key recorded_utc_ms effective_utc_ms outcome child_receipts before_revisions "
             + "after_revisions leg_count",

@@ -19,6 +19,7 @@ internal static partial class DatabaseMigrations
         new(3, "retention_tables", ApplyRetentionTables),
         new(4, "trade_listing_table", ApplyTradeListingTable),
         new(5, "operation_receipt_mail_index", ApplyOperationReceiptMailIndex),
+        new(6, "receipt_expiry", ApplyReceiptExpiry),
     ];
 
     internal static int CurrentVersion => All[^1].Version;
@@ -131,6 +132,19 @@ internal static partial class DatabaseMigrations
     private static void ApplyTradeListingTable(SqliteConnection db, SqliteTransaction tx)
     {
         TradeListingSql.MigrateFromMarketRecord(db, tx);
+    }
+
+    /// <summary>ReceiptExpiryPlan's watermark and the ranges whose deleted kills the ledger audit accounts for (issue #667).</summary>
+    private static void ApplyReceiptExpiry(SqliteConnection db, SqliteTransaction tx)
+    {
+        SchemaSql.Execute(db, tx, """
+            CREATE TABLE IF NOT EXISTS economy_expiry (
+                from_seq INTEGER PRIMARY KEY,
+                to_seq INTEGER NOT NULL CHECK(to_seq>=from_seq),
+                expired INTEGER NOT NULL CHECK(expired>0 AND expired<=to_seq-from_seq+1)
+            );
+            """);
+        SchemaSql.AddColumn(db, tx, "economy_meta", "expired_seq", "INTEGER NOT NULL DEFAULT 0");
     }
 
     private static void ApplyOperationReceiptMailIndex(SqliteConnection db, SqliteTransaction tx)
