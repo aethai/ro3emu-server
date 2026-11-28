@@ -346,7 +346,7 @@ public sealed partial class SeasonTalentService
         }
         catch (Exception e) when (e is SqliteException or Accounts.Persistence.PersistenceException or InvalidOperationException)
         {
-            _log.LogError(e, "Talent refill {Node} for role {Role} failed", node, roleId);
+            LogRefillFailed(_log, e, node, roleId);
             return ErrorCodes.Unknown;
         }
         await CharacterService.SyncAsync(s, TalentSync, next.Clone());
@@ -381,6 +381,9 @@ public sealed partial class SeasonTalentService
         return cost.GroupBy(c => c.Entry).Any(g => _character.CountOf(s, g.Key) < g.Sum(c => c.Count))
             ? _character.ShortageOf(s, cost) : 0;
     }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Talent refill {Node} for role {Role} failed")]
+    private static partial void LogRefillFailed(ILogger logger, Exception exception, long node, long role);
 
     /// <summary>The highest level of a node paid for in any plan.</summary>
     private static long PaidLevel(DBSeasonTalent state, long id) =>
