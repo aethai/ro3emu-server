@@ -300,6 +300,7 @@ Ro3Emu.Server.Accounts.Persistence.GuildSavePlan/_members
 Ro3Emu.Server.Accounts.Persistence.GuildSavePlan/_missingMessage
 Ro3Emu.Server.Accounts.Persistence.GuildSavePlan/_name
 Ro3Emu.Server.Accounts.Persistence.GuildSavePlan/_state
+Ro3Emu.Server.Accounts.Persistence.IncrementalVacuumPlan/<pages>P
 Ro3Emu.Server.Accounts.Persistence.ItemAwardUpsertPlan/_items
 Ro3Emu.Server.Accounts.Persistence.ItemAwardUpsertPlan/_role
 Ro3Emu.Server.Accounts.Persistence.ItemDeltaWritePlan/_after
