@@ -393,7 +393,7 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
 
     internal async Task ToSelfAndViewersAsync(GameSession session, uint msgId, IMessage body)
     {
-        await session.SendGameAsync(msgId, body);
+        if (!session.HoldsOwn(msgId)) await session.SendGameAsync(msgId, body);
         if (!session.Owners!.AllowsPresentation(session)) return;
         var viewers = world.Viewers(session);
         if (viewers.Count == 0) return;

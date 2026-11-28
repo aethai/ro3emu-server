@@ -112,16 +112,20 @@ public sealed partial class EmojiService : IGameTicker
     /// lit up (inferred from _iUnlockDescribe "Unlocked by obtaining Appearance"). An idle emote or favourite whose
     /// row locks again is dropped (inferred).
     /// </summary>
-    private bool Recompute(GameSession session)
+    /// <summary>Whether the unlocked emotes, favourites or idle emote must change; with <paramref name="apply"/>, changes them.</summary>
+    private bool Recompute(GameSession session, bool apply = true)
     {
         var info = session.Social.EmojiPlay!;
         var unlocked = _data.Table("PerformanceConfig").Values.Where(r => Unlocked(session, r))
             .Select(r => (int)GameData.Int(r, "_iID")).Where(id => id > 0).Order().ToList();
-        bool changed = !info.EmojiUnlocks.SequenceEqual(unlocked);
-        if (changed) { info.EmojiUnlocks.Clear(); info.EmojiUnlocks.AddRange(unlocked); }
-        foreach (int id in info.EmojiCollections.Where(id => !unlocked.Contains(id)).ToArray()) { info.EmojiCollections.Remove(id); changed = true; }
-        if (info.IdleEmojiID != 0 && !unlocked.Contains(info.IdleEmojiID)) { info.IdleEmojiID = 0; changed = true; }
-        return changed;
+        bool changed = !info.EmojiUnlocks.SequenceEqual(unlocked) || info.EmojiCollections.Any(id => !unlocked.Contains(id))
+            || info.IdleEmojiID != 0 && !unlocked.Contains(info.IdleEmojiID);
+        if (!changed || !apply) return changed;
+        info.EmojiUnlocks.Clear();
+        info.EmojiUnlocks.AddRange(unlocked);
+        foreach (int id in info.EmojiCollections.Where(id => !unlocked.Contains(id)).ToArray()) info.EmojiCollections.Remove(id);
+        if (info.IdleEmojiID != 0 && !unlocked.Contains(info.IdleEmojiID)) info.IdleEmojiID = 0;
+        return true;
     }
 
     private bool Unlocked(GameSession session, JsonElement row)
@@ -495,9 +499,11 @@ public sealed partial class EmojiService : IGameTicker
                     if (!online.Contains(s) || s.Role == null) { _active.Remove(s); CancelInvites(s.Role?.Id ?? 0); if (s.Social.Emote != null) await EndAsync(s, silent: true); continue; }
                     await EndAsync(s);
                 }
+                // A role whose unlocks changed (an appearance lit up or ran out) saves them under its own ownership: the
+                // runtime tick may not write a role's blob.
                 if (recheck)
                     foreach (var s in _sessions.All().Where(s => s.Role != null && s.Social.EmojiPlay != null && s.Handoff == null))
-                        await RefreshUnlocksAsync(s);
+                        if (Recompute(s, apply: false)) _loop.PostOwned(s, () => RefreshUnlocksAsync(s), "emote unlocks");
             }
             catch (Exception e) { _log.LogWarning(e, "emote tick"); }
             finally { _queued = false; }

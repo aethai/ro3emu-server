@@ -284,6 +284,7 @@ public sealed partial class SceneService(
                 if (!CurrentScene() || s.SceneLoading) return;
                 // Must follow the client's 30005: the ShowBattleUI listener lives in the freshly loaded scene logic.
                 await s.SendGameAsync(MsgId.EntitySelf, new EntitySelf { Base = RoleSessionService.PlayerEntity(s) });
+                s.WorldState.SelfPending = false;
                 if (!CurrentScene() || s.SceneLoading) return;
                 await s.SendGameAsync(MsgId.SelfInfoEndFrameNotify, new SelfInfoEndFrameNotify());
                 if (!CurrentScene() || s.SceneLoading) return;
@@ -343,6 +344,7 @@ public sealed partial class SceneService(
     public async Task ResyncAsync(GameSession s, Func<bool> current)
     {
         await s.SendGameAsync(MsgId.EntitySelf, new EntitySelf { Base = RoleSessionService.PlayerEntity(s) });
+        s.WorldState.SelfPending = false;
         if (!current()) return;
         await s.SendGameAsync(MsgId.SelfInfoEndFrameNotify, new SelfInfoEndFrameNotify());
         if (!current()) return;
