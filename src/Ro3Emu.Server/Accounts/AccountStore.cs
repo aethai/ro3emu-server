@@ -74,9 +74,17 @@ public sealed partial class AccountStore : IDisposable
         _economyCatalog = new(() => EconomyCatalog.Load(options.Value.GameDataDir ?? options.Value.DataDir));
         _connectionString = new SqliteConnectionStringBuilder { DataSource = _databasePath, Pooling = false }.ToString();
         bool closedCleanly = CleanShutdown.Consume(_databasePath);
+        bool created = !File.Exists(_databasePath);
         using var db = OpenBootstrap();
         using (var wal = db.CreateCommand())
         {
+            // A new realm returns the pages retention frees to the disk (ReceiptRetention's incremental vacuum); the mode
+            // only takes before the first table, so an existing file keeps its own until `--vacuum` (DatabaseVacuum).
+            if (created)
+            {
+                wal.CommandText = "PRAGMA auto_vacuum=INCREMENTAL;";
+                wal.ExecuteNonQuery();
+            }
             // WAL (persistent in the file): readers stop blocking the writer, and a commit is an append instead of a
             // rollback-journal round trip (2.9-3.1 ms -> 0.5-0.8 ms per write in the audit's benchmark). synchronous
             // stays FULL (the bundled SQLite default, asserted in the tests): commits survive an OS crash / power loss,

@@ -14,7 +14,7 @@ internal sealed class RetentionStatusRead : DbReadPlan
 
     internal readonly record struct Status(long LatestSeq, long CompactedSeq, long? OldestUncompactedUtcMs, long PrunedEntrySeq,
         long? OldestUnprunedEntryUtcMs, long PageSize, long PageCount, long FreelistCount, long CompactedMailSeq = 0,
-        long? OldestUncompactedMailUtcMs = null);
+        long? OldestUncompactedMailUtcMs = null, long AutoVacuum = 0);
 
     internal override object Execute(SqliteConnection db, SqliteTransaction tx)
     {
@@ -40,7 +40,7 @@ internal sealed class RetentionStatusRead : DbReadPlan
                 """, mail)
             : null;
         return new Status(latest, compacted, oldestReceipt, pruned, oldestLeg, Pragma(db, tx, "page_size"),
-            Pragma(db, tx, "page_count"), Pragma(db, tx, "freelist_count"), mail, oldestMail);
+            Pragma(db, tx, "page_count"), Pragma(db, tx, "freelist_count"), mail, oldestMail, Pragma(db, tx, "auto_vacuum"));
     }
 
     private static long? First(SqliteConnection db, SqliteTransaction tx, string sql, long after)

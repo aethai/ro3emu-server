@@ -31,6 +31,10 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
     /// the shared writer busy for many minutes at once.</summary>
     internal const int MaxBatchesPerRun = 600;
 
+    /// <summary>Space return per run on an <c>auto_vacuum=INCREMENTAL</c> file (inferred; server tuning): steps of 1024 pages
+    /// (4 MB at the default page size), at most 64 of them, once more than 1024 pages are free.</summary>
+    internal const int VacuumStepPages = 1024, MaxVacuumSteps = 64;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try { await Task.Delay(FirstRun, clock, stoppingToken); } catch (OperationCanceledException) { return; }
@@ -39,7 +43,7 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
             try
             {
                 await CompactAsync(stoppingToken);
-                await ReadStatusAsync();
+                await ReturnFreePagesAsync(await ReadStatusAsync(), stoppingToken);
             }
             catch (OperationCanceledException) { return; }
             catch (Exception e) when (e is SqliteException or IOException or PersistenceException or InvalidOperationException)
@@ -128,6 +132,28 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         return status;
     }
 
+    /// <summary>Pages the last run gave back to the disk.</summary>
+    internal long LastPagesReturned { get; private set; }
+
+    /// <summary>Gives the pages retention freed back to the disk, in small writer steps, on a file in incremental
+    /// auto-vacuum mode; an older file keeps reusing them until it is shrunk with <c>--vacuum</c>.</summary>
+    internal async Task ReturnFreePagesAsync(RetentionStatusRead.Status status, CancellationToken ct = default)
+    {
+        LastPagesReturned = 0;
+        const long IncrementalMode = 2;
+        if (status.AutoVacuum != IncrementalMode) return;
+        long free = status.FreelistCount;
+        for (int step = 0; step < MaxVacuumSteps && free > VacuumStepPages; step++)
+        {
+            ct.ThrowIfCancellationRequested();
+            long left = await accounts.WriteAsync<long>(new IncrementalVacuumPlan(VacuumStepPages));
+            LastPagesReturned += Math.Max(0, free - left);
+            if (left >= free) break; // nothing moved: another writer reused the pages
+            free = left;
+            await Task.Delay(BatchPause, clock, ct);
+        }
+    }
+
     /// <summary>The age in days of the oldest record behind a watermark when it is more than a day past its window.</summary>
     private double? Overdue(long? oldestUtcMs, int windowDays)
     {
@@ -156,6 +182,8 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
             oldestUncompactedMailHours = Hours(now, s?.OldestUncompactedMailUtcMs),
             databaseMegabytes = s is { } c ? Math.Round(c.PageCount * c.PageSize / 1048576.0, 1) : (double?)null,
             freeMegabytes = s is { } d ? Math.Round(d.FreelistCount * d.PageSize / 1048576.0, 1) : (double?)null,
+            incrementalVacuum = s?.AutoVacuum == 2,
+            lastPagesReturned = LastPagesReturned,
         };
     }
 

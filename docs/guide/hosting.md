@@ -59,7 +59,9 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
 - **Backups:** the database is backed up to `data/backups/` at start and every 6 hours (newest 20 kept). All but the
   newest two are gzip-compressed (`.db.gz`, about a quarter of the size); `Ro3Emu.Server --restore-backup` takes either
   kind. `Ro3Emu__Backup__Keep`, `Ro3Emu__Backup__IntervalHours` and `Ro3Emu__Backup__Uncompressed` (or `Backup` under
-  `Ro3Emu` in `appsettings.json`) change the three numbers; `Uncompressed` equal to `Keep` compresses nothing.
+  `Ro3Emu` in `appsettings.json`) change the three numbers; `Uncompressed` equal to `Keep` compresses nothing, and `0`
+  compresses every scheduled copy right after its check (a copy made for an update or from the panel stays plain).
+  `Ro3Emu__Backup__AtHour` (0-23, local time; default `-1`) makes the scheduled copy once a day at that hour instead.
   A backup leaves 1 GB free for the live database (`Ro3Emu__Backup__ReserveMegabytes`): when the disk is short it removes
   the oldest copies (never the newest two), or skips the backup and logs it as critical. `Ro3Emu__Backup__MaxTotalMegabytes`
   (default `0`, unlimited) caps the total size of completed backups in `data/backups/` by pruning the oldest copies past
@@ -79,10 +81,14 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   extracts compact replay keys into `mail_delivery_replay` before compacting older `mail/*` receipt payloads. The
   `retention` block of `/ro3emu/metrics/persistence` shows how far behind compaction and pruning are and how much of the
   file is free, and the log warns when either falls more than a day behind its window. The space
-  freed is reused, so the file stops growing; to shrink it on disk, stop the server and run `VACUUM` on
-  `data/ro3emu.db` once (`sqlite3 data/ro3emu.db "VACUUM"`). A database that grew with monster kills before the
-  child results were trimmed too (#473) is cleaned the same way after the update: the first run trims the old receipts
-  in the background, then `VACUUM` gives the space back.
+  freed is reused. A realm created by this version returns it to the disk as retention goes (SQLite's incremental
+  auto-vacuum, a few MB per hourly run). An older file keeps its size until it is shrunk once: stop the server and run
+  `Ro3Emu.Server --vacuum` (with the same config arguments as the server). It writes a compact copy in incremental mode,
+  checks it and swaps it in like `--restore-backup`, keeping the previous file in `data/restore-saved/`; it needs about
+  twice the used part of the file free. A database that grew with monster kills before the child results were trimmed
+  too (#473) is cleaned the same way after the update: the first runs trim the old receipts in the background, then
+  `--vacuum` gives the space back. A clean stop also lets the next start skip its integrity check
+  (`Ro3Emu__StartupIntegrityCheckAfterCleanShutdown=true` checks every time); after a crash or a restore it always runs.
 - **Test realm switches** (not the original game, off by default): `Ro3Emu__Testing__AlwaysOpen=true` opens every
   To-Do activity at any hour of any weekday (Survivor Battle, Dragon Coffin Island, Ilmata, the bonfire, Festival
   Invitation, Wedding Crashers, Hunting Challenge, Mock Battle, the Commendation Vault...), each repeating back to back
