@@ -287,6 +287,16 @@ public sealed class SeasonTalentTests
         Assert.Equal(0, fixture.Session.Season.SeasonTalent!.Plan[1].TalentNodes[Root].CurrentLevel);
         Assert.Equal(hp0, fixture.Character.Stats(fixture.Session)[101]);
         Assert.Equal(ErrorCodes.TalentLocked, await Upgrade(alice, Child));
+        // The levels paid for in plan 0 are set again in plan 1 for free.
+        for (int level = 1; level <= 3; level++)
+        {
+            Assert.Equal(0, await Upgrade(alice, Root));
+            Assert.Equal(level, fixture.Session.Season.SeasonTalent!.Plan[1].TalentNodes[Root].CurrentLevel);
+        }
+        Assert.Equal(20, fixture.Character.CountOf(fixture.Session, Remnant));
+        Assert.Equal(200, fixture.Character.CountOf(fixture.Session, MintedCoin));
+        Assert.Equal(hp3, fixture.Character.Stats(fixture.Session)[101]);
+        Assert.Equal(ErrorCodes.SkillMaxLevel, await Upgrade(alice, Root));
         await alice.SendGameAsync(SeasonTalentService.SetPlan, new SeasonTalentSetCurPlanReq { PlanId = 0 });
         Assert.Equal(ErrorCodes.Cooldown, (await Next(alice, SeasonTalentService.SetPlan, SeasonTalentSetCurPlanResp.Parser)).Result);
         await alice.SendGameAsync(SeasonTalentService.RenamePlan, new SeasonTalentSetPlanNameReq { PlanId = 1, PlanName = "Second" });
@@ -301,7 +311,7 @@ public sealed class SeasonTalentTests
         var saved = await Next(again, SeasonTalentService.TalentSync, DBSeasonTalentIncrement.Parser);
         Assert.True(saved.SyncAllMark);
         Assert.Equal(3, saved.Plan[0].All.TalentNodes[Root].CurrentLevel);
-        Assert.Equal(0, saved.Plan[1].All.TalentNodes[Root].CurrentLevel);
+        Assert.Equal(3, saved.Plan[1].All.TalentNodes[Root].CurrentLevel);
         Assert.Equal("Second", saved.Plan[1].All.PlanName);
         Assert.Equal(hp3, fixture.Character.Stats(fixture.Session)[101]);
     }
