@@ -112,6 +112,9 @@ public class MonsterUnit : WorldUnit
     /// <summary>The walk under way is a leg round an obstacle (MonsterService.WalkAround): the chase lets it end before it
     /// tries the straight line again.</summary>
     public bool Detouring { get; set; }
+    /// <summary>The legs of the way round still to walk after the current one, and where the target stood when it was found.</summary>
+    public Queue<(float X, float Z)>? Detour { get; set; }
+    public (float X, float Z) DetourGoal { get; set; }
     public bool Returning { get; set; }
     /// <summary>Back home it keeps its damage instead of healing to full (the siege castle, TerritoryWarsService.SiegeObjects).</summary>
     public bool KeepsDamage { get; set; }

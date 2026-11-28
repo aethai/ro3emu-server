@@ -649,6 +649,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
         if (ReferenceEquals(previous, target)) return;
         monster.Target = target;
         monster.HiddenSinceMs = 0; // a new target (or none) starts no hiding clock
+        EndDetour(monster); // a way round was found to the old target
         if (previous == null && target != null) LeaveRoute(monster); // MonsterService.March
         ReleaseSurroundSlot(monster);
         foreach (var handler in TargetChanged.Handlers) _loop.TrackRuntimeDetached("monster target change", () => handler(monster, previous, target));
@@ -663,6 +664,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
             m.NextSwingMs = NowMs + 300;
             if (m.Target == null) LeaveRoute(m); // MonsterService.March
         }
+        if (m.PetTarget != target) EndDetour(m);
         m.PetTarget = target;
         m.Returning = false;
     }
@@ -674,6 +676,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
             || OutOfLeash(m, target.X, target.Z))
         {
             m.PetTarget = null;
+            EndDetour(m);
             if (m.Target == null) Disengage(m, map);
             return;
         }
@@ -691,6 +694,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
         if (m.Template.Skills != null && !m.SpecialsOwnedByMvp && TryBossSkill(m, null, target, dist, now)) return;
         if (dist <= m.Template.AttackRange + 0.5f && LineOfFire(m, target.X, target.Z))
         {
+            EndDetour(m);
             if (m.Moving)
             {
                 m.Moving = false;
@@ -707,6 +711,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
         if (m.Template.SpeedCm <= 0) return;
         if (!m.Moving || now >= m.NextChaseMs && !m.Detouring)
         {
+            if (NextDetourLeg(m, map, target.X, target.Z)) return;
             m.NextChaseMs = now + 400;
             float dx = target.X - m.X, dz = target.Z - m.Z;
             float go = Math.Min(MaxSegment, dist - m.Template.AttackRange * 0.8f);
@@ -750,10 +755,13 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
         if (m.Template.Skills != null && !m.SpecialsOwnedByMvp && TryBossSkill(m, target, null, dist, now)) return;
         bool inReach = dist <= m.Template.AttackRange + 0.5f && LineOfFire(m, target.Position.X, target.Position.Z);
         // AIConfig _iIsSurround: walk to a slot around the target instead, between swings (MonsterService.Surround).
-        if (!(inReach && SwingHolds(m, now)) && SurroundSlot(m, target) is { } slot
-            && WalksToSlot(m, map, slot, inReach, now)) return;
+        // A way round a wall runs before the surround ring: a step toward the slot would turn it back into the wall.
+        // A slot with no line to the target (behind a wall) is not taken: the monster would leave its shot to stand there.
+        if (!(inReach && SwingHolds(m, now)) && (inReach || !OnDetour(m)) && SurroundSlot(m, target) is { } slot
+            && SlotInLine(m, slot, target) && WalksToSlot(m, map, slot, inReach, now)) return;
         if (inReach)
         {
+            EndDetour(m);
             Swing(m, target, now);
             return;
         }
@@ -762,6 +770,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
         // else the straight walk pulled the monster back into the wall it was going round.
         if (!m.Moving || now >= m.NextChaseMs && !m.Detouring)
         {
+            if (NextDetourLeg(m, map, target.Position.X, target.Position.Z)) return;
             m.NextChaseMs = now + ChaseRepathMs;
             float dx = target.Position.X - m.X, dz = target.Position.Z - m.Z;
             float len = MathF.Sqrt(dx * dx + dz * dz);
@@ -889,14 +898,55 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
     {
         if (now < m.NextPathMs || _worldData.Map(m.SceneEntry)?.Nav is not { } nav) return false;
         m.NextPathMs = now + PathBackoffMs;
+        var goal = (x, z); // the target as it stands: NextDetourLeg measures its drift from here
         // A target in a blocked edge cell is reached at the walkable cell beside it; FindPath refuses a blocked goal.
         if (nav.NearestWalkable(x, z, m.Y) is { } end) (x, z) = (end.X, end.Z);
         var route = nav.FindPath(m.X, m.Y, m.Z, x, z, MaxSegment, DetourNodes);
         if (route == null) return false;
-        foreach (var (toX, _, toZ) in route)
-            if (Distance(m.X, m.Z, toX, toZ) > 0.2f) return m.Detouring = WalkTo(m, map, toX, toZ, 1f);
-        return false;
+        var legs = new Queue<(float X, float Z)>(route.Where(p => Distance(m.X, m.Z, p.X, p.Z) > 0.2f).Select(p => (p.X, p.Z)));
+        if (legs.Count == 0 || !WalkTo(m, map, legs.Peek().X, legs.Peek().Z, 1f)) return false;
+        legs.Dequeue();
+        (m.Detour, m.DetourGoal, m.Detouring) = (legs, goal, true);
+        return true;
     }
+
+    /// <summary>A leg of the way round ended: the next one, while the target stays within <see cref="DetourDrift"/> of
+    /// where the route was found (inferred). Without it the straight chase walked the monster back into the wall the first
+    /// leg led it away from.</summary>
+    private bool NextDetourLeg(MonsterUnit m, MapInstance map, float targetX, float targetZ)
+    {
+        if (m.Moving || m.Detour is not { Count: > 0 } legs
+            || Distance(m.DetourGoal.X, m.DetourGoal.Z, targetX, targetZ) > DetourDrift)
+        {
+            if (!m.Moving) EndDetour(m);
+            return false;
+        }
+        var (toX, toZ) = legs.Peek();
+        var goal = m.DetourGoal;
+        if (!WalkTo(m, map, toX, toZ, 1f))
+        {
+            EndDetour(m);
+            return false;
+        }
+        legs.Dequeue();
+        (m.Detour, m.DetourGoal, m.Detouring) = (legs, goal, true);
+        return true;
+    }
+
+    private bool SlotInLine(MonsterUnit m, (float X, float Z) slot, GameSession target) => m.Template.SpeedCm <= 0
+        || LineOfFire(_worldData.Map(m.SceneEntry)?.Nav, slot.X, m.Y, slot.Z, target.Position.X, target.Position.Z);
+
+    /// <summary>A way round under way: walking one of its legs, or between them.</summary>
+    private static bool OnDetour(MonsterUnit m) => m.Detouring && m.Moving || m.Detour is { Count: > 0 };
+
+    private static void EndDetour(MonsterUnit m)
+    {
+        m.Detouring = false;
+        m.Detour = null;
+    }
+
+    /// <summary>How far the target may move from where a way round was found before it is searched again (inferred).</summary>
+    private const float DetourDrift = 2f;
 
     private const int PathBackoffMs = 1000;
 
@@ -911,6 +961,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
         EndBossSkills(m, interrupt: true);
         SetTarget(m, null);
         m.PetTarget = null;
+        EndDetour(m);
         if (m.March is { } march)
         {
             // Back on its way from where the fight ended, not home, and to the goal again if the fight drew it off.
@@ -934,7 +985,6 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
     private bool WalkTo(MonsterUnit m, MapInstance map, float x, float z, float speedFactor)
     {
         if (m.Dead || Forbidden?.Invoke(m, ForbiddenState.Walk) == true) return false;
-        m.Detouring = false;
         var nav = _worldData.Map(m.SceneEntry)?.Nav;
         float? y = nav?.WalkHeight(x, z, m.Y) ?? m.Y;
         if (y == null || nav != null && !nav.CanWalk(m.X, m.Y, m.Z, x, z)) return false;
@@ -948,6 +998,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
         m.EndMs = now + (long)Math.Max(1, len / speed * 1000);
         m.SegmentSpeed = speed;
         m.Moving = true;
+        EndDetour(m); // any other walk ends a way round; WalkAround and NextDetourLeg set it again
         m.Face = Angle(m.X, m.Z, x, z);
         _loop.TrackRuntimeDetached("monster move", () => _world.MoveUnitAsync(m, new MovementChangeNtf
         {
