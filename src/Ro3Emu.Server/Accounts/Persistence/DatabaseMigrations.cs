@@ -20,6 +20,7 @@ internal static partial class DatabaseMigrations
         new(4, "trade_listing_table", ApplyTradeListingTable),
         new(5, "operation_receipt_mail_index", ApplyOperationReceiptMailIndex),
         new(6, "receipt_expiry", ApplyReceiptExpiry),
+        new(7, "owner_daily_aggregate", ApplyOwnerDailyAggregate),
     ];
 
     internal static int CurrentVersion => All[^1].Version;
@@ -145,6 +146,30 @@ internal static partial class DatabaseMigrations
             );
             """);
         SchemaSql.AddColumn(db, tx, "economy_meta", "expired_seq", "INTEGER NOT NULL DEFAULT 0");
+    }
+
+    /// <summary>Pruned ledger legs per owner and day, so the suspicion window and per-character totals outlive LedgerDays
+    /// (issue #667). Starts empty: legs pruned before it cannot be attributed again.</summary>
+    private static void ApplyOwnerDailyAggregate(SqliteConnection db, SqliteTransaction tx)
+    {
+        SchemaSql.Execute(db, tx, """
+            CREATE TABLE IF NOT EXISTS economy_owner_daily_aggregate (
+                owner_kind INTEGER NOT NULL,
+                owner_id TEXT NOT NULL,
+                day_utc TEXT NOT NULL,
+                asset_kind INTEGER NOT NULL,
+                asset_id INTEGER NOT NULL,
+                reason_code INTEGER NOT NULL,
+                leg_kind INTEGER NOT NULL,
+                entry_count INTEGER NOT NULL,
+                net_delta INTEGER NOT NULL,
+                abs_delta INTEGER NOT NULL,
+                PRIMARY KEY(owner_kind, owner_id, day_utc, asset_kind, asset_id, reason_code, leg_kind)
+            );
+            CREATE INDEX IF NOT EXISTS economy_owner_daily_day_gains
+                ON economy_owner_daily_aggregate(day_utc, owner_kind, leg_kind, asset_kind, asset_id, owner_id)
+                WHERE owner_kind=1 AND leg_kind=1;
+            """);
     }
 
     private static void ApplyOperationReceiptMailIndex(SqliteConnection db, SqliteTransaction tx)

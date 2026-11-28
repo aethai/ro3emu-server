@@ -33,6 +33,7 @@ public static partial class EconomySnapshotReader
             + "counterparty_owner_kind counterparty_owner_id counterparty_compartment_kind counterparty_compartment_key "
             + "counterparty_instance_key before_fingerprint after_fingerprint source_key",
         ["economy_daily_aggregate"] = "day_utc asset_kind asset_id reason_code leg_kind entry_count net_delta abs_delta",
+        ["economy_owner_daily_aggregate"] = "owner_kind owner_id day_utc asset_kind asset_id reason_code leg_kind entry_count net_delta abs_delta",
         ["mail_delivery_replay"] = "realm_id source_key operation_id role_id delivery_key semantic_hash letter_id",
         ["dungeon_reward_obligation"] = "source_key role_id room_id activated completed state",
         ["role"] = "id account area name sex career level hair create_time last_login_time scene_entry pos_x pos_y pos_z face "

@@ -339,6 +339,16 @@ public sealed class ReceiptRetentionTests : IDisposable
         Assert.Contains(ledger.Issues, i => i.Key == "ledger/pruned" && i.Kind == EconomyIssueKind.Coverage);
         Assert.DoesNotContain(ledger.Issues, i => i.Kind == EconomyIssueKind.Corruption);
 
+        // The same legs per owner: the suspicion window and a character's panel totals still count them (issue #667).
+        Assert.Equal(2L, Scalar<long>("SELECT SUM(entry_count) FROM economy_owner_daily_aggregate WHERE owner_kind=1 AND owner_id=$op "
+            + "AND day_utc='2025-01-15'", _role.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        var gains = await _accounts.ReadPanelAsync<List<AntiCheatGainRow>>(new AntiCheatGainsRead(oldTs - 3_600_000, 0, 1));
+        Assert.Equal(2, Assert.Single(gains, g => g.RoleId == _role).Items);
+        string name = _roles.Get(_role)!.Name;
+        var (_, ownedIn, ownedOut, _) = await _accounts.ReadPanelAsync<(int, long, long, List<PanelEconomyRow>)>(
+            new PanelEconomyRead(new PanelEconomyFilter("", name, [], null, null), 0, 10));
+        Assert.Equal((2L, -10L), (ownedIn, ownedOut));
+
         // PanelLedgerTotalsRead (used by TraceItemAsync and DupeCheckAsync) still reports pruned totals from economy_daily_aggregate.
         var prunedOnlyTotals = await _accounts.ReadPanelAsync<List<PanelLedgerRow>>(new PanelLedgerTotalsRead(3));
         var prunedItemSource = Assert.Single(prunedOnlyTotals);
@@ -469,8 +479,8 @@ public sealed class ReceiptRetentionTests : IDisposable
     public void RetentionAndBackupDefaultsStaySafeAndMailScanUsesPartialIndex()
     {
         var defaults = new ServerOptions();
-        Assert.Equal(14, defaults.ReceiptRetention.LedgerDays);
-        Assert.Equal(14, defaults.ReceiptRetention.MailDays);
+        Assert.Equal((1, 3, 2, 3), (defaults.ReceiptRetention.Days, defaults.ReceiptRetention.LedgerDays,
+            defaults.ReceiptRetention.MailDays, defaults.ReceiptRetention.ExpireDays));
         Assert.Equal(0, defaults.Backup.MaxTotalMegabytes);
         Assert.True(defaults.StartupIntegrityCheck);
         Assert.False(defaults.StartupFullIntegrityCheck);
@@ -558,7 +568,7 @@ public sealed class ReceiptRetentionTests : IDisposable
             "economy_meta", "operation_receipt", "operation_source", "economy_entry",
             "economy_daily_aggregate", "mail_delivery_replay",
             // One row per expiry batch (ReceiptExpiryPlan): kept, a few rows a day, so the audit can account for deleted kills
-            "economy_expiry",
+            "economy_expiry", "economy_owner_daily_aggregate",
             // Per-role and per-entity gameplay state
             "role", "item", "server_state", "tower_first_pass",
             "friend", "friend_apply", "blacklist", "friend_metadata", "friend_chat_group", "friend_chat_member",

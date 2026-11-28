@@ -95,7 +95,7 @@ public sealed class ReceiptExpiryTests : IDisposable
     [InlineData("cd13e/daily-reset", "daily-reset/1000000001/1/2/3/4", false)]
     [InlineData("cd13e/quest-award", "task/1000000001/10200190/3/1795132800/1794787200", true)] // both windows closed
     [InlineData("cd13e/quest-award", "task/1000000001/10200190/3/1795780800/1794787200", false)] // its day is still running
-    [InlineData("cd13e/quest-award", "task/1000000001/10200190/3/1795132800/1795305600", false)] // its week is still running
+    [InlineData("cd13e/quest-award", "task/1000000001/10200190/3/1795132800/1795305600", true)] // its week still runs: the count tells it apart
     [InlineData("cd13e/quest-award", "task/1000000001/10200190/1/0/0", false)]
     [InlineData("monster-kill", "task/1000000001/10200190/3/1795132800/1794787200", false)]
     public void OnlyListedKindsUnderTheirBuildersKeyShapesExpire(string kind, string key, bool expected) =>
@@ -137,11 +137,11 @@ public sealed class ReceiptExpiryTests : IDisposable
     }
 
     [Fact]
-    public async Task AQuestAwardWhoseWeekClosedAfterTheCutoffStillExpiresAtTheNextRun()
+    public async Task AQuestAwardOfAWeekStillRunningExpiresOnceItsDayClosed()
     {
-        // The walk passes a receipt once: a week that closed between the cutoff (now - 1 day) and now must not keep it forever.
+        // The walk passes a receipt once: with a window under a week, waiting for the week would keep the award forever.
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        long weekly = now - 7 * 86_400 - 43_200, daily = now - 86_400 - 43_200, recorded = (now - 86_400 - 21_600) * 1000;
+        long weekly = now - 3 * 86_400, daily = now - 86_400 - 43_200, recorded = (now - 86_400 - 21_600) * 1000;
         string task = $"task/{_role}/10200190/1/{daily}/{weekly}", kill = KillKey();
         Kill(kill, 10);
         FixtureSql.Execute(_accounts, "UPDATE operation_source SET source_key=$task WHERE source_key=$kill", ("$task", task), ("$kill", kill));
