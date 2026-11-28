@@ -449,11 +449,14 @@ public sealed class ReceiptRetentionOptions
     /// <summary>Minutes between compaction runs (the first runs a few minutes after startup).</summary>
     public int IntervalMinutes { get; set; } = 60;
 
-    /// <summary>Age in days after which economy_entry rows are rolled into economy_daily_aggregate and pruned; 0 (default) keeps raw legs forever.</summary>
-    public int LedgerDays { get; set; }
+    /// <summary>Age in days after which economy_entry rows are rolled into economy_daily_aggregate and pruned (14); 0 keeps raw
+    /// legs forever. The legs are the widest rows of a farming realm (issue #667), and nothing in play reads them that far back:
+    /// the panel's suspicion window defaults to an hour, its economy totals add the daily aggregates (inferred; server tuning).</summary>
+    public int LedgerDays { get; set; } = 14;
 
-    /// <summary>Age in days after which mail/* receipt payloads are compacted once their replay keys are stored in mail_delivery_replay; 0 (default) keeps mail receipts whole.</summary>
-    public int MailDays { get; set; }
+    /// <summary>Age in days after which mail/* receipt payloads are compacted once their replay keys are stored in
+    /// mail_delivery_replay (14); 0 keeps mail receipts whole. A late repeat of a delivery is still answered from the replay key.</summary>
+    public int MailDays { get; set; } = 14;
 }
 
 /// <summary>In-game bug reports: the menu's Feedback button and "/bug" in chat (FeedbackService).</summary>

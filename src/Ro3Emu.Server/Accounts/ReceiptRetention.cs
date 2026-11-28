@@ -31,7 +31,11 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         try { await Task.Delay(FirstRun, clock, stoppingToken); } catch (OperationCanceledException) { return; }
         while (!stoppingToken.IsCancellationRequested)
         {
-            try { await CompactAsync(stoppingToken); }
+            try
+            {
+                await CompactAsync(stoppingToken);
+                await ReadStatusAsync();
+            }
             catch (OperationCanceledException) { return; }
             catch (Exception e) when (e is SqliteException or IOException or PersistenceException or InvalidOperationException)
             { LogFailed(log, e); }
@@ -101,6 +105,55 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         if (LastLedgerEntriesPruned > 0) LogLedgerPruned(log, LastLedgerEntriesPruned, settings.LedgerDays);
         return total;
     }
+
+    /// <summary>Where retention stood after its last run (null before the first).</summary>
+    internal RetentionStatusRead.Status? LastStatus { get; private set; }
+    private DateTimeOffset? _lastStatusUtc;
+
+    /// <summary>Reads where compaction and ledger pruning stand, and warns when a due receipt or leg waits a day past its
+    /// window: compaction then lags behind the write rate or is stuck behind a receipt.</summary>
+    internal async Task<RetentionStatusRead.Status> ReadStatusAsync()
+    {
+        var status = await accounts.ReadAsync<RetentionStatusRead.Status>(new RetentionStatusRead());
+        (LastStatus, _lastStatusUtc) = (status, clock.GetUtcNow());
+        var settings = options.Value.ReceiptRetention;
+        if (Overdue(status.OldestUncompactedUtcMs, settings.Days) is { } receiptDays) LogLagging(log, "receipts", receiptDays, settings.Days);
+        if (Overdue(status.OldestUnprunedEntryUtcMs, settings.LedgerDays) is { } legDays) LogLagging(log, "ledger legs", legDays, settings.LedgerDays);
+        return status;
+    }
+
+    /// <summary>The age in days of the oldest record behind a watermark when it is more than a day past its window.</summary>
+    private double? Overdue(long? oldestUtcMs, int windowDays)
+    {
+        if (windowDays <= 0 || oldestUtcMs is not { } oldest) return null;
+        double age = (clock.GetUtcNow().ToUnixTimeMilliseconds() - oldest) / 86_400_000.0;
+        return age > windowDays + 1 ? age : null;
+    }
+
+    /// <summary>The <c>retention</c> block of /ro3emu/metrics/persistence.</summary>
+    public object Snapshot()
+    {
+        var s = LastStatus;
+        long now = clock.GetUtcNow().ToUnixTimeMilliseconds();
+        static double? Hours(long now, long? utcMs) => utcMs is { } t ? Math.Round((now - t) / 3_600_000.0, 1) : null;
+        return new
+        {
+            statusUtc = _lastStatusUtc,
+            lastPassed = LastPassed,
+            lastLedgerEntriesPruned = LastLedgerEntriesPruned,
+            lastMailCompacted = LastMailCompacted,
+            receiptsBehindCompaction = s is { } a ? a.LatestSeq - a.CompactedSeq : (long?)null,
+            oldestUncompactedReceiptHours = Hours(now, s?.OldestUncompactedUtcMs),
+            receiptsBehindLedgerPruning = s is { } b ? b.LatestSeq - b.PrunedEntrySeq : (long?)null,
+            oldestUnprunedLegHours = Hours(now, s?.OldestUnprunedEntryUtcMs),
+            databaseMegabytes = s is { } c ? Math.Round(c.PageCount * c.PageSize / 1048576.0, 1) : (double?)null,
+            freeMegabytes = s is { } d ? Math.Round(d.FreelistCount * d.PageSize / 1048576.0, 1) : (double?)null,
+        };
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Retention lags: the oldest {What} behind the watermark are {Age:F1} days old, "
+        + "more than a day past the {Days}-day window")]
+    private static partial void LogLagging(ILogger logger, string what, double age, int days);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Compacted {Count} mail delivery receipts older than {Days} days")]
     private static partial void LogMailCompacted(ILogger logger, long count, int days);
