@@ -705,7 +705,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
             return;
         }
         if (m.Template.SpeedCm <= 0) return;
-        if (!m.Moving || now >= m.NextChaseMs)
+        if (!m.Moving || now >= m.NextChaseMs && !m.Detouring)
         {
             m.NextChaseMs = now + 400;
             float dx = target.X - m.X, dz = target.Z - m.Z;
@@ -758,8 +758,9 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
             return;
         }
         if (m.Template.SpeedCm <= 0) return;
-        // Chase: re-path toward the target every 400 ms or when the segment ended.
-        if (!m.Moving || now >= m.NextChaseMs)
+        // Chase: re-path toward the target every 400 ms or when the segment ended; a leg round an obstacle runs to its end,
+        // else the straight walk pulled the monster back into the wall it was going round.
+        if (!m.Moving || now >= m.NextChaseMs && !m.Detouring)
         {
             m.NextChaseMs = now + ChaseRepathMs;
             float dx = target.Position.X - m.X, dz = target.Position.Z - m.Z;
@@ -775,14 +776,19 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
     /// <summary>
     /// (inferred) A monster swings or shoots only along a line the nav grid lets it walk: an Archer Skeleton shot through
     /// the wall of the Pyramid at a player in range on the other side. The client data has no line
-    /// of sight for server-driven attacks; a wall is the cells the nav grid does not let anyone stand on.
+    /// of sight for server-driven attacks (its normal attacks carry _iPassBlock 0); a wall is the cells the nav grid does
+    /// not let anyone stand on. A monster that cannot walk (SpeedCm 0: Mandragora, Greatest General) cannot go round a
+    /// wall either, so it hits as before rather than stand helpless behind a pillar (inferred).
     /// </summary>
     private bool LineOfFire(MonsterUnit m, float x, float z) =>
-        LineOfFire(_worldData.Map(m.SceneEntry)?.Nav, m.X, m.Y, m.Z, x, z);
+        m.Template.SpeedCm <= 0 || LineOfFire(_worldData.Map(m.SceneEntry)?.Nav, m.X, m.Y, m.Z, x, z);
 
     internal static bool LineOfFire(NavGrid? nav, float fromX, float fromY, float fromZ, float x, float z)
     {
         if (nav == null) return true;
+        // A player at the edge of a wall may stand in a cell the grid marks blocked (NavGrid.NearestWalkable, as the walk
+        // check allows): the line runs to the walkable cell beside it.
+        if (nav.NearestWalkable(x, z, fromY) is { } end) (x, z) = (end.X, end.Z);
         // The line stops short of the target, whose own cell may be one the grid does not count as walkable (an edge).
         float dx = x - fromX, dz = z - fromZ, len = MathF.Sqrt(dx * dx + dz * dz);
         if (len <= TargetCellSlack) return true;
@@ -883,14 +889,21 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
     {
         if (now < m.NextPathMs || _worldData.Map(m.SceneEntry)?.Nav is not { } nav) return false;
         m.NextPathMs = now + PathBackoffMs;
-        var route = nav.FindPath(m.X, m.Y, m.Z, x, z, MaxSegment);
+        // A target in a blocked edge cell is reached at the walkable cell beside it; FindPath refuses a blocked goal.
+        if (nav.NearestWalkable(x, z, m.Y) is { } end) (x, z) = (end.X, end.Z);
+        var route = nav.FindPath(m.X, m.Y, m.Z, x, z, MaxSegment, DetourNodes);
         if (route == null) return false;
         foreach (var (toX, _, toZ) in route)
-            if (Distance(m.X, m.Z, toX, toZ) > 0.2f) return WalkTo(m, map, toX, toZ, 1f);
+            if (Distance(m.X, m.Z, toX, toZ) > 0.2f) return m.Detouring = WalkTo(m, map, toX, toZ, 1f);
         return false;
     }
 
     private const int PathBackoffMs = 1000;
+
+    /// <summary>The cells one search round an obstacle may expand, inside the monster tick: a target on a walkable island the
+    /// monster cannot reach would otherwise cost the full FindPath budget every <see cref="PathBackoffMs"/> (the same budget
+    /// as the player walk check, SceneService.DetourNodes; inferred).</summary>
+    private const int DetourNodes = 4000;
 
     private void Disengage(MonsterUnit m, MapInstance map)
     {
@@ -921,6 +934,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
     private bool WalkTo(MonsterUnit m, MapInstance map, float x, float z, float speedFactor)
     {
         if (m.Dead || Forbidden?.Invoke(m, ForbiddenState.Walk) == true) return false;
+        m.Detouring = false;
         var nav = _worldData.Map(m.SceneEntry)?.Nav;
         float? y = nav?.WalkHeight(x, z, m.Y) ?? m.Y;
         if (y == null || nav != null && !nav.CanWalk(m.X, m.Y, m.Z, x, z)) return false;

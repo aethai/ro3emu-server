@@ -109,6 +109,9 @@ public class MonsterUnit : WorldUnit
     public long HiddenSinceMs { get; set; }
     /// <summary>When this monster may search a way around an obstacle again: a straight walk failed, and the search is not free.</summary>
     public long NextPathMs { get; set; }
+    /// <summary>The walk under way is a leg round an obstacle (MonsterService.WalkAround): the chase lets it end before it
+    /// tries the straight line again.</summary>
+    public bool Detouring { get; set; }
     public bool Returning { get; set; }
     /// <summary>Back home it keeps its damage instead of healing to full (the siege castle, TerritoryWarsService.SiegeObjects).</summary>
     public bool KeepsDamage { get; set; }
