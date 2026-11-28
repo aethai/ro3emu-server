@@ -99,6 +99,7 @@ public static class EconomyLedgerReader
             EconomyCompartment FromPart, EconomyReason FromReason, EconomyOwner To,
             EconomyCompartment ToPart, EconomyReason ToReason), BigInteger> _e05LedgerEdges = [];
         private bool _obligationSchemaChecked;
+        private readonly EconomyExpiryRanges _expiry = EconomyExpiryRanges.Load(db, tx);
 
         internal void Execute()
         {
@@ -147,16 +148,18 @@ public static class EconomyLedgerReader
                 while (row.Read())
                 {
                     long seq = row.GetInt64(0);
-                    if (seq != expectedSequence)
+                    // Receipt expiry deleted whole kills: their sequences are history only inside its ranges.
+                    if (seq != expectedSequence && !(seq > expectedSequence && _expiry.Credit(expectedSequence, seq - 1)))
                         issues.Add(new(EconomyIssueKind.Corruption, "ledger/sequence/" + expectedSequence,
                             "Committed receipt history has a gap or nonconsecutive sequence."));
                     expectedSequence = seq == long.MaxValue ? long.MaxValue : seq + 1;
                     ProcessReceiptRow(row, seq);
                 }
             }
-            if (expectedSequence <= throughInclusive)
+            if (expectedSequence <= throughInclusive && !_expiry.Credit(expectedSequence, throughInclusive))
                 issues.Add(new(EconomyIssueKind.Corruption, "ledger/sequence/" + expectedSequence,
                     "Committed receipt history ends before the requested cut."));
+            _expiry.Verify(fromExclusive, throughInclusive, issues);
         }
 
         private void ProcessReceiptRow(SqliteDataReader row, long seq)

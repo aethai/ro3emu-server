@@ -118,6 +118,11 @@ internal sealed class EconomySchemaPlan : DbPlan
             CREATE INDEX IF NOT EXISTS operation_receipt_mail_seq
                 ON operation_receipt(commit_seq)
                 WHERE command_kind >= 'mail/' AND command_kind < 'mail0';
+            CREATE TABLE IF NOT EXISTS economy_expiry (
+                from_seq INTEGER PRIMARY KEY,
+                to_seq INTEGER NOT NULL CHECK(to_seq>=from_seq),
+                expired INTEGER NOT NULL CHECK(expired>0 AND expired<=to_seq-from_seq+1)
+            );
             """);
     }
 
@@ -133,6 +138,8 @@ internal sealed class EconomySchemaPlan : DbPlan
         SchemaSql.AddColumn(db, tx, "economy_meta", "pruned_entry_seq", "INTEGER NOT NULL DEFAULT 0");
         // Up to this commit sequence mail/* receipts were walked for mail_delivery_replay extraction and compaction.
         SchemaSql.AddColumn(db, tx, "economy_meta", "compacted_mail_seq", "INTEGER NOT NULL DEFAULT 0");
+        // Up to this commit sequence ReceiptExpiryPlan walked the receipts; the ones it deleted are counted in economy_expiry.
+        SchemaSql.AddColumn(db, tx, "economy_meta", "expired_seq", "INTEGER NOT NULL DEFAULT 0");
         SchemaSql.AddColumn(db, tx, "economy_entry", "counterparty_owner_kind", "INTEGER");
         SchemaSql.AddColumn(db, tx, "economy_entry", "counterparty_owner_id", "TEXT");
         SchemaSql.AddColumn(db, tx, "economy_entry", "counterparty_compartment_kind", "INTEGER");

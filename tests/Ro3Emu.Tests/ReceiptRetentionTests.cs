@@ -557,6 +557,8 @@ public sealed class ReceiptRetentionTests : IDisposable
             "role_lifecycle", "owner_revision", "owner_operation_receipt",
             "economy_meta", "operation_receipt", "operation_source", "economy_entry",
             "economy_daily_aggregate", "mail_delivery_replay",
+            // One row per expiry batch (ReceiptExpiryPlan): kept, a few rows a day, so the audit can account for deleted kills
+            "economy_expiry",
             // Per-role and per-entity gameplay state
             "role", "item", "server_state", "tower_first_pass",
             "friend", "friend_apply", "blacklist", "friend_metadata", "friend_chat_group", "friend_chat_member",
