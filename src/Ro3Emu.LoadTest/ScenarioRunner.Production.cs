@@ -40,6 +40,7 @@ public sealed partial class ScenarioRunner
                 actor.Bar = kit.Bar;
                 actor.RestUntil = new();
                 actor.Attacks = kit.Attacks;
+                actor.Reducer.OnReward = _ => Count("farm-kill-reward"); // a kill's reward notice (31322), per farmer
                 using (var applied = actor.Bot.Inbox.Expect(e => e.IsGame(GmCommands.GeneralProcGm)))
                 {
                     await actor.Bot.SendGameAsync(GmCommands.GeneralProcGm, new GeneralGMProcReq { GmListId = kit.Preset });

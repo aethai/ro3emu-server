@@ -21,6 +21,41 @@ public sealed partial class ScenarioRunner
 
     private sealed record AutoBattleKit(int Preset, int[] Bar, int[] Attacks);
 
+    /// <summary>A skill's reach, height window (m) and cooldown (ms) from SkillConfig (_iDistanceMax, _iHeightRange, _iCD), as the
+    /// client's auto battle uses them: walk into the chosen skill's range, cast it again once its cooldown ran out.</summary>
+    private sealed record SkillReach(float Max, float Height, int CooldownMs);
+
+    private Dictionary<int, SkillReach>? _skillReach;
+
+    private Dictionary<int, SkillReach> SkillReaches()
+    {
+        if (_skillReach != null) return _skillReach;
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(options.RepositoryRoot, "data", "config", "SkillConfig.json")));
+        var table = new Dictionary<int, SkillReach>();
+        foreach (var row in doc.RootElement.EnumerateObject())
+            if (int.TryParse(row.Name, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int id))
+                table[id] = new(Number(row.Value, "_iDistanceMax") / 100f, Number(row.Value, "_iHeightRange") / 100f,
+                    (int)Math.Min(int.MaxValue, Number(row.Value, "_iCD")));
+        return _skillReach = table;
+
+        static long Number(JsonElement row, string field) =>
+            row.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt64() : 0;
+    }
+
+    /// <summary>The distance to close before casting <paramref name="skill"/>: its reach less half a metre, at least a metre;
+    /// a skill without one in its data, <paramref name="fallback"/>.</summary>
+    private float ReachOf(int skill, float fallback) =>
+        SkillReaches().TryGetValue(skill, out var row) && row.Max > 0 ? Math.Max(1f, row.Max - 0.5f) : fallback;
+
+    /// <summary>The nearest monster within the skill's height window of the bot (its data's, else 3 m), else the nearest.</summary>
+    private EntityBase? TargetFor(BotActor actor, int skill)
+    {
+        float height = SkillReaches().TryGetValue(skill, out var row) && row.Height > 0 ? row.Height : 3f;
+        var monsters = actor.Reducer.Monsters();
+        return monsters.Where(m => MathF.Abs(m.MovementInfo.Pos.Y - actor.Y) <= height).MinBy(m => Distance(actor, m))
+            ?? monsters.MinBy(m => Distance(actor, m));
+    }
+
     /// <summary>GMCombinationConfig rows that set level 99 and a skill bar (GmsetSkillWheel), in id order.</summary>
     private AutoBattleKit[] AutoBattleKits()
     {
@@ -120,12 +155,15 @@ public sealed partial class ScenarioRunner
                 if (now < nextCast) continue;
                 nextCast += castIntervalMs;
                 if (actor.MaybeDead) { await ReviveAsync(actor, ct); continue; }
-                var target = actor.Reducer.Monsters().OrderBy(m => Distance(actor, m)).FirstOrDefault();
-                if (target == null) { Count("farm-search"); continue; }
-                float distance = Distance(actor, target);
-                if (distance > castReach)
+                // The skill first, then its target and range: the client's auto battle walks into the chosen skill's reach.
+                int slot = barSlot, skill = NextSkill(actor, ref barSlot);
+                var target = TargetFor(actor, skill);
+                if (target == null) { Count("farm-search"); barSlot = slot; continue; }
+                float distance = Distance(actor, target), reach = ReachOf(skill, castReach);
+                if (distance > reach)
                 {
-                    await StepTowardAsync(actor, target, distance, castReach, ct);
+                    await StepTowardAsync(actor, target, distance, reach, ct);
+                    barSlot = slot; // the same skill once in reach
                     continue;
                 }
                 if (target.Uuid != locked)
@@ -134,7 +172,6 @@ public sealed partial class ScenarioRunner
                     await actor.Sender!.SendAsync(() => actor.Bot.SendGameAsync(CombatService.LockEnemy,
                         new LockEnemyReq { EnemyId = (long)target.Uuid }), ct);
                 }
-                int skill = NextSkill(actor, ref barSlot);
                 Count("farm-cast");
                 var reply = actor.Bot.Inbox.Expect(e => e.IsGame(CombatService.UseSkill));
                 await actor.Sender!.SendAsync(() => actor.Bot.SendGameAsync(CombatService.UseSkill,
@@ -168,6 +205,9 @@ public sealed partial class ScenarioRunner
                 if (answer.Result == ErrorCodes.SkillBadState) actor.MaybeDead = true;
                 if (actor.RestUntil != null && RestAfter(answer.Result) is > 0 and var rest)
                     actor.RestUntil[skill] = Environment.TickCount64 + rest;
+                // An accepted skill waits out its own cooldown, as auto battle does, instead of being tried and refused.
+                else if (answer.Result == 0 && actor.RestUntil != null && SkillReaches().TryGetValue(skill, out var row) && row.CooldownMs > 0)
+                    actor.RestUntil[skill] = Environment.TickCount64 + Math.Min(row.CooldownMs, 600_000);
             }
             catch (Exception e) when (e is TimeoutException or OperationCanceledException) { Count("farm-cast-unanswered"); }
         }
