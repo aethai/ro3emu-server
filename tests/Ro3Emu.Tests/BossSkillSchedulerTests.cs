@@ -291,4 +291,20 @@ public sealed class BossSkillSchedulerTests : IAsyncLifetime
         Assert.Equal([0f, 120f, 240f], [.. warnings.Select(w => ((w.Angle - cast.Face) % 360 + 360) % 360).Select(a => MathF.Round(a))]);
         Assert.All(warnings, w => Assert.True(Math.Abs(w.TargetPos.X - orc.X) < 0.01 && Math.Abs(w.TargetPos.Z - orc.Z) < 0.01));
     }
+
+    /// <summary>The Pet Tower Orc Lord's Triple Quake 5211401: show 52114 draws one ring per quake itself (5211425-27), so
+    /// the server starts none of its unshown warnings (5211407-09), which drew three more rings at once over them.</summary>
+    [ClientDataFact]
+    public async Task AShowThatDrawsItsOwnWarningsGetsNoMore()
+    {
+        await using var alice = await InWorld("Alice");
+        Options.FirstCastDelayMs = 60_000;
+        var orc = await Boss("alice", 24000109);
+        await Gm("alice", "!boss cast 5211401");
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SrcID == orc.Uid && u.SkillID == 5211401);
+        await _server.AdvanceAsync(TimeSpan.FromSeconds(5));
+        Assert.DoesNotContain(alice.Inbox.Snapshot().Where(e => e.IsGame(CombatService.SkillEffect))
+            .Select(e => SkillEffectDisplayNotify.Parser.ParseFrom(e.Body)),
+            n => n.SourceId == orc.Uid && n.SkillId == 5211401 && n.EffectType == SkillCastingService.DisplayWarningRange);
+    }
 }

@@ -22,12 +22,15 @@ public sealed partial class BossSkillSets
     /// 300) gets one warning per eruption, ending at it and turned as it is, the warnings taken in id order and reused
     /// when there are fewer (inferred); a wind-up prefab (_shifa, _start, warning) is no eruption. Any other show's
     /// warnings end at the first hit, unturned (inferred).
+    /// A show that already plays warnings in its m_kShows draws its own (Triple Quake 52114: 5211425-27, one per quake, each
+    /// at its time) and gets none of these: its unshown 5211407-09 would draw three more rings at once over them (inferred).
     /// </summary>
     private (int Effect, int StartMs, float YawDeg)[] GroundWarnings(long show, JsonElement? template, int chant, int action, int[] hits)
     {
         if (hits.Length == 0) return [];
         var effects = data.SkillTemplateTable("Lua_Config_EffectData");
         var timeline = SkillShow.Timeline(template);
+        if (timeline.Any(t => SkillEffectData.Find(effects, t.Effect) is { HasWarning: true })) return [];
         var listed = timeline.Select(t => t.Effect).ToHashSet();
         var warnings = Enumerable.Range(0, 100).Select(i => show * 100 + i)
             .Where(id => !listed.Contains(id) && SkillEffectData.Find(effects, id) is { HasWarning: true })
