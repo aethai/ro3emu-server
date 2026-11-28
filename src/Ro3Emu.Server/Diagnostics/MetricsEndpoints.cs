@@ -27,6 +27,7 @@ public static class MetricsEndpoints
                 vectorCacheHits = accounts.VectorCacheHits, vectorCacheRetries = accounts.VectorCacheRetries,
                 unchangedSaves = accounts.Snapshots.PersistedSkips, standingEconomyIssues = accounts.StandingEconomyIssues,
                 backup = hosted.OfType<Accounts.DatabaseBackup>().SingleOrDefault()?.Snapshot(),
+                retention = hosted.OfType<Accounts.ReceiptRetention>().SingleOrDefault()?.Snapshot(),
                 loopWaits = accounts.AccessMetrics.LoopWaits(40)
             })).RequireOperator();
         app.MapGet("/ro3emu/metrics/public-key", (GateCrypto crypto) =>

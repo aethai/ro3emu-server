@@ -498,7 +498,10 @@ public sealed class PersistenceRoutingTests : IDisposable
         byte[] bytes = File.ReadAllBytes(dbFile);
         Assert.True(bytes.Length >= 4096);
         for (int i = 100; i < 400; i++) bytes[i] ^= 0xFF;
+        var closed = File.GetLastWriteTimeUtc(dbFile);
         File.WriteAllBytes(dbFile, bytes);
+        // Same length; a coarse file clock could keep the close's write time, which a real later change never does.
+        File.SetLastWriteTimeUtc(dbFile, closed.AddSeconds(1));
 
         Assert.ThrowsAny<Exception>(() =>
             new AccountStore(Options.Create(new ServerOptions { DataDir = corruptDir })));

@@ -73,6 +73,7 @@ public sealed partial class AccountStore : IDisposable
         });
         _economyCatalog = new(() => EconomyCatalog.Load(options.Value.GameDataDir ?? options.Value.DataDir));
         _connectionString = new SqliteConnectionStringBuilder { DataSource = _databasePath, Pooling = false }.ToString();
+        bool closedCleanly = CleanShutdown.Consume(_databasePath);
         using var db = OpenBootstrap();
         using (var wal = db.CreateCommand())
         {
@@ -85,7 +86,9 @@ public sealed partial class AccountStore : IDisposable
         }
         // SQLite gives the WAL and shared-memory files the database file's mode, so they follow it.
         PrivateFiles.Files(_databasePath, _databasePath + "-wal", _databasePath + "-shm");
-        if (options.Value.StartupIntegrityCheck) VerifyStartupIntegrity(db, options.Value.StartupFullIntegrityCheck);
+        if (options.Value.StartupIntegrityCheck && (!closedCleanly || options.Value.StartupIntegrityCheckAfterCleanShutdown))
+            VerifyStartupIntegrity(db, options.Value.StartupFullIntegrityCheck);
+        else if (closedCleanly && _log != null) LogStartupCheckSkipped(_log, _databasePath);
         AppliedMigrations = DatabaseMigrations.Migrate(db, _log);
         _writer = new(() => new DbWriter(_connectionString, AccessMetrics, _metrics, _log)
         {
@@ -110,8 +113,15 @@ public sealed partial class AccountStore : IDisposable
         throw new InvalidDataException($"Database startup integrity check failed: {problem}");
     }
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "{DatabasePath} was closed cleanly and is unchanged: the startup integrity check is skipped")]
+    private static partial void LogStartupCheckSkipped(ILogger logger, string databasePath);
+
+    /// <summary>Set by a terminal writer fault: the close that follows is not clean (<see cref="CleanShutdown"/>).</summary>
+    private volatile bool _writerFaulted;
+
     private void HandleWriterTerminalFault(Exception error)
     {
+        _writerFaulted = true;
         if (_lifetime == null) return;
         if (_log != null) LogStoppingOnWriterFault(_log, error);
         _lifetime.StopApplication();
@@ -665,6 +675,8 @@ public sealed partial class AccountStore : IDisposable
                     try { if (_readers.IsValueCreated) _readers.Value.Dispose(); }
                     finally { if (_panelReaders.IsValueCreated) _panelReaders.Value.Dispose(); }
                 }
+                // Reached only when no worker threw; a worker that outlived its stop timeout may still write, so no marker then.
+                if (!_writerFaulted && PersistenceWorkersExited.IsCompletedSuccessfully) CleanShutdown.Write(_databasePath);
             }
         }
         if (_loop?.IsWorkerActive == true)

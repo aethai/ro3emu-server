@@ -71,10 +71,14 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   run a full `PRAGMA integrity_check(5)` instead.
 - **Database size:** every reward, purchase and activity writes a receipt so a lost or repeated request is never paid
   twice. A retry comes within seconds, so receipts older than 2 days are trimmed to their hashes every hour, in small
-  batches (`Ro3Emu__ReceiptRetention__Days`, `__BatchSize`, `__IntervalMinutes`; `Days` 0 keeps them whole). Two opt-in
-  retention windows default to `0` (disabled): `Ro3Emu__ReceiptRetention__LedgerDays` rolls `economy_entry` rows older
-  than that many days into `economy_daily_aggregate` and prunes the raw legs, and `Ro3Emu__ReceiptRetention__MailDays`
-  extracts compact replay keys into `mail_delivery_replay` before compacting older `mail/*` receipt payloads. The space
+  batches (`Ro3Emu__ReceiptRetention__Days`, `__BatchSize`, `__IntervalMinutes`; `Days` 0 keeps them whole). Two more
+  windows default to 14 days (`0` turns them off): `Ro3Emu__ReceiptRetention__LedgerDays` rolls `economy_entry` rows older
+  than that many days into `economy_daily_aggregate` and prunes the raw legs (the panel's economy totals include the
+  aggregates; per-character ledger history, and the Zeny and item gains of a suspicion window longer than that, only go
+  back that far), and `Ro3Emu__ReceiptRetention__MailDays`
+  extracts compact replay keys into `mail_delivery_replay` before compacting older `mail/*` receipt payloads. The
+  `retention` block of `/ro3emu/metrics/persistence` shows how far behind compaction and pruning are and how much of the
+  file is free, and the log warns when either falls more than a day behind its window. The space
   freed is reused, so the file stops growing; to shrink it on disk, stop the server and run `VACUUM` on
   `data/ro3emu.db` once (`sqlite3 data/ro3emu.db "VACUUM"`). A database that grew with monster kills before the
   child results were trimmed too (#473) is cleaned the same way after the update: the first run trims the old receipts
