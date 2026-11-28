@@ -281,43 +281,78 @@ public sealed partial class SeasonTalentService
                 if (isOath) next.BattleOathLevel++;
                 else next.Plan[next.CurPlanId].TalentNodes[node].CurrentLevel++; // (inferred) ordinary purchases belong to one plan
                 BuildUnlocks(s, next);
-                List<InvItem>? paid = null;
-                try
-                {
-                    var economy = _character.ProgressionEconomy(s, "cd13c/season-talent-upgrade", cost!, [],
-                        new
-                        {
-                            Node = node, Oath = isOath, Level = isOath ? next.BattleOathLevel
-                            : next.Plan[next.CurPlanId].TalentNodes[node].CurrentLevel, Plan = next.CurPlanId
-                        });
-                    paid = await _character.ExchangeLockedAsync(s, new ExchangeRequest
-                    {
-                        Cost = cost!,
-                        Popup = false,
-                        Sync = false,
-                        Persist = tx => { tx.RoleBlob(s.Role!.Id, "season_talent", next.ToByteArray()); tx.WithEconomy(economy); },
-                        Committed = () => s.Season.SeasonTalent = next,
-                        AsyncCommit = true,
-                    });
-                }
-                catch (Exception e) when (e is SqliteException or Accounts.Persistence.PersistenceException
-                    or InvalidOperationException)
-                {
-                    _log.LogError(e, "Talent purchase {Node} for role {Role} rolled back", node, s.Role!.Id);
-                    result = ErrorCodes.Unknown;
-                }
-                if (result == 0 && paid == null) result = _character.ShortageOf(s, cost!);
-                if (paid != null)
-                {
-                    await _character.ItemsChangedAsync(s, stats: false); // 5009 before 5050 and the reply
-                    await CharacterService.SyncAsync(s, TalentSync, next.Clone());
-                    await _character.RefreshStatsAsync(s);
-                    await RefreshEffectsAsync(s);
-                }
+                if (cost!.Count == 0) result = await RefillAsync(s, next, node);
+                else result = await PayAsync(s, next, node, isOath, cost);
             }
         }
         _log.LogInformation("{Name} talent {Node}: {Result}", s.Role?.Name, req.TalentId, result);
         await s.SendGameAsync(Upgrade, new SeasonTalentUpgradeResp { Result = result, TalentId = req.TalentId });
+    }
+
+    /// <summary>A level bought for the first time: the items paid and the plan saved in one operation.</summary>
+    private async Task<int> PayAsync(GameSession s, DBSeasonTalent next, long node, bool isOath, List<(int Entry, long Count)> cost)
+    {
+        int result = 0;
+        List<InvItem>? paid = null;
+        try
+        {
+            var economy = _character.ProgressionEconomy(s, "cd13c/season-talent-upgrade", cost, [],
+                new
+                {
+                    Node = node, Oath = isOath, Level = isOath ? next.BattleOathLevel
+                    : next.Plan[next.CurPlanId].TalentNodes[node].CurrentLevel, Plan = next.CurPlanId
+                });
+            paid = await _character.ExchangeLockedAsync(s, new ExchangeRequest
+            {
+                Cost = cost,
+                Popup = false,
+                Sync = false,
+                Persist = tx => { tx.RoleBlob(s.Role!.Id, "season_talent", next.ToByteArray()); tx.WithEconomy(economy); },
+                Committed = () => s.Season.SeasonTalent = next,
+                AsyncCommit = true,
+            });
+        }
+        catch (Exception e) when (e is SqliteException or Accounts.Persistence.PersistenceException
+            or InvalidOperationException)
+        {
+            _log.LogError(e, "Talent purchase {Node} for role {Role} rolled back", node, s.Role!.Id);
+            result = ErrorCodes.Unknown;
+        }
+        if (result == 0 && paid == null) result = _character.ShortageOf(s, cost);
+        if (paid != null)
+        {
+            await _character.ItemsChangedAsync(s, stats: false); // 5009 before 5050 and the reply
+            await CharacterService.SyncAsync(s, TalentSync, next.Clone());
+            await _character.RefreshStatsAsync(s);
+            await RefreshEffectsAsync(s);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// (inferred) A level this role has already paid for in another plan is set again for free: the global node view
+    /// already shows the highest paid level across plans (BuildUnlocks), and a plan is a layout of those levels, not
+    /// another purchase. Paying again for every level made a second plan cost a second build, and kept its Job Talents
+    /// locked behind the plan's total Talent Lv until then.
+    /// </summary>
+    private async Task<int> RefillAsync(GameSession s, DBSeasonTalent next, long node)
+    {
+        if (s.Role is not { Id: var roleId }) return ErrorCodes.Parameter;
+        try
+        {
+            var transaction = _roles.NewTransaction();
+            transaction.RoleBlob(roleId, "season_talent", next.ToByteArray());
+            await _roles.CommitAsync(transaction, "season-talent/refill", _ => s.Season.SeasonTalent = next);
+        }
+        catch (Exception e) when (e is SqliteException or Accounts.Persistence.PersistenceException or InvalidOperationException)
+        {
+            LogRefillFailed(_log, e, node, roleId);
+            return ErrorCodes.Unknown;
+        }
+        await CharacterService.SyncAsync(s, TalentSync, next.Clone());
+        await _character.RefreshStatsAsync(s);
+        await RefreshEffectsAsync(s);
+        return 0;
     }
 
     private int UpgradeLocked(GameSession s, long id, out List<(int Entry, long Count)>? cost, out long node, out bool oath)
@@ -336,11 +371,23 @@ public sealed partial class SeasonTalentService
         long group = row.LevelGroupId;
         if (group <= 0 || Effect(group, current + 1, s.Progress.Career) is not { } effect || !Supported(effect))
             return ErrorCodes.FeatureUnavailable; // no invented connector, missing group or profession/special engine
+        if (!oath && current < PaidLevel(state, id))
+        {
+            cost = [];
+            return 0;
+        }
         cost = Costs(effect);
         if (cost == null) return ErrorCodes.FeatureUnavailable;
         return cost.GroupBy(c => c.Entry).Any(g => _character.CountOf(s, g.Key) < g.Sum(c => c.Count))
             ? _character.ShortageOf(s, cost) : 0;
     }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Talent refill {Node} for role {Role} failed")]
+    private static partial void LogRefillFailed(ILogger logger, Exception exception, long node, long role);
+
+    /// <summary>The highest level of a node paid for in any plan.</summary>
+    private static long PaidLevel(DBSeasonTalent state, long id) =>
+        state.Plan.Values.Max(p => p.TalentNodes.TryGetValue(id, out var n) ? n.CurrentLevel : 0);
 
     /// <summary>83552: all plans have complete node maps so the client's overlay clears old levels; (inferred) 3s cooldown.</summary>
     public async Task SetPlanAsync(GameSession s, SeasonTalentSetCurPlanReq req)
