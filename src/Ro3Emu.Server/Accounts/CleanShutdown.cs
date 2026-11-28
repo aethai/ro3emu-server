@@ -23,7 +23,8 @@ internal static class CleanShutdown
         try { File.Delete(marker); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; } // a marker left behind must not vouch twice
         var wal = new FileInfo(databasePath + "-wal");
-        return recorded != null && !(wal.Exists && wal.Length > 0) && recorded == Fingerprint(databasePath);
+        try { return recorded != null && File.Exists(databasePath) && !(wal.Exists && wal.Length > 0) && recorded == Fingerprint(databasePath); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     /// <summary>Records a clean close; a failure only means the next start checks the file.</summary>
@@ -33,10 +34,26 @@ internal static class CleanShutdown
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
+    /// <summary>Bytes hashed from each end of the file: the header page and the newest pages, so a change within the file
+    /// clock's resolution (a few ms on some file systems) that keeps the length still shows.</summary>
+    private const int EdgeBytes = 64 * 1024;
+
     private static string Fingerprint(string databasePath)
     {
         var file = new FileInfo(databasePath);
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        using (var stream = new FileStream(databasePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            var buffer = new byte[EdgeBytes];
+            hash.AppendData(buffer, 0, stream.ReadAtLeast(buffer, EdgeBytes, throwOnEndOfStream: false));
+            if (stream.Length > EdgeBytes)
+            {
+                stream.Seek(-Math.Min(EdgeBytes, stream.Length - EdgeBytes), SeekOrigin.End);
+                hash.AppendData(buffer, 0, stream.ReadAtLeast(buffer, EdgeBytes, throwOnEndOfStream: false));
+            }
+        }
         return file.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + " "
-            + file.LastWriteTimeUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            + file.LastWriteTimeUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture) + " "
+            + Convert.ToHexString(hash.GetHashAndReset());
     }
 }

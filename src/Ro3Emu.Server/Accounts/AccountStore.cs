@@ -675,7 +675,8 @@ public sealed partial class AccountStore : IDisposable
                     try { if (_readers.IsValueCreated) _readers.Value.Dispose(); }
                     finally { if (_panelReaders.IsValueCreated) _panelReaders.Value.Dispose(); }
                 }
-                if (!_writerFaulted) CleanShutdown.Write(_databasePath); // reached only when every worker stopped without throwing
+                // Reached only when no worker threw; a worker that outlived its stop timeout may still write, so no marker then.
+                if (!_writerFaulted && PersistenceWorkersExited.IsCompletedSuccessfully) CleanShutdown.Write(_databasePath);
             }
         }
         if (_loop?.IsWorkerActive == true)

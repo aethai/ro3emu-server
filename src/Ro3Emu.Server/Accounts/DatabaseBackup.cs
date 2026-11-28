@@ -62,6 +62,14 @@ public sealed partial class DatabaseBackup(IOptions<ServerOptions> options, Acco
         return next - localNow;
     }
 
+    /// <summary>The wait after a scheduled copy at <c>Backup:AtHour</c>: a timer that woke a little before the hour (timer slack,
+    /// a clock adjustment, the hour repeated when daylight saving ends) would otherwise copy again within minutes.</summary>
+    internal static TimeSpan NextDailyWait(DateTime localNow, int hour)
+    {
+        var wait = UntilHour(localNow, hour);
+        return wait < TimeSpan.FromHours(1) ? wait + TimeSpan.FromDays(1) : wait;
+    }
+
     private bool BigDatabase => Settings.BigDatabaseMegabytes > 0 && DatabaseBytes() >= Settings.BigDatabaseMegabytes * 1024L * 1024;
 
     /// <summary>How long a starting host waits for its first copy: none for a small database, else what is left of the interval
@@ -122,7 +130,7 @@ public sealed partial class DatabaseBackup(IOptions<ServerOptions> options, Acco
             {
                 log.LogError(e, "Database backup failed");
             }
-            var next = AtHour ? UntilHour(DateTime.Now, Settings.AtHour) : Interval;
+            var next = AtHour ? NextDailyWait(DateTime.Now, Settings.AtHour) : Interval;
             try { await Task.Delay(next, stoppingToken); } catch (OperationCanceledException) { return; }
         }
     }

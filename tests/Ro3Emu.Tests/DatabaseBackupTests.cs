@@ -258,6 +258,14 @@ public sealed class DatabaseBackupTests : IDisposable
         Assert.Equal(TimeSpan.FromMinutes(minutes), DatabaseBackup.UntilHour(new DateTime(2026, 11, 28, hour, minute, 0), at));
 
     [Fact]
+    public void ACopyThatEndsJustBeforeItsHourWaitsForTheNextDay()
+    {
+        var early = new DateTime(2026, 11, 28, 3, 59, 59, 900); // the timer woke 100 ms before 04:00
+        Assert.Equal(TimeSpan.FromDays(1) + TimeSpan.FromMilliseconds(100), DatabaseBackup.NextDailyWait(early, 4));
+        Assert.Equal(TimeSpan.FromHours(23) + TimeSpan.FromMinutes(50), DatabaseBackup.NextDailyWait(new DateTime(2026, 11, 28, 4, 10, 0), 4));
+    }
+
+    [Fact]
     public void ACleanCloseSkipsTheNextStartupCheckOnceAndAChangedFileIsCheckedAgain()
     {
         string path;
