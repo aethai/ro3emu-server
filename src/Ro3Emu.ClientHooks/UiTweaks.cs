@@ -27,6 +27,7 @@ namespace Ro3Emu.ClientHooks
         {
             Diagnostics.AutoDump();
             TextFit.Tick();
+            GraphicsEnhancer.Tick();
             if (++_frame % 10 != 0) return;
             try
             {
