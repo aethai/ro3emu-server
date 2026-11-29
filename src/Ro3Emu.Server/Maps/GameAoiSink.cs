@@ -42,7 +42,7 @@ public sealed class GameAoiSink : IAoiSink
     private static void Walking(MovementInfo info, GameSession subject)
     {
         var state = subject.WorldState;
-        if (!state.Walking || subject.Dead || subject.UtcNow - state.LastWalkUtc > WalkStillOn) return;
+        if (!state.Walking || subject.Dead || subject.Speed <= 0 || subject.UtcNow - state.LastWalkUtc > WalkStillOn) return;
         info.MoveType = MovementType.MoveTypeWalk;
         info.MoveDuration = WalkDurationMs;
         info.MovementWalk = new MovementWalk { Dir = state.WalkDir, Speed = subject.Speed / 100f, Acc = 0, EndHeight = subject.Position.Y };

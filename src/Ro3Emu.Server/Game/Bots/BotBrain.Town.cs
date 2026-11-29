@@ -22,20 +22,29 @@ internal sealed partial class BotBrain
     /// <summary>The next thing a town bot does once its wait at a place ran out.</summary>
     private void TownChoose(GameSession bot, BotMind mind, BotTown town, TimeSpan now)
     {
-        EndEmote(bot);
         if (mind.Place < 0 || Far(bot, town.Places[mind.Place]))
         {
+            EndEmote(bot);
             mind.Place = Nearest(town, bot.Position.X, bot.Position.Z);
             if (Far(bot, town.Places[mind.Place])) { WalkToPlace(bot, mind, town, mind.Place, now); return; }
         }
-        // Now and then it stays where it is a little longer, turning to the NPC again (inferred).
+        // Now and then it stays where it is a little longer, turning to the NPC again (inferred); a sitter sits on.
         if (_random.NextDouble() < 0.2) { StayAt(bot, mind, town, now); return; }
+        EndEmote(bot);
         int next = PickNext(town, mind);
         if (town.Path(mind.Place, next) is not { } path) { WalkToPlace(bot, mind, town, next, now); return; }
+        var from = town.Places[mind.Place];
+        var laned = Laned(bot, path, town.Places[next], (from.X, from.Z));
+        // From where it stands to the walk's first point: through its place if the straight way is blocked.
+        var nav = worldData.Map(bot.SceneEntry)?.Nav;
+        if (nav != null && !nav.CanWalk(bot.Position.X, bot.Position.Y, bot.Position.Z, laned[0].X, laned[0].Z))
+        {
+            if (!nav.CanWalk(bot.Position.X, bot.Position.Y, bot.Position.Z, from.X, from.Z)) { WalkToPlace(bot, mind, town, next, now); return; }
+            laned.Insert(0, (from.X, from.Y, from.Z));
+        }
         mind.Previous = mind.Place;
         mind.Place = next;
-        var from = town.Places[mind.Previous];
-        Follow(bot, mind, Laned(bot, path, town.Places[next], (from.X, from.Z)), now);
+        Follow(bot, mind, laned, now);
     }
 
     /// <summary>A neighbour by its kind: hubs far more often than streets, portals now and then, not straight back.</summary>
@@ -78,10 +87,13 @@ internal sealed partial class BotBrain
         if (persona == Habit.Afk && place.Kind != BotTown.Kind.Portal) { Wait(mind, now, 600, 2400); return; }
         if (persona == Habit.Sitter && place.Kind == BotTown.Kind.Hub && _random.NextDouble() < 0.5)
         {
-            Emote(bot, Meditate);
+            if (bot.Social.Emote?.EmojiId != Meditate) Emote(bot, Meditate);
             Wait(mind, now, 60, 300);
             return;
         }
+        // A short emote now and then at a busy place (inferred).
+        if (persona == Habit.Wanderer && place.Kind == BotTown.Kind.Hub && _random.NextDouble() < 0.1)
+            Emote(bot, NoviceEmotes[_random.Next(NoviceEmotes.Length)]);
         switch (place.Kind)
         {
             case BotTown.Kind.Hub: Wait(mind, now, 20, 180); break;
@@ -118,16 +130,22 @@ internal sealed partial class BotBrain
         float lane = Lane(bot);
         var laned = new List<(float X, float Y, float Z)>(path.Count);
         var (px, pz) = start;
+        float py = place.Y;
         for (int i = 0; i < path.Count - 1; i++)
         {
             var (x, y, z) = path[i];
             float dx = x - px, dz = z - pz, len = MathF.Sqrt(dx * dx + dz * dz);
-            (px, pz) = (x, z);
-            if (len < 0.01f || nav == null) { laned.Add(path[i]); continue; }
-            float ox = x - dz / len * lane, oz = z + dx / len * lane;
-            laned.Add(nav.IsWalkable(ox, y, oz) ? (ox, y, oz) : path[i]);
+            var next = path[i + 1];
+            float ox = len < 0.01f ? x : x - dz / len * lane, oz = len < 0.01f ? z : z + dx / len * lane;
+            // Off the centre line only where the ground is there and both legs through the point stay walkable.
+            if (nav != null && len >= 0.01f && nav.WalkHeight(ox, oz, y) is { } oy
+                && nav.CanWalk(px, py, pz, ox, oz) && nav.CanWalk(ox, oy, oz, next.X, next.Z))
+                laned.Add((ox, oy, oz));
+            else laned.Add(path[i]);
+            (px, py, pz) = laned[^1];
         }
-        laned.Add(Arrival(bot, place));
+        var end = Arrival(bot, place);
+        laned.Add(nav == null || nav.CanWalk(px, py, pz, end.X, end.Z) ? end : (place.X, place.Y, place.Z));
         return laned;
     }
 
@@ -140,7 +158,9 @@ internal sealed partial class BotBrain
         var map = worldData.Map(bot.SceneEntry);
         var spot = new MapPoint(place.X + MathF.Sin(angle) * radius, place.Y, place.Z + MathF.Cos(angle) * radius, 0);
         var at = map?.Standable(spot) ?? spot;
-        return map?.Nav is { } nav && nav.IsWalkable(at.X, at.Y, at.Z) ? (at.X, at.Y, at.Z) : (place.X, place.Y, place.Z);
+        // Never behind a counter, wall or fountain: a straight walk from the place's own stand point.
+        return map?.Nav is { } nav && nav.IsWalkable(at.X, at.Y, at.Z) && nav.CanWalk(place.X, place.Y, place.Z, at.X, at.Z)
+            ? (at.X, at.Y, at.Z) : (place.X, place.Y, place.Z);
     }
 
     /// <summary>Turns to (x, z) from where its walk ends (its queued last step), give or take <paramref name="jitter"/> degrees.</summary>

@@ -17,35 +17,64 @@ internal sealed partial class BotBrain
     /// </summary>
     internal async Task WakeAsync(long worldScene)
     {
-        if (director.Stopping) return; // bots on their way out are not woken
-        _awakeUntil[worldScene] = _now + WakeHold;
-        _awakeThisTick.Remove(worldScene);
-        var moves = new List<Restage>();
-        var claimed = new HashSet<MonsterUnit>();
-        foreach (var bot in director.Online.ToArray())
+        if (director.Stopping || !_waking.Add(worldScene)) return; // bots on their way out; a wake of this map running
+        try
         {
-            if (bot.Role == null || bot.SceneLoading || bot.WorldScene != worldScene) continue;
-            var mind = bot.GetOrCreateSlot(Mind);
-            mind.Anchor ??= bot.Position.Clone();
-            if (mind.State != BotMind.Phase.Asleep) continue;
-            if (!bot.Dead && Stage(bot, mind, claimed) is { } move) moves.Add(move);
-            else Rouse(bot, mind, _now);
+            // Each bot's new state is planned on a scratch mind: its own stays asleep (and untouched by ticks) until it
+            // is in its new place, and the map counts as awake only then.
+            var plans = new List<(Restage Move, BotMind Plan)>();
+            var claimed = new HashSet<MonsterUnit>();
+            foreach (var bot in director.Online.ToArray())
+            {
+                if (!OnMap(bot, worldScene) || bot.GetOrCreateSlot(Mind) is not { State: BotMind.Phase.Asleep } mind) continue;
+                mind.Anchor ??= bot.Position.Clone();
+                var plan = new BotMind { Anchor = mind.Anchor, NextBreak = mind.NextBreak };
+                if (!bot.Dead && Stage(bot, plan, claimed) is { } move) plans.Add((move, plan));
+            }
+            var placed = await services.Aoi.RestageUnobservedAsync(worldScene, [.. plans.Select(p => p.Move)]);
+            if (director.Stopping) return;
+            _awakeUntil[worldScene] = _now + WakeHold;
+            _awakeThisTick.Remove(worldScene);
+            var settled = Settle(worldScene, plans, placed);
+            foreach (var bot in settled) await SettleAsync(bot);
         }
-        var placed = await services.Aoi.RestageUnobservedAsync(worldScene, moves);
-        foreach (var move in moves)
-        {
-            var bot = move.Session;
-            if (bot.GetSlot(Mind) is not { } mind) continue;
-            if (placed.Contains(bot)) await SettleAsync(bot, mind);
-            else { mind.Generation++; mind.State = BotMind.Phase.Asleep; Rouse(bot, mind, _now); }
-        }
+        finally { _waking.Remove(worldScene); }
     }
 
-    /// <summary>A bot placed by the wake: awake, its emote matching its state, a farmer on auto battle.</summary>
-    private async Task SettleAsync(GameSession bot, BotMind mind)
+    /// <summary>Maps being woken now (loop-owned).</summary>
+    private readonly HashSet<long> _waking = [];
+
+    private static bool OnMap(GameSession bot, long worldScene) => bot.Role != null && !bot.SceneLoading && bot.WorldScene == worldScene;
+
+    /// <summary>On the loop, without an await: placed bots take their planned state, every other sleeping bot wakes as usual.</summary>
+    private List<GameSession> Settle(long worldScene, List<(Restage Move, BotMind Plan)> plans, HashSet<GameSession> placed)
     {
-        if (bot.Role is { } role) accounts.MarkBotAwake(role.Id);
-        bool meditating = bot.Social.Emote != null;
+        var byBot = plans.ToDictionary(p => p.Move.Session, p => p.Plan);
+        var settled = new List<GameSession>();
+        foreach (var bot in director.Online.ToArray())
+        {
+            if (!OnMap(bot, worldScene) || bot.GetSlot(Mind) is not { State: BotMind.Phase.Asleep } mind) continue;
+            if (placed.Contains(bot) && byBot.TryGetValue(bot, out var plan))
+            {
+                mind.Adopt(plan);
+                if (bot.Role is { } role) accounts.MarkBotAwake(role.Id);
+                settled.Add(bot);
+            }
+            else Rouse(bot, mind, _now);
+        }
+        return settled;
+    }
+
+    /// <summary>
+    /// A bot placed by the wake: its emote matching its state, a farmer on auto battle. Runs inside the entering player's
+    /// scope: the emote calls take no owner reservation and write nothing for a bot (EmojiService.QuestAsync skips bots);
+    /// anything here that would take one must go through <see cref="Send"/> instead.
+    /// </summary>
+    private async Task SettleAsync(GameSession bot)
+    {
+        if (bot.GetSlot(Mind) is not { } mind || !bot.IsBot || bot.Role == null) return;
+        bool meditating = bot.Social.Emote?.EmojiId == Meditate;
+        if (bot.Social.Emote != null && !meditating) await services.Emoji.EndAsync(bot);
         if (mind.Sit && !meditating)
         {
             var request = new EmojiStartPlayReq { EmojiId = Meditate };
@@ -78,7 +107,10 @@ internal sealed partial class BotBrain
         var (ax, ay, az) = i == 0 ? (from.X, from.Y, from.Z) : path[i - 1];
         var (bx, by, bz) = path[i];
         float t = (float)_random.NextDouble();
-        float x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = az + (bz - az) * t;
+        var ground = worldData.Map(bot.SceneEntry)?.Grounded(new MapPoint(ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t, 0));
+        if (ground is not { } point || worldData.Map(bot.SceneEntry)?.Nav is not { } nav || !nav.IsWalkable(point.X, point.Y, point.Z))
+            return StageAtPlace(bot, mind, town, place, persona);
+        float x = point.X, y = point.Y, z = point.Z;
         float face = Heading(x, z, bx, bz, bot.Face);
         mind.Generation++;
         mind.Previous = place;
@@ -99,6 +131,7 @@ internal sealed partial class BotBrain
         mind.Generation++;
         mind.Place = place;
         mind.Previous = -1;
+        mind.Cursor = (x, y, z);
         mind.Sit = spot.Kind == BotTown.Kind.Hub && _random.NextDouble() < (persona == Habit.Sitter ? 0.5 : 0.08);
         // Part-way through its stay: the waits still to run, not all from their start (inferred).
         if (persona == Habit.Afk) Wait(mind, _now, 60, 2400);
@@ -114,12 +147,10 @@ internal sealed partial class BotBrain
         double roll = _random.NextDouble();
         if (roll >= 0.9) return StageResting(bot, mind);
         if (FreeMonster(bot, mind, claimed) is not { } monster) return null;
-        var nav = worldData.Map(bot.SceneEntry)?.Nav;
-        float angle = (float)(_random.NextDouble() * Math.Tau);
         bool fighting = roll < 0.55;
         float distance = fighting ? (AttackRange(bot) + monster.Template.DamageRadius) * 0.8f : 5f + (float)_random.NextDouble() * 4f;
-        float x = monster.X + MathF.Sin(angle) * distance, z = monster.Z + MathF.Cos(angle) * distance;
-        if (nav?.WalkHeight(x, z, monster.Y) is not { } y || !nav.CanWalk(x, y, z, monster.X, monster.Z)) return null;
+        if (Beside(bot, monster, distance) is not { } spot) return null;
+        var (x, y, z) = spot;
         claimed.Add(monster);
         float face = Heading(x, z, monster.X, monster.Z, bot.Face);
         mind.Generation++;
@@ -139,15 +170,30 @@ internal sealed partial class BotBrain
         return new Restage(bot, new MapPoint(x, y, z, face), face);
     }
 
+    /// <summary>A walkable spot <paramref name="distance"/> from the monster with a straight walk to it: a few angles tried.</summary>
+    private (float X, float Y, float Z)? Beside(GameSession bot, MonsterUnit monster, float distance)
+    {
+        if (worldData.Map(bot.SceneEntry)?.Nav is not { } nav) return null;
+        float start = (float)(_random.NextDouble() * Math.Tau);
+        for (int i = 0; i < 6; i++)
+        {
+            float angle = start + i * MathF.Tau / 6;
+            float x = monster.X + MathF.Sin(angle) * distance, z = monster.Z + MathF.Cos(angle) * distance;
+            if (nav.WalkHeight(x, z, monster.Y) is { } y && nav.CanWalk(x, y, z, monster.X, monster.Z)) return (x, y, z);
+        }
+        return null;
+    }
+
     private Restage? StageResting(GameSession bot, BotMind mind)
     {
+        if ((bot.StatusBits & CombatService.FightBit) != 0) return null; // the emote is refused in combat
         var map = worldData.Map(bot.SceneEntry);
         float angle = (float)(_random.NextDouble() * Math.Tau), r = (float)_random.NextDouble() * 6f;
         var spot = new MapPoint(mind.Anchor!.X + MathF.Sin(angle) * r, mind.Anchor.Y, mind.Anchor.Z + MathF.Cos(angle) * r, bot.Face);
         var at = map?.Standable(spot) ?? spot;
         if (map?.Nav is not { } nav || !nav.IsWalkable(at.X, at.Y, at.Z)) return null;
-        mind.Generation++;
         mind.Sit = true;
+        mind.Cursor = (at.X, at.Y, at.Z);
         Wait(mind, _now, 20, 90);
         return new Restage(bot, at, null);
     }
@@ -161,7 +207,7 @@ internal sealed partial class BotBrain
         float least = float.MaxValue;
         foreach (var unit in _near)
         {
-            if (unit is not MonsterUnit m || claimed.Contains(m) || !Alive(bot, m) || !services.Combat.CanHitMonster(bot, m)) continue;
+            if (unit is not MonsterUnit m || claimed.Contains(m) || !Alive(bot, m) || !InChaseArea(mind, m) || !services.Combat.CanHitMonster(bot, m)) continue;
             float d = Distance(m.X, m.Z, mind.Anchor.X, mind.Anchor.Z) + (float)_random.NextDouble() * 10f;
             if (d < least) (best, least) = (m, d);
         }

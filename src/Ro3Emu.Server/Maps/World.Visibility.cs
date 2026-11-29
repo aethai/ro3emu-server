@@ -88,11 +88,8 @@ public sealed partial class World
                     var state = session.WorldState;
                     state.PreviousPosition = session.Position.Clone(); // the next walk starts here, not from a jump
                     state.Walking = dir != null;
-                    if (dir is { } heading)
-                    {
-                        state.WalkDir = heading;
-                        state.LastWalkUtc = session.UtcNow;
-                    }
+                    state.LastWalkUtc = session.UtcNow; // as SceneService.TeleportInMapAsync does
+                    if (dir is { } heading) state.WalkDir = heading;
                     Index(session);
                     placed.Add(session);
                 }

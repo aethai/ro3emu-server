@@ -127,8 +127,8 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
         await loop.InvokeAsync(() =>
         {
             _online.Add(session);
+            accounts.MarkBotSteady(member.RoleId); // steady first: a bot rousing on an awake map is marked awake
             _brain?.Joined(session);
-            accounts.MarkBotSteady(member.RoleId);
             return Task.CompletedTask;
         });
         return true;

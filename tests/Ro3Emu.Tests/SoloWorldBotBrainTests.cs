@@ -125,6 +125,9 @@ public sealed class SoloWorldBotBrainTests
         Assert.DoesNotContain(BotMind.Phase.Planning, phases);
         int walking = phases.Count(p => p == BotMind.Phase.Walking);
         Assert.True(walking >= 6, $"only {walking} of 40 bots were walking when the player arrived");
+        var nav = server.Service<Ro3Emu.Server.Maps.WorldData>().Map(10100)!.Nav!;
+        var standing = await server.OnLoopAsync(() => Task.FromResult(director.Online.Select(b => b.Position.Clone()).ToArray()));
+        Assert.All(standing, at => Assert.True(nav.IsWalkable(at.X, at.Y, at.Z), $"a bot was placed off the ground at {at}"));
         var starts = await server.OnLoopAsync(() => Task.FromResult(director.Online.ToDictionary(b => b, b => b.Position.Clone())));
         await RunLoopAsync(server, TimeSpan.FromSeconds(20));
         int moved = await server.OnLoopAsync(() => Task.FromResult(starts.Count(p =>

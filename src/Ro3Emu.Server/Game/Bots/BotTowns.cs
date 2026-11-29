@@ -56,13 +56,17 @@ internal sealed class BotTowns(WorldData world, GameData data)
             case WorldNpcKind.Npc when NPCConfig.Get(data, npc.NpcId) is { } row && npc.Name.Length > 0 && row.NoSelected == 0 && row.UnitId != 2:
                 if (row.NPCSubType == TreeSubType && ++trees > MaxTrees) return null;
                 var talk = TalkPosition(npc);
-                bool hub = talk != null || row.Title is { ValueKind: JsonValueKind.Array } || row.Show.Any(s => s is ShownOnMap or ShownOnMinimap);
+                bool hub = talk != null || HasTitle(row) || row.Show.Any(s => s is ShownOnMap or ShownOnMinimap);
                 var front = talk ?? InFront(npc);
                 var stand = map.Standable(new MapPoint(front.X, front.Y, front.Z, 0));
                 return new(stand.X, stand.Y, stand.Z, npc.X, npc.Z, hub ? BotTown.Kind.Hub : BotTown.Kind.Street);
             default: return null;
         }
     }
+
+    /// <summary>A title under the NPC's name (_kTitle holds a text id; untitled NPCs hold [0]).</summary>
+    private static bool HasTitle(NPCConfig row) =>
+        row.Title is { ValueKind: JsonValueKind.Array } title && title.GetArrayLength() > 0 && title[0].TryGetInt64(out long id) && id > 0;
 
     /// <summary>Where the client walks a player to talk to the NPC (scene editor TalkPositions; LC_InteractActions).</summary>
     private static (float X, float Y, float Z)? TalkPosition(WorldNpc npc) =>
@@ -111,7 +115,41 @@ internal sealed class BotTowns(WorldData world, GameData data)
             }
         }
         foreach (var ((a, b), _) in paths) if (!next[a].Contains(b)) next[a].Add(b);
+        Bridge(nav, places, next, paths);
         return new BotTown(places, [.. next.Select(list => (IReadOnlyList<int>)list)], paths);
+    }
+
+    /// <summary>
+    /// Joins parts of the town the nearest-neighbour walks left apart (Prontera splits in two) by the shortest walk between
+    /// them, so no bot is shut in a corner of its town.
+    /// </summary>
+    private static void Bridge(NavGrid nav, List<BotTown.Landmark> places, List<int>[] next,
+        Dictionary<(int From, int To), List<(float X, float Y, float Z)>> paths)
+    {
+        for (int guard = 0; guard < places.Count; guard++)
+        {
+            var main = Component(next, 0);
+            if (main.Count == places.Count) return;
+            var link = Enumerable.Range(0, places.Count).Where(main.Contains)
+                .SelectMany(a => Enumerable.Range(0, places.Count).Where(b => !main.Contains(b)).Select(b => (a, b)))
+                .OrderBy(p => Distance(places[p.a].X, places[p.a].Z, places[p.b].X, places[p.b].Z))
+                .Take(8).Select(p => (p.a, p.b, Path: nav.FindPath(places[p.a].X, places[p.a].Y, places[p.a].Z, places[p.b].X, places[p.b].Z, maxNodes: MaxPathNodes)))
+                .FirstOrDefault(p => p.Path is { Count: > 0 });
+            if (link.Path is not { } path) return;
+            paths[(link.a, link.b)] = path;
+            paths[(link.b, link.a)] = Reverse(path, places[link.a]);
+            next[link.a].Add(link.b);
+            next[link.b].Add(link.a);
+        }
+    }
+
+    private static HashSet<int> Component(List<int>[] next, int start)
+    {
+        var seen = new HashSet<int> { start };
+        var open = new Queue<int>([start]);
+        while (open.TryDequeue(out int at))
+            foreach (int n in next[at]) if (seen.Add(n)) open.Enqueue(n);
+        return seen;
     }
 
     /// <summary>The way back: the waypoints in reverse, ending at the start place.</summary>

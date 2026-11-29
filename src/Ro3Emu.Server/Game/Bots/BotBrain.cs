@@ -265,6 +265,15 @@ internal sealed class BotMind
     /// <summary>Staged sitting at a wake; a staged farmer's first cast waits for this time.</summary>
     internal bool Sit { get; set; }
     internal TimeSpan CastAt { get; set; }
+
+    /// <summary>Takes a plan made on a scratch mind (a wake's staging): everything but its own generation, which moves on.</summary>
+    internal void Adopt(BotMind plan)
+    {
+        Generation++;
+        (State, Until, Anchor, Path, Next, Cursor, LastStep) = (plan.State, plan.Until, plan.Anchor, plan.Path, plan.Next, plan.Cursor, plan.LastStep);
+        (Target, Locked, FightSince, NextBreak, Reanchor) = (plan.Target, plan.Locked, plan.FightSince, plan.NextBreak, plan.Reanchor);
+        (Place, Previous, Sit, CastAt) = (plan.Place, plan.Previous, plan.Sit, plan.CastAt);
+    }
     internal TimeSpan Until { get; set; }
     internal Vec3? Anchor { get; set; }
     internal List<(float X, float Y, float Z)>? Path { get; set; }
