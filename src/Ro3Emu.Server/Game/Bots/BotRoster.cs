@@ -24,8 +24,10 @@ internal sealed partial class BotRoster(AccountStore accounts, RoleStore roles, 
     {
         var usable = towns.Where(town => world.Map(town)?.Born != null).ToArray();
         if (usable.Length == 0) return [];
-        int smallest = usable.Min(town => Math.Max(1, lines.Limits(town).Soft));
-        return [.. usable.SelectMany(town => Enumerable.Repeat(town, Math.Max(1, lines.Limits(town).Soft / smallest)))];
+        // Weights in their exact ratio: 200 and 75 repeat 8 and 3 times (divided by their greatest common divisor).
+        int[] weights = [.. usable.Select(town => Math.Max(1, lines.Limits(town).Soft))];
+        int divisor = weights.Aggregate(weights[0], (a, b) => (int)System.Numerics.BigInteger.GreatestCommonDivisor(a, b));
+        return [.. usable.SelectMany((town, i) => Enumerable.Repeat(town, weights[i] / divisor))];
     }
 
     /// <summary>Bot <paramref name="index"/>'s account and role, creating them the first time; null when it cannot exist.</summary>

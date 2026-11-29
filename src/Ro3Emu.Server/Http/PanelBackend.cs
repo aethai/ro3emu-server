@@ -112,7 +112,7 @@ public sealed partial class PanelBackend(IOptions<ServerOptions> options, Accoun
             var now = clock.GetUtcNow();
             if (_online == null || _online.IsFaulted || _online.IsCanceled || _online.IsCompleted && now - _onlineAt >= OnlineTtl)
             {
-                _online = loop.InvokeAsync(() => Task.FromResult(sessions.All()
+                _online = loop.InvokeAsync(() => Task.FromResult(sessions.Players()
                     .Select(s => s.Role is { } role
                         ? new OnlineRow(role.Id, role.Name, s.Progress?.Career ?? role.Career, s.Progress?.Level ?? role.Level, s.SceneEntry, s.Account ?? "")
                         : null)

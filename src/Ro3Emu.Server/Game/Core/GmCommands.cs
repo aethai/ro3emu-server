@@ -387,7 +387,8 @@ public sealed partial class GmCommands(
         return await scene.EnterSceneAsync(s, target, at) ? null : $"{WarpRefused} to {label} now: the character is changing maps.";
     }
 
-    internal List<GameSession> OnlineRoles() => [.. sessions.All().Where(o => o.Role != null && o.Progress != null)];
+    /// <summary>Online players for GM broadcasts (mail, notices); in-process bots are not players and keep nothing.</summary>
+    internal List<GameSession> OnlineRoles() => [.. sessions.Players().Where(o => o.Role != null && o.Progress != null)];
 
     internal string FormatGoods(IEnumerable<(int Entry, int Count)> goods) =>
         string.Join(", ", goods.Select(g => $"{g.Count} {data.ItemName(g.Entry)} ({g.Entry})"));

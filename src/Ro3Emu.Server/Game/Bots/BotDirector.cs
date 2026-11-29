@@ -72,6 +72,21 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     private async Task<bool> LoginAsync(BotRoster.Member member, CancellationToken stop)
     {
         var session = new GameSession(new BotChannel(), null!, loop.Time) { ViewLimit = 0 };
+        bool joined = false;
+        try
+        {
+            joined = await EnterAsync(session, member, stop);
+            return joined;
+        }
+        finally
+        {
+            // A login cut short (a stop, a scene that never loaded, an error) must not leave a registered half-bot.
+            if (!joined) await DiscardAsync(session);
+        }
+    }
+
+    private async Task<bool> EnterAsync(GameSession session, BotRoster.Member member, CancellationToken stop)
+    {
         var select = new AccountLoginSelectRoleReq { Account = member.Account, AreaId = 1, Id = member.RoleId };
         await loop.InvokeAsync(async () =>
         {
@@ -93,6 +108,12 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
             return Task.CompletedTask;
         });
         return true;
+    }
+
+    private async Task DiscardAsync(GameSession session)
+    {
+        try { await LogoutAsync(session); }
+        catch (Exception e) when (e is OperationCanceledException or InvalidOperationException) { } // the loop already stopped
     }
 
     /// <summary>Waits until <paramref name="done"/> holds, reading it on the loop where the session changes.</summary>

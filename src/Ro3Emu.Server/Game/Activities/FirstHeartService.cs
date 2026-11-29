@@ -192,7 +192,7 @@ public sealed partial class FirstHeartService : IGameTicker
     private void MarkDirty(GameSession s)
     {
         if (!_loop.IsOnLoop) { _loop.PostRuntime(() => { MarkDirty(s); return Task.CompletedTask; }); return; }
-        if (Ready(s)) _dirty.Add(s);
+        if (Ready(s) && !s.IsBot) _dirty.Add(s); // a bot's First Heart state is never saved
     }
 
     /// <summary>Hook-marked roles every second, every role once per five seconds (a day opening, a login day counted).</summary>
