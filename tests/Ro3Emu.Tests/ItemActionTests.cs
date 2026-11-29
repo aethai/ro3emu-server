@@ -424,7 +424,7 @@ public sealed class ItemActionTests : IAsyncLifetime
             && Math.Abs(Session("alice").Position.Z - target.Z) < 0.5f, "teleported to point 2895");
         Assert.Equal(0, Count(alice, 1002005));
 
-        await Task.Delay(200); // _kCDGroup [3,100]: the wings share a 100 ms group cooldown
+        _clock.Advance(TimeSpan.FromMilliseconds(200)); // _kCDGroup [3,100]: the wings share a 100 ms group cooldown
         using var sw = alice.Inbox.Expect(e => e.IsGame(MsgId.SwitchSceneLine) && SwitchSceneLineResp.Parser.ParseFrom(e.Body).SceneEntry == 10220);
         Assert.Equal(0, await Use(alice, 1002006));
         await sw.WaitAsync(Wait);
