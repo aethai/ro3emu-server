@@ -56,6 +56,7 @@ public sealed partial class ResonancePassives
         combat.PlayerKilled.Subscribe(OnPlayerKilledAsync);
         combat.DamageAdjusters.Subscribe(MelodyVulcanDamage);
         combat.MonsterDamageApplied.Subscribe(BubblesTakeDamageAsync);
+        combat.ResonanceBuffAllowed = PsalmShieldAllowed;
     }
 
     private static bool Holds(GameSession s, int row) => s.ResonanceSkills.Length > 0 && Array.IndexOf(s.ResonanceSkills, row) >= 0;
@@ -123,6 +124,8 @@ public sealed partial class ResonancePassives
                 await ApplyBubblesAsync(s, action.Row, Struck(processed, hit));
                 break;
         }
+        // After Baptism's phrases: a Low Hum or Organum that finishes the Judex target must not take the phrases away.
+        await ArchBishopAsync(s, cast, action, processed, hit);
     }
 
     /// <summary>

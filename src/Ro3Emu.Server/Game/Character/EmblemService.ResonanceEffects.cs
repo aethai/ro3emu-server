@@ -15,7 +15,8 @@ public sealed partial class EmblemService
     internal const int PixelThrust = 11130501, ElectroRock = 11130701, GuardiansMight = 11164501,
         ElementalEnsemble = 11230501, MixedAccompaniment = 11230701, CoordinatedHunt = 11336401, RhythmicWarg = 11336601,
         Organum = 11431001, Baptism = 11431401, Encore = 11533001, FreestyleRap = 11533101, MelodyCannon = 11631201,
-        MelodyVulcan = 11631401, AbsoluteDefense = 11164701;
+        MelodyVulcan = 11631401, AbsoluteDefense = 11164701, Consonance = 11430101, Rhythm = 11430401, Psalm = 11430601,
+        Chorus = 11430801, Murmur = 11431201, SacredMusicIncarnate = 11431601;
 
     /// <summary>Resonance row -> the BuffConfig rows whose skill tuples apply while it is held.</summary>
     private static readonly Dictionary<int, int[]> ResonanceModeBuffs = new()
@@ -43,6 +44,15 @@ public sealed partial class EmblemService
         // "[Melody Vulcan] Damage Increase ${1}%": Season Vulcan Cannon Switch BD 11631401 sets 16313 to mode 2
         // (1.05x _kDamageParam1).
         [MelodyVulcan] = [11631401],
+        // "[Highness Heal] restores HP to you and the targeted ST ally, while granting both ... a damage-absorbing Shield":
+        // Psalm 11430601 sets 14301 to mode 1 (S1_Poem, show 114307, _kBuff1 the Psalm shield; its cooldown: ResonancePassives).
+        [Psalm] = [11430601],
+        // "[Radiant Holy Light]'s ATK coefficient for percentage-based HP recovery increases by ${1}%": Chorus 11430801 sets
+        // 14303 to mode 1 (Choral, show 114309, _kDamageParam1 115000 where mode 0 has 55000).
+        [Chorus] = [11430801],
+        // "Extends the duration of your [Holy Spirit Surge] to ${1} seconds": Divinity True Form 11431601 sets 14312 to mode 1
+        // (Godheadstatus, show 114315, _kBuff1 Sacred Music True Form 11431501 for 13000 ms).
+        [SacredMusicIncarnate] = [11431601],
     };
 
     /// <summary>
