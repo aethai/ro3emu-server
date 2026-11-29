@@ -103,7 +103,7 @@ internal sealed partial class BotBrain
     }
 
     /// <summary>A walk along a cached path from the bot's place (no search on the loop or off it).</summary>
-    private void Follow(GameSession bot, BotMind mind, List<(float X, float Y, float Z)> path, TimeSpan now)
+    private static void Follow(GameSession bot, BotMind mind, List<(float X, float Y, float Z)> path, TimeSpan now)
     {
         mind.Generation++;
         mind.Path = path;
