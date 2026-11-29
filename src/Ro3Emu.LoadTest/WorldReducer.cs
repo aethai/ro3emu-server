@@ -26,7 +26,13 @@ public sealed class WorldReducer(int maxEntities = 4096)
     private SceneLocation _location = SceneLocation.Unknown;
     public SceneLocation Location => Volatile.Read(ref _location);
     public Action<MovementChangeNtf>? OnMovement { get; set; }
+    /// <summary>The server moved this player (a refused walk snapped back, a teleport): its new position.</summary>
+    public Action<Vec3>? OnSelfMoved { get; set; }
     public Action<GetRewardNotify>? OnReward { get; set; }
+    /// <summary>A unit in view went dead (31049 State Dead): its uid.</summary>
+    public Action<ulong>? OnDeath { get; set; }
+    /// <summary>The server's cooldown notice for this player (31113): skill or group, and how long from now it runs.</summary>
+    public Action<SkillCdNotify>? OnCooldown { get; set; }
     public Action<ClimTowerEndNotify>? OnTowerEnd { get; set; }
     public int MaxVisible { get; private set; }
     public long InboundBytes { get; private set; }
@@ -56,6 +62,8 @@ public sealed class WorldReducer(int maxEntities = 4096)
     public void Observe(BotEvent e)
     {
         GetRewardNotify? reward = null;
+        SkillCdNotify? cooldown = null;
+        List<ulong>? died = null;
         ClimTowerEndNotify? towerEnd = null;
         lock (_lock)
         {
@@ -113,6 +121,7 @@ public sealed class WorldReducer(int maxEntities = 4096)
                     {
                         if (movement.MovementInfo != null) _entities[(ulong)movement.Uid].MovementInfo = movement.MovementInfo;
                         OnMovement?.Invoke(movement);
+                        if ((ulong)movement.Uid == _selfUid && movement.MovementInfo?.Pos is { } moved) OnSelfMoved?.Invoke(moved.Clone());
                     }
                 }
                 else if (e.MsgId == CharacterService.AoiAttrChange)
@@ -122,13 +131,20 @@ public sealed class WorldReducer(int maxEntities = 4096)
                 }
                 else if (e.MsgId == CharacterService.EntityBaseChange)
                 {
-                    var update = EntityChange.Parser.ParseFrom(e.Body);
-                    foreach (var entity in update.Bases)
+                    // 31049 is a single partial EntityBase (the client's LC_Scene_Sync._syncEntityBaseViewChange reads its uuid).
+                    var entity = EntityBase.Parser.ParseFrom(e.Body);
                     {
-                        if (!_entities.ContainsKey(entity.Uuid)) Fault($"entity update before base: {entity.Uuid}");
-                        // 31049 carries a partial EntityBase; keep the original identity and position.
+                        if (!_entities.TryGetValue(entity.Uuid, out var known)) Fault($"entity update before base: {entity.Uuid}");
+                        // 31049 carries a partial EntityBase; keep the original identity and position, take a death.
+                        else if (entity.State == EntityState.Dead && known.State != EntityState.Dead)
+                        {
+                            known.State = EntityState.Dead;
+                            (died ??= []).Add(entity.Uuid);
+                        }
                     }
                 }
+                else if (e.MsgId == CombatService.SkillCdUpdate)
+                    cooldown = SkillCdNotify.Parser.ParseFrom(e.Body);
                 else if (e.MsgId == CharacterService.GetRewardNotify)
                     reward = GetRewardNotify.Parser.ParseFrom(e.Body);
                 else if (e.MsgId == TowerService.End)
@@ -142,6 +158,8 @@ public sealed class WorldReducer(int maxEntities = 4096)
             }
         }
         if (reward != null) OnReward?.Invoke(reward);
+        if (cooldown != null) OnCooldown?.Invoke(cooldown);
+        if (died != null && OnDeath is { } death) foreach (ulong uid in died) death(uid);
         if (towerEnd != null) OnTowerEnd?.Invoke(towerEnd);
     }
 
@@ -188,7 +206,7 @@ public sealed class WorldReducer(int maxEntities = 4096)
 
     public EntityBase[] Monsters()
     {
-        lock (_lock) return [.. _entities.Values.Where(x => x.EntityType == 1 && x.MovementInfo?.Pos != null).Select(x => x.Clone())];
+        lock (_lock) return [.. _entities.Values.Where(x => x.EntityType == 1 && x.State != EntityState.Dead && x.MovementInfo?.Pos != null).Select(x => x.Clone())];
     }
 
     public bool Sees(long role) { lock (_lock) return _entities.ContainsKey((ulong)role) && (ulong)role != _selfUid; }

@@ -57,4 +57,21 @@ public sealed class LoadTestReplyStateTests
         Assert.Equal(1, measured.CurrentEntities);
         Assert.Equal(1, measured.MaxVisiblePlayers);
     }
+
+    [Fact]
+    public void A31049DeathRemovesTheMonsterFromTargetsAndIsReported()
+    {
+        var reducer = new WorldReducer();
+        var died = new List<ulong>();
+        reducer.OnDeath = died.Add;
+        var view = new AoIViewChangeData();
+        view.Bases.Add(new EntityBase { Uuid = 77, EntityType = 1, MovementInfo = new MovementInfo { Pos = new Vec3 { X = 1, Y = 0, Z = 1 } } });
+        reducer.Observe(new BotEvent(BotEventKind.Game) { MsgId = GameAoiSink.SyncAoiView, Body = view.ToByteArray() });
+        Assert.Single(reducer.Monsters());
+        reducer.Observe(new BotEvent(BotEventKind.Game)
+        { MsgId = Ro3Emu.Server.Game.CharacterService.EntityBaseChange, Body = new EntityBase { Uuid = 77, State = EntityState.Dead }.ToByteArray() });
+        Assert.Empty(reducer.Monsters());
+        Assert.Equal([77UL], died);
+        Assert.Empty(reducer.Snapshot().Faults);
+    }
 }

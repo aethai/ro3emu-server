@@ -921,6 +921,16 @@ public sealed class BotActor(string account, BotClient bot, WorldReducer reducer
     public SceneLocation Location => Reducer.Location;
     public int LineNumber => Location.LineNumber;
     public float HomeX { get; set; }
+    /// <summary>Environment.TickCount64 of the farmer's last step (0 before the first).</summary>
+    public long LastStepAt { get; set; }
+    /// <summary>Until when an accepted cast holds the farmer in place (the server's HoldWalk), Environment.TickCount64.</summary>
+    public long HoldUntil { get; set; }
+    /// <summary>The farmer's route to its target over the map's nav grid, the next point first.</summary>
+    public Queue<(float X, float Y, float Z)> Route { get; } = new();
+    private Vec3? _snap;
+    /// <summary>Records where the server moved the farmer; called on the receive path, taken on the farmer's task.</summary>
+    public void SnapTo(Vec3 at) => Interlocked.Exchange(ref _snap, at);
+    public Vec3? TakeSnap() => Interlocked.Exchange(ref _snap, null);
     public float HomeZ { get; set; }
     public float X { get; set; }
     public float Y { get; set; }
