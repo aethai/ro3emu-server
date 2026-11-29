@@ -39,6 +39,8 @@ public sealed partial class AccountStore
     /// one holds <see cref="BotAwake"/>.</summary>
     private readonly ConcurrentDictionary<long, long> _steadyBotRoles = new();
     private const long BotAwake = long.MaxValue;
+    /// <summary>Asleep since its login, with no grace: it did nothing yet that a write could finish.</summary>
+    private const long SteadyAsleep = long.MinValue;
     private long _botWrites;
 
     /// <summary>
@@ -46,18 +48,18 @@ public sealed partial class AccountStore
     /// the same plans, receipts and revisions. Asleep they do nothing, so no plan may write them (<see cref="BotWrites"/>
     /// counts any). The login's own writes come before this and are not counted.
     /// </summary>
-    internal void MarkBotSteady(long role) => _steadyBotRoles.TryAdd(role, 0); // asleep, with no grace: it did nothing yet
+    internal void MarkBotSteady(long role) => _steadyBotRoles.TryAdd(role, SteadyAsleep);
 
     /// <summary>The bot's map woke (BotBrain): its writes are a player's from now on.</summary>
-    internal void MarkBotAwake(long role)
-    {
-        if (_steadyBotRoles.ContainsKey(role)) _steadyBotRoles[role] = BotAwake;
-    }
+    internal void MarkBotAwake(long role) => SetBotSleep(role, BotAwake);
 
     /// <summary>The bot's map fell asleep (BotBrain): after <see cref="BotSleepGrace"/> any write of it is counted.</summary>
-    internal void MarkBotAsleep(long role)
+    internal void MarkBotAsleep(long role) => SetBotSleep(role, Stopwatch.GetTimestamp());
+
+    /// <summary>Only a steady bot changes: one that logged out meanwhile is not added back.</summary>
+    private void SetBotSleep(long role, long value)
     {
-        if (_steadyBotRoles.ContainsKey(role)) _steadyBotRoles[role] = Stopwatch.GetTimestamp();
+        if (_steadyBotRoles.TryGetValue(role, out long prior)) _steadyBotRoles.TryUpdate(role, value, prior);
     }
 
     internal void ForgetBot(long role) => _steadyBotRoles.TryRemove(role, out _);
@@ -71,7 +73,7 @@ public sealed partial class AccountStore
         foreach (var key in plan.RoleWrites)
         {
             if (!_steadyBotRoles.TryGetValue(key.RoleId, out long asleepSince) || asleepSince == BotAwake ||
-                Stopwatch.GetElapsedTime(asleepSince) < BotSleepGrace) continue;
+                asleepSince != SteadyAsleep && Stopwatch.GetElapsedTime(asleepSince) < BotSleepGrace) continue;
             Interlocked.Increment(ref _botWrites);
             if (_log != null) LogBotWrite(_log, plan.Label, key.RoleId);
             return;

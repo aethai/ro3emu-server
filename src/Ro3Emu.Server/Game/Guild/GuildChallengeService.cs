@@ -739,7 +739,8 @@ public sealed partial class GuildChallengeService : IGameTicker
             _testCycle = null;
             _schedule.TestWindows.Remove(Activity);
         }
-        await RoleFanout.EachAsync(_sessions.All().Where(s => s.Role != null && s.Activities.DailyReady), async s =>
+        // Not bots: the daily reconcile would roll a sleeping bot's day over outside DailyActivityService.Tick's paced reset.
+        await RoleFanout.EachAsync(_sessions.Players().Where(s => s.Role != null && s.Activities.DailyReady), async s =>
         {
             await _daily.SyncEventsAsync(s);
             if (Guild(s) is { } guild) await EnsureStateAsync(guild.Id, s.Role!.Id);

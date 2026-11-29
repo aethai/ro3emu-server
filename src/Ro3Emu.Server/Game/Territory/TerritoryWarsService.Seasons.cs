@@ -149,7 +149,8 @@ public sealed partial class TerritoryWarsService
             transaction.WithEventEconomy(economy);
         var committed = await _roles.CommitAsync(transaction, "territory/season-rollover");
         var next = JsonSerializer.Deserialize<WorldState>((byte[])committed[receipt]!)!;
-        foreach (var peer in _sessions.All().Where(s => s.Role != null && s.Instances.TerritoryWars != null))
+        // Bots (Ro3Emu:SoloWorld) take no part in territory wars yet: their role state is projected at their next login.
+        foreach (var peer in _sessions.Players().Where(s => s.Role != null && s.Instances.TerritoryWars != null))
             _seasonRoleProjectionPending.Add(peer.Role!.Id);
         _seasonCleanupState = state;
         try
