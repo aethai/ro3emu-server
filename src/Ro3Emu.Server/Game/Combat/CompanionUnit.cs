@@ -92,6 +92,9 @@ internal sealed class CompanionUnit(CompanionUnit.Kit kit, World world, CombatSe
     /// <summary>(inferred) The next cast may start after this one's action and the AI's attack tick.</summary>
     public static long NextAttackMs(Kit kit, Skill skill, long now) => now + Math.Max(skill.ActionMs, kit.AttackTickMs);
 
+    /// <summary>Follows and fights for its owner: never rests (inferred).</summary>
+    internal override bool Resting => false;
+
     public override void Tick(MapInstance map, GameTime time)
     {
         if (Dead || Hp <= 0) return;

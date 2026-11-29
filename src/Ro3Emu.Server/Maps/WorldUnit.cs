@@ -49,8 +49,11 @@ public abstract class WorldUnit
     /// <summary>Called by the map's tick (AI, regeneration...).</summary>
     public virtual void Tick(MapInstance map, GameTime time) { }
 
-    /// <summary>Its tick has nothing to do while no player is on its map (<see cref="MapInstance.Tick"/>).</summary>
-    internal virtual bool Resting => false;
+    /// <summary>Its tick has nothing to do while no player is on its map (<see cref="MapInstance.Tick"/>). A unit without a
+    /// tick of its own (a gathering node, a stall, a chest) always rests: one that did not kept its whole map, every monster
+    /// on it included, ticking 20 times a second after the last player left, so each map visited added loop work for the
+    /// life of the process (#667). A unit with a tick of its own says when it rests.</summary>
+    internal virtual bool Resting => true;
 
     public Vec3 Pos => new() { X = X, Y = Y, Z = Z };
 }

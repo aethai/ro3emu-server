@@ -132,6 +132,9 @@ public sealed class TowerPetUnit : WorldUnit
     internal int ActionMsFor(AttackSkill skill) => skill.AttackSpeedInfluenced
         ? (int)Math.Max(200, Math.Ceiling(skill.ActionMs * 100.0 / Math.Max(1, CombatStats[AttributeId.BaseAspd]))) : skill.ActionMs;
 
+    /// <summary>Fights in its tower room: never rests (inferred).</summary>
+    internal override bool Resting => false;
+
     public override void Tick(MapInstance map, GameTime time)
     {
         if (Dead || Hp <= 0 || _owner.Dead || _owner.SceneLoading || _owner.Instances.TowerAttempt is not { Loaded: true, Settled: false } a
