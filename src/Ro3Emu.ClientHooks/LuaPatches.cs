@@ -121,6 +121,7 @@ namespace Ro3Emu.ClientHooks
                 GuildOverhead.Install(manager, (Obf_R.Obf_Cf)env, global);
                 NpcActComponents.Install((Obf_R.Obf_Cf)env, global, global.Obf_RuA<Obf_R.Obf_ff>("LC_Unit_NPC")
                     ?? Module(manager, global, "lc_unit_npc"), Module(manager, global, "lua_unitactconfig"));
+                GraphicsEnhancer.Install(global);
                 Debug.Log("[Ro3Emu.LuaPatches] lc_itemshowfunc: " + added + " card show-func method(s) added; stall name limit "
                     + (param != null ? StallNameMaxLength.ToString() : "not set (publicparamconfig missing)"));
             }
