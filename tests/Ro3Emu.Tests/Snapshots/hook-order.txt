@@ -2,7 +2,8 @@ AppraisalService.Appraised (1)
   AchievementService.<.ctor> lambda
 AuctionService.GuildBid (1)
   TaskService.OnGuildAuctionBid
-BuffService.Changed (4)
+BuffService.Changed (5)
+  ResonancePassives.RuneKnightBuffsChangedAsync
   SkillCastingService.RefreshSkillParametersAsync
   SkillService.RefreshFollowUpsAsync
   TalentProcs.OnBuffsChangedAsync
