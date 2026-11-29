@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 
@@ -129,7 +130,7 @@ public abstract partial class GateListener(IPAddress address, int port, ILogger 
             // must retain its chance to flush queued output before the socket closes.
             outstanding = [.. _serves.Values.Select(s => s.Task)];
         }
-        try { await Task.WhenAll(outstanding).WaitAsync(TimeSpan.FromSeconds(5), cancellationToken); }
+        try { await WaitForServesAsync(Task.WhenAll(outstanding), cancellationToken); }
         catch (Exception e) when (e is TimeoutException || (e is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
             DrainSucceeded = false;
@@ -139,6 +140,44 @@ public abstract partial class GateListener(IPAddress address, int port, ILogger 
         {
             DrainSucceeded = false;
             Log.LogError(e, "{Name} serve drain failed", Name);
+        }
+    }
+
+    /// <summary>
+    /// How long a stop may still wait for the open connections to finish closing (each runs its player's logout). The
+    /// game gate shares the realm's whole stop budget with the game loop (Ro3Emu:ShutdownDrainSeconds).
+    /// </summary>
+    /// <remarks>Null: this gate's own <see cref="DefaultDrain"/> from the start of its stop.</remarks>
+    protected virtual TimeSpan? SharedDrainRemaining() => null;
+
+    internal static readonly TimeSpan DefaultDrain = TimeSpan.FromSeconds(5);
+
+    /// <summary>Waits for the connections in slices, reporting how many are left, until they finish or the budget is spent.</summary>
+    private async Task WaitForServesAsync(Task all, CancellationToken cancellationToken)
+    {
+        long started = Stopwatch.GetTimestamp();
+        TimeSpan Left()
+        {
+            var left = SharedDrainRemaining() ?? DefaultDrain - Stopwatch.GetElapsedTime(started);
+            return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+        }
+        var slice = TimeSpan.FromSeconds(5);
+        while (true)
+        {
+            if (all.IsCompleted) { await all; return; }
+            var left = Left();
+            // A budget spent by an earlier stage fails only a gate that still has connections open.
+            if (left == TimeSpan.Zero) throw new TimeoutException();
+            try
+            {
+                await all.WaitAsync(left < slice ? left : slice, cancellationToken);
+                return;
+            }
+            catch (TimeoutException) when (Left() > TimeSpan.Zero)
+            {
+                double seconds = Left().TotalSeconds;
+                if (Log.IsEnabled(LogLevel.Information)) LogDrainProgress(Log, Name, OutstandingServeTasks, seconds);
+            }
         }
     }
 
@@ -187,6 +226,9 @@ public abstract partial class GateListener(IPAddress address, int port, ILogger 
     // The reasons are the framing's and protobuf's own short messages, not client text.
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Name}: {Remote} sent data that is not a client frame ({Reason}); closing ({Suppressed} more since the last such line)")]
     private static partial void LogNotAFrame(ILogger logger, string name, string remote, string reason, long suppressed);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Shutdown: {Name} waits for {Count} connections to log out, {Seconds:F0} s left")]
+    private static partial void LogDrainProgress(ILogger logger, string name, int count, double seconds);
 
     // Anyone on the internet can trigger these once per connection: at most one line each per 10 s for this gate.
     private readonly Micro.LogThrottle _notAFrameLog = new(), _handshakeLog = new(), _crowdedLog = new();

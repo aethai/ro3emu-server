@@ -303,7 +303,8 @@ internal static class Flows
         if (server == null) return;
         bool running = !server.HasExited;
         if (running) Ui.Step("Stopping the server");
-        server.Stop(TimeSpan.FromSeconds(30));
+        // A host with many players online logs them all out before it exits (Ro3Emu:ShutdownDrainSeconds plus 30 s).
+        server.Stop(TimeSpan.FromSeconds(180));
         server.Dispose();
         if (running) Ui.Ok($"stopped. Your characters are saved in {SetupHome.DataDir}.");
     }

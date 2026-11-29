@@ -27,6 +27,7 @@ public sealed partial class MicroGateServer(
     private const ushort MicroResponse = 34;
 
     protected override string Name => "MicroGate";
+    protected override TimeSpan? SharedDrainRemaining() => loop?.DrainRemaining();
 
     protected override bool IsSignedIn(PhonestChannel channel) => (channel.Session as MicroSession)?.Account != null;
 

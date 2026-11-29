@@ -199,6 +199,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     /// <summary>Rejects new ordinary work while retaining already admitted continuations.</summary>
     public void Quiesce()
     {
+        StartDrainClock();
         lock (_lifecycle)
         {
             if (_phase == GameLoopPhase.Accepting) _phase = GameLoopPhase.Quiescing;
@@ -513,7 +514,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
             return;
         }
         if (IsOnLoop) return;
-        try { await _workerExited.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken); }
+        try { await WaitForDrainAsync(cancellationToken); }
         catch (Exception e) when (e is TimeoutException || (e is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
             lock (_lifecycle)

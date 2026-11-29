@@ -425,6 +425,59 @@ public sealed class GameLoopTests : IAsyncLifetime
     }
 
     [Fact]
+    public void DrainBudgetCountsFromQuiesce()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance) { DrainBudget = TimeSpan.FromSeconds(30) };
+        loop.Quiesce();
+        var left = loop.DrainRemaining();
+        Assert.InRange(left, TimeSpan.FromSeconds(25), TimeSpan.FromSeconds(30));
+        // One budget for the whole stop: every later caller sees the same clock, not a fresh 30 seconds.
+        loop.DrainBudget = TimeSpan.Zero;
+        Assert.Equal(TimeSpan.Zero, loop.DrainRemaining());
+    }
+
+    [Fact]
+    public async Task GateStopWaitsOnlyForTheSharedStopBudget()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance) { DrainBudget = TimeSpan.FromSeconds(1) };
+        int port = TestPorts.FreePort();
+        using var gate = new SuspendedGate(port, drain: loop);
+        await gate.StartAsync(default);
+        using var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        await client.ConnectAsync(IPAddress.Loopback, port);
+        await client.SendAsync(new byte[] { 2, 0, 0, 0, 1, 0 }, SocketFlags.None);
+        await gate.Entered.WaitAsync(TimeSpan.FromSeconds(5));
+        loop.Quiesce();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        await gate.StopAsync(default);
+        // The realm's budget (1 s here), not the gate's own 5 s fallback.
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(4), $"stop took {watch.Elapsed}");
+        Assert.False(gate.DrainSucceeded);
+        gate.Release();
+        await gate.Disconnected.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task SpentBudgetFailsNoStageThatHasNothingLeft()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance) { DrainBudget = TimeSpan.Zero };
+        await loop.StartAsync(default);
+        int port = TestPorts.FreePort();
+        using var gate = new SuspendedGate(port, drain: loop);
+        await gate.StartAsync(default);
+        loop.Quiesce();
+        // An earlier stage used the whole budget; an idle gate and an idle loop still stop cleanly.
+        await gate.StopAsync(default);
+        await loop.StopAsync(default);
+        Assert.True(gate.DrainSucceeded);
+        Assert.True(loop.DrainStatus.Clean);
+    }
+
+    [Fact]
+    public void ShutdownDrainSecondsOutsideItsRangeIsRefused() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => Ro3Emu.Server.ServerHost.ResolveOptions(["--Ro3Emu:ShutdownDrainSeconds=1"]));
+
+    [Fact]
     public async Task UnstartedAdmittedWorkIsReportedAsDebt()
     {
         using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
@@ -637,8 +690,10 @@ public sealed class GameLoopTests : IAsyncLifetime
         public void Tick(GameTime time) => callback();
     }
 
-    private sealed class SuspendedGate(int port, bool respond = false, GameLoop? admission = null) : GateListener(IPAddress.Loopback, port, NullLogger.Instance)
+    private sealed class SuspendedGate(int port, bool respond = false, GameLoop? admission = null, GameLoop? drain = null)
+        : GateListener(IPAddress.Loopback, port, NullLogger.Instance)
     {
+        protected override TimeSpan? SharedDrainRemaining() => drain?.DrainRemaining();
         private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _disconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
