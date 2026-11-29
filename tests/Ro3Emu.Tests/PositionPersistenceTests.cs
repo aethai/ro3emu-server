@@ -239,6 +239,36 @@ public sealed class PositionPersistenceTests(ITestOutputHelper output) : IAsyncL
     }
 
     [Fact]
+    public async Task ConcurrentLogoutsEachWriteTheirFinalPositionAndOfflineBuffs()
+    {
+        var loop = Service<GameLoop>();
+        var roles = Service<RoleStore>();
+        var players = new List<(BotClient Bot, GameSession Session, long Role, float X)>();
+        for (int i = 0; i < 3; i++)
+        {
+            var (bot, s) = await InWorld("Leaver" + i);
+            var start = await OnLoop(() => s.Position.Clone());
+            float x = start.X + 0.25f * (i + 1);
+            // Moved without marking the lazy part: only the logout's own barrier can store this position.
+            await loop.InvokeAsync(() =>
+            {
+                s.Position = new Romsg.Vec3 { X = x, Y = start.Y, Z = start.Z };
+                return Task.CompletedTask;
+            });
+            players.Add((bot, s, s.Role!.Id, x));
+        }
+        var owners = players.Select(p => p.Session.Owner!).ToArray();
+        // Their final writes overlap on the writer instead of running one after another on the loop.
+        await Task.WhenAll(players.Select(p => p.Bot.DisposeAsync().AsTask()));
+        foreach (var owner in owners) await Eventually(() => owner.State == RoleOwnerState.Detached);
+        foreach (var p in players)
+        {
+            Assert.Equal(p.X, StoredX(p.Role), 3);
+            Assert.NotNull(roles.LoadOfflineBuffs(p.Role));
+        }
+    }
+
+    [Fact]
     public async Task FreshPositionRetryCannotCrossDeletedRoleEpoch()
     {
         var (bot, _) = await InWorld("EpochOwner");

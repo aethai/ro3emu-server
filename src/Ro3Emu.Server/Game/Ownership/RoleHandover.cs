@@ -81,6 +81,9 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
         }
     }
 
+    /// <summary>Reads after the first when commits of different parts land during the awaited reads.</summary>
+    private const int FenceRereads = 2;
+
     private static bool Behind(RoleRevisionVector durable, RoleOwner owner) =>
         owner.Revisions.Any(part => durable.Revision(part.Key) < part.Value);
 
@@ -113,8 +116,10 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
             }
             PhaseForTest?.Invoke("BeforeFence", session);
             var durable = await ReadFenceAsync(owner.RoleId);
-            // The read is awaited: a commit recorded on the loop meanwhile is already in SQL, so one more read sees it.
-            if (Behind(durable, owner)) durable = await ReadFenceAsync(owner.RoleId);
+            // The read is awaited: a commit recorded on the loop meanwhile is already in SQL, so another read sees it.
+            for (int reread = 0; reread < FenceRereads && !durable.Deleted && durable.Epoch == owner.LifecycleEpoch &&
+                Behind(durable, owner); reread++)
+                durable = await ReadFenceAsync(owner.RoleId);
             if (durable.Deleted || durable.Epoch != owner.LifecycleEpoch || Behind(durable, owner))
                 throw new InvalidOperationException($"Role {owner.RoleId} handover revision fence failed.");
             owner.Revisions = durable.Parts;
