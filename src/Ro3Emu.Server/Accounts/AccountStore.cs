@@ -481,6 +481,7 @@ public sealed partial class AccountStore : IDisposable
     {
         plan.ResolveRoleWrites(this);
         FlushStagedFor(plan);
+        ObserveBotWrite(plan);
         var roles = plan.RolePins.Concat(plan.RoleWrites.Select(key => key.RoleId)).Distinct().ToArray();
         if (roles.Length != 0 && plan.ExpectedRevisions is null)
             throw new InvalidOperationException($"Role-writing plan {plan.Label} has no captured lifecycle vector.");

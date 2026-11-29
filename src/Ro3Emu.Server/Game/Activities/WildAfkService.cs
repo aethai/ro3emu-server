@@ -746,7 +746,7 @@ public sealed partial class WildAfkService : IGameTicker
     {
         // Still every session once a second (accrual and suspension follow the clock), each in its own tick.
         if (_phases.Due(time.Now) is not { } due) return;
-        foreach (var s in _sessions.All().Where(s => s.Role != null && s.Activities.WildAfk != null && due[SecondPhases.PhaseOf(s)]).ToArray())
+        foreach (var s in _sessions.Players().Where(s => s.Role != null && s.Activities.WildAfk != null && due[SecondPhases.PhaseOf(s)]).ToArray())
         {
             var state = s.Activities.WildAfk!;
             if (!_pendingReconciles.Add(state)) continue;

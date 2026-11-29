@@ -741,7 +741,7 @@ public sealed partial class AchievementService : IGameTicker
     {
         if (time.Now - _lastTick < ProbeEvery) return;
         _lastTick = time.Now;
-        var all = _sessions.All();
+        var all = _sessions.Players();
         var probe = new HashSet<GameSession>(_dirty);
         _dirty.Clear();
         if (all.Count > 0)

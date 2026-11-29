@@ -217,8 +217,9 @@ public sealed class ServerMetrics : IDisposable
             sessions = new
             {
                 capturedUtc = census.CapturedUtc,
-                login = census.Login, loading = census.Roles.Count(s => s.Loading),
-                inWorld = census.Roles.Count(s => !s.Loading),
+                login = census.Login, loading = census.Roles.Count(s => s.Loading && !s.Bot),
+                inWorld = census.Roles.Count(s => !s.Loading && !s.Bot),
+                bots = census.Roles.Count(s => s.Bot),
                 byMap = census.Roles.GroupBy(s => s.Map).Select(g => new
                 {
                     map = g.Key.SceneEntry, line = g.Key.LineNumber,

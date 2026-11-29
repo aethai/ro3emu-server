@@ -92,7 +92,7 @@ public sealed partial class DailyActivityService : IRoleLifecycle
         builder.OnLoad(RoleLifecycleOrder.LoadDaily, "DailyActivityService.Load", s => Load(s));
         builder.OnLogin(RoleLifecycleOrder.LoginDaily, "DailyActivityService.Login", s => LoginAsync(s));
         builder.OnLeave(RoleLifecycleOrder.LeaveDailyBoundary, "daily boundary", "DailyActivityService.Reconcile",
-            s => ReconcileAsync(s), condition: ctx => !ctx.DeferDailyBoundary);
+            s => ReconcileAsync(s), condition: ctx => !ctx.DeferDailyBoundary && !ctx.Session.IsBot);
     }
 }
 
@@ -421,7 +421,7 @@ public sealed partial class WildAfkService : IRoleLifecycle
             // afterward on the captured state so an award earned during that final tick still defers daily reset.
             await LeaveAsync(s);
             ctx.DeferDailyBoundary = PendingDailyAward(afkState, s.Activities.Daily, s.Tasks, s.Activities.DailyRows);
-        });
+        }, condition: ctx => !ctx.Session.IsBot); // a bot's AFK state is never saved
     }
 }
 

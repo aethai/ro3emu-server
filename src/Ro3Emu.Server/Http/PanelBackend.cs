@@ -61,7 +61,7 @@ public sealed partial class PanelBackend(IOptions<ServerOptions> options, Accoun
 
     public bool IsAdmin(string account) => staff.RoleOf(account) != PanelRole.None;
 
-    public int PlayersOnline() => census.Current.Roles.Count;
+    public int PlayersOnline() => census.Current.Roles.Count(r => !r.Bot);
 
     /// <summary>Read at most once per <see cref="LevelBoardTtl"/>: the home page asks on every visit.</summary>
     public async Task<PanelCounts> CountsAsync()

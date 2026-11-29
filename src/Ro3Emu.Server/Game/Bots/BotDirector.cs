@@ -1,0 +1,146 @@
+using Google.Protobuf;
+using Microsoft.Extensions.Options;
+using Romsg;
+using Ro3Emu.Server.Accounts;
+using Ro3Emu.Server.Maps;
+
+namespace Ro3Emu.Server.Game.Bots;
+
+/// <summary>
+/// Logs the realm's in-process players in at start (Ro3Emu:SoloWorld:Bots) and out at a stop. A bot is a GameSession on a
+/// <see cref="BotChannel"/> that goes through the same handlers as a client: LOGIN_ROLE_SELECT, then SCENE_LOADED with a
+/// view of 0 players. Registered after the core services, so it stops before the loop quiesces (the gates' drain never
+/// sees bots).
+/// </summary>
+public sealed partial class BotDirector(IOptions<ServerOptions> options, AccountStore accounts, RoleStore roles, WorldData world,
+    PublicLineManager lines, SessionRegistry sessions, GameMessageHandler messages, RoleSessionService roleSessions, GameLoop loop,
+    ILogger<BotDirector> log) : IHostedService, IDisposable
+{
+    /// <summary>Bots logging in at once: the loop and the writer stay free for players while a realm fills.</summary>
+    private const int LoginBatch = 20;
+    /// <summary>Bots logging out at once at a stop.</summary>
+    private const int LogoutBatch = 256;
+    private static readonly TimeSpan StepWait = TimeSpan.FromSeconds(15), Poll = TimeSpan.FromMilliseconds(50);
+
+    private readonly CancellationTokenSource _stopping = new();
+    private readonly List<GameSession> _online = [];
+    private Task _run = Task.CompletedTask;
+
+    /// <summary>Bots in the world now (read on the loop).</summary>
+    internal IReadOnlyList<GameSession> Online => _online;
+
+    /// <summary>Completes when every bot of this start tried its login.</summary>
+    internal Task Started => _run;
+
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (options.Value.SoloWorld.Bots > 0) _run = Task.Run(() => RunAsync(_stopping.Token), CancellationToken.None);
+        return Task.CompletedTask;
+    }
+
+    private async Task RunAsync(CancellationToken stop)
+    {
+        var solo = options.Value.SoloWorld;
+        var roster = new BotRoster(accounts, roles, world, lines, log);
+        var cycle = roster.TownCycle(solo.Towns ?? SoloWorldOptions.DefaultTowns);
+        if (cycle.Length == 0) { LogNoTowns(log); return; }
+        int ready = 0;
+        for (int first = 0; first < solo.Bots && !stop.IsCancellationRequested; first += LoginBatch)
+        {
+            var batch = Enumerable.Range(first, Math.Min(LoginBatch, solo.Bots - first))
+                .Select(index => JoinAsync(roster, index, cycle[index % cycle.Length], stop));
+            ready += (await Task.WhenAll(batch)).Count(joined => joined);
+        }
+        LogStarted(log, ready, solo.Bots);
+    }
+
+    private async Task<bool> JoinAsync(BotRoster roster, int index, long town, CancellationToken stop)
+    {
+        try
+        {
+            if (await roster.EnsureAsync(index, town) is not { } member) return false;
+            return await LoginAsync(member, stop);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            LogJoinFailed(log, BotRoster.Account(index), e);
+            return false;
+        }
+    }
+
+    /// <summary>One bot through the client's own login: sign in, select the role, report its scene loaded.</summary>
+    private async Task<bool> LoginAsync(BotRoster.Member member, CancellationToken stop)
+    {
+        var session = new GameSession(new BotChannel(), null!, loop.Time) { ViewLimit = 0 };
+        var select = new AccountLoginSelectRoleReq { Account = member.Account, AreaId = 1, Id = member.RoleId };
+        await loop.InvokeAsync(async () =>
+        {
+            await sessions.SignInAsync(session, member.Account, register: true);
+            session.ClientAccount = member.Account;
+            await messages.HandleAsync(session, MsgId.LoginRoleSelect, select.ToByteArray());
+        });
+        if (!await WaitAsync(() => session.Role != null && session.SceneLoading && session.Handoff != null, stop)) return false;
+        await loop.InvokeAsync(() =>
+        {
+            var loaded = new SceneLoadedReq { SceneId = session.SceneEntry, ViewMaxCount = 0, NameBoardMaxCount = 0 };
+            return messages.HandleAsync(session, MsgId.SceneLoaded, loaded.ToByteArray());
+        });
+        if (!await WaitAsync(() => session.Role != null && !session.SceneLoading, stop)) return false;
+        await loop.InvokeAsync(() =>
+        {
+            _online.Add(session);
+            accounts.MarkBotSteady(member.RoleId);
+            return Task.CompletedTask;
+        });
+        return true;
+    }
+
+    /// <summary>Waits until <paramref name="done"/> holds, reading it on the loop where the session changes.</summary>
+    private async Task<bool> WaitAsync(Func<bool> done, CancellationToken stop)
+    {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (System.Diagnostics.Stopwatch.GetElapsedTime(started) < StepWait && !stop.IsCancellationRequested)
+        {
+            if (await loop.InvokeAsync(() => Task.FromResult(done()))) return true;
+            await Task.Delay(Poll, stop);
+        }
+        return false;
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await _stopping.CancelAsync();
+        try { await _run.WaitAsync(cancellationToken); } catch (OperationCanceledException) { }
+        GameSession[] online = await loop.InvokeAsync(() => Task.FromResult(_online.ToArray()));
+        for (int first = 0; first < online.Length; first += LogoutBatch)
+            await Task.WhenAll(online.Skip(first).Take(LogoutBatch).Select(LogoutAsync));
+        LogStopped(log, online.Length);
+    }
+
+    public void Dispose() => _stopping.Dispose();
+
+    /// <summary>The same leave as a client's disconnect (world, line, friends, chat...); bots persist nothing in it.</summary>
+    private Task LogoutAsync(GameSession session) => loop.InvokeAsync(async () =>
+    {
+        long? role = session.Role?.Id; // the handover clears session.Role
+        try { await roleSessions.OnDisconnectedAsync(session); }
+        catch (Exception e) { LogLeaveFailed(log, session.Account ?? "", e); }
+        finally
+        {
+            sessions.Unregister(session);
+            _online.Remove(session);
+            if (role is { } id) accounts.ForgetBot(id);
+        }
+    });
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Solo world: {Ready} of {Wanted} bots in the world")]
+    private static partial void LogStarted(ILogger logger, int ready, int wanted);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Solo world: {Count} bots logged out")]
+    private static partial void LogStopped(ILogger logger, int count);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Solo world: none of Ro3Emu:SoloWorld:Towns has a born point; no bots")]
+    private static partial void LogNoTowns(ILogger logger);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Solo world: bot {Account} could not join")]
+    private static partial void LogJoinFailed(ILogger logger, string account, Exception error);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Solo world: bot {Account} did not leave cleanly")]
+    private static partial void LogLeaveFailed(ILogger logger, string account, Exception error);
+}

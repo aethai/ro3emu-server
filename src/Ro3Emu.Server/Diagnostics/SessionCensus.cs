@@ -33,7 +33,7 @@ public sealed class SessionCensus(SessionRegistry sessions) : IGameTicker
         foreach (var session in sessions.All())
         {
             if (session.Role == null) login++;
-            else roles.Add(new Placement(session.RuntimeMap, session.SceneLoading));
+            else roles.Add(new Placement(session.RuntimeMap, session.SceneLoading, session.IsBot));
         }
         return new Snapshot(DateTimeOffset.UtcNow, login, roles);
     }
@@ -45,5 +45,6 @@ public sealed class SessionCensus(SessionRegistry sessions) : IGameTicker
         public static readonly Snapshot Empty = new(null, 0, []);
     }
 
-    public readonly record struct Placement(RuntimeMapKey Map, bool Loading);
+    /// <param name="Bot">An in-process player (Ro3Emu:SoloWorld): on the map like a player, not counted as one online.</param>
+    public readonly record struct Placement(RuntimeMapKey Map, bool Loading, bool Bot = false);
 }

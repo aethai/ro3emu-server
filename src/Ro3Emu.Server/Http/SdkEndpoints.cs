@@ -62,6 +62,8 @@ public static partial class SdkEndpoints
             }
             // A name only becomes an account when it meets the rule every new account meets (the panel's too); an
             // existing account logs in whatever its name.
+            // In-process players' accounts (Ro3Emu:SoloWorld) are never signed in to, nor registered from here.
+            if (AccountStore.IsBotAccount(identity)) return Results.Json(new { code = 401 });
             bool register = !options.Value.RefuseUnknownAccounts && Ro3Emu.Panel.AccountNames.Problem(identity) == null;
             var (result, account) = await accounts.SignInAsync(identity, credential, register);
             string logged = Micro.MicroServiceRouter.Clip(account);
