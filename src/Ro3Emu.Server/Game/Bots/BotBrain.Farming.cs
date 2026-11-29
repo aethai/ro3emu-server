@@ -26,7 +26,13 @@ internal sealed partial class BotBrain
     private void Farm(GameSession bot, BotMind mind, TimeSpan now)
     {
         if (bot.Dead) { Fallen(bot, mind, now); return; }
-        if (mind.State == BotMind.Phase.Reviving) { mind.State = BotMind.Phase.Waiting; mind.Until = now; } // up again
+        if (mind.State == BotMind.Phase.Reviving)
+        {
+            // Up again: back to auto battle (it was off if the bot woke up dead).
+            mind.State = BotMind.Phase.Waiting;
+            mind.Until = now;
+            if (!bot.Combat.AutoBattle) Send(bot, WildAfkService.SetAutoBattle, new SetAutoBattleReq { IsAutoBattle = true });
+        }
         TakeNewAnchor(bot, mind);
         switch (mind.State)
         {

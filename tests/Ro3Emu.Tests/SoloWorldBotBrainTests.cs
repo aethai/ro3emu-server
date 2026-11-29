@@ -113,6 +113,7 @@ public sealed class SoloWorldBotBrainTests
         {
             o.SoloWorld.Bots = 6;
             o.SoloWorld.Towns = [10100]; // Prontera
+            o.SoloWorld.Fields = []; // all six in town
         });
         await server.Service<BotDirector>().Started.WaitAsync(TimeSpan.FromSeconds(60));
         // As when a player starts entering Prontera (SceneService.PlayerEntering).
