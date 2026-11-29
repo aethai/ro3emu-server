@@ -44,7 +44,7 @@ public sealed partial class ResonancePassives
     /// meters, with damage to subsequent targets reduced by ${4}%." A note is one of the cast's _kDamageParam1 values; it
     /// bounces from the struck target to the nearest one not yet hit, each bounce at that much less than the one before (inferred).
     /// </summary>
-    private async Task RicochetAsync(GameSession s, SkillConfig cast, IReadOnlyList<MonsterUnit> struck)
+    private async Task RicochetAsync(GameSession s, SkillConfig cast, List<MonsterUnit> struck)
     {
         long now = _loop.NowMs;
         if (struck.Count == 0 || !s.Buffs.Any(b => b.ExpireMs > now && b.ConfigId / 100 == IntenseTelekinesisGroup)) return;
@@ -76,7 +76,7 @@ public sealed partial class ResonancePassives
     /// Ranged Magic damage equal to MATK * ${4}% in a ${3}-meter radius, up to @{2} times every ${5} seconds." The target is one
     /// carrying the caster's mark 1235501 (its 5 s is the window); the burst is SkillConfig 1235201 around it, as the row has it.
     /// </summary>
-    private async Task ResonanceFocusAsync(GameSession s, IReadOnlyList<MonsterUnit> struck)
+    private async Task ResonanceFocusAsync(GameSession s, List<MonsterUnit> struck)
     {
         var warlock = _warlocks.GetOrCreateValue(s);
         if (_loop.NowMs < warlock.FocusReadyMs || s.Role is not { } role || SkillConfig.Get(_data, ResonanceFocusHit) is not { } focus
