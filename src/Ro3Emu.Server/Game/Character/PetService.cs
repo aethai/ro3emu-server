@@ -38,12 +38,16 @@ public sealed partial class PetService
     /// <summary>ServerOptions.PetCampAttributes (#685): each camp's own bonus, empty by default (the client's Destiny row).</summary>
     private readonly Dictionary<int, Dictionary<int, int>> _campAttributes;
 
+    /// <summary>The 77012 line that gives the client hook those lists (PetCampRules.ClientCommand), null when empty.</summary>
+    private readonly string? _campCommand;
+
     public PetService(GameData data, CharacterService character, FunctionService functions, RoleStore roles,
         PetFollowerService follower, TimeProvider clock, SeasonService seasons, IOptions<ServerOptions> options)
     {
         this._data = data;
         _campAttributes = options.Value.PetCampAttributes;
         PetCampRules.Validate(data, _campAttributes);
+        _campCommand = PetCampRules.ClientCommand(_campAttributes);
         this._character = character;
         this._functions = functions;
         this._roles = roles;
@@ -62,6 +66,9 @@ public sealed partial class PetService
     {
         s.Pets = _roles.LoadPets(s.Role!.Id) is { } saved ? Normalize(DBPetInfo.Parser.ParseFrom(saved)) : NewState();
         _roles.SavePets(s.Role.Id, s.Pets.ToByteArray());
+        // The operator's faction bonus, if any, for the client hook's pet panels (#685); nothing when the option is empty.
+        if (_campCommand != null)
+            await s.SendGameRawAsync(GmCommands.ClientDiagnosticsMsg, System.Text.Encoding.UTF8.GetBytes(_campCommand));
         await SyncAsync(s);
         _character.Refresh(s);
         await _follower.RefreshAsync(s);

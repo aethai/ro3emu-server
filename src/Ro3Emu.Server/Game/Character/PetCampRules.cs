@@ -1,3 +1,4 @@
+using System.Globalization;
 using Ro3Emu.Server.Data;
 using Ro3Emu.Server.Data.Config;
 
@@ -48,6 +49,17 @@ internal static class PetCampRules
                 scale *= (10000 + value) / 10000.0;
         return scale;
     }
+
+    /// <summary>
+    /// The 77012 line that gives the client hook (Ro3Emu.ClientHooks.PetCampBonus) the operator's lists, so the pet
+    /// panels show the bonus the server applies: "petcamp 2=1031:1500,1041:1500;3=1061:1500" (camp=attribute:value, in
+    /// key order), or null when ServerOptions.PetCampAttributes is empty (the client's own Destiny row).
+    /// </summary>
+    internal static string? ClientCommand(IReadOnlyDictionary<int, Dictionary<int, int>> camps) =>
+        camps.Count == 0 ? null
+            : "petcamp " + string.Join(";", camps.OrderBy(c => c.Key).Select(c => c.Key.ToString(CultureInfo.InvariantCulture) + "="
+                + string.Join(",", c.Value.OrderBy(e => e.Key).Select(e =>
+                    e.Key.ToString(CultureInfo.InvariantCulture) + ":" + e.Value.ToString(CultureInfo.InvariantCulture)))));
 
     /// <summary>
     /// Checks ServerOptions.PetCampAttributes against the data at start: every camp is a PetBaseConfig _iCamp and every

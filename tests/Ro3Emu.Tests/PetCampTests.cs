@@ -211,6 +211,36 @@ public sealed class PetCampTests : IDisposable
             StringComparison.Ordinal);
     }
 
+    private static bool IsCampLine(Ro3Emu.Bot.BotEvent e) =>
+        e.IsGame(GmCommands.ClientDiagnosticsMsg) && System.Text.Encoding.UTF8.GetString(e.Body).StartsWith("petcamp", StringComparison.Ordinal);
+
+    /// <summary>#685: the login gives the client hook the operator's lists, so the pet panels show what the server applies.</summary>
+    [Fact]
+    public async Task LoginSendsTheClientHookTheOperatorsCampBonus()
+    {
+        string root = _copied ??= Copy();
+        await using var host = await SyntheticHost.StartAsync(o =>
+        {
+            o.GameDataDir = root;
+            o.PetCampAttributes[RedCamp] = new() { [HpPercent] = 2500, [1039] = 500 };
+            o.PetCampAttributes[BlueCamp] = new() { [HpPercent] = 1500 };
+        });
+        await using var bot = await host.InWorldAsync("CampLine");
+        var line = await bot.Inbox.WaitAsync(IsCampLine, TimeSpan.FromSeconds(10));
+        Assert.Equal("petcamp 2=1011:2500,1039:500;3=1011:1500", System.Text.Encoding.UTF8.GetString(line.Body));
+    }
+
+    /// <summary>#685 off: no line, so the client keeps its own Destiny row in every panel.</summary>
+    [Fact]
+    public async Task WithoutTheOptionTheClientHookGetsNoCampBonus()
+    {
+        string root = _copied ??= Copy();
+        await using var host = await SyntheticHost.StartAsync(o => o.GameDataDir = root);
+        await using var bot = await host.InWorldAsync("CampNoLine");
+        Assert.DoesNotContain(bot.Inbox.Snapshot(), IsCampLine);
+        Assert.Null(PetCampRules.ClientCommand(new Dictionary<int, Dictionary<int, int>>()));
+    }
+
     [Theory]
     [InlineData(-1)]
     [InlineData(10001)]

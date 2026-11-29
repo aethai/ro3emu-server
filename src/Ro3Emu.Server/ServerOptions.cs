@@ -95,8 +95,8 @@ public sealed class ServerOptions
     /// Each pet faction's own bonus (#685): PetBaseConfig _iCamp to [AttributeConfig id, value] entries, as
     /// PublicParamConfig.PetCampDestinyAttribute holds them (the value in 1/10000 of the attribute's _iPreAttri, from 0 to
     /// 10000). Empty by default, the original: the client reads the Destiny row for every camp (PetCampRules), so all four
-    /// factions give the same bonus. A camp left out keeps that row. Server-side only: the client's faction tooltip still
-    /// shows the Destiny row.
+    /// factions give the same bonus. A camp left out keeps that row. The login sends the lists ("petcamp" over message
+    /// 77012) to the client hook Ro3Emu.ClientHooks.PetCampBonus, so the pet panels show the bonus the server applies.
     /// </summary>
     public Dictionary<int, Dictionary<int, int>> PetCampAttributes { get; set; } = [];
 
