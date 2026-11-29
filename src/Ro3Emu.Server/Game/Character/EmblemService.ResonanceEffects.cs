@@ -99,8 +99,8 @@ public sealed partial class EmblemService
         // mode 1 (hesehuanyingS1, _kBuff2 Silence 902301 for 500 ms); its speed buff is ResonancePassives.GuillotineAsync.
         [RockStep] = [11531601],
         // DJ Reverb: 11532001 adds 10000000 to 15304's _kBuff1 ids, so Enhance Cloaking gives 115304xx, whose _kLogicData[3]
-        // 11532701 is the ring of discs StealthEffects casts when it breaks. (That row's _kDamageParam1 is 3750 where the text
-        // says ${3}% 450: the row stands.)
+        // 11532701 is the ring of discs StealthEffects casts when it breaks (at the 450% its _kDescData and text give, not its
+        // _kDamageParam1 3750: StealthEffects.RevealRow).
         [DJReverb] = [11532001],
         // Thomas Flare: 11531901 sets 15303 to mode 1 (huixuandaorenS1: +1000, _kRange 600 where mode 0 has 500).
         [ThomasFlare] = [11531901],

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Romsg;
+using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Game;
 
 namespace Ro3Emu.Tests;
@@ -79,5 +80,14 @@ public sealed partial class SkillCombatTests
         await CastAgainAsync(bot, a, 1532601, dummy);
         Assert.True(SpinWait.SpinUntil(() => bot.Inbox.Snapshot().Count(e => e.IsGame(CombatService.SkillHit)
             && SkillHitInfo.Parser.ParseFrom(e.Body).SkillId / 100 == 15326) >= 3, Wait)); // its own two and the shadow's
+    }
+    [ClientDataFact] // DJ Reverb: the ring of discs deals the 450% its row's _kDescData and the text give, not its 3750
+    public void DiscRingDealsItsDescribedRatio()
+    {
+        var ring = SkillConfig.Get(_app.Services.GetRequiredService<Ro3Emu.Server.Data.GameData>(), 11532701)!.Value;
+        Assert.Equal([3750L], ring.DamageParam1);
+        Assert.Equal([45000L], new SkillConfig(StealthEffects.RevealRow(ring)).DamageParam1);
+        var plain = SkillConfig.Get(_app.Services.GetRequiredService<Ro3Emu.Server.Data.GameData>(), 1530301)!.Value; // any other row stays
+        Assert.Equal(plain.DamageParam1, new SkillConfig(StealthEffects.RevealRow(plain)).DamageParam1);
     }
 }
