@@ -202,7 +202,7 @@ public sealed class ReconnectService
         _ = Task.Run(() => CloseAsync(channel, reason));
     }
 
-    private async Task CloseAsync(PhonestChannel channel, int reason)
+    private async Task CloseAsync(IGameChannel channel, int reason)
     {
         try
         {
@@ -408,7 +408,7 @@ public sealed class ReconnectService
         {
             if (ReferenceEquals(session.Channel, channel))
             {
-                if (reset) channel.AbortReset();
+                if (reset && channel is PhonestChannel socket) socket.AbortReset();
                 else channel.Abort();
             }
             return Task.CompletedTask;

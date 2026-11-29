@@ -480,7 +480,8 @@ public sealed partial class WorldCoreService : IGameTicker
         var boards = new Dictionary<GameSession, EntityNameBoard>();
         foreach (var s in _sessions.All().Where(Ready))
         {
-            await BoardsAsync(s, boards);
+            // Name boards are what a client draws; a session without one gets none built.
+            if (s.ReceivesMessages) await BoardsAsync(s, boards);
             if (s.WorldState.MiniMap) await MiniMapSnapshotAsync(s);
             if (s.WorldState.Flying && (!CanFly(s) || MountFlightLost(s))) await ForceLandAsync(s);
             if (s.WorldState.TemporaryLeaveUntilMs > 0 && s.WorldState.TemporaryLeaveUntilMs <= Now) await ForceLeaveAsync(s);

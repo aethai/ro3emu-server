@@ -11,7 +11,7 @@ namespace Ro3Emu.Server.Net;
 /// Frame: int32 LE length (excludes itself) | uint16 LE rpc index | protobuf body.
 /// After the encryption handshake both directions run through a <see cref="StreamConvertor"/>.
 /// </summary>
-public sealed class PhonestChannel : IAsyncDisposable
+public sealed class PhonestChannel : IGameChannel
 {
     public delegate ValueTask FrameHandler(PhonestChannel channel, ushort index, ReadOnlyMemory<byte> body);
 
@@ -55,6 +55,9 @@ public sealed class PhonestChannel : IAsyncDisposable
     }
 
     public string Remote { get; }
+
+    /// <summary>A client is on the other end and reads every frame.</summary>
+    public bool AcceptsOutbound => true;
 
     /// <summary>This side's address of the connection (the interface the client reached us on); null for a socket
     /// that is not connected. IPv4-mapped addresses of a dual-mode socket are unwrapped to plain IPv4.</summary>
