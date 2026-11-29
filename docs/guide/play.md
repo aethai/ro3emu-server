@@ -16,8 +16,8 @@ The full guide behind the README's three steps.
 file against Genesis' signature: it offers this when it finds no game folder, or run `RO3Emu.exe install`.
 If it cannot reach the servers, your internet provider may block Genesis' mirror: connect through Cloudflare WARP
 (or another VPN) and try again, or install the game with the Genesis launcher and choose "I have the game" (issue #104).
-RO3Emu never hosts game files. Tested with the Genesis client releases of 7, 16, 21, 23, 25, 29 and 30 October 2026 (2026.10.30.1,
-the current one); the 20 October release passes `RO3Emu.exe check` and the data export.
+RO3Emu never hosts game files. Tested with the Genesis client releases of 7, 16, 21, 23, 25, 29 and 30 October 2026 and of
+24 November 2026 (2026.11.24.1, the current one); the 20 October release passes `RO3Emu.exe check` and the data export.
 
 | Command | What it does |
 |---|---|

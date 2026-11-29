@@ -121,9 +121,10 @@ public sealed class DraculaWeddingService : IGameTicker
     /// _iIsCustome 1 with _iTimeCtrlId 1079, and that pair is exactly what the client counts down to in the guild home
     /// (LC_DunGeon_Guild._getGuildActivityNextOpenTime, LC_DunGeon_Guild.lua:2884-2930): during the first four weeks
     /// LC_DailyActivityHelper.GetActivityWeeklyTimeList (DailyActivityCustomConfig: week 1 only, the day after the
-    /// opening weekday, 20:30-21:00), afterwards TimeLimitConfig 1079 (row 93: week offsets 331200-333000 s, Thursday
-    /// 20:00-20:30). _kDay [6] (Saturday) and the "opens Friday" text 11530200019 are display only: no client code
-    /// schedules from them while _iTimeCtrlId is set, and TimedTodoSchedule prefers the control id too.
+    /// opening weekday, 20:30-21:00), afterwards TimeLimitConfig 1079 (row 93: week offsets 415800-417600 s, Friday
+    /// 19:30-20:00 since client 2026.11.24.1). _kDay/_kTime and the "opens Friday from 20:30~21:00" text 11530200019 are
+    /// display only: no client code schedules from them while _iTimeCtrlId is set, and TimedTodoSchedule prefers the
+    /// control id too.
     /// </summary>
     private TimedTodoSchedule.Occurrence? Window() => _schedule.CurrentOrNext(Activity);
 

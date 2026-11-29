@@ -1043,14 +1043,15 @@ public sealed class TimedEventTests : IAsyncLifetime
         var results = new List<DungeonResNotify>();
         foreach (var bot in bots) results.Add(await Next(bot, DungeonService.Result, DungeonResNotify.Parser));
         Assert.All(results, r => Assert.Equal((DungeonRes)1, r.Res));
-        // OnePieceMonsterConfig[16100001]: award 9101 (10000 Minted Coin), extra 9201 (gift box + chest).
-        Assert.All(results, r => Assert.Equal((2, 10000), (r.Data.OnePieceData.BaseReward.Single().ItemEntry,
+        // OnePieceMonsterConfig[16100001]: award 9101 (30000 Minted Coin), extra 9201 (gift box + chest + Totem Fragments).
+        Assert.All(results, r => Assert.Equal((2, 30000), (r.Data.OnePieceData.BaseReward.Single().ItemEntry,
             r.Data.OnePieceData.BaseReward.Single().Stack)));
-        Assert.Equal([1302002, 1302000], [.. results[0].Data.OnePieceData.ExtraReward.Select(i => i.ItemEntry)]);
-        Assert.Equal([1302000], [.. results[1].Data.OnePieceData.ExtraReward.Select(i => i.ItemEntry)]);
+        // 1256007 (Totem Fragment, since client 2026.11.24.1) has no AwardRestricConfig row: no weekly limit.
+        Assert.Equal([1302002, 1302000, 1256007], [.. results[0].Data.OnePieceData.ExtraReward.Select(i => i.ItemEntry)]);
+        Assert.Equal([1302000, 1256007], [.. results[1].Data.OnePieceData.ExtraReward.Select(i => i.ItemEntry)]);
         Assert.Empty(results[2].Data.OnePieceData.ExtraReward); // UIWords 68002: no additional rewards
         for (int i = 0; i < bots.Length; i++)
-            Assert.Equal(coins[i] + 10000, Service<CharacterService>().CountOf(Session(bots[i]), 2));
+            Assert.Equal(coins[i] + 30000, Service<CharacterService>().CountOf(Session(bots[i]), 2));
         Assert.Equal(1, Service<CharacterService>().CountOf(Session(ada), 1302002));
         Assert.Equal(1, Service<CharacterService>().CountOf(Session(ada), 1302000));
         Assert.Equal(0, Service<CharacterService>().CountOf(Session(ben), 1302002));
@@ -1196,8 +1197,8 @@ public sealed class TimedEventTests : IAsyncLifetime
         var result = await Next(bot, DungeonService.Result, DungeonResNotify.Parser);
         Assert.Equal((DungeonRes)1, result.Res);
         Assert.Equal(3, result.Data.OnePieceData.BossLevel);
-        // OnePieceMonsterConfig[16100003]: award 9103 (30000 Minted Coin), extra 9203 (gift box + 3 chests).
-        Assert.Equal(coinBefore + 30000, Service<CharacterService>().CountOf(Session(bot), 2));
+        // OnePieceMonsterConfig[16100003]: award 9103 (90000 Minted Coin), extra 9203 (gift box + 3 chests + Totem Fragments).
+        Assert.Equal(coinBefore + 90000, Service<CharacterService>().CountOf(Session(bot), 2));
         Assert.Equal(3, Service<CharacterService>().CountOf(Session(bot), 1302000));
         Assert.Equal(1, Service<CharacterService>().CountOf(Session(bot), 1302002));
         // A cleared stone is gone: it cannot be fought (or paid) twice.

@@ -209,7 +209,7 @@ public sealed class DraculaWeddingTests : IAsyncLifetime
 
         // DailyActivity 3400 is _iIsCustome with _iTimeCtrlId 1079: the custom rows open it once, the day after the
         // opening day (whatever its weekday) at 20:30-21:00; after the four custom weeks TimeLimitConfig 1079 (row 93)
-        // opens it every Thursday 20:00-20:30.
+        // opens it every Friday 19:30-20:00 (Thursday 20:00 before client 2026.11.24.1).
         var schedule = Service<TimedTodoSchedule>();
         var opening = DateTimeOffset.FromUnixTimeSeconds(Service<ActivityClock>().ServerOpen).UtcDateTime.Date;
         var first = schedule.CurrentOrNext(DraculaWeddingService.Activity,
@@ -218,8 +218,8 @@ public sealed class DraculaWeddingTests : IAsyncLifetime
         Assert.Equal(new DateTimeOffset(opening.AddDays(1).AddHours(21), TimeSpan.Zero), DateTimeOffset.FromUnixTimeSeconds(first.End));
         var later = schedule.CurrentOrNext(DraculaWeddingService.Activity,
             new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds())!;
-        Assert.Equal(new DateTimeOffset(2026, 12, 3, 20, 0, 0, TimeSpan.Zero), DateTimeOffset.FromUnixTimeSeconds(later.Start));
-        Assert.Equal(new DateTimeOffset(2026, 12, 3, 20, 30, 0, TimeSpan.Zero), DateTimeOffset.FromUnixTimeSeconds(later.End));
+        Assert.Equal(new DateTimeOffset(2026, 12, 4, 19, 30, 0, TimeSpan.Zero), DateTimeOffset.FromUnixTimeSeconds(later.Start));
+        Assert.Equal(new DateTimeOffset(2026, 12, 4, 20, 0, 0, TimeSpan.Zero), DateTimeOffset.FromUnixTimeSeconds(later.End));
     }
 
     [ClientDataFact]
