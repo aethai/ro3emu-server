@@ -178,5 +178,13 @@ public sealed partial class GuildTests
         using var hook = tech.PlayingMethods.Subscribe(_ => row.PlayingMethods[0]);
         Assert.Equal(row.PlayingMethods[0], await _app.Services.GetRequiredService<GameLoop>()
             .InvokeAsync(() => Task.FromResult(tech.MemoKey(session).Method)));
+        // The stats memo keys on the levels' identity: the same map until the guild changes, a new one after.
+        var loop = _app.Services.GetRequiredService<GameLoop>();
+        var first = await loop.InvokeAsync(() => Task.FromResult(tech.MemoKey(session).Levels));
+        Assert.Same(first, await loop.InvokeAsync(() => Task.FromResult(tech.MemoKey(session).Levels)));
+        var changed = store.Get(guildId)!;
+        changed.Materials += 1;
+        Assert.True(store.Save(changed));
+        Assert.NotSame(first, await loop.InvokeAsync(() => Task.FromResult(tech.MemoKey(session).Levels)));
     }
 }

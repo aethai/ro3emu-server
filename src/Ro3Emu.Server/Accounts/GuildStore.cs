@@ -244,11 +244,12 @@ public sealed class GuildStore(AccountStore accounts)
     private readonly Dictionary<long, (byte[] Json, OwnerRevisionValue? Revision)?> _byId = [];
     private readonly Dictionary<long, long> _guildOfRole = [];
     private (long Generation, (byte[] Json, OwnerRevisionValue? Revision)[] Rows)? _listCache;
+    private readonly Dictionary<long, (long Season, IReadOnlyDictionary<long, long> Levels)> _techOf = [];
 
     private long Current()
     {
         long generation = _accounts.Caches.Current(WrittenCache.Guild);
-        if (_cachedGeneration != generation) { _byId.Clear(); _guildOfRole.Clear(); _listCache = null; _cachedGeneration = generation; }
+        if (_cachedGeneration != generation) { _byId.Clear(); _guildOfRole.Clear(); _techOf.Clear(); _listCache = null; _cachedGeneration = generation; }
         return generation;
     }
 
@@ -263,6 +264,30 @@ public sealed class GuildStore(AccountStore accounts)
     }
 
     internal bool HasRecovery(long id) => _accounts.ReadSync<bool>(new GuildRecoveryExistsPlan(id));
+
+    /// <summary>
+    /// The tech season and levels of <paramref name="roleId"/>'s guild, or null without a guild. The same read-only map
+    /// until the guild tables change: the stats memo keys on its identity, and <see cref="ForRole"/> deserializes a fresh
+    /// copy of the whole guild on every call (every stats sheet of every member did that, and never hit the memo).
+    /// </summary>
+    internal (long Season, IReadOnlyDictionary<long, long> Levels)? TechOf(long roleId)
+    {
+        // The generation first: a membership change between reading the guild id and the guild must not cache the old
+        // guild's levels for this role's generation.
+        long generation = _accounts.Caches.Current(WrittenCache.Guild);
+        long guildId = GuildIdOf(roleId);
+        if (guildId == 0) return null;
+        lock (_cacheLock) { Current(); if (_techOf.TryGetValue(guildId, out var known)) return known; }
+        if (Get(guildId) is not { } guild) return null;
+        (long, IReadOnlyDictionary<long, long>) tech = (guild.TechSeason, guild.TechLevels);
+        lock (_cacheLock)
+        {
+            if (Current() != generation) return tech;
+            if (_techOf.TryGetValue(guildId, out var first)) return first;
+            _techOf[guildId] = tech;
+        }
+        return tech;
+    }
 
     /// <summary>Cached guild id of <paramref name="roleId"/> (0 when none), without deserializing the guild JSON.</summary>
     public long GuildIdOf(long roleId)
