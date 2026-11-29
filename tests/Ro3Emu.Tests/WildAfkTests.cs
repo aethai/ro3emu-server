@@ -473,7 +473,7 @@ public sealed class WildAfkTests : IAsyncLifetime
             if (label != "role/write-blob" || !captured.TrySetResult()) return;
             await release.Task;
         };
-        rewards.BeforeAfkKill = s => { if (lazy.InFlight(s)) waiting.TrySetResult(); return settle(s); };
+        rewards.BeforeAfkKill = (s, monster) => { if (lazy.InFlight(s)) waiting.TrySetResult(); return settle(s, monster); };
         accounts.WriteSyncPlanObserved = (plan, onLoop) =>
         { if (onLoop && plan is Ro3Emu.Server.Accounts.Persistence.RoleBlobWritePlan { Column: "wild_afk" }) Interlocked.Increment(ref loopWrites); };
         try
@@ -499,6 +499,44 @@ public sealed class WildAfkTests : IAsyncLifetime
             accounts.WriteSyncPlanObserved = null;
             rewards.BeforeAfkKill = settle;
         }
+    }
+
+    [ClientDataFact]
+    public async Task AFieldKillWhoseRewardIsNotCommittedUndoesItsAfkStage()
+    {
+        await using var bot = await InWorld();
+        await Eligible(bot);
+        await Warp(bot, 10111);
+        await Auto(bot, true);
+        await Kill(bot);
+        await Query(bot);
+        await RunningClock(bot);
+        var accounts = Service<AccountStore>();
+        int refused = 0;
+        accounts.BeforeOwnedCommitForTest = label =>
+            label == "economy/monster-kill" && Interlocked.Exchange(ref refused, 1) == 0
+                ? throw new Ro3Emu.Server.Accounts.Persistence.DbQueueFullException("Test-only full writer.")
+                : Task.CompletedTask;
+        try
+        {
+            long uid = 0;
+            Vec3 position = null!;
+            await OnLoop(() =>
+            {
+                var m = Service<World>().Map(Session(bot).WorldScene).Units.OfType<MonsterUnit>().First(m => !m.Dead && m.Template.NpcId == 5000001);
+                m.Hp = 1; m.Moving = false; m.NextRoamMs = long.MaxValue;
+                uid = m.Uid; position = m.Pos;
+                return Task.CompletedTask;
+            });
+            await bot.SendGameAsync(MsgId.Walk, new WalkReq { Pos = position, BStop = true, SpeedRate = 1 });
+            await bot.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = 1000001, TargetId = uid });
+            Assert.Equal(0, (await Next(bot, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
+            // The refused reward leaves no staged kill behind: it would hold the lazy clock writes for the session.
+            var until = DateTime.UtcNow + Wait;
+            while (Volatile.Read(ref refused) == 0 || !await State(bot, s => s.Activities.WildAfk!.KillsStaged == 0))
+                if (DateTime.UtcNow > until) throw new TimeoutException("the refused kill's AFK stage was not undone");
+        }
+        finally { accounts.BeforeOwnedCommitForTest = null; }
     }
 
     [ClientDataFact]

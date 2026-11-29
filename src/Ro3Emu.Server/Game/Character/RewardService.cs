@@ -10,8 +10,8 @@ namespace Ro3Emu.Server.Game;
 
 /// <summary>
 /// Kill rewards: the monster's drop chains are rolled for the killer
-/// (NPCConfig._iDrop / _iNormalDrop → MultiverseGroupConfig → NPCDropConfig[env 0 reduced / env 1 Bonus Time, inferred]
-/// / additive NpcNormalDropConfig → DropPoolConfig slots → weighted DropGroupConfig rows). Item 100 rows are Base EXP,
+/// (NPCConfig._iDrop / _iNormalDrop â†’ MultiverseGroupConfig â†’ NPCDropConfig[env 0 reduced / env 1 Bonus Time, inferred]
+/// / additive NpcNormalDropConfig â†’ DropPoolConfig slots â†’ weighted DropGroupConfig rows). Item 100 rows are Base EXP,
 /// scaled by LvExpCorrectionConfig; Job EXP is CharacterService.JobExpFromBase of it. Currencies go to the currency map, everything
 /// else to the bag; then one 31322 drop notify makes
 /// the client animate the loot from the corpse.
@@ -45,7 +45,7 @@ public sealed class RewardService
     public AsyncHook<GameSession, MonsterUnit, IReadOnlyList<(int Entry, long Count)>> KillDropsGranted { get; } = new("RewardService.KillDropsGranted");
     internal Action<GameSession, MonsterUnit, RewardSettlement, IReadOnlyList<(int Entry, int Count)>, long, long>? StageAfkKill { get; set; }
     /// <summary>Awaited under the kill's role lock before anything is staged (WildAfkService: an in-flight lazy clock write).</summary>
-    internal Func<GameSession, Task>? BeforeAfkKill { get; set; }
+    internal Func<GameSession, MonsterUnit, Task>? BeforeAfkKill { get; set; }
     /// <summary>Monster Hunt: the area drop rolled with an ordinary field kill (MonsterHuntService).</summary>
     internal OrderedHook<Func<GameSession, MonsterUnit, IEnumerable<(int Entry, int Count)>>> ExtraKillDrops { get; } = new("RewardService.ExtraKillDrops");
     /// <summary>Monster Hunt: its kill counters join the kill's own transaction, after the AFK child (MonsterHuntService).</summary>
@@ -120,7 +120,7 @@ public sealed class RewardService
             bool bonus = QualifiesForBonus != null && await QualifiesForBonus(player, monster);
             var taskParticipants = _character.GetKillTaskParticipantKeys?.Invoke(player, monster) ?? [];
             using var held = await CharacterService.Lock(player, taskParticipants);
-            if (BeforeAfkKill?.Invoke(player) is { IsCompleted: false } settling) await settling;
+            if (BeforeAfkKill?.Invoke(player, monster) is { IsCompleted: false } settling) await settling;
             if (!SameRole()) throw new OperationCanceledException("Kill recipient detached before reward admission.");
             if (_outcomes.TryGetValue(monster, out var stale) && stale.Role.Id != role.Id) _outcomes.Remove(monster);
             if (!_outcomes.TryGetValue(monster, out var outcome))
@@ -189,7 +189,12 @@ public sealed class RewardService
                     player.CancelPendingCharacterIntents();
                     player.AbortForRecovery();
                 }
-                else monster.RewardCommit = null;
+                else
+                {
+                    monster.RewardCommit = null;
+                    // Not committed: undo the AFK stage, or its count would hold the lazy clock writes for the session.
+                    settlement.ResetAfkStage?.Invoke();
+                }
             }
             catch
             {
@@ -388,7 +393,7 @@ public sealed class RewardService
             };
     }
 
-    /// <summary>MultiverseGroupConfig id → the playbook's value, else _iValue_default (playbook 0 here).</summary>
+    /// <summary>MultiverseGroupConfig id â†’ the playbook's value, else _iValue_default (playbook 0 here).</summary>
     private long Resolve(long multiverseId) => Resolve(_data, multiverseId);
 
     private static long Resolve(GameData data, long multiverseId) =>
@@ -446,7 +451,7 @@ public sealed class RewardService
     /// </summary>
     /// <summary>A kill's pools: <paramref name="monsterLevel"/> is the slain monster's level (DropAttenuationConfig); a
     /// DropGroupConfig row with an _iQuestLimit drops only while the killer has that quest under way.</summary>
-    /// <param name="rate">‱ applied to each slot's chance, capped at certain (TeamService.DropBonus): a slot that always
+    /// <param name="rate">â€± applied to each slot's chance, capped at certain (TeamService.DropBonus): a slot that always
     /// drops, like the EXP slots, is not drawn twice.</param>
     private void RollPools(JsonElement row, GameSession player, List<(int, int)> drops, int monsterLevel, int rate = 10000)
     {
@@ -473,7 +478,7 @@ public sealed class RewardService
     }
 
     /// <summary>
-    /// An award id (MultiverseGroupConfig → AwardConfig[0]._iDropPool → DropPoolConfig), rolled for this player;
+    /// An award id (MultiverseGroupConfig â†’ AwardConfig[0]._iDropPool â†’ DropPoolConfig), rolled for this player;
     /// same item ids merged. Used for MVP rewards.
     /// </summary>
     public List<(int Entry, int Count)> RollAward(long multiverseId, GameSession player)
@@ -483,7 +488,7 @@ public sealed class RewardService
         return [.. drops.GroupBy(d => d.Item1).Select(g => (g.Key, g.Sum(d => d.Item2)))];
     }
 
-    /// <summary>The DropPoolConfig id an award id rolls (MultiverseGroupConfig → AwardConfig[0]._iDropPool), else 0.
+    /// <summary>The DropPoolConfig id an award id rolls (MultiverseGroupConfig â†’ AwardConfig[0]._iDropPool), else 0.
     /// The web panel's monster database lists an MVP's rewards from the same pools.</summary>
     internal static long AwardPool(GameData data, long multiverseId) =>
         Resolve(data, multiverseId) is var awardId and > 0 && data.Row("AwardConfig", awardId) is { ValueKind: JsonValueKind.Array } rows
@@ -578,7 +583,7 @@ public sealed class RewardService
         }
     }
 
-    /// <summary>LvExpCorrectionConfig: player level − monster level → ratio per 10000.</summary>
+    /// <summary>LvExpCorrectionConfig: player level â’ monster level â†’ ratio per 10000.</summary>
     private long Correction(int gap)
     {
         _expCorrection ??= _data.Table("LvExpCorrectionConfig").Values

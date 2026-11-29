@@ -22,7 +22,8 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
         public long DirtyAfterCapture;   // first change after the in-flight capture (becomes DirtySince on completion)
         public bool Urgent, InFlight;
         public int FailureStreak;        // consecutive failed writes (not overtaken captures)
-        public TaskCompletionSource? Done; // completes when the in-flight write ends, however it ends
+        /// <summary>Completes when the in-flight write ends, however it ends.</summary>
+        public TaskCompletionSource? Done { get; set; }
     }
 
     private readonly GameLoop _loop = loop;

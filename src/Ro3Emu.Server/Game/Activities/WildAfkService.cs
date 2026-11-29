@@ -612,8 +612,9 @@ public sealed partial class WildAfkService : IGameTicker
     /// continuation, so no tick submits another in between.</summary>
     private static readonly TimeSpan SettleLimit = TimeSpan.FromSeconds(5); // (inferred; server tuning)
 
-    private async Task SettleLazyClockAsync(GameSession s)
+    private async Task SettleLazyClockAsync(GameSession s, MonsterUnit monster)
     {
+        if (s.Activities.WildAfk == null || !Unlocked(s) || !Field(s) || !Ordinary(monster)) return; // StageAfkKill stages nothing
         // Bounded: a write that never settles (a stopping loop) leaves the synchronous overtake in StageAfkKill.
         for (int round = 0; round < 3 && _lazySave.InFlight(s); round++)
             try { await _lazySave.WhenSettled(s).WaitAsync(SettleLimit); }
