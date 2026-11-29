@@ -99,6 +99,9 @@ public static class ServerHost
         if (options.ShutdownDrainSeconds is < 5 or > 3600)
             throw new ArgumentOutOfRangeException(nameof(configuration), options.ShutdownDrainSeconds,
                 "Ro3Emu:ShutdownDrainSeconds must be from 5 to 3600.");
+        if (options.LoopProfileLogMinutes is < 0 or > 1440)
+            throw new ArgumentOutOfRangeException(nameof(configuration), options.LoopProfileLogMinutes,
+                "Ro3Emu:LoopProfileLogMinutes must be from 0 (off) to 1440.");
         if (options.KillBagSyncMs is < 0 or > 10000)
             throw new ArgumentOutOfRangeException(nameof(configuration), options.KillBagSyncMs, "Ro3Emu:KillBagSyncMs must be from 0 to 10000.");
         if (options.KillBagSyncMaxMs is < 0 or > 60000)

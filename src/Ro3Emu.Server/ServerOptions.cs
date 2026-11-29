@@ -222,6 +222,9 @@ public sealed class ServerOptions
     /// write transaction that every other save waits behind.</summary>
     public int WriterCacheMegabytes { get; set; } = 256;
 
+    /// <summary>Every this many minutes the server log gets where the game loop spent its time (LoopProfileLog; 0 off).</summary>
+    public int LoopProfileLogMinutes { get; set; } = 10;
+
     /// <summary>Run SQLite PRAGMA quick_check(5) on startup before opening the writer. Fails fast on a corrupt file.</summary>
     public bool StartupIntegrityCheck { get; set; } = true;
 

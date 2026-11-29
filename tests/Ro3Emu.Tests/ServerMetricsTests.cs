@@ -24,6 +24,85 @@ public sealed class ServerMetricsTests
             }
         }))).WaitAsync(TimeSpan.FromSeconds(30));
     }
+    private static Task FirstPostedWork() => Task.CompletedTask;
+    private static Task SecondPostedWork() => Task.CompletedTask;
+
+    private static async Task ResumedWork()
+    {
+        await Task.Yield();
+    }
+
+    [Fact]
+    public async Task LoopItemWorkIsTimedByWhatEachItemRan()
+    {
+        using var metrics = new ServerMetrics(observeRuntime: false);
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance, metrics);
+        await loop.StartAsync(default);
+        // Posts share one closure type: the name must come from the work it carries, not from the first post seen.
+        for (int i = 0; i < 3; i++) loop.Post(FirstPostedWork);
+        loop.Post(SecondPostedWork);
+        await loop.InvokeAsync(ResumedWork);
+        int captured = 0; // a capturing lambda runs from a closure class nested in this test class
+        await loop.InvokeAsync(() => { captured++; return Task.CompletedTask; });
+        Assert.Equal(1, captured);
+        await loop.InvokeAsync(() => Task.CompletedTask); // the item before it is recorded once this one runs
+        var work = Snapshot(metrics).GetProperty("loop").GetProperty("itemWork");
+        var names = work.EnumerateObject().Select(x => x.Name).ToList();
+        Assert.Contains("ServerMetricsTests." + nameof(FirstPostedWork), names);
+        Assert.Contains("ServerMetricsTests." + nameof(SecondPostedWork), names);
+        // Through InvokeAsync's own wrappers to the caller's method, and the await continuation to the method it resumes.
+        Assert.Contains("ServerMetricsTests." + nameof(ResumedWork), names);
+        Assert.Contains("ServerMetricsTests." + nameof(LoopItemWorkIsTimedByWhatEachItemRan), names);
+        Assert.DoesNotContain(names, n => n.StartsWith("GameLoop", StringComparison.Ordinal) || n.Contains('<', StringComparison.Ordinal));
+        Assert.Equal(3, work.GetProperty("ServerMetricsTests." + nameof(FirstPostedWork)).GetProperty("count").GetInt64());
+    }
+
+    private readonly TaskCompletionSource<bool> _offLoop = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Task<bool> CompletesOffTheLoop() => _offLoop.Task;
+
+    [Fact]
+    public async Task AContinuationInsideTheLoopsOwnWrapperIsChargedToTheCallersWork()
+    {
+        using var metrics = new ServerMetrics(observeRuntime: false);
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance, metrics);
+        await loop.StartAsync(default);
+        // InvokeAsync<T> resumes in its own Complete state machine once the work completes from another thread.
+        var invoked = loop.InvokeAsync(CompletesOffTheLoop);
+        await Task.Run(() => _offLoop.SetResult(true));
+        Assert.True(await invoked);
+        await loop.InvokeAsync(() => Task.CompletedTask);
+        var work = Snapshot(metrics).GetProperty("loop").GetProperty("itemWork");
+        Assert.Equal(2, work.GetProperty("ServerMetricsTests." + nameof(CompletesOffTheLoop)).GetProperty("count").GetInt64());
+        Assert.DoesNotContain(work.EnumerateObject(), x => x.Name.StartsWith("GameLoop", StringComparison.Ordinal));
+    }
+
+    private sealed class Generic<T>
+    {
+        public sealed class Leaf;
+    }
+
+    private sealed class Outer
+    {
+        public sealed class Inner<T>
+        {
+            public static async Task RunAsync() => await Task.Yield();
+        }
+    }
+
+    [Fact]
+    public void WorkNamesReadThroughCompilerTypes()
+    {
+        var machine = typeof(Outer.Inner<>).GetNestedTypes(System.Reflection.BindingFlags.NonPublic)
+            .Single(t => t.Name.Contains("RunAsync", StringComparison.Ordinal));
+        Assert.Equal("ServerMetricsTests.Outer.Inner[Int32].RunAsync", GameLoop.Friendly(typeof(Outer.Inner<int>), "<RunAsync>d__0"));
+        Assert.Equal("ServerMetricsTests.Outer.Inner[T].RunAsync", GameLoop.Friendly(machine, ""));
+        // At run time the state machine is closed and its DeclaringType open: the arguments come from the leaf.
+        Assert.Equal("ServerMetricsTests.Outer.Inner[Int32].RunAsync", GameLoop.Friendly(machine.MakeGenericType(typeof(int)), ""));
+        Assert.Equal("ServerMetricsTests.Generic[Int32].Leaf.Run", GameLoop.Friendly(typeof(Generic<int>.Leaf), "Run"));
+        Assert.Equal("ServerMetricsTests.Tick", GameLoop.Friendly(typeof(ServerMetricsTests), "<<Tick>b__0>d"));
+        Assert.Equal("ServerMetricsTests.Tick", GameLoop.Friendly(typeof(ServerMetricsTests), "<Tick>g__Local|4_0"));
+    }
+
     private static JsonElement Snapshot(ServerMetrics metrics) => JsonSerializer.SerializeToElement(metrics.Snapshot(), WebJson);
 
     [Fact]
