@@ -73,7 +73,7 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   run a full `PRAGMA integrity_check(5)` instead.
 - **Database size:** every reward, purchase and activity writes a receipt so a lost or repeated request is never paid
   twice. A retry comes within seconds, so receipts older than a day are trimmed to their hashes every hour, in small
-  batches (`Ro3Emu__ReceiptRetention__Days`, 1, `__BatchSize`, `__IntervalMinutes`; `Days` 0 keeps them whole).
+  batches that run only while no game save is waiting (`Ro3Emu__ReceiptRetention__Days`, 1, `__BatchSize`, `__IntervalMinutes`; `Days` 0 keeps them whole).
   `Ro3Emu__ReceiptRetention__LedgerDays` (3) rolls `economy_entry` rows older than that into `economy_daily_aggregate` and,
   per character or other owner, into `economy_owner_daily_aggregate`, then prunes the raw legs: the panel's economy totals,
   a character's totals and the suspicion window keep counting them, and only the row-level detail (counterparty, exact

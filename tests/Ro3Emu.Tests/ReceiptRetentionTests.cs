@@ -210,6 +210,15 @@ public sealed class ReceiptRetentionTests : IDisposable
         return (long)command.ExecuteScalar()!;
     }
 
+    [Theory]
+    [InlineData(500, 200, 50)]     // ten times the target: a tenth of the size
+    [InlineData(500, 20_000, 1)]   // a cold slow disk: down to one receipt, never zero
+    [InlineData(50, 5, 100)]       // quick: doubles
+    [InlineData(400, 5, 500)]      // never past the configured size
+    [InlineData(100, 15, 100)]     // near the target: kept
+    public void ABatchIsSizedByHowLongTheLastOneHeldTheWriter(int size, int heldMs, int next) =>
+        Assert.Equal(next, ReceiptRetention.BatchPacer.Next(size, TimeSpan.FromMilliseconds(heldMs), 500));
+
     [Fact]
     public async Task ASecondRunWalksNothingAndTheNextOneResumesFromTheWatermark()
     {

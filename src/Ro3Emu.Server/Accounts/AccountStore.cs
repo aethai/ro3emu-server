@@ -209,6 +209,14 @@ public sealed partial class AccountStore : IDisposable
         RecordResolvedCommit(plan, result);
         return result;
     }
+    /// <summary>The writer's background lane: durable upkeep that waits for an idle writer (<see cref="DbWriter.ExecuteInBackgroundAsync{T}"/>).</summary>
+    internal async Task<T> WriteInBackgroundAsync<T>(DbPlan plan, Action<TimeSpan>? ran = null)
+    {
+        plan = Prepare(plan);
+        T result = await Writer.ExecuteInBackgroundAsync<T>(plan, ran);
+        RecordResolvedCommit(plan, result);
+        return result;
+    }
     /// <summary>Test barrier: a lazy write's capture is taken, its submission to the writer has not happened yet.</summary>
     internal Func<string, Task>? BeforeLazyWriteForTest { get; set; }
     /// <summary>The writer's lazy lane for a plan whose expectations the caller captured (for example, lazy position writes).</summary>

@@ -19,6 +19,13 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
 {
     private static readonly TimeSpan FirstRun = TimeSpan.FromMinutes(3), BatchPause = TimeSpan.FromMilliseconds(50);
 
+    /// <summary>How long one batch may keep the writer (inferred; server tuning): a game write that arrives meanwhile waits
+    /// for it, so it stays near group commit's 25 ms however slow the disk is.</summary>
+    internal static readonly TimeSpan TargetBatch = TimeSpan.FromMilliseconds(20);
+
+    /// <summary>The size a phase's first batch takes (inferred; server tuning).</summary>
+    internal const int FirstBatch = 16;
+
     /// <summary>A date this far ahead of the clock is a wrong clock, not a young receipt.</summary>
     private static readonly TimeSpan FutureMargin = TimeSpan.FromDays(1);
 
@@ -26,13 +33,13 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
     /// measured 240 ms). That stays near group commit's 25 ms, the time other game writes are ready to wait.</summary>
     internal const int MaxBatch = 1000;
 
-    /// <summary>Batches one run takes per phase before it leaves the rest to the next run (inferred; server tuning): a realm
-    /// that switches retention on with millions of old rows (issue #667) catches up over a few hourly runs instead of keeping
-    /// the shared writer busy for many minutes at once.</summary>
+    /// <summary>How much one run takes per phase before it leaves the rest to the next run (inferred; server tuning): the rows
+    /// of this many full batches (or <see cref="PhaseBudget"/>), so a realm that switches retention on with millions of old
+    /// rows (issue #667) catches up over a few hourly runs, and batches shrunk on a slow disk do not slow the catch-up down.</summary>
     internal const int MaxBatchesPerRun = 600;
 
     /// <summary>Space return per run on an <c>auto_vacuum=INCREMENTAL</c> file (inferred; server tuning): steps of 1024 pages
-    /// (4 MB at the default page size), at most 64 of them, once more than 1024 pages are free.</summary>
+    /// (4 MB at the default page size), at most 64 steps' worth of pages, once more than 1024 pages are free.</summary>
     internal const int VacuumStepPages = 1024, MaxVacuumSteps = 64;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -80,33 +87,34 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         if (settings.Days > 0)
         {
             long cutoff = now.AddDays(-settings.Days).ToUnixTimeMilliseconds();
-            for (int round = 1; ; round++)
+            var pace = Pacer(batch);
+            while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                var result = await accounts.WriteAsync<ReceiptCompactionPlan.Batch>(new ReceiptCompactionPlan(cutoff, future, batch));
+                var result = await pace.RunAsync<ReceiptCompactionPlan.Batch>(size => new ReceiptCompactionPlan(cutoff, future, size), ct);
                 total += result.Compacted;
                 passed += result.Passed;
                 misdated += result.Future;
                 backfilled += result.Backfilled;
                 LastPassed = passed;
-                if (!result.More || round >= MaxBatchesPerRun) break;
-                // Game writes share the single writer: leave it room between batches.
-                await Task.Delay(BatchPause, clock, ct);
+                if (!result.More || pace.Spent) break;
+                await pace.PauseAsync(ct);
             }
         }
         if (settings.LedgerDays > 0 || settings.MailDays > 0)
         {
             long ledgerCutoff = settings.LedgerDays > 0 ? now.AddDays(-settings.LedgerDays).ToUnixTimeMilliseconds() : 0;
             long mailCutoff = settings.MailDays > 0 ? now.AddDays(-settings.MailDays).ToUnixTimeMilliseconds() : 0;
-            for (int round = 1; ; round++)
+            var pace = Pacer(batch);
+            while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                var retained = await accounts.WriteAsync<EconomyRetentionPlan.Batch>(
-                    new EconomyRetentionPlan(ledgerCutoff, mailCutoff, future, batch));
+                var retained = await pace.RunAsync<EconomyRetentionPlan.Batch>(
+                    size => new EconomyRetentionPlan(ledgerCutoff, mailCutoff, future, size), ct);
                 LastMailCompacted += retained.MailCompacted;
                 LastLedgerEntriesPruned += retained.LedgerEntriesPruned;
-                if (!retained.More || round >= MaxBatchesPerRun) break;
-                await Task.Delay(BatchPause, clock, ct);
+                if (!retained.More || pace.Spent) break;
+                await pace.PauseAsync(ct);
             }
         }
         if (total > 0) LogCompacted(log, total, settings.Days);
@@ -140,16 +148,63 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
             LogObligationUnreadable(log, e); // which kill it names is unknown: nothing expires this run
             return 0;
         }
-        for (int round = 1; ; round++)
+        var pace = Pacer(batch);
+        while (true)
         {
             ct.ThrowIfCancellationRequested();
-            var result = await accounts.WriteAsync<ReceiptExpiryPlan.Batch>(new ReceiptExpiryPlan(cutoff, now.ToUnixTimeMilliseconds(), future, batch, keep));
+            var result = await pace.RunAsync<ReceiptExpiryPlan.Batch>(size => new ReceiptExpiryPlan(cutoff, now.ToUnixTimeMilliseconds(), future, size, keep), ct);
             LastExpired += result.Expired;
-            if (!result.More || round >= MaxBatchesPerRun) break;
-            await Task.Delay(BatchPause, clock, ct);
+            if (!result.More || pace.Spent) break;
+            await pace.PauseAsync(ct);
         }
         if (LastExpired > 0) LogExpired(log, LastExpired, days);
         return LastExpired;
+    }
+
+    private BatchPacer Pacer(int largest, int batches = MaxBatchesPerRun) => new(accounts, clock, largest, (long)largest * batches);
+
+    /// <summary>Wall time one phase of a run may take (inferred; server tuning): on a slow disk, where batches shrink to a
+    /// few rows, a run still stops and leaves the rest to the next one.</summary>
+    internal static readonly TimeSpan PhaseBudget = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// Runs one phase's batches on the writer's background lane (they start only when no game write is queued) and sizes
+    /// them by time: a batch that took longer than <see cref="TargetBatch"/> shrinks the next one in proportion, a quick one
+    /// doubles it up to the configured size. Between batches it waits at least as long as the last one took, so retention
+    /// never has more than half the writer. On a cold file on a slow disk (#692, a 4 GB realm) a 500-receipt batch took
+    /// seconds and every write of a login waited behind one.
+    /// </summary>
+    internal sealed class BatchPacer(AccountStore accounts, TimeProvider clock, int largest, long rowsPerRun)
+    {
+        private readonly long _started = clock.GetTimestamp();
+        private long _requested;
+
+        /// <summary>The phase used its share of the run: as many rows as its configured batches would hold (the cap counts
+        /// rows, not batches, so shrunken batches still catch up), or <see cref="PhaseBudget"/>.</summary>
+        internal bool Spent => _requested >= rowsPerRun || clock.GetElapsedTime(_started) >= PhaseBudget;
+
+        // A run starts small and doubles while batches stay quick: the first one on a cold file must not be the slow one.
+        internal int Size { get; private set; } = Math.Clamp(FirstBatch, 1, Math.Max(1, largest));
+
+        internal async Task<T> RunAsync<T>(Func<int, Persistence.DbPlan> plan, CancellationToken ct)
+        {
+            // The time the batch held the writer, not the time it waited for an idle one.
+            TimeSpan held = TimeSpan.Zero;
+            _requested += Size;
+            T result = await accounts.WriteInBackgroundAsync<T>(plan(Size), ran => held = ran);
+            _took = held;
+            Size = Next(Size, _took, largest);
+            return result;
+        }
+
+        private TimeSpan _took;
+
+        /// <summary>The wait before the next batch: as long as the last one took, at least <see cref="BatchPause"/>.</summary>
+        internal Task PauseAsync(CancellationToken ct) => Task.Delay(_took > BatchPause ? _took : BatchPause, clock, ct);
+
+        internal static int Next(int size, TimeSpan took, int largest) =>
+            took > TargetBatch ? Math.Max(1, (int)(size * (TargetBatch / took)))
+            : took < TargetBatch / 2 ? (int)Math.Min(largest, size * 2L) : size;
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "A dungeon reward obligation cannot be read, so no receipt expires this run")]
@@ -186,14 +241,15 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         const long IncrementalMode = 2;
         if (status.AutoVacuum != IncrementalMode) return;
         long free = status.FreelistCount;
-        for (int step = 0; step < MaxVacuumSteps && free > VacuumStepPages; step++)
+        var pace = Pacer(VacuumStepPages, MaxVacuumSteps);
+        while (!pace.Spent && free > VacuumStepPages)
         {
             ct.ThrowIfCancellationRequested();
-            long left = await accounts.WriteAsync<long>(new IncrementalVacuumPlan(VacuumStepPages));
+            long left = await pace.RunAsync<long>(size => new IncrementalVacuumPlan(size), ct);
             LastPagesReturned += Math.Max(0, free - left);
             if (left >= free) break; // nothing moved: another writer reused the pages
             free = left;
-            await Task.Delay(BatchPause, clock, ct);
+            await pace.PauseAsync(ct);
         }
     }
 

@@ -83,6 +83,81 @@ public sealed class DbWriterFaultTests : IDisposable
         Assert.Equal("lazy", _executed.Last());
     }
 
+    [Fact]
+    public async Task BackgroundUpkeepWaitsForEveryQueuedGameWriteAndReportsItsHold()
+    {
+        var metrics = new DbAccessMetrics();
+        using var writer = new DbWriter($"Data Source={Database}", metrics) { LazyMaxWait = TimeSpan.FromSeconds(30) };
+        using var hold = new ManualResetEventSlim();
+        using var blocking = new ManualResetEventSlim();
+        var blocker = writer.ExecuteAsync<int>(new Plan("block", _executed, () =>
+        {
+            blocking.Set();
+            hold.Wait(TimeSpan.FromSeconds(10));
+        }));
+        Assert.True(blocking.Wait(TimeSpan.FromSeconds(10)));
+        TimeSpan held = TimeSpan.Zero;
+        var background = writer.ExecuteInBackgroundAsync<int>(new Plan("upkeep", _executed, () => Thread.Sleep(30)), ran => held = ran);
+        var durable = Enumerable.Range(0, 5).Select(i => writer.ExecuteAsync<int>(new Plan("d" + i, _executed))).ToList();
+        var lazy = writer.ExecuteAsync<int>(new Plan("lazy", _executed), lazy: true);
+        hold.Set();
+        await Task.WhenAll(durable.Append(blocker).Append(lazy).Append(background));
+        Assert.Equal("upkeep", _executed.Last()); // after the lazy job too: only an idle writer takes it
+        Assert.True(held >= TimeSpan.FromMilliseconds(25), $"held {held}");
+    }
+
+    [Theory]
+    [InlineData(false)] // each group one job: the overdue upkeep is the next group's first job, ahead of the backlog
+    [InlineData(true)]  // one long group: the game writes join it, the upkeep never does
+    public async Task OverdueBackgroundUpkeepGoesAheadOfTheBacklogButJoinsNoGameGroup(bool longGroup)
+    {
+        var metrics = new DbAccessMetrics();
+        using var writer = new DbWriter($"Data Source={Database}", metrics)
+        {
+            BackgroundMaxWait = TimeSpan.Zero,
+            MaxGroupExecution = longGroup ? TimeSpan.FromSeconds(30) : TimeSpan.Zero,
+        };
+        using var hold = new ManualResetEventSlim();
+        using var blocking = new ManualResetEventSlim();
+        var blocker = writer.ExecuteAsync<int>(new Plan("block", _executed, () =>
+        {
+            blocking.Set();
+            hold.Wait(TimeSpan.FromSeconds(10));
+        }));
+        Assert.True(blocking.Wait(TimeSpan.FromSeconds(10)));
+        var background = writer.ExecuteInBackgroundAsync<int>(new Plan("upkeep", _executed));
+        var durable = Enumerable.Range(0, 5).Select(i => writer.ExecuteAsync<int>(new Plan("d" + i, _executed))).ToList();
+        hold.Set();
+        await Task.WhenAll(durable.Append(blocker).Append(background));
+        var order = _executed.ToList();
+        Assert.Equal(longGroup ? 6 : 1, order.IndexOf("upkeep"));
+        Assert.Equal(Enumerable.Range(0, 5).Select(i => "d" + i), order.Where(n => n.StartsWith('d')));
+    }
+
+    [Fact]
+    public async Task AGameWriteQueuedDuringUpkeepCommitsInItsOwnGroupAndAFailingHoldCallbackIsNoWriterFault()
+    {
+        var metrics = new DbAccessMetrics();
+        using var writer = new DbWriter($"Data Source={Database}", metrics);
+        using var hold = new ManualResetEventSlim();
+        using var running = new ManualResetEventSlim();
+        TimeSpan held = TimeSpan.Zero;
+        var upkeep = writer.ExecuteInBackgroundAsync<int>(new Plan("upkeep", _executed, () =>
+        {
+            running.Set();
+            hold.Wait(TimeSpan.FromSeconds(10));
+        }), ran => held = ran);
+        Assert.True(running.Wait(TimeSpan.FromSeconds(10)));
+        var game = writer.ExecuteAsync<int>(new Plan("game", _executed, () => Thread.Sleep(200)));
+        hold.Set();
+        await Task.WhenAll(upkeep, game);
+        Assert.True(held < TimeSpan.FromMilliseconds(150), $"the upkeep's hold counted the game write: {held}");
+
+        await writer.ExecuteInBackgroundAsync<int>(new Plan("upkeep2", _executed), _ => throw new InvalidOperationException("Test-only callback failure."));
+        Assert.Equal(1, await writer.ExecuteAsync<int>(new Plan("after", _executed)));
+        Assert.False(writer.IsTerminalFailed);
+    }
+
     private sealed class RolePlan(long role, RoleRevisionVector vector, ConcurrentQueue<string> executed) : DbPlan
     {
         private readonly Plan _inner = new("role-write", executed);

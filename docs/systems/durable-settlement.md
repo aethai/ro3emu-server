@@ -60,8 +60,12 @@ conflict.
   `EconomyLedgerReader` recompute the v1 bytes (`LegacyIntent()`) when the stored hash is not the v2 one.
 - **Retention** (`Accounts/ReceiptRetention.cs`, options `ReceiptRetention`). A receipt older than `Days` (1) has its
   `intent_payload` replaced by the marker `compacted`, its `outcome` emptied, its `child_receipts` replaced by the
-  same marker, its revision vectors emptied and its `owner_operation_receipt` row deleted, `BatchSize` (500) rows per
-  write transaction, every `IntervalMinutes` (60). The row, its hashes, sequence, legs and source claims stay. A replay
+  same marker, its revision vectors emptied and its `owner_operation_receipt` row deleted, at most `BatchSize` (500) rows
+  per write transaction, every `IntervalMinutes` (60). Every retention batch runs on the writer's background lane
+  (`DbWriter.ExecuteInBackgroundAsync`): it starts only when no game write is queued (or once it waited 10 s) and never
+  joins a group of game writes. A phase starts at 16 rows and sizes each batch by how long the last one held the writer
+  (about 20 ms), then waits at least that long before the next, so on a cold file on a slow disk a batch shrinks to a
+  few rows instead of holding every save for seconds (issue #692). The row, its hashes, sequence, legs and source claims stay. A replay
   of a compacted operation is refused as a conflict (`EconomyTransactionPlan.DecodeChildReceipts`): it is never paid
   twice, but it is no longer answered with its old result, which only a retry within seconds of the commit needs.
   Kept forever, the child results and owner acknowledgements of monster kills grew a small realm by about 3 GB a week
