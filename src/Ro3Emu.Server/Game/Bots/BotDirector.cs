@@ -14,8 +14,13 @@ namespace Ro3Emu.Server.Game.Bots;
 /// </summary>
 public sealed partial class BotDirector(IOptions<ServerOptions> options, AccountStore accounts, RoleStore roles, WorldData world,
     PublicLineManager lines, SessionRegistry sessions, GameMessageHandler messages, RoleSessionService roleSessions, GameLoop loop,
-    ILogger<BotDirector> log) : IHostedService, IDisposable
+    EmojiService emoji, World aoi, ILogger<BotDirector> log) : IHostedService, IDisposable
 {
+    private BotBrain? _brain;
+
+    /// <summary>A stop began: the brain takes no new decisions and pending path results are dropped.</summary>
+    internal bool Stopping => _stopping.IsCancellationRequested;
+
     /// <summary>Bots logging in at once: the loop and the writer stay free for players while a realm fills.</summary>
     private const int LoginBatch = 20;
     /// <summary>Bots logging out at once at a stop.</summary>
@@ -34,7 +39,10 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        if (options.Value.SoloWorld.Bots > 0) _run = Task.Run(() => RunAsync(_stopping.Token), CancellationToken.None);
+        if (options.Value.SoloWorld.Bots <= 0) return Task.CompletedTask;
+        _brain = new BotBrain(this, roleSessions, emoji, aoi, world, loop);
+        loop.Add(_brain);
+        _run = Task.Run(() => RunAsync(_stopping.Token), CancellationToken.None);
         return Task.CompletedTask;
     }
 
@@ -131,6 +139,7 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         await _stopping.CancelAsync();
+        if (_brain != null) loop.Remove(_brain);
         try { await _run.WaitAsync(cancellationToken); } catch (OperationCanceledException) { }
         GameSession[] online = await loop.InvokeAsync(() => Task.FromResult(_online.ToArray()));
         for (int first = 0; first < online.Length; first += LogoutBatch)

@@ -1,0 +1,49 @@
+using Ro3Emu.Server.Accounts;
+using Ro3Emu.Server.Game;
+using Ro3Emu.Server.Game.Bots;
+
+namespace Ro3Emu.Tests;
+
+/// <summary>The bots' idle life: they walk, turn, meditate and emote through the client's own rules and save nothing.</summary>
+public sealed class SoloWorldBotBrainTests
+{
+    private static async Task RunLoopAsync(TestServer server, TimeSpan time)
+    {
+        var elapsed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await server.OnLoopAsync(() => server.Loop.Schedule(time, () => { elapsed.SetResult(); return Task.CompletedTask; }));
+        await elapsed.Task.WaitAsync(TimeSpan.FromSeconds(60));
+    }
+
+    [Fact]
+    public async Task TheBrainRunsWithoutWritingAnything()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o =>
+        {
+            o.SoloWorld.Bots = 4;
+            o.SoloWorld.Towns = [SyntheticData.Town];
+        });
+        await server.Service<BotDirector>().Started.WaitAsync(TimeSpan.FromSeconds(30));
+        await RunLoopAsync(server, TimeSpan.FromSeconds(3));
+        Assert.Equal(0, server.Service<AccountStore>().BotWrites);
+        int online = await server.OnLoopAsync(() => Task.FromResult(server.Service<BotDirector>().Online.Count));
+        Assert.Equal(4, online);
+    }
+
+    [ClientDataFact]
+    public async Task BotsWalkAroundAClientTownAndSaveNothing()
+    {
+        await using var server = await TestServer.StartClientAsync(o =>
+        {
+            o.SoloWorld.Bots = 6;
+            o.SoloWorld.Towns = [10100]; // Prontera
+        });
+        await server.Service<BotDirector>().Started.WaitAsync(TimeSpan.FromSeconds(60));
+        var starts = await server.OnLoopAsync(() => Task.FromResult(
+            server.Service<BotDirector>().Online.ToDictionary(b => b, b => b.Position.Clone())));
+        await RunLoopAsync(server, TimeSpan.FromSeconds(12));
+        int moved = await server.OnLoopAsync(() => Task.FromResult(starts.Count(p =>
+            MathF.Abs(p.Key.Position.X - p.Value.X) + MathF.Abs(p.Key.Position.Z - p.Value.Z) > 1)));
+        Assert.True(moved > 0, "no bot walked");
+        Assert.Equal(0, server.Service<AccountStore>().BotWrites);
+    }
+}
