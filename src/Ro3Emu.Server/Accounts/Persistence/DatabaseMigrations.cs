@@ -21,6 +21,7 @@ internal static partial class DatabaseMigrations
         new(5, "operation_receipt_mail_index", ApplyOperationReceiptMailIndex),
         new(6, "receipt_expiry", ApplyReceiptExpiry),
         new(7, "owner_daily_aggregate", ApplyOwnerDailyAggregate),
+        new(8, "operation_source_operation_index", ApplyOperationSourceOperationIndex),
     ];
 
     internal static int CurrentVersion => All[^1].Version;
@@ -170,6 +171,16 @@ internal static partial class DatabaseMigrations
                 ON economy_owner_daily_aggregate(day_utc, asset_kind, asset_id, owner_id, net_delta, abs_delta)
                 WHERE owner_kind=1 AND leg_kind=1;
             """);
+    }
+
+    /// <summary>
+    /// operation_source references operation_receipt(operation_id) with foreign keys on, so deleting a receipt checks that no
+    /// source still points at it. Without an index on the column that check scanned the whole table for each receipt: about
+    /// 0.2 s per expired receipt on a 5 GB realm, so a 500-receipt expiry batch held the writer for 100 s (#692).
+    /// </summary>
+    private static void ApplyOperationSourceOperationIndex(SqliteConnection db, SqliteTransaction tx)
+    {
+        SchemaSql.Execute(db, tx, "CREATE INDEX IF NOT EXISTS operation_source_operation ON operation_source(operation_id);");
     }
 
     private static void ApplyOperationReceiptMailIndex(SqliteConnection db, SqliteTransaction tx)

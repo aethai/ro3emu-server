@@ -49,6 +49,33 @@ public sealed partial class DatabaseMigrationsTests : IDisposable
         return Convert.ToInt64(cmd.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    /// <summary>The writer enforces foreign keys, so deleting a receipt looks up the sources that reference it: that lookup
+    /// must be an index search on operation_source(operation_id), not a scan of the table (#692).</summary>
+    [Fact]
+    public async Task TheWriterChecksForeignKeysAndFindsAReceiptsSourcesByIndex()
+    {
+        using var store = OpenStore();
+        Assert.Equal(1L, await store.WriteAsync<long>(new PragmaPlan("PRAGMA foreign_keys")));
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = DbPath, Pooling = false }.ToString());
+        db.Open();
+        using var plan = db.CreateCommand();
+        plan.CommandText = "EXPLAIN QUERY PLAN SELECT 1 FROM operation_source WHERE operation_id='x'";
+        using var row = plan.ExecuteReader();
+        Assert.True(row.Read());
+        Assert.Contains("USING COVERING INDEX operation_source_operation", row.GetString(3), StringComparison.Ordinal);
+    }
+
+    private sealed class PragmaPlan(string sql) : DbPlan
+    {
+        internal override int Bytes => 1;
+        internal override string Label => "test/pragma";
+        internal override object Execute(SqliteConnection db, SqliteTransaction tx)
+        {
+            using var command = DbSql.Command(db, tx, sql);
+            return (long)command.ExecuteScalar()!;
+        }
+    }
+
     [Fact]
     public void FreshDatabaseAppliesMigrationsOnceAndSecondOpenRunsZero()
     {
