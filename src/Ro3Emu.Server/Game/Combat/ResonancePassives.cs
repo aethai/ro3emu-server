@@ -57,7 +57,8 @@ public sealed partial class ResonancePassives
         combat.DamageAdjusters.Subscribe(MelodyVulcanDamage);
         combat.MonsterDamageApplied.Subscribe(BubblesTakeDamageAsync);
         combat.ResonanceBuffAllowed = PsalmShieldAllowed;
-        buffs.Changed.Subscribe(RuneKnightBuffsChangedAsync);
+        // Before SkillCastingService's refresh (-10), so a buff that ends with another is gone when the skills are republished.
+        buffs.Changed.Subscribe(RuneKnightBuffsChangedAsync, order: -20);
     }
 
     private static bool Holds(GameSession s, int row) => s.ResonanceSkills.Length > 0 && Array.IndexOf(s.ResonanceSkills, row) >= 0;

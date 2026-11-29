@@ -3,10 +3,10 @@ AppraisalService.Appraised (1)
 AuctionService.GuildBid (1)
   TaskService.OnGuildAuctionBid
 BuffService.Changed (5)
+  ResonancePassives.RuneKnightBuffsChangedAsync
   SkillCastingService.RefreshSkillParametersAsync
   SkillService.RefreshFollowUpsAsync
   TalentProcs.OnBuffsChangedAsync
-  ResonancePassives.RuneKnightBuffsChangedAsync
   StealthEffects.PublishAsync
 BuffService.ControlResisted (1)
   PassiveSkills.OnControlResistedAsync

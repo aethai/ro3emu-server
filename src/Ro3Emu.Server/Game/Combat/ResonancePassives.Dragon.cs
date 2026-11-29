@@ -116,7 +116,8 @@ public sealed partial class ResonancePassives
         int ms = (int)(Desc(EmblemService.BeatBounce, 0) * 1000);
         if (BuffConfig.Get(_data, NoteMark + level - 1) is null) return;
         await _buffs.AddAsync(s, NoteMark + level - 1, ms, role.Id);
-        if (level >= most) await _buffs.AddAsync(s, UltimateSpearsMode, ms, role.Id);
+        // The last charge may have ended the storm at cast start: no Ultimate it could not pay for.
+        if (level >= most && Live(s, BuffService.FuriousStorm)) await _buffs.AddAsync(s, UltimateSpearsMode, ms, role.Id);
     }
 
     /// <summary>Double Volume: "After triggering [Furious Storm], the percentage damage multiplier of [Hundred Spear -
@@ -128,13 +129,15 @@ public sealed partial class ResonancePassives
     }
 
     /// <summary>After any buff change: Double Volume and a waiting Ultimate Hundred Spear end with the Furious Storm that
-    /// pays for them (its charges, scene change or time), and the Ultimate with its Note Mark.</summary>
+    /// pays for them (its charges, scene change or time) or with their resonance row, and the Ultimate with its Note Mark.
+    /// It runs before the skills are republished, so they never show a form that has ended.</summary>
     private async Task RuneKnightBuffsChangedAsync(GameSession s)
     {
-        if (s.ResonanceSkills.Length == 0 || s.Buffs.Count == 0) return;
+        if (!s.Buffs.Any(b => b.ConfigId is DoubleVolumeBuff or UltimateSpearsMode)) return;
         long now = _loop.NowMs;
         bool storm = Live(s, BuffService.FuriousStorm), notes = s.Buffs.Any(b => b.ConfigId / 100 == NoteMarkGroup && b.ExpireMs > now);
-        foreach (var gone in s.Buffs.Where(b => (b.ConfigId == DoubleVolumeBuff && !storm) || (b.ConfigId == UltimateSpearsMode && !(storm && notes))).ToArray())
-            await _buffs.RemoveAsync(s, gone);
+        bool volume = storm && Holds(s, EmblemService.DoubleVolume), ultimate = storm && notes && Holds(s, EmblemService.BeatBounce);
+        var gone = s.Buffs.Where(b => (b.ConfigId == DoubleVolumeBuff && !volume) || (b.ConfigId == UltimateSpearsMode && !ultimate)).ToArray();
+        foreach (var buff in gone) await _buffs.RemoveAsync(s, buff);
     }
 }
