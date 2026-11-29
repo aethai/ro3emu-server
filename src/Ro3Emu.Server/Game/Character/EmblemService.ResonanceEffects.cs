@@ -17,7 +17,8 @@ public sealed partial class EmblemService
         Organum = 11431001, Baptism = 11431401, Encore = 11533001, FreestyleRap = 11533101, MelodyCannon = 11631201,
         MelodyVulcan = 11631401, AbsoluteDefense = 11164701, Consonance = 11430101, Rhythm = 11430401, Psalm = 11430601,
         Chorus = 11430801, Murmur = 11431201, SacredMusicIncarnate = 11431601, DragonsDescent = 11130101, HalfDragonForm = 11130201,
-        SweepAttack = 11130301, DemonKing = 11130401, BeatBounce = 11130601, DoubleVolume = 11130801;
+        SweepAttack = 11130301, DemonKing = 11130401, BeatBounce = 11130601, DoubleVolume = 11130801, MoonlitEcho = 11164101,
+        RadiantBloom = 11164201, GoldenMoonRing = 11164301, BrilliantNova = 11164401, UnyieldingWill = 11164601, AccentedAssault = 11164801;
 
     /// <summary>Resonance row -> the BuffConfig rows whose skill tuples apply while it is held.</summary>
     private static readonly Dictionary<int, int[]> ResonanceModeBuffs = new()
@@ -35,6 +36,23 @@ public sealed partial class EmblemService
         // "[Shield Block]'s DEF and MDEF bonuses increase by ${1}%": Shield Casting Passive 11164101 sets 11638 to mode 3, whose
         // block grants DMG Reduction 11165801 (+100% DEF/MDEF where 1164501 gives +50%) and Parry 11165501 (CombatService.ShieldBlock).
         [AbsoluteDefense] = [11164101],
+        // The Royal Guard's standing forms are the switch buffs the client never clears (_iDeadClear and _iSceneClear 0).
+        // "[Spear Formation - Crescent Moon] causes 1 Extra pull, increases each hit's percentage damage multiplier by ${2}%,
+        // and changes the duration of the applied [Over Brand] to ${1} sec.": Switch Moon Slasher 11164501 sets 11628 to mode 1
+        // (+1000 on each hit, a fourth attack point in show 111627, _kBuff1 Over Brand 6000 ms where mode 0 has 3000).
+        [MoonlitEcho] = [11164501],
+        // "[Twilight Light] damage multiplier increases by ${1}% and applies [Over Brand] for an Extra ${2} sec.": Switch
+        // Twilight Light 11163601 sets 11607 to mode 1 (+6000, _kBuff1 Over Brand 4000 ms).
+        [RadiantBloom] = [11163601],
+        // "[Spear Formation - Blood Cross]'s percentage damage multiplier increases by ${1}%": Switch (Enhance) Blood Cross
+        // 11163701 sets 11604 to mode 2 (+400); its Over Brand form is ResonancePassives.GoldenMoonRingAsync.
+        [GoldenMoonRing] = [11163701],
+        // Brilliant Nova's Fearless Charge: Switch Earth Drive 11164901 sets 11624 to mode 1 (show 111624, no _iPubCD), the form
+        // the second stage follows (inferred); Earthshaker itself is ResonancePassives.RoyalGuardAsync.
+        [BrilliantNova] = [11164901],
+        // "[King's Grace] increases the percentage of damage shared with allies by ${1}% and grants you a Shield equal to Max HP
+        // * ${3}%": Switch King's Grace 11163901 sets 11612 to mode 1 (its ${1} 70 where mode 0 has 50, _kBuff1 Shield 11163401).
+        [UnyieldingWill] = [11163901],
         // "[Reflect Damage] range increases to ${1} meters, ... coefficient increases by ${4}%, and HIT applies Slow":
         // Switch Thorn 11163201 sets 11618 to mode 1 (_kRange 700, 1.5x _kDamageParam1, _kBuff2 slow 11163101).
         [GuardiansMight] = [11163201],

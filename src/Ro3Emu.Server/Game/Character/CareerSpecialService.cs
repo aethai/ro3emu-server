@@ -26,6 +26,9 @@ public sealed partial class CareerSpecialService
     public const int ErrNotLeased = 1107, ErrCartNotEmpty = 1111;
     private const int Function = 16, PendantType = 1, MountType = 2, CartSubType = 1, CartPack = 100, BattleSlotKey = 2;
 
+    /// <summary>The career's battle mount (the Royal Guard's Gryphon) is ridden.</summary>
+    internal static bool RidesBattleMount(GameSession s) => s.Mounts?.MountIds.TryGetValue(BattleSlotKey, out var mount) == true && mount.IsRiding;
+
     private readonly GameData _data;
     private readonly CharacterService _character;
     private readonly SkillService _skills;

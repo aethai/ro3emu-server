@@ -12,12 +12,13 @@ public sealed partial class SkillCombatTests
     private const int DragonTransformation = 1133001, NoteMark = 1133901, UltimateSpearsMode = 1134503, DoubleVolumeBuff = 1134401;
 
     /// <summary>The previous cast played out and every cooldown is clear, so the next request is not refused as busy.</summary>
-    private async Task CastAgainAsync(Ro3Emu.Bot.BotClient bot, GameSession a, int skill, MonsterUnit? target, int waitingGroup = 0)
+    private async Task CastAgainAsync(Ro3Emu.Bot.BotClient bot, GameSession a, int skill, MonsterUnit? target, int waitingGroup = 0,
+        bool keepCooldowns = false)
     {
         Assert.True(SpinWait.SpinUntil(() => a.SkillCast is not { } c || Loop.NowMs >= c.StartMs + c.ChantMs + c.ActionMs, Wait));
         await Loop.InvokeAsync(() =>
         {
-            a.Combat.SkillCds.Clear(); a.Combat.SkillModeCds.Clear();
+            if (!keepCooldowns) { a.Combat.SkillCds.Clear(); a.Combat.SkillModeCds.Clear(); }
             if (waitingGroup != 0) a.Combat.SkillCds[waitingGroup] = Loop.NowMs + 60_000; // a cooldown for the cast to reset
             return Task.CompletedTask;
         });

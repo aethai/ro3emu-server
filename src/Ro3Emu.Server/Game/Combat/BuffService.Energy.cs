@@ -149,7 +149,11 @@ public sealed partial class BuffService
         if (id != ShieldStance || meter.Value < limit) return;
         meter.Value = 0;
         await AddCoreAsync(p, UltraBashBuff, UltraBashMs, p.Role!.Id, UltraBashCharges);
+        await ShieldStanceFull.InvokeAsync(p);
     }
+
+    /// <summary>Shield Stance filled and turned into Ultra Shield Bash piles (ResonancePassives: Accented Assault).</summary>
+    internal AsyncHook<GameSession> ShieldStanceFull { get; } = new("BuffService.ShieldStanceFull");
 
     /// <summary>Reflect Damage: "there is a ... 50% Chance, respectively, to grant you 1 stack of [Shield Stance]".</summary>
     internal async Task AddShieldStanceAsync(GameSession p)
