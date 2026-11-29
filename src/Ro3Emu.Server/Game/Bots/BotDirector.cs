@@ -30,6 +30,8 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     private readonly CancellationTokenSource _stopping = new();
     private readonly List<GameSession> _online = [];
     private Task _run = Task.CompletedTask;
+    private BotTowns? _townsCache;
+    private BotTowns _towns => _townsCache ??= new BotTowns(world, services.Data);
 
     /// <summary>Bots in the world now (read on the loop).</summary>
     internal IReadOnlyList<GameSession> Online => _online;
@@ -47,9 +49,9 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     public Task StartAsync(CancellationToken cancellationToken)
     {
         if (options.Value.SoloWorld.Bots <= 0) return Task.CompletedTask;
-        _brain = new BotBrain(this, roleSessions, world, loop, accounts, messages, services, Fields);
+        _brain = new BotBrain(this, roleSessions, world, loop, accounts, messages, services, Fields, _towns);
         var brain = _brain;
-        scenes.PlayerEntering.Subscribe(destination => brain.Wake(destination.WorldScene));
+        scenes.PlayerEntering.Subscribe(destination => WakeAsync(brain, destination.WorldScene));
         loop.Add(_brain);
         _run = Task.Run(() => RunAsync(_stopping.Token), CancellationToken.None);
         return Task.CompletedTask;
@@ -61,6 +63,8 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
         var roster = new BotRoster(accounts, roles, world, lines, services.Data, log);
         var homes = roster.Homes(solo.Bots, solo.Towns ?? SoloWorldOptions.DefaultTowns, [.. Fields], solo.FieldShare);
         if (homes.Length == 0) { LogNoTowns(log); return; }
+        // The towns' places and walks are searched once, before the bots that walk them log in (off the loop).
+        foreach (long town in homes.Distinct().Where(home => !Fields.Contains(home))) _towns.Build(town);
         int ready = 0;
         for (int first = 0; first < solo.Bots && !stop.IsCancellationRequested; first += LoginBatch)
         {
@@ -123,6 +127,7 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
         await loop.InvokeAsync(() =>
         {
             _online.Add(session);
+            _brain?.Joined(session);
             accounts.MarkBotSteady(member.RoleId);
             return Task.CompletedTask;
         });
@@ -176,6 +181,16 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     }
 
     public void Dispose() => _stopping.Dispose();
+
+    /// <summary>A failed wake must not fail the player's entry: the bots then wake on their next decision.</summary>
+    private async Task WakeAsync(BotBrain brain, long worldScene)
+    {
+        try { await brain.WakeAsync(worldScene); }
+        catch (Exception e) when (e is not OperationCanceledException) { LogWakeFailed(log, worldScene, e); }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Solo world: waking the bots of scene {Scene} failed")]
+    private static partial void LogWakeFailed(ILogger logger, long scene, Exception error);
 
     /// <summary>The same leave as a client's disconnect (world, line, friends, chat...); bots persist nothing in it.</summary>
     private Task LogoutAsync(GameSession session) => loop.InvokeAsync(async () =>

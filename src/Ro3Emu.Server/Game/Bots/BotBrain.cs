@@ -10,7 +10,8 @@ namespace Ro3Emu.Server.Game.Bots;
 /// RoleSessionService.WalkAsync under the bot's own role, so the walk check and the AOI treat it as a client's walk.
 /// </summary>
 internal sealed partial class BotBrain(BotDirector director, RoleSessionService roleSessions, WorldData worldData, GameLoop loop,
-    Accounts.AccountStore accounts, GameMessageHandler messages, BotServices services, IReadOnlySet<long> fields) : IGameTicker
+    Accounts.AccountStore accounts, GameMessageHandler messages, BotServices services, IReadOnlySet<long> fields, BotTowns towns)
+    : IGameTicker
 {
     /// <summary>A bot decides about every 0.85 s: under the client's 1 s walk keep-alive, so viewers see a smooth walk.</summary>
     private const int Phases = 17;
@@ -37,29 +38,14 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
     private readonly Dictionary<long, TimeSpan> _awakeUntil = [];
     private readonly Dictionary<long, bool> _awakeThisTick = [];
 
-    /// <summary>
-    /// A real player starts entering <paramref name="worldScene"/> (SceneService.PlayerEntering, before his client loads it):
-    /// every bot of the map wakes now, each into its own state, so the player arrives in a map already in motion.
-    /// </summary>
-    internal void Wake(long worldScene)
-    {
-        if (director.Stopping) return; // bots on their way out are not woken
-        _awakeUntil[worldScene] = _now + WakeHold;
-        _awakeThisTick.Remove(worldScene);
-        foreach (var bot in director.Online)
-        {
-            if (bot.Role == null || bot.SceneLoading || bot.WorldScene != worldScene) continue;
-            var mind = bot.GetOrCreateSlot(Mind);
-            mind.Anchor ??= bot.Position.Clone();
-            if (mind.State == BotMind.Phase.Asleep) Rouse(bot, mind, _now);
-        }
-    }
-
     /// <summary>A bot on a farming field (Ro3Emu:SoloWorld:Fields) fights there instead of idling.</summary>
     private bool Farms(GameSession bot) => fields.Contains(bot.SceneEntry) && bot.InstanceId == 0;
 
     /// <summary>Whether the bot is asleep (its map has no real player); tests read it on the loop.</summary>
     internal static bool IsAsleep(GameSession bot) => bot.GetSlot(Mind) is not { } mind || mind.State == BotMind.Phase.Asleep;
+
+    /// <summary>What the bot is doing (tests read it on the loop).</summary>
+    internal static BotMind.Phase PhaseOf(GameSession bot) => bot.GetSlot(Mind)?.State ?? BotMind.Phase.Asleep;
 
     /// <summary>A bot that is asleep; false for any client's session (read on the loop, e.g. by monsters choosing a target).</summary>
     internal static bool Sleeps(GameSession session) => session.IsBot && IsAsleep(session);
@@ -126,6 +112,7 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
         if (Farms(bot)) { RouseFarmer(bot, mind, now); return; }
         // A meditation kept while asleep ends first: a one-step walk would not end it (only a walk in progress does).
         if (bot.Social.Emote != null) loop.PostOwned(bot, () => services.Emoji.EndAsync(bot), "bot emote end");
+        if (Town(bot) != null) { Wait(mind, now, 0, 6); return; } // then on to a place of its town
         double roll = _random.NextDouble();
         if (roll < 0.45) { StartPath(bot, mind, now); return; }
         if (roll < 0.6) { Emote(bot, Meditate); Wait(mind, now, 10, 40); return; }
@@ -134,6 +121,7 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
 
     private void Choose(GameSession bot, BotMind mind, TimeSpan now)
     {
+        if (Town(bot) is { Places.Count: > 1 } town) { TownChoose(bot, mind, town, now); return; }
         // A looping emote (meditate, 50002) ends only when asked; walking stops it only mid-walk.
         if (bot.Social.Emote != null) loop.PostOwned(bot, () => services.Emoji.EndAsync(bot), "bot emote end");
         double roll = _random.NextDouble();
@@ -214,7 +202,10 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
         }
         else mind.Next++;
         bool done = mind.Next >= path.Count;
-        float face = MathF.Atan2(dx, dz) * 180f / MathF.PI;
+        // At a corner the walk goes on along the next leg: the client extrapolates a walk in its direction for a second,
+        // so the finished leg's heading would carry the bot past the corner into the wall.
+        if (!done && leg <= budget) (dx, dz) = (path[mind.Next].X - x, path[mind.Next].Z - z);
+        float face = dx == 0 && dz == 0 ? bot.Face : MathF.Atan2(dx, dz) * 180f / MathF.PI;
         var ground = worldData.Map(bot.SceneEntry)?.Grounded(new MapPoint(x, y, z, face)) ?? new MapPoint(x, y, z, face);
         mind.Cursor = (ground.X, ground.Y, ground.Z);
         var walk = new WalkReq
@@ -223,7 +214,6 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
             Dir = face, Face = face, BStop = done, SpeedRate = done ? 0 : 1,
         };
         long generation = mind.Generation;
-        if (done) { if (Farms(bot)) Wait(mind, now, 0, 1); else Wait(mind, now, 3, 15); }
         loop.PostOwned(bot, async () =>
         {
             await roleSessions.WalkAsync(bot, walk);
@@ -234,6 +224,7 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
                 Wait(mind, _now, 2, 6);
             }
         }, "bot walk");
+        if (done) Arrived(bot, mind, now); // after its last step is queued: a turn to the NPC comes after it
     }
 
     /// <summary>Ends a walk where the bot stands (bStop), as a client does when it stops.</summary>
@@ -268,6 +259,12 @@ internal sealed class BotMind
     internal enum Phase { Asleep, Waiting, Planning, Walking, Fighting, Reviving }
 
     internal Phase State { get; set; }
+    /// <summary>A town bot's place (<see cref="BotTown"/>) and the one it came from; -1: none yet.</summary>
+    internal int Place { get; set; } = -1;
+    internal int Previous { get; set; } = -1;
+    /// <summary>Staged sitting at a wake; a staged farmer's first cast waits for this time.</summary>
+    internal bool Sit { get; set; }
+    internal TimeSpan CastAt { get; set; }
     internal TimeSpan Until { get; set; }
     internal Vec3? Anchor { get; set; }
     internal List<(float X, float Y, float Z)>? Path { get; set; }

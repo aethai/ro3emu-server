@@ -132,7 +132,7 @@ internal sealed partial class BotBrain
         }
         if (!InReach(bot, bot.Position.X, bot.Position.Z, target)) { StartPathTo(bot, mind, now, target.X, target.Z); return; }
         // The server's attack loop ended (a refused swing, a step): the auto battle casts again.
-        if (bot.Attack == null && bot.SkillCast == null) Attack(bot, mind, target);
+        if (bot.Attack == null && bot.SkillCast == null && now >= mind.CastAt) Attack(bot, mind, target);
     }
 
     /// <summary>The chase ends in reach: the walk stops where it is (bStop), then the attack, in that order.</summary>
