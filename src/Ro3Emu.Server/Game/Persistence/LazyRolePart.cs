@@ -22,6 +22,8 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
         public long DirtyAfterCapture;   // first change after the in-flight capture (becomes DirtySince on completion)
         public bool Urgent, InFlight;
         public int FailureStreak;        // consecutive failed writes (not overtaken captures)
+        /// <summary>Completes when the in-flight write ends, however it ends.</summary>
+        public TaskCompletionSource? Done { get; set; }
     }
 
     private readonly GameLoop _loop = loop;
@@ -75,6 +77,10 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
     /// <summary>Whether a lazy write of the part has been submitted and not completed yet.</summary>
     public bool InFlight(GameSession s) => Get(s)?.InFlight == true;
 
+    /// <summary>Completes when the part's in-flight write has ended (at once when none is). The caller awaits it on the loop
+    /// instead of writing over the in-flight value synchronously.</summary>
+    public Task WhenSettled(GameSession s) => Get(s) is { InFlight: true, Done: { } done } ? done.Task : Task.CompletedTask;
+
     public void Tick(GameTime time)
     {
         if (_dirty.Count == 0) return;
@@ -103,6 +109,7 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
         var write = Capture(s);
         long version = part.Applied, dirtySince = part.DirtySince;
         part.InFlight = true;
+        var done = part.Done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         part.Urgent = false;
         part.Submitted = version;
         _loop.TrackDetached("lazy/" + RevisionPart, async () =>
@@ -144,6 +151,7 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
             finally
             {
                 part.InFlight = false;
+                done.TrySetResult();
                 if (!failed) part.FailureStreak = 0;
                 if (written && part.Persisted < version) part.Persisted = version;
                 if (part.Applied > part.Persisted)
