@@ -141,6 +141,28 @@ public sealed partial class CharacterService
         if (stillOwner?.Invoke() == false) return;
         await SendStatsAsync(session);
         if (stillOwner?.Invoke() == false) return;
+        // A level reached in a runtime intent (a reward's presentation after its commit, #690) may not write the role, and
+        // several progress handlers save (dungeons, life jobs, achievements ...): they run in the role's own work instead.
+        if (session.Owners?.Current is { RuntimeOnly: true })
+        {
+            var attachment = session.Attachment;
+            bool Current() => session.Progress != null && ReferenceEquals(session.Attachment, attachment)
+                && attachment?.Cancelled != true && stillOwner?.Invoke() != false;
+            loop.PostOwned(session, async () =>
+            {
+                if (!Current()) return;
+                using var gate = await LockAsync(session);
+                if (Current()) await RunProgressHandlersAsync(session, Current);
+            }, "progress after level change");
+            return;
+        }
+        await RunProgressHandlersAsync(session, stillOwner);
+    }
+
+    /// <summary>The progress handlers run under the character gate (DungeonService.SyncLockedAsync relies on it), then the
+    /// state-changed listeners.</summary>
+    private async Task RunProgressHandlersAsync(GameSession session, Func<bool>? stillOwner)
+    {
         foreach (var handler in ProgressHandlers.Handlers)
         {
             await handler(session);
