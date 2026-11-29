@@ -251,6 +251,7 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
         CharacterInventoryService.CaptureEconomicSync(session, id, snapshot);
     internal JsonElement? StrengthenRow(int grid, int level) => _inventory.StrengthenRow(grid, level);
     internal JsonElement? RefineRow(int grid, int level) => _inventory.RefineRow(grid, level);
+    internal HashSet<int> WornGrids(IEnumerable<InvItem> worn) => _inventory.WornGrids(worn);
     internal int Resonance(GameSession session, string table) => _inventory.Resonance(session, table);
     internal void SaveEquipLevels(GameSession session) => _inventory.SaveEquipLevels(session);
     internal Task EquipLevelsChangedAsync(GameSession session, bool persist = true) => _inventory.EquipLevelsChangedAsync(session, persist);

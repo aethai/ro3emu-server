@@ -58,21 +58,44 @@ public sealed partial class CharacterInventoryService
     /// The resonance tier reached: _kRequest [grids, level] counts the grids 1-7 whose level is at least that and that wear
     /// a piece, as the resonance panel counts them (UI_Sys_StrengthenResonancePanelCtrl._canActivateEffect reads
     /// GetEquipGearDataByGridType before the level). A grid keeps its level while empty, but counts again only when worn.
-    /// A two-handed weapon in grid 1 also wears grid 2: LC_DAL_Equipment's 31400 take-on writes it into EquipGearDataMap[ViceHand]
-    /// too (issue #725).
+    /// A two-handed weapon wears grid 2 too (<see cref="WornGrids"/>).
     /// </summary>
     internal JsonElement? ResonanceRow(GameSession session, string table)
     {
         var levels = table.StartsWith("Strengthen", StringComparison.Ordinal) ? session.Profile.EquipLevels.Strength : session.Profile.EquipLevels.Refine;
-        var wornItems = session.Items.Where(i => i.Pack == 2 && i.Grid is >= 1 and <= EquipInfoSlots).ToList();
-        var worn = wornItems.Select(i => i.Grid).ToHashSet();
-        if (wornItems.Any(i => i.Grid == MainHandGrid && PartOf(i.Entry) == TwoHandPart)) worn.Add(ViceHandGrid);
+        var worn = WornGrids(session.Items.Where(i => i.Pack == 2));
         JsonElement? best = null;
         foreach (var (row, grids, level) in ResonanceRows(table))
         {
             if (Enumerable.Range(1, EquipInfoSlots).Count(g => worn.Contains(g) && levels.GetValueOrDefault(g) >= level) >= grids) best = row;
         }
         return best;
+    }
+
+    /// <summary>
+    /// The grids 1-7 that wear a piece, whose levels (StrengthenTable, RefiningTable) and resonance count. A two-handed weapon in grid
+    /// 1 wears grid 2 too: LC_DAL_Equipment's 31400 take-on writes it into EquipGearDataMap[ViceHand], and the Strengthen and Refine
+    /// panels show that grid active (their states 0-2, not the "takes effect once the equipment is equipped" 3-5) and let it be
+    /// raised (issue #725). The weapon itself (its attributes, cards, stunts) still counts once.
+    /// </summary>
+    internal HashSet<int> WornGrids(IEnumerable<InvItem> worn)
+    {
+        var items = worn.Where(i => i.Grid is >= 1 and <= EquipInfoSlots).ToList();
+        var grids = items.Select(i => i.Grid).ToHashSet();
+        if (items.Any(i => i.Grid == MainHandGrid && PartOf(i.Entry) == TwoHandPart)) grids.Add(ViceHandGrid);
+        return grids;
+    }
+
+    /// <summary>A plan's grids for the worn pieces: a two-handed weapon in both weapon grids, as the client keeps it
+    /// (LC_SchemeMatchHelper.PutOnEquip; LC_DAL_Equipment rebuilds EquipGearDataMap from it at login and on 31413).</summary>
+    private void RecordWorn(DBEquipPlan plan, IEnumerable<InvItem> worn)
+    {
+        plan.ItemsEquipGrid.Clear();
+        foreach (var item in worn.Where(i => i.Grid > 0 && i.Pack == 2 && i.Grid <= 8))
+        {
+            plan.ItemsEquipGrid[item.Grid] = item.Guid;
+            if (item.Grid == MainHandGrid && PartOf(item.Entry) == TwoHandPart) plan.ItemsEquipGrid[ViceHandGrid] = item.Guid;
+        }
     }
 
     internal int Resonance(GameSession session, string table) => ResonanceRow(session, table) is { } row ? (int)GameData.Int(row, "_iEffectLev") : 0;
@@ -252,8 +275,7 @@ public sealed partial class CharacterInventoryService
 
         var plans = session.Profile.EquipmentPlans.Clone();
         var active = plans.EquipPlans[plans.CurrentEquipPlan];
-        active.ItemsEquipGrid.Clear();
-        foreach (var worn in staged.Where(i => i.Grid > 0 && i.Pack == 2 && i.Grid <= 8)) active.ItemsEquipGrid[worn.Grid] = worn.Guid;
+        RecordWorn(active, staged);
         await CommitCharacterAsync(session, "equip", nextItems: staged,
             blobs: new Dictionary<string, byte[]> { ["equip_plans"] = plans.ToByteArray() },
             apply: () => session.Profile.EquipmentPlans = plans);
