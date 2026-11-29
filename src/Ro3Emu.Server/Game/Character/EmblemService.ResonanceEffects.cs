@@ -21,7 +21,8 @@ public sealed partial class EmblemService
         RadiantBloom = 11164201, GoldenMoonRing = 11164301, BrilliantNova = 11164401, UnyieldingWill = 11164601, AccentedAssault = 11164801,
         VoiceOfTheSoul = 11230101, ResonanceFocus = 11230201, NeonSpotlight = 11230301, FinaleImpact = 11230401, PrismaticMeteor = 11230601,
         DiscoAccent = 11230801, RhythmicArrow = 11336001, InfiniteRhapsody = 11336101, GaleBeat = 11336201, CelestialSymphony = 11336301,
-        WolfPackDisco = 11336501, DanceMove = 11336701;
+        WolfPackDisco = 11336501, DanceMove = 11336701, RockStep = 11531601, DJReverb = 11532001, ThomasFlare = 11531901,
+        GraffitiMastery = 11531801, TripleRhyme = 11532801, HipHop = 11532901;
 
     /// <summary>Resonance row -> the BuffConfig rows whose skill tuples apply while it is held.</summary>
     private static readonly Dictionary<int, int[]> ResonanceModeBuffs = new()
@@ -93,6 +94,20 @@ public sealed partial class EmblemService
         // "[King of the Pack] becomes [Rhythmic King of the Pack]": Wolf Hunt: BD2 11332201 adds 1 to 13322's mode (its _kBuff1
         // 11332501); the damage, resets and extensions are ResonancePassives.PackDiscoDamage and PackDiscoKillAsync.
         [WolfPackDisco] = [11332201],
+        // The Guillotine Cross's: "After casting [Dark Illusion] ... Also Silences the target for ${4} sec": 11531601 sets 15301 to
+        // mode 1 (hesehuanyingS1, _kBuff2 Silence 902301 for 500 ms); its speed buff is ResonancePassives.GuillotineAsync.
+        [RockStep] = [11531601],
+        // DJ Reverb: 11532001 adds 10000000 to 15304's _kBuff1 ids, so Enhance Cloaking gives 115304xx, whose _kLogicData[3]
+        // 11532701 is the ring of discs StealthEffects casts when it breaks. (That row's _kDamageParam1 is 3750 where the text
+        // says ${3}% 450: the row stands.)
+        [DJReverb] = [11532001],
+        // Thomas Flare: 11531901 sets 15303 to mode 1 (huixuandaorenS1: +1000, _kRange 600 where mode 0 has 500).
+        [ThomasFlare] = [11531901],
+        // Graffiti Mastery: 11531801 sets 15302 to mode 1 (huixuanshizizhanS1: +1000 on both values).
+        [GraffitiMastery] = [11531801],
+        // Hip-Hop Impersonation: 11532901 sets 15329 to mode 1 (RetreatingShadowsS1, whose status 11533401 offers the return
+        // 11533201); the mimic is ResonancePassives.ShadowMimicAsync.
+        [HipHop] = [11532901],
         // "... effect radius of [Shadow Guard], [Thousand Shadows], and [Circling Shadow] by ${1} m ...": Freestyle Rap
         // 11532701 adds one to the modes of 15320/15322/15323 (_kRange 700, +1500).
         [FreestyleRap] = [11532701],

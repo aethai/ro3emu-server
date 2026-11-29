@@ -1,0 +1,83 @@
+using Microsoft.Extensions.DependencyInjection;
+using Romsg;
+using Ro3Emu.Server.Game;
+
+namespace Ro3Emu.Tests;
+
+/// <summary>The Guillotine Cross's Soul Echo resonance rows: Rock Step, DJ Reverb, Thomas Flare, Graffiti Mastery, Triple Rhyme and
+/// Hip-Hop Impersonation.</summary>
+public sealed partial class SkillCombatTests
+{
+    private const int RockStepBuff = 11531701, Accelerate = 11532501, MultiRhymeBuff = 11533101, BladeMeter = 540002;
+
+    [ClientDataFact] // The standing forms: Dark Illusion, Rolling Cutter, Cross Ripper Slasher and Move back Shadow Echo
+    public async Task GuillotineResonanceSwitchesItsSkills()
+    {
+        await using var alice = await InWorld("Alice");
+        var (_, a, _) = await ReadyAsync(alice, 5400, 15301, 1530101);
+        foreach (int group in new[] { 15302, 15303, 15329 }) await Teach("alice", group);
+        await HoldResonanceAsync(a, GreenMark);
+        Assert.Equal(11530111, EffectiveId(a, 1530101)); // Rock Step: the Silence
+        await HoldResonanceAsync(a, BlueMark);
+        Assert.Equal(11530311, EffectiveId(a, 1530301)); // Thomas Flare: +10%, 6 m
+        Assert.Equal(11530211, EffectiveId(a, 1530201)); // Graffiti Mastery: +10%
+        await HoldResonanceAsync(a, MarkOfStage3Rows);
+        Assert.Equal(1532911, EffectiveId(a, 1532901)); // Hip-Hop Impersonation
+    }
+
+    [ClientDataFact] // Rock Step after Dark Illusion, Thomas Flare after Rolling Cutter
+    public async Task DarkIllusionAndRollingCutterGiveTheirSpeed()
+    {
+        await using var alice = await InWorld("Alice");
+        var (bot, a, dummy) = await ReadyAsync(alice, 5400, 15301, 1530101);
+        await Teach("alice", 15303);
+        a.GmCombat |= GmCombatSwitches.Unlimited;
+        await HoldResonanceAsync(a, GreenMark);
+        await CastAgainAsync(bot, a, 1530101, dummy);
+        Assert.True(SpinWait.SpinUntil(() => Has(a, RockStepBuff), Wait));
+        await HoldResonanceAsync(a, BlueMark);
+        await CastAgainAsync(bot, a, 1530301, dummy);
+        Assert.True(SpinWait.SpinUntil(() => Has(a, Accelerate), Wait));
+    }
+
+    [ClientDataFact] // Graffiti Mastery: the disc form of Cross Ripper Slasher spends the blades as the plain one does
+    public async Task GraffitiCrossRipperSpendsTheBlades()
+    {
+        await using var alice = await InWorld("Alice");
+        var (bot, a, dummy) = await ReadyAsync(alice, 5400, 15302, 1530201);
+        await HoldResonanceAsync(a, BlueMark);
+        await Loop.InvokeAsync(() => { if (a.Combat.Energy.TryGetValue(BladeMeter, out var meter)) meter.Value = 3; return Task.CompletedTask; });
+        Assert.True(a.Combat.Energy.ContainsKey(BladeMeter));
+        await CastAgainAsync(bot, a, 1530201, dummy);
+        Assert.True(SpinWait.SpinUntil(() => a.Combat.Energy[BladeMeter].Value == 0, Wait));
+    }
+
+    [ClientDataFact] // Triple Rhyme: Shadow Guard grants a pile of Shadow Chain
+    public async Task ShadowGuardGrantsTheShadowChain()
+    {
+        await using var alice = await InWorld("Alice");
+        var (bot, a, dummy) = await ReadyAsync(alice, 5400, 15323, 1532301);
+        a.GmCombat |= GmCombatSwitches.Unlimited;
+        await HoldResonanceAsync(a, MarkOfStage2Rows);
+        Assert.Contains(EmblemService.TripleRhyme, a.ResonanceSkills);
+        await CastAgainAsync(bot, a, 1532301, dummy);
+        Assert.True(SpinWait.SpinUntil(() => Has(a, MultiRhymeBuff), Wait));
+    }
+
+    [ClientDataFact] // Hip-Hop Impersonation: the wheel offers the shadow's return, and the shadow mimics Piercing Shadow
+    public async Task TheShadowMimicsPiercingShadow()
+    {
+        await using var alice = await InWorld("Alice");
+        var (bot, a, dummy) = await ReadyAsync(alice, 5400, 15329, 1532901);
+        await Teach("alice", 15326);
+        a.GmCombat |= GmCombatSwitches.Unlimited;
+        await HoldResonanceAsync(a, MarkOfStage3Rows);
+        await CastAgainAsync(bot, a, 1532901, null); // leave the shadow
+        Assert.True(SpinWait.SpinUntil(() => _app.Services.GetRequiredService<CombatService>().ShadowAt(a) != null, Wait));
+        var skills = _app.Services.GetRequiredService<SkillService>();
+        Assert.True(SpinWait.SpinUntil(() => skills.FollowUpOf(a, 1532901) == 11533201, Wait)); // its Hip-Hop return, once its status is on
+        await CastAgainAsync(bot, a, 1532601, dummy);
+        Assert.True(SpinWait.SpinUntil(() => bot.Inbox.Snapshot().Count(e => e.IsGame(CombatService.SkillHit)
+            && SkillHitInfo.Parser.ParseFrom(e.Body).SkillId / 100 == 15326) >= 3, Wait)); // its own two and the shadow's
+    }
+}

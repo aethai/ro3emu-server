@@ -136,6 +136,7 @@ public sealed partial class ResonancePassives
         await RoyalGuardAsync(s, cast);
         await WarlockAsync(s, cast, action, processed, hit);
         await RangerAsync(s, cast, action, processed);
+        await GuillotineAsync(s, cast);
     }
 
     /// <summary>
