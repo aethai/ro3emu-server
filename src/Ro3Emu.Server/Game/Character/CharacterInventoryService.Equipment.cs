@@ -58,11 +58,15 @@ public sealed partial class CharacterInventoryService
     /// The resonance tier reached: _kRequest [grids, level] counts the grids 1-7 whose level is at least that and that wear
     /// a piece, as the resonance panel counts them (UI_Sys_StrengthenResonancePanelCtrl._canActivateEffect reads
     /// GetEquipGearDataByGridType before the level). A grid keeps its level while empty, but counts again only when worn.
+    /// A two-handed weapon in grid 1 also wears grid 2: LC_DAL_Equipment's 31400 take-on writes it into EquipGearDataMap[ViceHand]
+    /// too (issue #725).
     /// </summary>
     internal JsonElement? ResonanceRow(GameSession session, string table)
     {
         var levels = table.StartsWith("Strengthen", StringComparison.Ordinal) ? session.Profile.EquipLevels.Strength : session.Profile.EquipLevels.Refine;
-        var worn = session.Items.Where(i => i.Pack == 2 && i.Grid is >= 1 and <= EquipInfoSlots).Select(i => i.Grid).ToHashSet();
+        var wornItems = session.Items.Where(i => i.Pack == 2 && i.Grid is >= 1 and <= EquipInfoSlots).ToList();
+        var worn = wornItems.Select(i => i.Grid).ToHashSet();
+        if (wornItems.Any(i => i.Grid == MainHandGrid && PartOf(i.Entry) == TwoHandPart)) worn.Add(ViceHandGrid);
         JsonElement? best = null;
         foreach (var (row, grids, level) in ResonanceRows(table))
         {

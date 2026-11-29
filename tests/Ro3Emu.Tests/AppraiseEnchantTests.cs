@@ -149,6 +149,52 @@ public sealed class AppraiseEnchantTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task ATwoHandedWeaponWearsBothWeaponGrids()
+    {
+        await using var alice = await InWorld("Alice");
+        await Gm("alice", "!quest done 10103020");
+        await Gm("alice", "!lvl 20");
+        await Gm("alice", "!job 1100"); // a Swordman, with a two-handed sword
+        // Issue #725: a two-handed weapon (part 1, grid 1) fills grid 2 too, as the client writes it into ViceHand: six pieces, seven grids.
+        var data = Service<GameData>();
+        var rows = data.Table("ItemConfig").Values.Where(r => GameData.Int(r, "_iType") == 5 && GameData.Int(r, "_iLevelNeed") <= 20
+            && (r.TryGetProperty("_kJobNeed", out var jobs) && jobs.ValueKind == JsonValueKind.Array
+                ? jobs.EnumerateArray().Any(j => GameData.Number(j) is 0 or 1100) || jobs.GetArrayLength() == 0 : true)).ToList();
+        var owned = Session().Items.Select(i => (long)i.Entry).ToHashSet(); // the starter kit's shirt is part 4 too
+        long Pick(int part, int skip = 0) => rows.Where(r => GameData.Int(r, "_iEquipPart") == part)
+            .Select(r => GameData.Int(r, "_iID")).Where(id => !owned.Contains(id)).Skip(skip).First();
+        long[] entries = [Pick(4), Pick(5), Pick(6), Pick(7), Pick(7, 1), Pick(1)];
+        var gear = new List<InvItem>();
+        foreach (long entry in entries) gear.Add(await Give((int)entry));
+        // Only pieces whose config asks for appraisal come unappraised; the batch takes those.
+        var unappraised = gear.Where(g => g.Attrs?.GetValueOrDefault(3) != 1).Select(g => g.Guid).ToList();
+        if (unappraised.Count > 0)
+        {
+            await alice.SendGameAsync(AppraisalService.Appraise, new EquipAppraiseReq { ItemGuids = { unappraised } });
+            Assert.Equal(0, (await Next(alice, AppraisalService.Appraise, EquipAppraiseResp.Parser)).Result);
+        }
+        var session = _app.Services.GetRequiredService<SessionRegistry>().All().Single(s => s.Account == "alice");
+        var equipment = _app.Services.GetRequiredService<EquipmentService>();
+        await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(async () =>
+        {
+            Assert.NotNull(await equipment.GmSetLevelAsync(session, [1, 2, 3, 4, 5, 6, 7], 3, refine: true));
+            Assert.NotNull(await equipment.GmSetLevelAsync(session, [1, 2, 3, 4, 5, 6, 7], 30, refine: false));
+        });
+
+        EquipItemOprResp worn = null!;
+        foreach (var piece in gear.Take(5))
+        {
+            worn = await Wear(alice, piece.Guid);
+            Assert.Equal(0, worn.Result);
+        }
+        Assert.Equal((0, 0), (worn.RefineEffectLv, worn.StrengthenEffectLv)); // five worn grids of seven
+        worn = await Wear(alice, gear[5].Guid); // the two-handed weapon: grids 1 and 2
+        Assert.Equal(0, worn.Result);
+        Assert.Equal(1, worn.RefineEffectLv);
+        Assert.True(worn.StrengthenEffectLv > 0);
+    }
+
+    [ClientDataFact]
     public async Task AppraisalPreservesGuidAndRollsAndSurvivesRelog()
     {
         long guid;
