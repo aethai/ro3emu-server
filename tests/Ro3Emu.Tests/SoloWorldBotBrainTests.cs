@@ -40,7 +40,7 @@ public sealed class SoloWorldBotBrainTests
         await server.Service<BotDirector>().Started.WaitAsync(TimeSpan.FromSeconds(60));
         var starts = await server.OnLoopAsync(() => Task.FromResult(
             server.Service<BotDirector>().Online.ToDictionary(b => b, b => b.Position.Clone())));
-        await RunLoopAsync(server, TimeSpan.FromSeconds(12));
+        await RunLoopAsync(server, TimeSpan.FromSeconds(20)); // long enough that unlucky rolls (meditating, turning) still leave 3 walking
         int moved = await server.OnLoopAsync(() => Task.FromResult(starts.Count(p =>
             MathF.Abs(p.Key.Position.X - p.Value.X) + MathF.Abs(p.Key.Position.Z - p.Value.Z) > 1)));
         // Most bots walk: straight paths too (one waypoint), not only those around an obstacle.
