@@ -244,7 +244,7 @@ public sealed class GuildStore(AccountStore accounts)
     private readonly Dictionary<long, (byte[] Json, OwnerRevisionValue? Revision)?> _byId = [];
     private readonly Dictionary<long, long> _guildOfRole = [];
     private (long Generation, (byte[] Json, OwnerRevisionValue? Revision)[] Rows)? _listCache;
-    private readonly Dictionary<long, (long Season, Dictionary<long, long> Levels)> _techOf = [];
+    private readonly Dictionary<long, (long Season, IReadOnlyDictionary<long, long> Levels)> _techOf = [];
 
     private long Current()
     {
@@ -272,14 +272,20 @@ public sealed class GuildStore(AccountStore accounts)
     /// </summary>
     internal (long Season, IReadOnlyDictionary<long, long> Levels)? TechOf(long roleId)
     {
+        // The generation first: a membership change between reading the guild id and the guild must not cache the old
+        // guild's levels for this role's generation.
+        long generation = _accounts.Caches.Current(WrittenCache.Guild);
         long guildId = GuildIdOf(roleId);
         if (guildId == 0) return null;
         lock (_cacheLock) { Current(); if (_techOf.TryGetValue(guildId, out var known)) return known; }
-        long generation = _accounts.Caches.Current(WrittenCache.Guild);
         if (Get(guildId) is not { } guild) return null;
-        var tech = (guild.TechSeason, guild.TechLevels);
+        (long, IReadOnlyDictionary<long, long>) tech = (guild.TechSeason, guild.TechLevels);
         lock (_cacheLock)
-            if (Current() == generation) _techOf[guildId] = tech;
+        {
+            if (Current() != generation) return tech;
+            if (_techOf.TryGetValue(guildId, out var first)) return first;
+            _techOf[guildId] = tech;
+        }
         return tech;
     }
 

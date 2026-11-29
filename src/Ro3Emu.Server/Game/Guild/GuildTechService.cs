@@ -150,8 +150,8 @@ public sealed class GuildTechService
         {
             if (_guilds.Online(member.RoleId) is not { Role: not null, Progress: not null } peer) continue;
             if (!ReferenceEquals(peer, buyer)) await peer.SendGameAsync(Query, update);
-            if (PlayingMethod(peer) is not (not 0 and var method)) continue;
-            Counted(peer).Value = (method, g.TechLevels);
+            if (PlayingMethod(peer) is 0) continue;
+            Counted(peer).Value = MemoKey(peer); // the cached map the stats memo and SyncAsync compare
             await _character.RefreshStatsAsync(peer);
         }
     }
@@ -169,10 +169,15 @@ public sealed class GuildTechService
         if (s.Role == null || s.Progress == null || s.SceneLoading) return Task.CompletedTask;
         var key = MemoKey(s);
         var counted = Counted(s);
-        if (counted.Value.Method == key.Method && ReferenceEquals(counted.Value.Levels, key.Levels)) return Task.CompletedTask;
+        bool same = counted.Value.Method == key.Method && SameLevels(counted.Value.Levels, key.Levels);
         counted.Value = key;
-        return _character.RefreshStatsAsync(s);
+        return same ? Task.CompletedTask : _character.RefreshStatsAsync(s);
     }
+
+    // The cache generation is realm-wide: a write to any guild brings a new map with the same levels, which is no change.
+    private static bool SameLevels(object? a, object? b) => ReferenceEquals(a, b)
+        || a is IReadOnlyDictionary<long, long> x && b is IReadOnlyDictionary<long, long> y && x.Count == y.Count
+            && x.All(p => y.TryGetValue(p.Key, out long level) && level == p.Value);
 
     /// <summary>What <see cref="Attributes"/> reads: the playing method and the guild's level map (replaced on every
     /// purchase), both zero / null without levels this season. The stats memo keys on it, so a battle starting, a season
