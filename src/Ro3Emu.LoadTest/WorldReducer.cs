@@ -26,6 +26,8 @@ public sealed class WorldReducer(int maxEntities = 4096)
     private SceneLocation _location = SceneLocation.Unknown;
     public SceneLocation Location => Volatile.Read(ref _location);
     public Action<MovementChangeNtf>? OnMovement { get; set; }
+    /// <summary>The server moved this player (a refused walk snapped back, a teleport): its new position.</summary>
+    public Action<Vec3>? OnSelfMoved { get; set; }
     public Action<GetRewardNotify>? OnReward { get; set; }
     /// <summary>A unit in view went dead (31049 State Dead): its uid.</summary>
     public Action<ulong>? OnDeath { get; set; }
@@ -119,6 +121,7 @@ public sealed class WorldReducer(int maxEntities = 4096)
                     {
                         if (movement.MovementInfo != null) _entities[(ulong)movement.Uid].MovementInfo = movement.MovementInfo;
                         OnMovement?.Invoke(movement);
+                        if ((ulong)movement.Uid == _selfUid && movement.MovementInfo?.Pos is { } moved) OnSelfMoved?.Invoke(moved.Clone());
                     }
                 }
                 else if (e.MsgId == CharacterService.AoiAttrChange)

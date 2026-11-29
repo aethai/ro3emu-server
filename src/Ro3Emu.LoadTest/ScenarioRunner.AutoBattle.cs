@@ -3,6 +3,7 @@ using System.Text.Json;
 using Romsg;
 using Ro3Emu.Bot;
 using Ro3Emu.Server.Game;
+using Ro3Emu.Server.Maps;
 
 namespace Ro3Emu.LoadTest;
 
@@ -100,6 +101,8 @@ public sealed partial class ScenarioRunner
         int barSlot = 0;
         ulong locked = 0;
         FollowCooldowns(actor);
+        // A refused walk is snapped back (SceneService.WalkCheck -> TeleportInMapAsync): carry on from where the server has it.
+        actor.Reducer.OnSelfMoved = at => { actor.X = at.X; actor.Y = at.Y; actor.Z = at.Z; actor.Route.Clear(); Count("farm-snapback"); };
         actor.Reducer.OnDeath = uid => { if (uid == locked) Count("farm-kill"); }; // the target this farmer locked died
         try
         {
@@ -148,27 +151,64 @@ public sealed partial class ScenarioRunner
                 // The client's auto battle waits for the cast's answer and, once accepted, for its chant and action before the
                 // next skill (LC_AutoAttack_AttackSubState, IsSkillCasterNow); a refusal is retried on the next turn.
                 if (await TallyCastAsync(actor, reply, ct, skill) == 0)
+                {
                     nextCast = Math.Max(nextCast, clock.Elapsed.TotalMilliseconds + BusyMsOf(skill));
+                    actor.HoldUntil = Environment.TickCount64 + BusyMsOf(skill); // the server holds the walk meanwhile
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception e) { _failures[400000 + index] = $"farm: {e.GetType().Name}: {e.Message}"; }
     }
 
+    /// <summary>
+    /// One step toward the target at run speed, along a route over the map's nav grid (NavGrid.FindPath, the server's own
+    /// A*) as the client's auto battle walks round walls, recomputed when the target moved off its end or the server
+    /// moved the farmer. The step's budget is the run since the last step, or since the end of a cast's hold, which
+    /// leaves 1.5 m (SceneService.HoldWalk, WalkAllowance.FloorMetres).
+    /// </summary>
     private async Task StepTowardAsync(BotActor actor, EntityBase target, float distance, float reach, CancellationToken ct)
     {
         var pos = target.MovementInfo.Pos;
         long now = Environment.TickCount64;
-        // At run speed: the distance since the last step, not a fixed stride per turn (a 100 ms turn would run 25 m/s).
-        float budget = actor.LastStepAt == 0 ? StepMetres : RunMetresPerSecond * (now - actor.LastStepAt) / 1000f;
-        float step = MathF.Min(MathF.Min(StepMetres, budget), distance - reach + 1f);
-        if (step < 0.3f) return; // too soon for a step worth sending
+        if (now < actor.HoldUntil) return;
+        float budget = actor.LastStepAt == 0 ? StepMetres
+            : actor.HoldUntil > actor.LastStepAt ? HeldFloorMetres + RunMetresPerSecond * (now - actor.HoldUntil) / 1000f
+            : RunMetresPerSecond * (now - actor.LastStepAt) / 1000f;
+        var (wx, wy, wz) = NextWaypoint(actor, pos);
+        float leg = MathF.Sqrt((wx - actor.X) * (wx - actor.X) + (wz - actor.Z) * (wz - actor.Z));
+        float step = MathF.Min(MathF.Min(StepMetres, budget), MathF.Min(leg, distance - reach + 1f));
+        if (step < 0.3f) { if (leg < 0.3f && actor.Route.Count > 0) actor.Route.Dequeue(); return; }
         actor.LastStepAt = now;
-        float x = actor.X + (pos.X - actor.X) / distance * step, z = actor.Z + (pos.Z - actor.Z) / distance * step;
+        float x = actor.X + (wx - actor.X) / leg * step, z = actor.Z + (wz - actor.Z) / leg * step;
+        float y = Nav(actor)?.WalkHeight(x, z, actor.Y) ?? wy;
+        if (step >= leg - 0.05f && actor.Route.Count > 0) actor.Route.Dequeue();
         Count("farm-walk");
-        // Toward the target over its ground: the farmer's own height follows it (the server grounds the walk).
-        await actor.Sender!.SendAsync(() => actor.Bot.WalkAsync(x, pos.Y, z, stop: true), ct);
-        actor.X = x; actor.Y = pos.Y; actor.Z = z;
+        await actor.Sender!.SendAsync(() => actor.Bot.WalkAsync(x, y, z, stop: true), ct);
+        actor.X = x; actor.Y = y; actor.Z = z;
+    }
+
+    private const float HeldFloorMetres = 1.5f;
+
+    private NavGrid? Nav(BotActor actor) => _world.Map(actor.Location.SceneEntry)?.Nav;
+
+    /// <summary>The next point of the farmer's route to the target; without a grid or a route, the target.</summary>
+    private (float X, float Y, float Z) NextWaypoint(BotActor actor, Vec3 target)
+    {
+        if (actor.Route.Count > 0)
+        {
+            var end = actor.Route.Last();
+            if (MathF.Abs(end.X - target.X) + MathF.Abs(end.Z - target.Z) < 2f) return actor.Route.Peek();
+            actor.Route.Clear();
+        }
+        if (Nav(actor)?.FindPath(actor.X, actor.Y, actor.Z, target.X, target.Z, maxLeg: 12f, maxNodes: 4000) is { Count: > 0 } path)
+        {
+            foreach (var point in path) actor.Route.Enqueue(point);
+            Count("farm-route");
+            return actor.Route.Peek();
+        }
+        Count("farm-route-none");
+        return (target.X, target.Y, target.Z);
     }
 
     /// <summary>The cast's 31102 answer by result code (farm-cast-0 = accepted), waited for at most the client's 0.5 s
@@ -208,7 +248,9 @@ public sealed partial class ScenarioRunner
         }
         catch (TimeoutException) { Count("farm-revive-unanswered"); }
         await Task.Delay(500, ct);
-        if (actor.Reducer.SelfPosition() is { } at) { actor.X = at.X; actor.Z = at.Z; }
+        if (actor.Reducer.SelfPosition() is { } at) { actor.X = at.X; actor.Y = at.Y; actor.Z = at.Z; }
+        actor.Route.Clear();
+        actor.LastStepAt = 0;
     }
 
     /// <summary>The next skill of the bar in order, past those resting (cooldown or a refusal); all resting, the career's

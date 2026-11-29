@@ -11,7 +11,7 @@ public sealed partial class ScenarioRunner
 {
     /// <summary>A skill's reach and height window (m), cooldown (ms, _iCD) and the time its chant and action keep the
     /// caster busy (ms, _iChantFix + _iActionTime).</summary>
-    private sealed record SkillModel(float Max, float Height, int CooldownMs, int BusyMs);
+    private sealed record SkillModel(float Max, float Height, int CooldownMs, int BusyMs, int Group, float Area);
 
     private Dictionary<int, SkillModel>? _skills;
 
@@ -24,17 +24,24 @@ public sealed partial class ScenarioRunner
             if (int.TryParse(row.Name, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int id))
                 table[id] = new(Number(row.Value, "_iDistanceMax") / 100f, Number(row.Value, "_iHeightRange") / 100f,
                     (int)Math.Min(int.MaxValue, Number(row.Value, "_iCD")),
-                    (int)Math.Min(10_000, Number(row.Value, "_iChantFix") + Number(row.Value, "_iActionTime")));
+                    (int)Math.Min(10_000, Number(row.Value, "_iChantFix") + Number(row.Value, "_iChantVar") + Number(row.Value, "_iActionTime")),
+                    (int)Number(row.Value, "_iSkillID"), AreaOf(row.Value));
         return _skills = table;
 
         static long Number(JsonElement row, string field) =>
             row.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt64() : 0;
+
+        // A damaging row released around the caster reaches its _kRange[0]; any other has no area to walk into.
+        static float AreaOf(JsonElement row) => Number(row, "_iDmgType") == 1 && row.TryGetProperty("_kRange", out var range)
+            && range.ValueKind == JsonValueKind.Array && range.GetArrayLength() > 0 && range[0].ValueKind == JsonValueKind.Number
+            ? range[0].GetInt64() / 100f : 0;
     }
 
     /// <summary>The distance to close before casting <paramref name="skill"/>: its reach less half a metre, at least a metre.
-    /// A row with no reach is released around the caster (a buff, a self area): it is cast where the farmer stands.</summary>
-    private float ReachOf(int skill) =>
-        Skills().TryGetValue(skill, out var row) && row.Max > 0 ? Math.Max(1f, row.Max - 0.5f) : float.PositiveInfinity;
+    /// A row with no reach is released around the caster: a damaging one needs the target inside its area (_kRange[0]),
+    /// a buff is cast where the farmer stands.</summary>
+    private float ReachOf(int skill) => !Skills().TryGetValue(skill, out var row) ? float.PositiveInfinity
+        : row.Max > 0 ? Math.Max(1f, row.Max - 0.5f) : row.Area > 0 ? Math.Max(1f, row.Area - 0.5f) : float.PositiveInfinity;
 
     /// <summary>How long an accepted <paramref name="skill"/> keeps the farmer from the next one.</summary>
     private int BusyMsOf(int skill) => Skills().TryGetValue(skill, out var row) ? row.BusyMs : 0;
@@ -50,17 +57,23 @@ public sealed partial class ScenarioRunner
     }
 
     /// <summary>The server's cooldown notice rests each skill or group it names until the cooldown ends (31113: CD and the
-    /// public CD the client checks in LC_AutoAttackHelper.IsSkillInCD).</summary>
-    private static void FollowCooldowns(BotActor actor) => actor.Reducer.OnCooldown = notice =>
+    /// public CD the client checks in LC_AutoAttackHelper.IsSkillInCD). It names the cooldown group (SkillConfig._iSkillID),
+    /// not the bar's row ids (_iID).</summary>
+    private void FollowCooldowns(BotActor actor)
     {
-        if (actor.RestUntil == null) return;
-        long now = Environment.TickCount64;
-        foreach (var info in notice.Infos)
+        var rows = actor.Bar.Concat(actor.Attacks).Distinct().GroupBy(id => Skills().TryGetValue(id, out var row) ? row.Group : id)
+            .ToDictionary(g => (long)g.Key, g => g.ToArray());
+        actor.Reducer.OnCooldown = notice =>
         {
-            long left = info.CdEndTimestampMs - info.CdStartTimestampMs;
-            int skill = (int)info.SkillId;
-            if (left <= 0) actor.RestUntil.TryRemove(skill, out _);
-            else actor.RestUntil[skill] = now + Math.Min(left, 600_000);
-        }
-    };
+            if (actor.RestUntil == null) return;
+            long now = Environment.TickCount64;
+            foreach (var info in notice.Infos)
+            {
+                long left = info.CdEndTimestampMs - info.CdStartTimestampMs;
+                foreach (int skill in rows.GetValueOrDefault(info.SkillId, [(int)info.SkillId]))
+                    if (left <= 0) actor.RestUntil.TryRemove(skill, out _);
+                    else actor.RestUntil[skill] = now + Math.Min(left, 600_000);
+            }
+        };
+    }
 }
