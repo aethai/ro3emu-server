@@ -343,4 +343,31 @@ public sealed class PassPlayTests : IAsyncLifetime
         Assert.Contains("Play on 5 days 1/5", week);
         Assert.Contains("(0/7 done, +1000 each)", week);
     }
+
+    /// <summary>
+    /// The Pass EXP a kill pays waits with the kill's own held bag sync (KillBagSync, #708): one 5009 per kill stalled the
+    /// client while the day's kill Pass EXP was not yet capped. Other Pass EXP still syncs at once.
+    /// </summary>
+    [ClientDataFact]
+    public async Task KillPassExpWaitsWithTheKillsBagSync()
+    {
+        await using var alice = await InWorld("Alice");
+        await Drawn(alice);
+        await Service<NewActivityService>().ReconcileAsync(Session(alice));
+        await Event(alice, []);
+        int Count(uint id) => alice.Inbox.Snapshot().Count(e => e.IsGame(id));
+        int Syncs() => Count(CharacterService.ItemsSync);
+
+        int before = Syncs(), activity = Count(NewActivityService.ActivitySync);
+        long exp = await Currency(alice, NewActivityService.PassExpCurrency);
+        await Event(alice, [(ActivityPassService.PassGoal.Kills, 1)], kills: 1);
+        await Until(async () => await Currency(alice, NewActivityService.PassExpCurrency) > exp, "pass EXP from a kill");
+        // The commit's 5013 follows the place its 5009 would have been sent (NewActivityService.CommitAsync).
+        await Until(() => Task.FromResult(Count(NewActivityService.ActivitySync) > activity), "the pass commit's 5013");
+        Assert.Equal(before, Syncs()); // held: no 5009 of its own
+
+        // A dungeon's Pass EXP is not a kill's: it syncs at once (and carries what was held).
+        await Event(alice, [(ActivityPassService.PassGoal.Dungeons, 1)], dungeons: 1);
+        await Until(() => Task.FromResult(Syncs() > before), "the dungeon's 5009");
+    }
 }

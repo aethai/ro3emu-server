@@ -99,13 +99,14 @@ public sealed partial class CharacterService
         byte[]? taskRuntimeState = null, int manifestType = 1, byte[]? expectedDaily = null,
         byte[]? nextDaily = null, byte[]? expectedTasks = null, Action<RoleItemPlanBuilder>? persist = null,
         bool stateLockHeld = false, Action? committed = null, EconomyMutation? familyEconomy = null,
-        OwnedAwardSource? ownedAward = null, bool suppressRewardNotice = false, IReadOnlyList<int>? rewardIndexes = null)
+        OwnedAwardSource? ownedAward = null, bool suppressRewardNotice = false, IReadOnlyList<int>? rewardIndexes = null,
+        bool holdKillBagSync = false)
     {
         using var _ = stateLockHeld ? null : await LockAsync(session);
         var context = RequireOwnedRole(session);
         return await ApplyAwardCoreAsync(session, context, plan, taskBaseExp, costs, deliveredTaskState,
             taskRuntimeState, manifestType, expectedDaily, nextDaily, expectedTasks, persist, committed,
-            familyEconomy, ownedAward, suppressRewardNotice, rewardIndexes);
+            familyEconomy, ownedAward, suppressRewardNotice, rewardIndexes, holdKillBagSync);
     }
 
     private sealed class AwardStaging
@@ -140,6 +141,7 @@ public sealed partial class CharacterService
         public int ManifestType;
         public bool SuppressRewardNotice;
         public IReadOnlyList<int>? RewardIndexes;
+        public bool HoldKillBagSync;
         public Action<RoleItemPlanBuilder>? Persist;
         public Action? Committed;
         public EconomyMutation? FamilyEconomy;
@@ -152,7 +154,7 @@ public sealed partial class CharacterService
         byte[]? taskRuntimeState, int manifestType, byte[]? expectedDaily, byte[]? nextDaily,
         byte[]? expectedTasks, Action<RoleItemPlanBuilder>? persist, Action? committed,
         EconomyMutation? familyEconomy, OwnedAwardSource? ownedAward, bool suppressRewardNotice,
-        IReadOnlyList<int>? rewardIndexes = null)
+        IReadOnlyList<int>? rewardIndexes = null, bool holdKillBagSync = false)
     {
         long roleId = session.Role!.Id;
         context.AssertRole(roleId);
@@ -184,7 +186,7 @@ public sealed partial class CharacterService
             DeliveredTaskState = deliveredTaskState, TaskRuntimeState = taskRuntimeState,
             ExpectedDaily = expectedDaily, NextDaily = nextDaily, ExpectedTasks = expectedTasks,
             ManifestType = manifestType, SuppressRewardNotice = suppressRewardNotice, RewardIndexes = rewardIndexes,
-            Persist = persist, Committed = committed, FamilyEconomy = familyEconomy, OwnedAward = ownedAward,
+            HoldKillBagSync = holdKillBagSync, Persist = persist, Committed = committed, FamilyEconomy = familyEconomy, OwnedAward = ownedAward,
         };
         if (!DeductAwardCosts(staging)) return false;
         StageAwardGrants(staging);
@@ -398,6 +400,15 @@ public sealed partial class CharacterService
         log.LogError(error, "Committed E03 award publication is unresolved; role {Role} requires recovery", roleId);
     }
 
+    /// <summary>
+    /// An award a kill earned (the Pass EXP of ActivityPassService) that only adds to currencies and stacks joins the kill's
+    /// held bag sync (KillBagSync, #708) instead of sending its own 5009. Anything with a cost or a new item instance
+    /// still syncs at once.
+    /// </summary>
+    private bool HoldsKillBagSync(AwardStaging s) =>
+        s.HoldKillBagSync && s.Expense.Count == 0 && s.Items.All(i => s.OldItemGuids.Contains(i.Guid))
+        && KillBags?.Defer(s.Session) == true;
+
     private async Task PresentAwardAsync(AwardStaging s)
     {
         var session = s.Session;
@@ -405,7 +416,9 @@ public sealed partial class CharacterService
             foreach (var item in s.Received.Where(i => i.Guid > 0 && s.Items.Contains(i))) session.Profile.NewItems.Add(item.Guid);
         else
             foreach (var item in s.Items.Where(i => i.Guid > 0 && !s.OldItemGuids.Contains(i.Guid))) session.Profile.NewItems.Add(item.Guid);
-        if (s.Expense.Count > 0 || s.Plan.Grants.Any(g => g.Entry is not (BaseExpItem or JobExpItem))) await SyncItemsAsync(session);
+        if ((s.Expense.Count > 0 || s.Plan.Grants.Any(g => g.Entry is not (BaseExpItem or JobExpItem)))
+            && !HoldsKillBagSync(s))
+            await SyncItemsAsync(session);
         if (s.BaseExp > 0 || s.JobExp > 0)
         {
             await SyncAsync(session, RoleBaseInfoSync, BuildBaseInfo(session));

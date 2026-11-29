@@ -99,6 +99,18 @@ public sealed class ServerOptions
     /// </summary>
     public int ShutdownDrainSeconds { get; set; } = 120;
 
+    /// <summary>
+    /// A kill that only adds to currencies and existing stacks holds its bag sync (5009) until the player has not killed
+    /// for this many milliseconds, then one 5009 carries everything (Game/Character/KillBagSync.cs, inferred; server
+    /// tuning): one 5009 per kill made the client stall for about 100 ms on every kill (#708). 0 sends one 5009 per kill.
+    /// Accepted from 0 to 10000.
+    /// </summary>
+    public int KillBagSyncMs { get; set; } = 2000;
+
+    /// <summary>The longest a held kill bag sync waits while the player keeps killing, in milliseconds (at least
+    /// <see cref="KillBagSyncMs"/>). Accepted from 0 to 60000.</summary>
+    public int KillBagSyncMaxMs { get; set; } = 15000;
+
     /// <summary>Game-message JSON log (data/logs/traffic-*.jsonl): "off", "on" or a comma-separated account list.
     /// Formatting and writes run off the game loop; keep it off for load tests and production.</summary>
     public string TrafficLog { get; set; } = "off";
