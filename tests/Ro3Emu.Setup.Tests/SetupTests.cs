@@ -26,6 +26,22 @@ public class SetupTests
     [InlineData("ro3.exe", "ro3.exe", true)]
     public void PathFilter(string pattern, string path, bool match) => Assert.Equal(match, InstallFlow.Glob(pattern)(path));
 
+    [Theory]
+    [InlineData("/home/deck/Games/Ragnarok3", "/home", true)]
+    [InlineData("/home/deck/Games/Ragnarok3", "/", true)]
+    [InlineData("/home", "/home/", true)]
+    [InlineData("/homework/x", "/home", false)]
+    [InlineData("/run/media/deck/sd", "/home", false)]
+    public void MountContainsPath(string path, string mount, bool under) => Assert.Equal(under, InstallFlow.IsUnderMount(path, mount));
+
+    [Fact]
+    public void VolumeOfAFolderHasItsFreeSpace()
+    {
+        // The space check reads the volume of the game folder (a separate /home on Linux, not "/"), even before it exists.
+        var volume = InstallFlow.VolumeOf(Path.Combine(Path.GetTempPath(), "not-made-yet", "ROO_PC"));
+        Assert.True(volume.AvailableFreeSpace > 0);
+    }
+
     [Fact]
     public void OptionsParse()
     {

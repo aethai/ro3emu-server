@@ -60,9 +60,30 @@ internal static class InstallFlow
     /// <summary>Where a new install goes unless the player says otherwise.</summary>
     public static string SuggestedFolder()
     {
+        // Linux: the home folder (the root of another mount is usually not writable by the player).
+        if (!OperatingSystem.IsWindows())
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Games", "Ragnarok3");
         // The fixed drive with the most free space, in a plain folder (no Program Files: no administrator needed).
         var drive = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).OrderByDescending(d => d.AvailableFreeSpace).FirstOrDefault();
         return Path.Combine(drive?.RootDirectory.FullName ?? SetupHome.Root, "Games", "Ragnarok3");
+    }
+
+    /// <summary>
+    /// The volume that holds <paramref name="path"/>: its drive on Windows, elsewhere the deepest mount point above it
+    /// (a separate /home, as on the Steam Deck, is not the root file system).
+    /// </summary>
+    public static DriveInfo VolumeOf(string path)
+    {
+        string full = Path.GetFullPath(path);
+        if (OperatingSystem.IsWindows()) return new DriveInfo(Path.GetPathRoot(full)!);
+        return DriveInfo.GetDrives().Where(d => IsUnderMount(full, d.Name)).MaxBy(d => d.Name.Length) ?? new DriveInfo("/");
+    }
+
+    /// <summary>Whether <paramref name="path"/> (absolute, '/' separated) lies on or below <paramref name="mount"/>.</summary>
+    public static bool IsUnderMount(string path, string mount)
+    {
+        string m = mount.TrimEnd('/');
+        return m.Length == 0 || path == m || path.StartsWith(m + "/", StringComparison.Ordinal);
     }
 
     private static string AskFolder()
@@ -151,8 +172,8 @@ internal static class InstallFlow
     {
         const long margin = 1L << 30;
         Directory.CreateDirectory(SetupHome.DownloadDir);
-        var gameDrive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(folder))!);
-        var cacheDrive = new DriveInfo(Path.GetPathRoot(SetupHome.DownloadDir)!);
+        var gameDrive = VolumeOf(folder);
+        var cacheDrive = VolumeOf(SetupHome.DownloadDir);
         bool same = string.Equals(gameDrive.Name, cacheDrive.Name, StringComparison.OrdinalIgnoreCase);
         long needGame = plan.NeededBytes + (same ? plan.LargestPackage : 0) + margin;
         if (gameDrive.AvailableFreeSpace < needGame)
