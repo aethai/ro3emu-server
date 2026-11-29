@@ -74,7 +74,7 @@ public sealed class DungeonStatisticsTests : AuctionTestsHost
         await alice.SendGameAsync(DungeonService.Statistics, new NullArg());
         var rows = await Next(alice, DungeonService.Statistics, DungeonStatisticsRes.Parser);
         Assert.Equal(0, rows.Result);
-        Assert.Equal(3, rows.DungeonRolesInfo[runId].DungeonRolesInfo.Count);
+        Assert.Equal(3, rows.DungeonRolesInfo[after.DungeonStatistics.DungeonId].DungeonRolesInfo.Count); // by the dungeon entry (#729)
 
         // 30114 keeps the report a request names and leaves out an id the role does not own.
         await alice.SendGameAsync(DungeonService.StatisticsHistory, new DungeonStatisticsInfoWithDungeonReq { StaisticsIds = { runId, 987654321 } });
