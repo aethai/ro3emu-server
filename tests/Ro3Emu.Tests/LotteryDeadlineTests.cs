@@ -92,6 +92,34 @@ public sealed partial class LotteryActivityTests
         Assert.Equal(bytes, _app.Services.GetRequiredService<RoleStore>().LoadLottery(session.Role.Id));
     }
 
+    [ClientDataFact] // #730: the pity is the draw's own (DrawConfig 201, _iType 4), as the panel reads it
+    public async Task PityIsKeptUnderTheDrawsOwnId()
+    {
+        await using var bot = await InWorld(create: true);
+        await Gm("!lvl 99"); await Gm("!item 1250717 1");
+        var session = _app.Services.GetRequiredService<SessionRegistry>().All().Single(s => s.Account == bot.Account);
+        await bot.SendGameAsync(LotteryService.DrawRequest, new LotteryReq { PoolId = 201, Type = ELotteryPoolType.GachaCountMin });
+        var first = await Next(bot, LotteryService.DrawRequest, LotteryResp.Parser);
+        Assert.Equal(0, first.Result);
+        Assert.True(first.PityRecords.ContainsKey(201)); // its count is 1, or 0 when this draw already gave the guaranteed item
+        Assert.False(session.Activities.Lottery!.PityRecords.ContainsKey(4));
+        // A record kept under the type before moves over to the draw's id (no other DrawConfig row has _iType 4).
+        var old = new DBLotteryData();
+        old.PityRecords[4] = new LotteryPityRecord { PityCount = 7 };
+        var row = _app.Services.GetRequiredService<GameData>().Row("DrawConfig", 201)!.Value;
+        var key = (int)typeof(LotteryService).GetMethod("PityKey", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(_app.Services.GetRequiredService<LotteryService>(), [row, old])!;
+        Assert.Equal(201, key);
+        Assert.Equal(7, old.PityRecords[201].PityCount);
+        Assert.False(old.PityRecords.ContainsKey(4));
+        // The sync (login, daily reset) carries it over too.
+        var kept = new DBLotteryData();
+        kept.PityRecords[4] = new LotteryPityRecord { PityCount = 5 };
+        var projected = (DBLotteryData)typeof(LotteryService).GetMethod("Project", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(_app.Services.GetRequiredService<LotteryService>(), [session, kept, false])!;
+        Assert.Equal(5, projected.PityRecords[201].PityCount);
+    }
+
     [ClientDataFact]
     public async Task LotteryBannerClosesAtConfiguredEndWithoutTickerAndRejectsDraw()
     {
