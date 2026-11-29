@@ -18,7 +18,9 @@ public sealed partial class EmblemService
         MelodyVulcan = 11631401, AbsoluteDefense = 11164701, Consonance = 11430101, Rhythm = 11430401, Psalm = 11430601,
         Chorus = 11430801, Murmur = 11431201, SacredMusicIncarnate = 11431601, DragonsDescent = 11130101, HalfDragonForm = 11130201,
         SweepAttack = 11130301, DemonKing = 11130401, BeatBounce = 11130601, DoubleVolume = 11130801, MoonlitEcho = 11164101,
-        RadiantBloom = 11164201, GoldenMoonRing = 11164301, BrilliantNova = 11164401, UnyieldingWill = 11164601, AccentedAssault = 11164801;
+        RadiantBloom = 11164201, GoldenMoonRing = 11164301, BrilliantNova = 11164401, UnyieldingWill = 11164601, AccentedAssault = 11164801,
+        VoiceOfTheSoul = 11230101, ResonanceFocus = 11230201, NeonSpotlight = 11230301, FinaleImpact = 11230401, PrismaticMeteor = 11230601,
+        DiscoAccent = 11230801;
 
     /// <summary>Resonance row -> the BuffConfig rows whose skill tuples apply while it is held.</summary>
     private static readonly Dictionary<int, int[]> ResonanceModeBuffs = new()
@@ -59,6 +61,24 @@ public sealed partial class EmblemService
         // "Increases the skill multiplier of each hit of [Tetra Vortex] by ${1}%": Switch Vortex 1234201 sets 12316 and its
         // Reading copy 12326 to mode 1 (+5000 on each of the four hits).
         [MixedAccompaniment] = [1234201],
+        // The Warlock's: "Replaces [Soul Expansion] with [Voice of the Soul], increasing each Musical Note's skill multiplier by
+        // ${1}%": Switch Soul Burst 1234901 sets 12302 and its Reading copy 12328 to mode 1 (+500 on each note); the ricochet is
+        // ResonancePassives.RicochetAsync.
+        [VoiceOfTheSoul] = [1234901],
+        // "Replaces [White Imprison] with [Resonance Focus], increasing the duration of [Immobilize] by ${1}%": Switch White
+        // Imprison 1234701 sets 12303 to mode 1 (Immobilize 3000 ms where mode 0 has 2000, its mark 1235501); the burst is
+        // ResonancePassives.ResonanceFocusAsync.
+        [ResonanceFocus] = [1234701],
+        // "[Psychic Astral Body] is replaced with [Neon Spotlight], acquisition efficiency increases by ${1}%, and ST damage becomes
+        // circular AoE damage within a ${2}-meter radius": Switch Psychic Orb 1235201 sets 12343 to mode 1 (a body every 1.1 s where
+        // mode 0 takes 1.5) and 12345 to mode 1 (Singularity1, _kRange [300, 1], _iTargetMax 5; PassiveSkills.BodyTargets).
+        [NeonSpotlight] = [1235201],
+        // "Replaces [Gravitational Impact] with [Finale Impact], increasing the skill multiplier of the first @{1} hits by ${1}% and
+        // the Finishing Blow multiplier by ${2}%. Reduces MSPD. of damaged enemies by ${4}% for ${3} seconds": Switch Gravity Impact
+        // 1235301 sets 12342 and 12347 to mode 1 (+6000 and +12000, _kBuff2 Slow 1236710 for 5000 ms).
+        [FinaleImpact] = [1235301],
+        // "Increases the skill multiplier of [Comet] by ${1}%": Switch Comet 1234101 sets 12315 and 12325 to mode 1 (+20000).
+        [DiscoAccent] = [1234101],
         // "... effect radius of [Shadow Guard], [Thousand Shadows], and [Circling Shadow] by ${1} m ...": Freestyle Rap
         // 11532701 adds one to the modes of 15320/15322/15323 (_kRange 700, +1500).
         [FreestyleRap] = [11532701],
