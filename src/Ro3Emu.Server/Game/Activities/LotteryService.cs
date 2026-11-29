@@ -3,6 +3,7 @@ using Google.Protobuf;
 using Romsg;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Data;
+using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Economy;
 using Ro3Emu.Server.Game.Ownership;
 
@@ -87,7 +88,7 @@ public sealed partial class LotteryService
             pool.MaxDrawTypeOpen = Flat(row, "_kMaxRoll") is [> 0, > 0];
             // A pity record kept under the row's type before (#730) moves to its id here too, so the panel shows it at login
             // (only a type no other row shares: 200 and 201; the pet pools' 103-120 share theirs).
-            if (GameData.Int(row, "_iGuaranteedCnt") > 0) PityKey(row, next);
+            if (new DrawConfig(row).GuaranteedCnt > 0) PityKey(row, next);
         }
         return next;
     }
@@ -327,10 +328,10 @@ public sealed partial class LotteryService
     /// </summary>
     private int PityKey(JsonElement row, DBLotteryData next)
     {
-        int id = checked((int)GameData.Int(row, "_iID"));
-        int type = checked((int)GameData.Int(row, "_iType"));
+        var draw = new DrawConfig(row);
+        int id = checked((int)draw.Id), type = checked((int)draw.Type);
         if (!next.PityRecords.ContainsKey(id) && type != id && next.PityRecords.TryGetValue(type, out var old)
-            && _data.Table("DrawConfig").Values.Count(r => GameData.Int(r, "_iType") == type) == 1)
+            && _data.Table("DrawConfig").Values.Count(r => new DrawConfig(r).Type == type) == 1)
         {
             next.PityRecords[id] = old;
             next.PityRecords.Remove(type);
