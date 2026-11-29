@@ -309,6 +309,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
 
     private void Wake()
     {
+        Interlocked.MemoryBarrier(); // the producer's half of the fence: the queue's own add does not promise one
         if (Volatile.Read(ref _sleeping) != 0) _workAvailable.Set();
     }
 
