@@ -83,6 +83,7 @@ public sealed partial class RoleSessionService(
         session.OfflineBuffsLoaded = false;
         await systems.LeaveAsync(session, Step, () =>
         {
+            if (session.IsBot) return; // bots are placed afresh at every start: nothing of theirs is saved
             if (roles.IsWriterFailed)
             {
                 var p = session.Position;
@@ -237,7 +238,7 @@ public sealed partial class RoleSessionService(
                 if (SelectionPhaseForTest is { } beforeAttach)
                     await beforeAttach("BeforeAttach", session);
                 if (!SelectionAvailable(session)) return;
-                await roles.TouchLoginAsync(role.Id);
+                if (!session.IsBot) await roles.TouchLoginAsync(role.Id); // a bot's row is not touched after its creation
                 if (!SelectionAvailable(session)) return;
                 session.ClearRoleLoadState();
                 session.Role = role;
@@ -342,7 +343,8 @@ public sealed partial class RoleSessionService(
 
         // The avatar entity replaces ClientAccount; from now on client game messages arrive raw. It carries the
         // ReconnectInfo, and OnGetAuth follows.
-        await reconnects.CreateAvatarAsync(session, $"ava-{role.Id}");
+        // A bot has no client to reconnect, so no avatar ticket.
+        if (!session.IsBot) await reconnects.CreateAvatarAsync(session, $"ava-{role.Id}");
         EnsureSelection(session, lease);
 
         // Saved client settings (intro skipped, control mode, key bindings...) via the generic DB increment sync.

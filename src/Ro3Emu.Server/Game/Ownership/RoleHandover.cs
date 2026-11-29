@@ -99,11 +99,15 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
                 await _cleanup(session);
             }
             PhaseForTest?.Invoke("BeforeFence", session);
-            var durable = await ReadFenceAsync(owner.RoleId);
-            if (durable.Deleted || durable.Epoch != owner.LifecycleEpoch ||
-                owner.Revisions.Any(part => durable.Revision(part.Key) < part.Value))
-                throw new InvalidOperationException($"Role {owner.RoleId} handover revision fence failed.");
-            owner.Revisions = durable.Parts;
+            // A bot wrote nothing since its login: no durable fence to read (one read per bot at a stop adds up).
+            if (!session.IsBot)
+            {
+                var durable = await ReadFenceAsync(owner.RoleId);
+                if (durable.Deleted || durable.Epoch != owner.LifecycleEpoch ||
+                    owner.Revisions.Any(part => durable.Revision(part.Key) < part.Value))
+                    throw new InvalidOperationException($"Role {owner.RoleId} handover revision fence failed.");
+                owner.Revisions = durable.Parts;
+            }
             if (!ReferenceEquals(owner.Attachment, lease))
                 throw new InvalidOperationException("Role attachment changed before its handover fence.");
             owner.Attachment = null;

@@ -190,6 +190,9 @@ public sealed class ServerOptions
     /// <summary>In-game bug reports (FeedbackService, docs/guide/feedback.md).</summary>
     public FeedbackOptions Feedback { get; set; } = new();
 
+    /// <summary>In-process players that populate the towns of a single-player realm (Game/Bots). Off by default.</summary>
+    public SoloWorldOptions SoloWorld { get; set; } = new();
+
     /// <summary>Database copies in DataDir/backups (DatabaseBackup).</summary>
     public BackupOptions Backup { get; set; } = new();
 
@@ -375,6 +378,25 @@ public sealed class ServerOptions
     /// "!testing" changes them in memory.
     /// </summary>
     public TestingOptions Testing { get; set; } = new();
+}
+
+/// <summary>
+/// A single-player realm's in-process players (Game/Bots): not the original game. They log in through the same handlers
+/// as clients, stand in the towns and are shown to players; nothing of theirs is saved after their creation. Run them on
+/// a realm of their own (its own DataDir): their accounts and roles live in that database.
+/// </summary>
+public sealed class SoloWorldOptions
+{
+    /// <summary>How many bots log in at start; 0 (default) turns the feature off. Accepted from 0 to 5000.</summary>
+    public int Bots { get; set; }
+
+    /// <summary>The towns bots are spread over (scene ids), each filled below its public line's soft limit so a player
+    /// shares the first line with them. Unset: <see cref="DefaultTowns"/>.</summary>
+    public long[]? Towns { get; set; }
+
+    /// <summary>Prontera, Izlude, Payon, Archer Village, Geffen, Morroc, Alberta: outdoor towns the client loads, with nav grids
+    /// and public lines (MapConfig _iRoleAlert 200 or 75).</summary>
+    public static readonly long[] DefaultTowns = [10100, 10101, 10200, 10201, 10300, 10500, 10600];
 }
 
 /// <summary>

@@ -94,7 +94,7 @@ public sealed partial class PanelBackend
         var current = census.Current;
         var maps = current.Roles.GroupBy(r => r.Map.SceneEntry).OrderByDescending(g => g.Count()).Take(10)
             .Select(g => new PanelMapCount(MapName(g.Key), g.Count()));
-        return new PanelDashboard(m.Phase, current.Roles.Count(r => !r.Loading), current.Roles.Count(r => r.Loading), current.Login,
+        return new PanelDashboard(m.Phase, current.Roles.Count(r => !r.Loading && !r.Bot), current.Roles.Count(r => r.Loading && !r.Bot), current.Login,
             m.Connections, accountCount, characterCount, m.TicksPerSecond, m.Tick.P50, m.Tick.P99, m.Tick.Max, m.Overruns, m.QueueLength,
             m.WorkingSetBytes, m.CpuSeconds, m.Gen2Collections, m.Exceptions, m.ErrorLogs, m.Commits,
             metrics.Owners?.RolesInRecovery ?? 0, [.. maps]);

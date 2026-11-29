@@ -655,7 +655,7 @@ public sealed partial class AchievementService : IGameTicker
     /// Hooks such as StateChanged fire on every bag change (loot), so a role is probed at most once per tick.</summary>
     private void QueueRecheck(GameSession s)
     {
-        if (Ready(s)) _dirty.Add(s);
+        if (Ready(s) && !s.IsBot) _dirty.Add(s); // a bot's progress is never saved
     }
 
     private void PostRecheck(GameSession s)
@@ -741,7 +741,7 @@ public sealed partial class AchievementService : IGameTicker
     {
         if (time.Now - _lastTick < ProbeEvery) return;
         _lastTick = time.Now;
-        var all = _sessions.All();
+        var all = _sessions.Players();
         var probe = new HashSet<GameSession>(_dirty);
         _dirty.Clear();
         if (all.Count > 0)

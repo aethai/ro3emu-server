@@ -299,7 +299,7 @@ public sealed partial class SeasonService : IGameTicker
         _lastTick = time.Now;
         // Only roles whose season state moved reconcile, each as its own role-owned operation. One Realm
         // operation for all sessions every second waited behind owned work for up to 16 s (S3).
-        var changed = _sessions.All().Where(session => session.Role != null && session.SeasonState is { } state
+        var changed = _sessions.Players().Where(session => session.Role != null && session.SeasonState is { } state
             && state.SeasonId == _seasonId && !state.Equals(State((int)state.PlayBookId))).ToArray();
         if (changed.Length == 0) { TickBatchCompletedForTest?.Invoke(); return; }
         _checking = true;

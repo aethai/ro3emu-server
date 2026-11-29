@@ -19,7 +19,7 @@ public sealed class SessionRegistry(ILogger<SessionRegistry> log, Ownership.Owne
     private readonly Dictionary<string, long> _generations = new(StringComparer.Ordinal);
     /// <summary>Copy-on-write snapshot for <see cref="All"/>: tickers enumerate it many times a second; it changes
     /// only on (un)registration.</summary>
-    private volatile GameSession[] _snapshot = [];
+    private volatile GameSession[] _snapshot = [], _players = [];
     private volatile HashSet<GameSession> _members = new(ReferenceEqualityComparer.Instance);
     internal Action<GameSession>? UnregisteredForTest { get; set; }
 
@@ -150,6 +150,10 @@ public sealed class SessionRegistry(ILogger<SessionRegistry> log, Ownership.Owne
     /// <summary>The registered sessions; an immutable snapshot (callers must not cast and mutate it).</summary>
     public IReadOnlyList<GameSession> All() => _snapshot;
 
+    /// <summary>The registered sessions of real players, without in-process bots: the realm's per-player persistence and
+    /// bookkeeping tickers walk these, so bots never write or recompute saved state. Same snapshot rules as <see cref="All"/>.</summary>
+    public IReadOnlyList<GameSession> Players() => _players;
+
     /// <summary>Whether the session is registered, without walking <see cref="All"/>: combat checks this on every hit.</summary>
     public bool Contains(GameSession session) => _members.Contains(session);
 
@@ -159,5 +163,6 @@ public sealed class SessionRegistry(ILogger<SessionRegistry> log, Ownership.Owne
         GameSession[] all = [.. _byAccount.Values];
         _members = new HashSet<GameSession>(all, ReferenceEqualityComparer.Instance);
         _snapshot = all;
+        _players = Array.FindAll(all, session => !session.IsBot);
     }
 }

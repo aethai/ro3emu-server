@@ -473,7 +473,7 @@ public sealed partial class DailyActivityService : IGameTicker
         // At 05:00 every online role crosses at once (inferred pacing; server tuning): one queued reconciliation per session
         // and at most ResetsPerTick a second, so a big realm's resets spread over seconds instead of saturating the loop.
         int posted = 0;
-        foreach (var session in _sessions.All())
+        foreach (var session in _sessions.Players())
         {
             if (session.Activities.Daily is not { } state || !session.Activities.DailyReady || session.DailyReconcileQueued) continue;
             if (state.DailyEpoch >= daily && state.WeeklyEpoch >= weekly

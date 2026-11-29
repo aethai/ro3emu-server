@@ -56,6 +56,9 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     /// sent to it. Sessions built without a channel (offline tools) keep the old behavior.</summary>
     internal bool ReceivesMessages => Channel is not { AcceptsOutbound: false };
 
+    /// <summary>An in-process player (Ro3Emu:SoloWorld:Bots): shown like any player, never persisted after its creation.</summary>
+    internal bool IsBot => Channel is Bots.BotChannel;
+
     /// <summary>The socket dropped and the role waits in its reconnect grace.</summary>
     internal bool TransportLost { get; set; }
 

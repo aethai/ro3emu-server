@@ -292,7 +292,7 @@ public sealed partial class SceneService(
                 if (!CurrentScene() || s.SceneLoading) return;
                 bool reconnectAoi = s.ReconnectAoiPending;
                 s.ReconnectAoiPending = false;
-                if (worldData.Map(s.SceneEntry) is { Npcs.Count: > 0 } map)
+                if (s.ReceivesMessages && worldData.Map(s.SceneEntry) is { Npcs.Count: > 0 } map)
                 {
                     var view = new AoIViewChangeData();
                     foreach (var npc in map.Npcs) view.Bases.Add(NpcEntity(npc));

@@ -9,7 +9,8 @@ public sealed partial class NewActivityService
     /// <summary>Keep one replaceable wake-up at the earliest calendar or saved-state boundary.</summary>
     private void ScheduleDeadline(GameSession session)
     {
-        if (session.Role == null || session.Activities.NewActivities == null || session.Activities.ActivityRuntime == null)
+        // A bot keeps no calendar wake-ups: each would refresh and save its activity state.
+        if (session.Role == null || session.IsBot || session.Activities.NewActivities == null || session.Activities.ActivityRuntime == null)
         {
             _deadlines.Cancel(session, DeadlineKey);
             return;

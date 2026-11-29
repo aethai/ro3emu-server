@@ -241,7 +241,7 @@ public sealed partial class PanelOperations
         {
             return await loop.InvokeAsync(async () =>
             {
-                var targets = sessions.All().Where(s => s.Role != null).ToList();
+                var targets = sessions.Players().Where(s => s.Role != null).ToList();
                 foreach (var session in targets)
                 {
                     try { await GmCommands.ReplyAsync(session, text); }

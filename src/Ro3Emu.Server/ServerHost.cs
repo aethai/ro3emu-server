@@ -29,6 +29,7 @@ public static class ServerHost
         TerritoryComposition.AddTerritory(builder.Services);
         SocialComposition.AddSocial(builder.Services, options);
         PanelComposition.AddPanel(builder.Services, options);
+        BotComposition.AddBots(builder.Services, options);
 
         var app = builder.Build();
         CoreComposition.WireCore(app, options, httpConnections);
@@ -96,6 +97,8 @@ public static class ServerHost
         if (options.ShutdownDrainSeconds is < 5 or > 3600)
             throw new ArgumentOutOfRangeException(nameof(configuration), options.ShutdownDrainSeconds,
                 "Ro3Emu:ShutdownDrainSeconds must be from 5 to 3600.");
+        if (options.SoloWorld.Bots is < 0 or > 5000)
+            throw new ArgumentOutOfRangeException(nameof(configuration), options.SoloWorld.Bots, "Ro3Emu:SoloWorld:Bots must be from 0 to 5000.");
         if (options.ChatCooldowns.Any(c => c.Value is < 0 or > 3600))
             throw new ArgumentOutOfRangeException(nameof(configuration), "Ro3Emu:ChatCooldowns takes 0 to 3600 seconds per channel.");
         // An empty GM list means everyone only on a server that only this machine reaches, and not on a host started

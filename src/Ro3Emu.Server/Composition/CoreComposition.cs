@@ -174,7 +174,7 @@ internal static partial class CoreComposition
         // Public status for the launcher's online pill: only a count, never account or character names. Read from the
         // loop's census, so anyone polling it adds no work to the loop.
         app.MapGet("/ro3emu/status", (Diagnostics.SessionCensus census) =>
-            Results.Json(new { online = true, players = census.Current.Roles.Count }));
+            Results.Json(new { online = true, players = census.Current.Roles.Count(r => !r.Bot) }));
         app.MapFallback((HttpContext context) =>
         {
             if (app.Logger.IsEnabled(LogLevel.Debug)) app.Logger.LogDebug("HTTP unhandled {Method} {Path}", context.Request.Method, context.Request.Path);
