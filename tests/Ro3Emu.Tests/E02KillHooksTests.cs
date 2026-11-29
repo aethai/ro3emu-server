@@ -57,11 +57,11 @@ public sealed class E02KillHooksTests : IAsyncLifetime
         using var client = new HttpClient();
         (await client.PostAsync(_http + "/ro3emu/gm?account=" + bot.Account, Operator.Command(command))).EnsureSuccessStatusCode();
     }
-    private async Task Prepare(BotClient bot)
+    private async Task Prepare(BotClient bot, bool quest = true)
     {
         await Gm(bot, "!lvl 37");
         await Gm(bot, "!quest done 10105090");
-        await Gm(bot, "!quest accept " + Quest);
+        if (quest) await Gm(bot, "!quest accept " + Quest);
         await Gm(bot, "!warp 10111");
         await bot.Inbox.WaitAsync(e => e.IsGame(MsgId.SwitchSceneLine), TimeSpan.FromSeconds(10));
         await bot.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = 10111 });
@@ -194,6 +194,25 @@ public sealed class E02KillHooksTests : IAsyncLifetime
         await Commit(recovered, replay);
         Assert.Equal(1, Receipts()); Assert.Equal(1, SavedAfk(role).Info.TodayKillCount);
         Assert.Equal(1, SavedCount(role)); Assert.Equal(1, recovered.Items.Single(i => i.Entry == Card).Stack);
+    }
+
+    [ClientDataFact]
+    public async Task OnlyAParticipantWhoseTaskTheKillAdvancedSettles()
+    {
+        await using var aliceBot = await Enter("Alice"); await Prepare(aliceBot);
+        await using var bobBot = await Enter("Bob"); await Prepare(bobBot, quest: false);
+        var alice = Session(aliceBot); var bob = Session(bobBot); var monster = Monster(alice);
+        await Credit(bob, monster);
+        byte[]? bobTasks = Service<RoleStore>().LoadTasks(bob.Role!.Id);
+        var bobBook = bob.Tasks;
+        await Commit(alice, monster);
+        await OnLoop(() => Service<CombatService>().PublishDurableKillAsync(alice, monster, () => true));
+        // Both were reserved as participants; only the killer's running kill target counted this monster.
+        Assert.Equal([alice.Role!.Id, bob.Role.Id], monster.RewardSettlement!.TaskParticipantIds!.Order());
+        Assert.Equal([alice.Role.Id], monster.RewardSettlement.TaskAdvancedIds);
+        Assert.Equal(1, Count(alice)); Assert.Equal(1, SavedCount(alice.Role.Id));
+        Assert.Same(bobBook, bob.Tasks); // no clone was published for a book the kill did not touch
+        Assert.Equal(bobTasks, Service<RoleStore>().LoadTasks(bob.Role.Id));
     }
 
     [ClientDataFact]

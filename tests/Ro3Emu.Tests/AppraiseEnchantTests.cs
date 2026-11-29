@@ -192,6 +192,18 @@ public sealed class AppraiseEnchantTests : IAsyncLifetime
         Assert.Equal(0, worn.Result);
         Assert.Equal(1, worn.RefineEffectLv);
         Assert.True(worn.StrengthenEffectLv > 0);
+        // Grid 2's own level counts too, and the plan keeps the weapon in both grids as the client does.
+        var plan = session.Profile.EquipmentPlans.EquipPlans[session.Profile.EquipmentPlans.CurrentEquipPlan];
+        Assert.Equal(gear[5].Guid, plan.ItemsEquipGrid[2]);
+        var character = _app.Services.GetRequiredService<CharacterService>();
+        long before = 0, after = 0;
+        await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(async () =>
+        {
+            before = character.Stats(session)[101];
+            Assert.NotNull(await equipment.GmSetLevelAsync(session, [2], 60, refine: false));
+            after = character.Stats(session)[101];
+        });
+        Assert.True(after > before, $"grid 2's strengthen level: Max HP {before} -> {after}");
     }
 
     [ClientDataFact]
