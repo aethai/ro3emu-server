@@ -623,7 +623,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
     }
 
     private bool MayEngage(MonsterUnit m, GameSession target) =>
-        !m.Dead && !m.StaysOutOfBattle && m.WorldScene == target.WorldScene && TargetVisible?.Invoke(m, target) != false
+        !m.Dead && !m.StaysOutOfBattle && m.WorldScene == target.WorldScene && !Bots.BotBrain.Sleeps(target) && TargetVisible?.Invoke(m, target) != false
         && Spares?.Invoke(m, target) != true && (m.Template.SpeedCm != 0 || m.Template.AttackRange > 0);
 
     /// <summary>
@@ -728,7 +728,8 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
         var target = m.Target!;
         UpdateHatred(m, now); // MonsterService.Hatred: decline, and entries gone stale or far dropped
         bool hidden = TargetHidden?.Invoke(target) == true;
-        bool lost = target.Role == null || target.Dead || target.SceneLoading || !hidden && TargetVisible?.Invoke(m, target) == false
+        // A sleeping bot (its map has no real player) takes no part in a fight: it neither acts nor is written.
+        bool lost = target.Role == null || target.Dead || target.SceneLoading || Bots.BotBrain.Sleeps(target) || !hidden && TargetVisible?.Invoke(m, target) == false
                     || target.WorldScene != m.WorldScene || OutOfLeash(m, target.Position.X, target.Position.Z) || !m.ThreatTable.ContainsKey(target);
         if (lost)
         {

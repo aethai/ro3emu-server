@@ -10,7 +10,7 @@ namespace Ro3Emu.Server.Game.Bots;
 /// RoleSessionService.WalkAsync under the bot's own role, so the walk check and the AOI treat it as a client's walk.
 /// </summary>
 internal sealed class BotBrain(BotDirector director, RoleSessionService roleSessions, EmojiService emoji, World world,
-    WorldData worldData, GameLoop loop) : IGameTicker
+    WorldData worldData, GameLoop loop, Accounts.AccountStore accounts) : IGameTicker
 {
     /// <summary>A bot decides about every 0.85 s: under the client's 1 s walk keep-alive, so viewers see a smooth walk.</summary>
     private const int Phases = 17;
@@ -58,6 +58,9 @@ internal sealed class BotBrain(BotDirector director, RoleSessionService roleSess
     /// <summary>Whether the bot is asleep (its map has no real player); tests read it on the loop.</summary>
     internal static bool IsAsleep(GameSession bot) => bot.GetSlot(Mind) is not { } mind || mind.State == BotMind.Phase.Asleep;
 
+    /// <summary>A bot that is asleep; false for any client's session (read on the loop, e.g. by monsters choosing a target).</summary>
+    internal static bool Sleeps(GameSession session) => session.IsBot && IsAsleep(session);
+
     /// <summary>Whether bots on the map live for real: a real player is there, or was there a moment ago, or is arriving.</summary>
     private bool Awake(long worldScene)
     {
@@ -99,6 +102,7 @@ internal sealed class BotBrain(BotDirector director, RoleSessionService roleSess
             if (mind.State == BotMind.Phase.Walking) Halt(bot); // a player arriving later must not see it walk in place
             mind.Generation++;
             mind.State = BotMind.Phase.Asleep;
+            if (bot.Role != null) accounts.MarkBotAsleep(bot.Role.Id);
             return;
         }
         switch (mind.State)
@@ -113,6 +117,7 @@ internal sealed class BotBrain(BotDirector director, RoleSessionService roleSess
     /// <summary>A woken bot takes up a varied activity at once, never all bots of a map in the same way and second.</summary>
     private void Rouse(GameSession bot, BotMind mind, TimeSpan now)
     {
+        if (bot.Role != null) accounts.MarkBotAwake(bot.Role.Id);
         // A meditation kept while asleep ends first: a one-step walk would not end it (only a walk in progress does).
         if (bot.Social.Emote != null) loop.PostOwned(bot, () => emoji.EndAsync(bot), "bot emote end");
         double roll = _random.NextDouble();

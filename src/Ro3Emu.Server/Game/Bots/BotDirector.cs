@@ -43,7 +43,7 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     public Task StartAsync(CancellationToken cancellationToken)
     {
         if (options.Value.SoloWorld.Bots <= 0) return Task.CompletedTask;
-        _brain = new BotBrain(this, roleSessions, emoji, aoi, world, loop);
+        _brain = new BotBrain(this, roleSessions, emoji, aoi, world, loop, accounts);
         var brain = _brain;
         scenes.PlayerEntering.Subscribe(destination => brain.Wake(destination.WorldScene));
         loop.Add(_brain);

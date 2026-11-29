@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using Ro3Emu.Server.Accounts.Persistence;
@@ -30,29 +31,55 @@ public sealed partial class AccountStore
         return await ReadAsync<AccountCredentials?>(new AccountCredentialsRead(name)).ConfigureAwait(false) != null;
     }
 
-    private readonly ConcurrentDictionary<long, byte> _steadyBotRoles = new();
+    /// <summary>A plan prepared this soon after its bot fell asleep was started while it was awake (a kill's reward after
+    /// the last await, a cast that lands): it is the tail of a real action, not a write of a sleeping bot (inferred).</summary>
+    internal TimeSpan BotSleepGrace { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>Steady bot roles (login done) that are asleep, with the Stopwatch timestamp they fell asleep at; an awake
+    /// one holds <see cref="BotAwake"/>.</summary>
+    private readonly ConcurrentDictionary<long, long> _steadyBotRoles = new();
+    private const long BotAwake = long.MaxValue;
+    /// <summary>Asleep since its login, with no grace: it did nothing yet that a write could finish.</summary>
+    private const long SteadyAsleep = long.MinValue;
     private long _botWrites;
 
-    /// <summary>A bot role that finished its login: from now on no plan may write it (<see cref="BotWrites"/> counts any).</summary>
-    internal void MarkBotSteady(long role) => _steadyBotRoles.TryAdd(role, 0);
+    /// <summary>
+    /// A bot role that finished its login. Bots persist like players while they are awake (a real player is on their map):
+    /// the same plans, receipts and revisions. Asleep they do nothing, so no plan may write them (<see cref="BotWrites"/>
+    /// counts any). The login's own writes come before this and are not counted.
+    /// </summary>
+    internal void MarkBotSteady(long role) => _steadyBotRoles.TryAdd(role, SteadyAsleep);
+
+    /// <summary>The bot's map woke (BotBrain): its writes are a player's from now on.</summary>
+    internal void MarkBotAwake(long role) => SetBotSleep(role, BotAwake);
+
+    /// <summary>The bot's map fell asleep (BotBrain): after <see cref="BotSleepGrace"/> any write of it is counted.</summary>
+    internal void MarkBotAsleep(long role) => SetBotSleep(role, Stopwatch.GetTimestamp());
+
+    /// <summary>Only a steady bot changes: one that logged out meanwhile is not added back.</summary>
+    private void SetBotSleep(long role, long value)
+    {
+        if (_steadyBotRoles.TryGetValue(role, out long prior)) _steadyBotRoles.TryUpdate(role, value, prior);
+    }
 
     internal void ForgetBot(long role) => _steadyBotRoles.TryRemove(role, out _);
 
-    /// <summary>Plans that wrote a bot role after its login (the bots' no-persistence rule broken somewhere); 0 is right.</summary>
+    /// <summary>Plans that wrote a sleeping bot role (the bots' persistence rule broken somewhere); 0 is right.</summary>
     internal long BotWrites => Interlocked.Read(ref _botWrites);
 
-    private void ObserveBotWrite(DbPlan plan)
+    internal void ObserveBotWrite(DbPlan plan)
     {
         if (_steadyBotRoles.IsEmpty) return;
         foreach (var key in plan.RoleWrites)
         {
-            if (!_steadyBotRoles.ContainsKey(key.RoleId)) continue;
+            if (!_steadyBotRoles.TryGetValue(key.RoleId, out long asleepSince) || asleepSince == BotAwake ||
+                asleepSince != SteadyAsleep && Stopwatch.GetElapsedTime(asleepSince) < BotSleepGrace) continue;
             Interlocked.Increment(ref _botWrites);
             if (_log != null) LogBotWrite(_log, plan.Label, key.RoleId);
             return;
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Plan {Label} writes bot role {Role} after its login; bots persist nothing")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Plan {Label} writes bot role {Role} while it sleeps; a sleeping bot persists nothing")]
     private static partial void LogBotWrite(ILogger logger, string label, long role);
 }
