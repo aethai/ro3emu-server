@@ -176,10 +176,11 @@ public sealed class GuildTechService
 
     /// <summary>What <see cref="Attributes"/> reads: the playing method and the guild's level map (replaced on every
     /// purchase), both zero / null without levels this season. The stats memo keys on it, so a battle starting, a season
-    /// turning or a guild change takes effect in the next sheet, before any republish.</summary>
+    /// turning or a guild change takes effect in the next sheet, before any republish.
+    /// Outside a playing method the guild is not read at all.</summary>
     internal (long Method, object? Levels) MemoKey(GameSession s) =>
-        s.Role != null && _store.ForRole(s.Role.Id) is { } g && g.TechSeason == Season && g.TechLevels.Count != 0
-            && PlayingMethod(s) is not 0 and var method ? (method, g.TechLevels) : default;
+        s.Role != null && PlayingMethod(s) is not 0 and var method && _store.TechOf(s.Role.Id) is { } tech
+            && tech.Season == Season && tech.Levels.Count != 0 ? (method, tech.Levels) : default;
 
     internal long PlayingMethod(GameSession session)
     {
@@ -193,7 +194,7 @@ public sealed class GuildTechService
     /// effects (ops 2 and 6) are not applied.</summary>
     private IEnumerable<(long Id, double Value)> Attributes(GameSession session)
     {
-        if (MemoKey(session) is not (not 0 and var method, Dictionary<long, long> levels)) return [];
+        if (MemoKey(session) is not (not 0 and var method, IReadOnlyDictionary<long, long> levels)) return [];
         List<(long, double)> attributes = [];
         foreach (var (group, level) in levels)
         {
