@@ -23,7 +23,7 @@ public sealed partial class DbWriter : IDisposable
     private Job? _active;
     private IReadOnlyList<Pending>? _failedTerminalGroup;
     private int _durableJobs, _durableBytes, _lazyJobs, _lazyBytes;
-    private bool _stopping, _lastWasOverdueLazy;
+    private bool _stopping, _lastWasOverdueLazy, _lastWasOverdueBackground;
     private Exception? _terminalError;
     /// <summary>Fairness limit: a lazy job older than this alternates with durable work instead of waiting for an
     /// idle writer, so sustained durable load cannot starve lazy parts (position/settings).</summary>
@@ -202,6 +202,17 @@ public sealed partial class DbWriter : IDisposable
         LogTerminalPendingWorkLost(_log, failedJobs.Count, droppedDurable.Count, droppedLazy.Count, totalBytes, labels, roleList);
     }
 
+    /// <summary>Tells an upkeep job's caller how long its group held the writer. The job is already settled, so a failing
+    /// callback is logged, never taken for a writer fault.</summary>
+    private void ReportHold(Job job, TimeSpan held)
+    {
+        try { job.Ran?.Invoke(held); }
+        catch (Exception e) { if (_log != null) LogHoldCallbackFailed(_log, e, job.Plan.Label); }
+    }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Writer hold callback of {Label} failed")]
+    private static partial void LogHoldCallbackFailed(ILogger logger, Exception exception, string label);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "Terminal writer fault callback failed")]
     private static partial void LogTerminalFaultCallbackFailed(ILogger logger, Exception exception);
 
@@ -250,7 +261,8 @@ public sealed partial class DbWriter : IDisposable
                 if (!Execute(db, tx, pending, "g" + group.Count, out groupError)) break;
                 lock (_gate)
                 {
-                    if (group.Count >= MaxGroupJobs || Stopwatch.GetElapsedTime(groupStarted) > MaxGroupExecution
+                    // Upkeep commits alone: a game write never shares its transaction, its fate or its measured hold.
+                    if (first.Background || group.Count >= MaxGroupJobs || Stopwatch.GetElapsedTime(groupStarted) > MaxGroupExecution
                         || _durable.Count == 0 && _lazy.Count == 0) break;
                     job = NextJob(joining: true);
                     _active = job;
@@ -272,7 +284,7 @@ public sealed partial class DbWriter : IDisposable
         finally { tx?.Dispose(); }
         if (commitFailed && groupError is { } retryable && IsSafeRollbackRetryError(retryable))
             (groupError, commitFailed) = RetryCommittedGroup(db, group, retryable);
-        first.Ran?.Invoke(Stopwatch.GetElapsedTime(groupStarted));
+        ReportHold(first, Stopwatch.GetElapsedTime(groupStarted));
         // Every committed job's snapshot invalidation runs before any job is released: a released job's write-through
         // (RoleSnapshots.EndSave) must already count a later job of the group that wrote the same part.
         if (groupError == null)
@@ -486,8 +498,14 @@ public sealed partial class DbWriter : IDisposable
     /// (<paramref name="joining"/>). Called under the gate with at least one job queued (a game job when joining).</summary>
     private Job NextJob(bool joining = false)
     {
-        if (!joining && _background.Count != 0 && (_durable.Count == 0 && _lazy.Count == 0
-            || Stopwatch.GetElapsedTime(_background.Peek().EnqueuedAt) > BackgroundMaxWait)) return _background.Dequeue();
+        if (!joining && _background.Count != 0)
+        {
+            if (_durable.Count == 0 && _lazy.Count == 0) { _lastWasOverdueBackground = false; return _background.Dequeue(); }
+            // Overdue upkeep alternates with game writes, never two in a row while they wait.
+            if (!_lastWasOverdueBackground && Stopwatch.GetElapsedTime(_background.Peek().EnqueuedAt) > BackgroundMaxWait)
+            { _lastWasOverdueBackground = true; return _background.Dequeue(); }
+        }
+        if (!joining) _lastWasOverdueBackground = false;
         if (_durable.Count == 0) { _lastWasOverdueLazy = false; return _lazy.Dequeue(); }
         if (_lazy.Count != 0 && !_lastWasOverdueLazy && Stopwatch.GetElapsedTime(_lazy.Peek().EnqueuedAt) > LazyMaxWait)
         {

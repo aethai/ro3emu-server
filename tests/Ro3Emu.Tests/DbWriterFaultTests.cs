@@ -134,6 +134,30 @@ public sealed class DbWriterFaultTests : IDisposable
         Assert.Equal(Enumerable.Range(0, 5).Select(i => "d" + i), order.Where(n => n.StartsWith('d')));
     }
 
+    [Fact]
+    public async Task AGameWriteQueuedDuringUpkeepCommitsInItsOwnGroupAndAFailingHoldCallbackIsNoWriterFault()
+    {
+        var metrics = new DbAccessMetrics();
+        using var writer = new DbWriter($"Data Source={Database}", metrics);
+        using var hold = new ManualResetEventSlim();
+        using var running = new ManualResetEventSlim();
+        TimeSpan held = TimeSpan.Zero;
+        var upkeep = writer.ExecuteInBackgroundAsync<int>(new Plan("upkeep", _executed, () =>
+        {
+            running.Set();
+            hold.Wait(TimeSpan.FromSeconds(10));
+        }), ran => held = ran);
+        Assert.True(running.Wait(TimeSpan.FromSeconds(10)));
+        var game = writer.ExecuteAsync<int>(new Plan("game", _executed, () => Thread.Sleep(200)));
+        hold.Set();
+        await Task.WhenAll(upkeep, game);
+        Assert.True(held < TimeSpan.FromMilliseconds(150), $"the upkeep's hold counted the game write: {held}");
+
+        await writer.ExecuteInBackgroundAsync<int>(new Plan("upkeep2", _executed), _ => throw new InvalidOperationException("Test-only callback failure."));
+        Assert.Equal(1, await writer.ExecuteAsync<int>(new Plan("after", _executed)));
+        Assert.False(writer.IsTerminalFailed);
+    }
+
     private sealed class RolePlan(long role, RoleRevisionVector vector, ConcurrentQueue<string> executed) : DbPlan
     {
         private readonly Plan _inner = new("role-write", executed);
