@@ -18,6 +18,7 @@ internal static class CharacterComposition
         services.AddSingleton<SkillService>();
         services.AddSingleton<FunctionService>();
         services.AddSingleton<RewardService>();
+        services.AddSingleton<KillBagSync>();
         services.AddSingleton<TaskService>();
         services.AddSingleton<TaskDomainService>();
         services.AddSingleton<AwardService>();
@@ -97,6 +98,7 @@ internal static class CharacterComposition
         character.BindSubsystems(
             app.Services.GetRequiredService<CharacterInventoryService>(),
             app.Services.GetRequiredService<CharacterStatsService>());
+        character.KillBags = app.Services.GetRequiredService<KillBagSync>();
         character.WorkSerial = () => loop.WorkSerial;
         character.TickSerial = () => loop.TickSerial;
     }

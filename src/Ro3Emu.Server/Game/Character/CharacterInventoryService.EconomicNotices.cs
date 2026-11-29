@@ -11,6 +11,7 @@ public sealed partial class CharacterInventoryService
     {
         var items = BuildItems(session);
         if (ResendItemsWholeIfNeeded(session, items)) items = BuildItems(session);
+        character.KillBags?.Sent(session); // this 5009 carries a held kill sync
         var notices = new List<Func<Task>> { CaptureEconomicSync(session, ItemsSync, items) };
         if (PruneEquipmentPlans(session))
         {

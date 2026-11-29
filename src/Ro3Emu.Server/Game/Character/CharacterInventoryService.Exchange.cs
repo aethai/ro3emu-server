@@ -451,6 +451,16 @@ public sealed partial class CharacterInventoryService
         }
     }
 
+    /// <summary>
+    /// A kill reward that only adds to currencies and existing stacks holds its 5009 until the player pauses (KillBagSync,
+    /// #708). A new item instance (a gear drop: the quick-equip offer needs it in the bag) syncs at once.
+    /// </summary>
+    private bool HoldsKillBagSync(ExchangeStaging s) =>
+        // A quiet kill only: no level change, auto-decompose, card or watched entry that listeners read right away.
+        QuietKillReward(s)
+        && s.Granted.All(g => s.BeforeItems.Any(b => b.Guid == g.Guid))
+        && character.KillBags?.Defer(s.Session) == true;
+
     private async Task PresentExchangeAsync(ExchangeStaging s)
     {
         var session = s.Session;
@@ -461,7 +471,7 @@ public sealed partial class CharacterInventoryService
             foreach (var handler in ItemGained.Handlers)
                 try { handler(session, entry, count); }
                 catch (Exception e) { log.LogError(e, "ItemGained hook failed after committed exchange for item {Entry}", entry); }
-        if (request.Sync) await SyncItemsAsync(session); // else the caller sends 5009 (ItemsChangedAsync) when it fits
+        if (request.Sync && !HoldsKillBagSync(s)) await SyncItemsAsync(session); // else the caller sends 5009 (ItemsChangedAsync) when it fits
         if (s.Decomposed.DecomposeItemInfo.Count > 0)
             await session.SendGameAsync(EquipmentService.ItemAutoDecomposeNotice, s.Decomposed);
         // Built after commit: only then does a new piece carry the bag instance id the quick-equip offer needs.

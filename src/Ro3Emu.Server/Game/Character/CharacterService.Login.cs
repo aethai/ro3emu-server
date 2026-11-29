@@ -208,6 +208,7 @@ public sealed partial class CharacterService
         await SendStatPlanAsync(session);
         var bag = BuildItems(session);
         if (bag.PackInfo.Count == 0) log.LogWarning("{Name} has an empty bag; the client may not build it", session.Role!.Name);
+        KillBags?.Sent(session); // the login sends the whole bag
         await SyncAsync(session, ItemsSync, bag);
         if (CareerPackCapacity(session) is var cartSize and > 0)
         {
