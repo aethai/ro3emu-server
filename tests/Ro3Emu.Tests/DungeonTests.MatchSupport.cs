@@ -10,6 +10,37 @@ namespace Ro3Emu.Tests;
 
 public sealed partial class DungeonTests
 {
+    /// <summary>#690: a level change presented inside a runtime intent (a dungeon reward's level-up, after its commit) runs the
+    /// progress handlers in the role's own work, so the dungeon state they change is saved instead of refused.</summary>
+    [ClientDataFact]
+    public async Task ALevelUpInARuntimeIntentSavesItsProgressThroughTheRolesOwnWork()
+    {
+        await using var alice = await InWorld("Alice");
+        await Gm(alice, "!job 4100");
+        using var sync = alice.Inbox.Expect(e => e.IsGame(DungeonService.Sync));
+        var done = new TaskCompletionSource();
+        await OnLoop(() =>
+        {
+            Session(alice).Instances.Dungeons!.JobPosition = 999; // no position of this class: the sync corrects it
+            Service<GameLoop>().PostRuntime(async () =>
+            {
+                try { await Service<CharacterService>().AfterLevelChangeAsync(Session(alice), persist: false); done.SetResult(); }
+                catch (Exception e) { done.SetException(e); }
+            }, "test reward presentation");
+            return Task.CompletedTask;
+        });
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await sync.WaitAsync(TimeSpan.FromSeconds(10));
+        long role = (long)alice.Self!.Uuid;
+        long Saved() => System.Text.Json.JsonSerializer.Deserialize<DungeonService.State>(Service<RoleStore>().LoadDungeons(role)!)!.JobPosition;
+        long saved = 0;
+        // The save is posted to the role's own work: a few loop turns carry it out.
+        for (int turn = 0; turn < 200 && (saved = Saved()) is 0 or 999; turn++)
+            await OnLoop(() => Task.CompletedTask);
+        Assert.Equal(Session(alice).Instances.Dungeons!.JobPosition, saved);
+        Assert.NotEqual(999, saved);
+    }
+
     [ClientDataFact]
     public async Task DungeonRoleChoiceIsClassBoundPersistsAndReachesTeamCards()
     {
