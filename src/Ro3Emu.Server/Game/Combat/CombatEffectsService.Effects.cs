@@ -432,7 +432,7 @@ public sealed partial class CombatEffectsService
                 foreach (var tuple in Tuples(ctx.Row, "_kBuff1"))
                     if (ctx.CanApplyMoreEffects() && RollBuff(tuple, out int id, out int duration)
                         && SkillBuffAllowed?.Invoke(s, recipient, id) != false && JobAllowsBuff(ctx.Script, id, recipient) && !ComesFromALoop(ctx.Script, id)
-                        && ResonanceBuffAllowed?.Invoke(s, recipient, id, ctx.Action.Id) != false)
+                        && ResonanceBuffAllowed?.Invoke(s, recipient, id, ctx.Action.Id) != false && (recipient == s || !BuffsTheCasterOnly(ctx.Script)))
                     {
                         if (!buffed.Contains(recipient)) buffed.Add(recipient);
                         // "For each enemy hit, You gain a Shield": a stacking shield (Rift Impact, _iMaxStack 3) lands once per enemy, up to its stack.
@@ -462,7 +462,7 @@ public sealed partial class CombatEffectsService
                 _monsters.AddHealHatred(s, recipient, actual);
                 await HealedAsync.InvokeAsync(s, actual);
             }
-            await CleanseByTextAsync(recipient, ctx.Row, ctx.Script);
+            if (recipient == s || !BuffsTheCasterOnly(ctx.Script)) await CleanseByTextAsync(recipient, ctx.Row, ctx.Script);
             if (CleanseKinds(ctx.Row) is { Length: > 0 } kinds)
                 foreach (var buff in recipient.Buffs.Where(b => BuffConfig.Get(_data, b.ConfigId) is { } config && Cleanses(kinds, config)).ToArray())
                     await _buffs.RemoveAsync(recipient, buff);

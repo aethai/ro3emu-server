@@ -540,6 +540,7 @@ public sealed partial class CombatService : IGameTicker
         character.ProgressHandlers.Subscribe(buffs.ReconcileEnergyAsync);
         CastResolved.Subscribe(AutoCounterOnCastAsync, order: GuardianHookOrder);
         CastResolved.Subscribe(ShieldBlockOnCastAsync, order: GuardianHookOrder);
+        CastResolved.Subscribe(KingsGraceOnCastAsync, order: GuardianHookOrder);
         TakenAsync.Subscribe((_, p, damage) => damage > 0 ? ShieldBlockStruckAsync(p) : Task.CompletedTask); // monster skills too
     }
 
@@ -702,7 +703,7 @@ public sealed partial class CombatService : IGameTicker
 
     /// <summary>One protected HP transition for monster and event hits; reserve lethal state before publication.</summary>
     internal async Task<(long Damage, long Hp, long Effective, long ShieldDamage)?> CommitPlayerDamageAsync(GameSession target, long damage, JsonElement? row,
-        Func<bool>? valid = null, int sourceElement = 1, bool directHit = false)
+        Func<bool>? valid = null, int sourceElement = 1, bool directHit = false, bool shared = false)
     {
         var targetRole = target.Role;
         using var held = await CharacterService.Lock(target);
@@ -711,7 +712,7 @@ public sealed partial class CombatService : IGameTicker
         // Owner's decision 2.11, deliberately past 1:1 (the client has no such rule): no damage during a cutscene, at most 120 s.
         if (damage > 0 && target.Activities.InCutScene && target.Activities.CutSceneSinceMs > 0 && Now - target.Activities.CutSceneSinceMs <= CutSceneProtectionMs) damage = 0;
         if (damage > 0) foreach (var adjust in PlayerDamageAdjusters.Handlers) damage = adjust(target, row, directHit, damage);
-        damage = ShareDevotedDamage(target, damage);
+        if (!shared) damage = ShareDevotedDamage(target, damage); // a share a guardian takes is not passed on again
         // A missed/fully absorbed hit must not spend a finite Safety Wall charge.
         // GmUnlimit's invincibility (inferred): the hit lands as 0, like a Safety Wall.
         if (damage > 0 && ((target.GmCombat & GmCombatSwitches.Unlimited) != 0 || _buffs.HasForbidden(target, ForbiddenState.Damage)
@@ -729,7 +730,8 @@ public sealed partial class CombatService : IGameTicker
         long floor = PetCombat.GuardianHpFloor(target, before);
         if (floor > 0) damage = Math.Min(damage, Math.Max(0, before - floor));
         long hp = Math.Max(0, before - damage);
-        if (hp == 0 && await _buffs.TryPreventLethalAsync(target)) hp = _character.Stats(target)[2000];
+        bool prevented = hp == 0 && await _buffs.TryPreventLethalAsync(target);
+        if (prevented) hp = _character.Stats(target)[2000];
         if (!ReferenceEquals(target.Role, targetRole) || target.SceneLoading || valid?.Invoke() == false) return null;
         target.CurrentHp = hp;
         if (hp == 0)
@@ -741,6 +743,7 @@ public sealed partial class CombatService : IGameTicker
                 _deathPublications.Add(target);
             }
         }
+        if (hp > 0 && !prevented) KingsGraceTook(target, Math.Max(0, before - hp));
         return (damage, hp, Math.Max(0, before - hp), shieldDamage);
     }
 
@@ -977,10 +980,10 @@ public sealed partial class CombatService : IGameTicker
     /// monster hit (shields, lethal prevention), the HP publication and, when lethal, the ordinary death. Returns the
     /// HP actually lost.
     /// </summary>
-    public async Task<long> EnvironmentDamageAsync(GameSession p, long damage, Func<bool>? valid = null)
+    public async Task<long> EnvironmentDamageAsync(GameSession p, long damage, Func<bool>? valid = null, bool shared = false)
     {
         if (damage <= 0 || p.Role == null) return 0;
-        var committed = await CommitPlayerDamageAsync(p, damage, null, valid);
+        var committed = await CommitPlayerDamageAsync(p, damage, null, valid, shared: shared);
         if (committed == null) return 0;
         var (_, hp, effective, _) = committed.Value;
         try

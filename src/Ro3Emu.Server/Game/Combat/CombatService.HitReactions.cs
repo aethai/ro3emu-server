@@ -146,15 +146,19 @@ public sealed partial class CombatService
     private const long AutoCounterStrike = 1110600;
 
     /// <summary>Devotion 1141301: "you take ${2}% of the damage they receive. If the Distance between you exceeds ${4} meters ... the effect ends."
-    /// Its buff 1150401 holds the share in _kLogicData. Returns what the holder still takes; the guardian takes the rest through the usual HP path.</summary>
+    /// Its buff 1150401 holds the share in _kLogicData. Returns what the holder still takes; the guardian takes the rest through the usual HP path.
+    /// King's Grace's 1161501 / 11161501 share the same way; its aura keeps them only within its radius (CombatService.KingsGrace).</summary>
     private long ShareDevotedDamage(GameSession target, long damage)
     {
         if (damage <= 0) return damage;
-        foreach (var buff in target.Buffs.Where(b => b.ExpireMs > Now && b.ConfigId / 100 == DevotionGroup).ToArray())
+        // King's Grace: "Damage Sharing does not affect allied targets under [Devotion]"; of two guards' graces, the first (inferred).
+        bool devoted = target.Buffs.Any(b => b.ExpireMs > Now && b.ConfigId / 100 == DevotionGroup && b.SourceId != target.Role?.Id);
+        var grace = devoted ? null : target.Buffs.FirstOrDefault(b => b.ExpireMs > Now && SharesWithKingsGrace(b) && b.SourceId != target.Role?.Id);
+        foreach (var buff in target.Buffs.Where(b => b.ExpireMs > Now && (b.ConfigId / 100 == DevotionGroup || b == grace)).ToArray())
         {
             if (buff.SourceId == target.Role?.Id || BuffConfig.Get(_data, buff.ConfigId)?.LogicData is not [var share, ..]
                 || FindPlayer(target, buff.SourceId) is not { Dead: false } guardian) continue;
-            if (Distance(guardian.Position, target.Position) > DevotionRange)
+            if (!SharesWithKingsGrace(buff) && Distance(guardian.Position, target.Position) > DevotionRange)
             {
                 _loop.TrackRuntimeDetached("devotion ended", () => _buffs.RemoveAsync(target, buff));
                 continue;
@@ -162,7 +166,7 @@ public sealed partial class CombatService
             long taken = Math.Min(damage, damage * share / 100);
             if (taken <= 0) continue;
             damage -= taken;
-            _loop.TrackRuntimeDetached("devotion share", () => EnvironmentDamageAsync(guardian, taken));
+            _loop.TrackRuntimeDetached("devotion share", () => EnvironmentDamageAsync(guardian, taken, shared: true));
             break;
         }
         return damage;
