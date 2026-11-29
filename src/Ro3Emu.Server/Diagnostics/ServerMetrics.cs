@@ -78,14 +78,31 @@ public sealed class ServerMetrics : IDisposable
         counts.AddOrUpdate(counts.Count < 512 ? key : "(other)", 1, static (_, n) => n + 1);
     }
 
-    /// <summary>Every loop item's time, by the work it ran (bounded to 256 names): what the loop spends its time on beyond
-    /// tickers and message handlers (await continuations, posted work).</summary>
+    private const int MaxItemWorkNames = 1024;
+
+    /// <summary>Every loop item's and timer's time, by the work it ran (bounded to 1024 names, the rest under
+    /// "(other)"): what the loop spends its time on beyond tickers (await continuations, posted work, timers).</summary>
     public void RecordItemWork(string name, double durationMs)
     {
-        var work = Current.ItemWork;
-        if (!work.TryGetValue(name, out var histogram))
-            histogram = work.GetOrAdd(work.Count < 256 ? name : "(other)", static _ => new());
-        histogram.Record(durationMs);
+        var e = Current;
+        if (!e.ItemWork.TryGetValue(name, out var histogram))
+        {
+            // A counter, not ConcurrentDictionary.Count (which takes every lock), once the names run out.
+            if (Volatile.Read(ref e.ItemWorkNames) >= MaxItemWorkNames) histogram = e.ItemWorkOther;
+            else
+            {
+                histogram = e.ItemWork.GetOrAdd(name, static _ => new());
+                Interlocked.Increment(ref e.ItemWorkNames);
+            }
+        }
+        histogram.Record(Math.Max(0, durationMs));
+    }
+
+    private static Dictionary<string, object> ItemWorkSnapshot(Epoch e)
+    {
+        var work = e.ItemWork.ToDictionary(x => x.Key, x => (object)x.Value.Snapshot());
+        if (Volatile.Read(ref e.ItemWorkNames) >= MaxItemWorkNames) work["(other)"] = e.ItemWorkOther.Snapshot();
+        return work;
     }
 
     /// <summary>Loop items over 10 ms, by the work they ran (bounded to 256 names).</summary>
@@ -190,7 +207,7 @@ public sealed class ServerMetrics : IDisposable
                 tickerDurationMs = e.TickerDurationMs.Snapshot(),
                 tickers = e.Tickers.ToDictionary(x => x.Key, x => x.Value.Snapshot()),
                 slowItems = e.SlowItems.ToDictionary(x => x.Key, x => x.Value.Snapshot()),
-                itemWork = e.ItemWork.ToDictionary(x => x.Key, x => x.Value.Snapshot()),
+                itemWork = ItemWorkSnapshot(e),
                 dbCallSites = e.DbCallSites.ToDictionary(x => x.Key, x => x.Value),
             },
             inbound = e.Inbound.ToDictionary(x => x.Key, x => new
@@ -294,6 +311,8 @@ public sealed class ServerMetrics : IDisposable
         public readonly ConcurrentDictionary<string, FixedHistogram> Tickers = new();
         public readonly ConcurrentDictionary<string, FixedHistogram> SlowItems = new();
         public readonly ConcurrentDictionary<string, FixedHistogram> ItemWork = new();
+        public readonly FixedHistogram ItemWorkOther = new();
+        public int ItemWorkNames;
         public readonly ConcurrentDictionary<string, long> DbCallSites = new();
         public readonly ConcurrentDictionary<string, long> HookErrors = new();
         public long BusyTicks, Overruns, FramesIn, FramesOut, SocketSends, BytesIn, BytesOut, PartialSends, WriterErrors, Commits, Exceptions, ErrorLogs, DatabaseProfileErrors;

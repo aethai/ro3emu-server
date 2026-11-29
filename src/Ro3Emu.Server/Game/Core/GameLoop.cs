@@ -193,6 +193,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     {
         if (!TryAdmit("post", cleanup: false, out var permit))
             throw new InvalidOperationException("Game loop ordinary work admission is closed or full.");
+        permit.Work = work;
         EnqueueAdmitted(_ => _ = RunGuarded(work, permit), null, permit);
     }
 
@@ -333,7 +334,11 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         }
         var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!TryAdmit("invoke", cleanup: false, out var permit)) done.TrySetCanceled();
-        else EnqueueAdmitted(_ => _ = Complete(work, done, permit), null, permit);
+        else
+        {
+            permit.Work = work;
+            EnqueueAdmitted(_ => _ = Complete(work, done, permit), null, permit);
+        }
         return done.Task;
     }
 
@@ -354,6 +359,8 @@ public sealed partial class GameLoop : IHostedService, IDisposable
             if (!ReferenceEquals(permit.Owner, this) || !permit.IsOpen || _phase == GameLoopPhase.Stopped)
                 throw new InvalidOperationException("Connection cleanup has no live completion reservation.");
             permit.RefCount++;
+            permit.Work = work;
+            permit.WorkName = null;
         }
         EnqueueAdmitted(_ => _ = CompleteCleanup(work, done, permit), null, permit);
         return done.Task;
@@ -368,6 +375,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         if (!TryAdmit(name, cleanup: false, out var permit)) return Task.FromCanceled<T>(new CancellationToken(true));
         // Explicitly awaited nested work; detached work gets a fresh capability.
         permit.Ownership = CurrentWork?.Ownership;
+        permit.Work = work;
         return StartTracked(work, permit);
     }
 
@@ -383,6 +391,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
             _log.LogError("Detached game loop work {Name} was refused admission", name);
             return;
         }
+        permit.Work = work;
         _ = StartTracked(async () =>
         {
             try { await work(); }
@@ -553,6 +562,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                     {
                         if (!TryAdmit("timer", cleanup: false, out var permit)) break;
                         _timers.Dequeue();
+                        permit.Work = timer;
                         long started = Stopwatch.GetTimestamp();
                         double lateness = (Now - due).TotalMilliseconds;
                         var prior = SynchronizationContext.Current;
@@ -562,7 +572,9 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                         WorkSerial++;
                         try { _ = RunGuarded(timer, permit); }
                         finally { _currentPermit.Value = priorPermit; SynchronizationContext.SetSynchronizationContext(prior); }
-                        _metrics?.RecordTimer(lateness, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                        double timerMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                        _metrics?.RecordTimer(lateness, timerMs);
+                        _metrics?.RecordItemWork(PermitWork(permit), timerMs);
                         timers++;
                     }
                     if (Phase != GameLoopPhase.Accepting) _timers.Clear();
@@ -615,7 +627,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                     _metrics?.RecordQueueItem(item.EnqueuedAt, started, finished);
                     if (_metrics != null)
                     {
-                        string work = WorkName(item.Callback, item.State);
+                        string work = WorkName(item);
                         double ms = Stopwatch.GetElapsedTime(started, finished).TotalMilliseconds;
                         _metrics.RecordItemWork(work, ms);
                         if (ms >= SlowItemMs) _metrics.RecordSlowItem(work, ms);
@@ -649,7 +661,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         long now = Stopwatch.GetTimestamp();
         if (_lastBurst != 0 && Stopwatch.GetElapsedTime(_lastBurst, now).TotalSeconds < 5) return;
         _lastBurst = now;
-        foreach (var group in _queue.ToArray().GroupBy(i => Describe(i.Callback, i.State)).OrderByDescending(g => g.Count()).Take(5))
+        foreach (var group in _queue.ToArray().GroupBy(WorkName).OrderByDescending(g => g.Count()).Take(5))
             _metrics!.RecordSlowItem("queue burst: " + group.Key, group.Count());
     }
 
@@ -757,6 +769,9 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         public bool LongLived, StuckReported;
         public WorkPermit? Parent;
         internal Ownership.OwnerContext? Ownership;
+        /// <summary>The work this permit was admitted for (named lazily on the loop, loop.itemWork).</summary>
+        public Delegate? Work;
+        internal string? WorkName;
         // Only explicitly migrated owned commands bind a role presentation lease. The binding
         // survives nested legacy scope disposal for the caller's remaining replies in this permit.
         internal Dictionary<GameSession, Ownership.AttachmentLease>? PresentationLeases;

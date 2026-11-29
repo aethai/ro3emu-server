@@ -4,62 +4,70 @@ namespace Ro3Emu.Server.Game;
 
 public sealed partial class GameLoop
 {
-    // The work a queued item runs, by name (loop.itemWork, loop.slowItems, queue bursts, orphan sites). A delegate field
-    // list is looked up once per closure type and a name formatted once per kind of work, so naming every item stays cheap.
+    // Names for loop.itemWork, loop.slowItems and queue bursts. An item is charged to the async method it resumes (an await
+    // continuation), else to the work its permit was admitted for: the caller's delegate, followed through the loop's own
+    // wrappers (InvokeAsync, PostOwned, PostRuntime...) once per permit. Per item that is one dictionary lookup by type,
+    // with no reflection and no allocation; both caches are only touched on the loop thread.
+    private readonly Dictionary<Type, string?> _resumes = [];
     private readonly Dictionary<Type, FieldInfo[]> _delegateFields = [];
-    private readonly Dictionary<(Type?, string), string> _workNames = [];
+    private readonly Dictionary<MethodInfo, string> _methodNames = [];
 
-    private string WorkName(SendOrPostCallback callback, object? state)
+    private string WorkName((SendOrPostCallback Callback, object? State, long EnqueuedAt, WorkPermit Permit) item)
     {
-        var work = WorkOf(callback, state, CachedDelegateFields);
-        if (_workNames.TryGetValue(work, out var name)) return name;
-        if (_workNames.Count > 4096) _workNames.Clear();
-        return _workNames[work] = Friendly(work.Type, work.Method);
+        object? target = item.State ?? item.Callback.Target;
+        if (target is Delegate posted) target = posted.Target;
+        if (target != null)
+        {
+            var type = target.GetType();
+            if (!_resumes.TryGetValue(type, out var resumed)) _resumes[type] = resumed = ResumedMethod(type);
+            if (resumed != null) return resumed;
+        }
+        return PermitWork(item.Permit);
+    }
+
+    private string PermitWork(WorkPermit permit) => permit.WorkName ??= permit.Work is { } work ? DelegateName(work) : permit.Name;
+
+    /// <summary>The async method a state machine box resumes; null for anything else and for the loop's own wrappers,
+    /// whose continuation runs the caller's work and is charged to the permit.</summary>
+    private static string? ResumedMethod(Type type)
+    {
+        if (!IsStateMachine(type)) return null;
+        var machine = type.GetGenericArguments()[^1];
+        return IsLoopType(machine) ? null : Friendly(machine, "");
+    }
+
+    /// <summary>The caller's method behind a delegate, through the loop's wrapper closures (their "work" field first).</summary>
+    private string DelegateName(Delegate work)
+    {
+        for (int depth = 0; depth < 6 && IsLoopType(work.Method.DeclaringType) && work.Target is { } closure; depth++)
+        {
+            Delegate? next = null;
+            foreach (var field in CachedDelegateFields(closure.GetType()))
+                if (field.GetValue(closure) is Delegate carried && (next == null || field.Name == "work")) next = carried;
+            if (next == null) break;
+            work = next;
+        }
+        if (_methodNames.TryGetValue(work.Method, out var name)) return name;
+        if (_methodNames.Count > 4096) _methodNames.Clear();
+        return _methodNames[work.Method] = Friendly(work.Method.DeclaringType, work.Method.Name);
     }
 
     private FieldInfo[] CachedDelegateFields(Type type)
     {
-        if (!_delegateFields.TryGetValue(type, out var fields)) _delegateFields[type] = fields = DelegateFields(type);
+        if (!_delegateFields.TryGetValue(type, out var fields))
+            _delegateFields[type] = fields = [.. type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                .Where(x => typeof(Delegate).IsAssignableFrom(x.FieldType))];
         return fields;
     }
 
-    private static FieldInfo[] DelegateFields(Type type) =>
-        [.. type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Where(x => typeof(Delegate).IsAssignableFrom(x.FieldType))];
-
+    /// <summary>A name for a queued item off the loop thread (orphan continuations, lost permits): no caches.</summary>
     private static string Describe(SendOrPostCallback callback, object? state)
     {
-        var work = WorkOf(callback, state, DelegateFields);
-        return Friendly(work.Type, work.Method);
-    }
-
-    /// <summary>
-    /// What an item runs: the async method an await continuation resumes, or the caller's delegate that the loop's own
-    /// wrappers (Post, InvokeAsync, PostOwned, PostRuntime closures) carry, followed through those wrappers.
-    /// </summary>
-    private static (Type? Type, string Method) WorkOf(SendOrPostCallback callback, object? state, Func<Type, FieldInfo[]> fields)
-    {
         object? target = state ?? callback.Target;
-        if (target == null) return (callback.Method.DeclaringType, callback.Method.Name);
-        for (int depth = 0; depth < 6; depth++)
-        {
-            var type = target.GetType();
-            if (IsStateMachine(type)) return (type.GetGenericArguments()[^1], "");
-            if (target is Delegate posted)
-            {
-                if (posted.Target is { } held && (IsStateMachine(held.GetType()) || IsLoopType(posted.Method.DeclaringType))) { target = held; continue; }
-                return (posted.Method.DeclaringType, posted.Method.Name);
-            }
-            Delegate? wrapper = null;
-            foreach (var field in fields(type))
-            {
-                if (field.GetValue(target) is not Delegate carried) continue;
-                if (!IsLoopType(carried.Method.DeclaringType)) return (carried.Method.DeclaringType, carried.Method.Name);
-                wrapper ??= carried;
-            }
-            if (wrapper?.Target == null) return (type, "");
-            target = wrapper.Target;
-        }
-        return (target.GetType(), "");
+        if (target is Delegate posted) target = posted.Target ?? target;
+        if (target != null && ResumedMethod(target.GetType()) is { } resumed) return resumed;
+        var method = (state as Delegate ?? callback).Method;
+        return Friendly(method.DeclaringType, method.Name);
     }
 
     private static bool IsLoopType(Type? type)
@@ -69,26 +77,35 @@ public sealed partial class GameLoop
         return false;
     }
 
-    /// <summary>"CombatService.CommitMonsterDeathAsync" for a state machine, a lambda or a closure of that method.</summary>
+    /// <summary>"CombatService.CommitMonsterDeathAsync", "CombatService.State.Tick", "LazyRolePart[WildAfk].SaveAsync" for a
+    /// method, its lambdas, its closures or its async state machine.</summary>
     internal static string Friendly(Type? type, string method)
     {
-        // Compiler types (<Method>d__12, <>c__DisplayClass5_0, <>c) are nested in the type that declared the method.
+        // Compiler types (<Method>d__12, <<Method>b__0>d, <>c__DisplayClass5_0, <>c) nest in the type that declared the method.
         for (; type != null && type.Name.StartsWith('<'); type = type.DeclaringType)
             if (method.Length == 0) method = type.Name;
-        string owner = type == null ? "?" : StripArity(type.Name);
         method = Unmangle(method);
+        string owner = type == null ? "?" : Owner(type);
         return method.Length == 0 ? owner : owner + "." + method;
     }
 
-    // "<Kill>b__12_0", "<Kill>d__3", "<Kill>g__Local|4_0" -> "Kill".
-    private static string Unmangle(string method)
+    private static string Owner(Type type)
     {
-        if (!method.StartsWith('<')) return StripArity(method);
-        int close = method.IndexOf('>', StringComparison.Ordinal);
-        return close > 1 ? method[1..close] : "";
+        string name = type.Name;
+        int tick = name.IndexOf('`', StringComparison.Ordinal);
+        if (tick > 0) name = name[..tick];
+        if (type.IsGenericType) name += "[" + string.Join(",", type.GetGenericArguments().Select(x => x.IsGenericParameter ? x.Name : Owner(x))) + "]";
+        return type.DeclaringType is { } outer && !outer.Name.StartsWith('<') ? Owner(outer) + "." + name : name;
     }
 
-    private static string StripArity(string name) => name.IndexOf('`', StringComparison.Ordinal) is int tick and > 0 ? name[..tick] : name;
+    // "<Kill>b__12_0", "<Kill>d__3", "<<Kill>b__0>d", "<Kill>g__Local|4_0" -> "Kill".
+    private static string Unmangle(string method)
+    {
+        if (!method.StartsWith('<')) return method;
+        string inner = method.TrimStart('<');
+        int close = inner.IndexOf('>', StringComparison.Ordinal);
+        return close > 0 ? inner[..close] : "";
+    }
 
     private static bool IsStateMachine(Type? type) =>
         type is { IsGenericType: true } && type.Name.StartsWith("AsyncStateMachineBox", StringComparison.Ordinal);

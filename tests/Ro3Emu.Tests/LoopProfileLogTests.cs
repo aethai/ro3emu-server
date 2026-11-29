@@ -23,14 +23,18 @@ public sealed class LoopProfileLogTests
 
         var before = profile.Capture();
         for (int i = 0; i < 5; i++) loop.Post(ProfiledWork);
+        var timed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        loop.Post(() => { loop.Schedule(TimeSpan.Zero, () => { timed.SetResult(); return Task.CompletedTask; }); return Task.CompletedTask; });
+        await timed.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await loop.InvokeAsync(() => Task.CompletedTask);
         var report = profile.Report(before, profile.Capture());
 
         Assert.NotNull(report);
         Assert.Contains("loop busy", report, StringComparison.Ordinal);
-        Assert.Contains("work items: ", report, StringComparison.Ordinal);
+        Assert.Contains("work items (loop time", report, StringComparison.Ordinal);
         Assert.Contains($"{nameof(ProfiledWork)} 0.0 s (5x)", report, StringComparison.Ordinal);
         Assert.DoesNotContain("database:", report, StringComparison.Ordinal); // no database metrics on this host
+        Assert.Contains("timers: 0.0 s (1x)", report, StringComparison.Ordinal);
     }
 
     [Fact]

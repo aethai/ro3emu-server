@@ -57,6 +57,44 @@ public sealed class ServerMetricsTests
         Assert.Equal(3, work.GetProperty("ServerMetricsTests." + nameof(FirstPostedWork)).GetProperty("count").GetInt64());
     }
 
+    private readonly TaskCompletionSource<bool> _offLoop = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Task<bool> CompletesOffTheLoop() => _offLoop.Task;
+
+    [Fact]
+    public async Task AContinuationInsideTheLoopsOwnWrapperIsChargedToTheCallersWork()
+    {
+        using var metrics = new ServerMetrics(observeRuntime: false);
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance, metrics);
+        await loop.StartAsync(default);
+        // InvokeAsync<T> resumes in its own Complete state machine once the work completes from another thread.
+        var invoked = loop.InvokeAsync(CompletesOffTheLoop);
+        await Task.Run(() => _offLoop.SetResult(true));
+        Assert.True(await invoked);
+        await loop.InvokeAsync(() => Task.CompletedTask);
+        var work = Snapshot(metrics).GetProperty("loop").GetProperty("itemWork");
+        Assert.Equal(2, work.GetProperty("ServerMetricsTests." + nameof(CompletesOffTheLoop)).GetProperty("count").GetInt64());
+        Assert.DoesNotContain(work.EnumerateObject(), x => x.Name.StartsWith("GameLoop", StringComparison.Ordinal));
+    }
+
+    private sealed class Outer
+    {
+        public sealed class Inner<T>
+        {
+            public static async Task RunAsync() => await Task.Yield();
+        }
+    }
+
+    [Fact]
+    public void WorkNamesReadThroughCompilerTypes()
+    {
+        var machine = typeof(Outer.Inner<>).GetNestedTypes(System.Reflection.BindingFlags.NonPublic)
+            .Single(t => t.Name.Contains("RunAsync", StringComparison.Ordinal));
+        Assert.Equal("ServerMetricsTests.Outer.Inner[Int32].RunAsync", GameLoop.Friendly(typeof(Outer.Inner<int>), "<RunAsync>d__0"));
+        Assert.Equal("ServerMetricsTests.Outer.Inner[T].RunAsync", GameLoop.Friendly(machine, ""));
+        Assert.Equal("ServerMetricsTests.Tick", GameLoop.Friendly(typeof(ServerMetricsTests), "<<Tick>b__0>d"));
+        Assert.Equal("ServerMetricsTests.Tick", GameLoop.Friendly(typeof(ServerMetricsTests), "<Tick>g__Local|4_0"));
+    }
+
     private static JsonElement Snapshot(ServerMetrics metrics) => JsonSerializer.SerializeToElement(metrics.Snapshot(), WebJson);
 
     [Fact]

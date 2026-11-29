@@ -8,38 +8,47 @@ namespace Ro3Emu.Server.Diagnostics;
 
 /// <summary>
 /// Writes where the game loop spent its time to the server log every <see cref="ServerOptions.LoopProfileLogMinutes"/>
-/// (10; 0 off): busy share, tick percentiles, the tickers, messages and slow work items that took the most loop time,
-/// loop waits on the database, GC, CPU and memory, all over that interval. A host's ordinary log then shows what got
-/// slower with uptime or players, without an operator token or a metrics capture (#667, #692: realms reported a tick
-/// that climbed with uptime, and only the totals reached us).
+/// (10; 0 off): busy share, tick percentiles, the tickers and work items that took the most loop time, timers, queue
+/// bursts, the database (loop waits and writer time by label), messages, GC, CPU and memory, all over that interval. A
+/// host's ordinary log then shows what got slower with uptime or players, without an operator token or a metrics capture
+/// (#667, #692: realms reported a tick that climbed with uptime, and only the totals reached us).
 /// </summary>
 public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus census, MsgCatalog catalog,
     IOptions<ServerOptions> options, ILogger<LoopProfileLog> log) : BackgroundService
 {
     private const int Top = 6;
+    private const string BurstPrefix = "queue burst: ";
     private JsonElement? _previous;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         int minutes = options.Value.LoopProfileLogMinutes;
         if (minutes <= 0) return;
-        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(minutes));
-        try { _previous = Capture(); } catch (Exception e) when (e is not OperationCanceledException) { LogFailed(log, e); }
+        // A diagnostic must never stop the host (BackgroundServiceExceptionBehavior.StopHost).
         try
         {
+            using var timer = new PeriodicTimer(TimeSpan.FromMinutes(minutes));
+            _previous = TryCapture();
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
-                // A diagnostic must never stop the host (BackgroundServiceExceptionBehavior.StopHost).
+                var current = TryCapture();
                 try
                 {
-                    var current = Capture();
-                    if (_previous is { } previous && Report(previous, current) is { } report) LogProfile(log, minutes, report);
-                    _previous = current;
+                    if (_previous is { } previous && current is { } now && Report(previous, now) is { } report)
+                        LogProfile(log, minutes, report);
                 }
-                catch (Exception e) when (e is not OperationCanceledException) { LogFailed(log, e); }
+                catch (Exception e) when (!stoppingToken.IsCancellationRequested) { LogFailed(log, e); }
+                _previous = current;
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+        catch (Exception e) when (!stoppingToken.IsCancellationRequested) { LogFailed(log, e); }
+    }
+
+    private JsonElement? TryCapture()
+    {
+        try { return Capture(); }
+        catch (Exception e) { LogFailed(log, e); return null; }
     }
 
     // The same names as /ro3emu/metrics (camelCase).
@@ -56,19 +65,34 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
         var loopA = before.GetProperty("loop");
         var loopB = after.GetProperty("loop");
         var text = new StringBuilder();
-        var (p50, p99) = Percentiles(loopA.GetProperty("tickDurationMs"), loopB.GetProperty("tickDurationMs"));
-        text.Append(CultureInfo.InvariantCulture, $"{Online()} online, loop busy {Diff(loopA, loopB, "busyMs") / (seconds * 10):F1}%, ");
-        text.Append(CultureInfo.InvariantCulture, $"tick p50 <={p50} ms p99 <={p99} ms, overruns {Diff(loopA, loopB, "overruns"):F0}");
+        AppendHeader(text, loopA, loopB, seconds);
         AppendRuntime(text, before.GetProperty("runtime"), after.GetProperty("runtime"), seconds);
-        AppendTop(text, "tickers", SumDiffs(loopA.GetProperty("tickers"), loopB.GetProperty("tickers"), x => x));
-        AppendTop(text, "messages", SumDiffs(before.GetProperty("inbound"), after.GetProperty("inbound"), Message, "handlingMs"));
-        AppendTop(text, "work items", SumDiffs(loopA.GetProperty("itemWork"), loopB.GetProperty("itemWork"), x => x));
-        AppendTop(text, "slow items (over 10 ms)", SumDiffs(loopA.GetProperty("slowItems"), loopB.GetProperty("slowItems"), x => x));
+        AppendTop(text, "tickers (loop time)", SumDiffs(loopA.GetProperty("tickers"), loopB.GetProperty("tickers"), x => x));
+        // Queued items and timers by the method they run; a message's loop time is under the method that dispatches it.
+        AppendTop(text, "work items (loop time)", SumDiffs(loopA.GetProperty("itemWork"), loopB.GetProperty("itemWork"), x => x));
+        text.Append(CultureInfo.InvariantCulture,
+            $"\n  timers: {Sum(loopA, loopB, "timerDurationMs") / 1000:F1} s ({Count(loopA, loopB, "timerDurationMs"):F0}x)");
+        var slowA = loopA.GetProperty("slowItems");
+        var slowB = loopB.GetProperty("slowItems");
+        AppendTop(text, "slow items (over 10 ms)", SumDiffs(slowA, slowB, x => x, keep: n => !n.StartsWith(BurstPrefix, StringComparison.Ordinal)));
+        AppendBursts(text, SumDiffs(slowA, slowB, x => x[BurstPrefix.Length..], keep: n => n.StartsWith(BurstPrefix, StringComparison.Ordinal)));
         AppendDatabase(text, before.GetProperty("database"), after.GetProperty("database"));
+        // handlingMs runs from a message's dispatch until its handler returns, waits included: not loop time.
+        AppendTop(text, "messages (dispatch to handler end, waits included)",
+            SumDiffs(before.GetProperty("inbound"), after.GetProperty("inbound"), Message, "handlingMs"));
         return text.ToString();
     }
 
-    private int Online() => census.Current.Roles.Count(r => !r.Bot);
+    private void AppendHeader(StringBuilder text, JsonElement loopA, JsonElement loopB, double seconds)
+    {
+        var roles = census.Current.Roles;
+        int bots = roles.Count(r => r.Bot);
+        var (p50, p99) = Percentiles(loopA.GetProperty("tickDurationMs"), loopB.GetProperty("tickDurationMs"));
+        text.Append(CultureInfo.InvariantCulture, $"{roles.Count - bots} online");
+        if (bots > 0) text.Append(CultureInfo.InvariantCulture, $" (+{bots} bots)");
+        text.Append(CultureInfo.InvariantCulture, $", loop busy {Diff(loopA, loopB, "busyMs") / (seconds * 10):F1}%, ");
+        text.Append(CultureInfo.InvariantCulture, $"tick p50 <={p50} ms p99 <={p99} ms, overruns {Diff(loopA, loopB, "overruns"):F0}");
+    }
 
     private string Message(string id) => uint.TryParse(id, out uint msg) ? $"{id} {catalog.Name(msg)}" : id;
 
@@ -76,6 +100,13 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
 
     private static double Number(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
+
+    private static double Sum(JsonElement a, JsonElement b, string histogram) => Diff(Child(a, histogram), Child(b, histogram), "sum");
+
+    private static double Count(JsonElement a, JsonElement b, string histogram) => Diff(Child(a, histogram), Child(b, histogram), "count");
+
+    private static JsonElement Child(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) ? v : default;
 
     /// <summary>The interval's tick percentiles from the two cumulative histograms (bucket upper bounds, ms).</summary>
     private static (string P50, string P99) Percentiles(JsonElement a, JsonElement b)
@@ -95,18 +126,20 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
         return total <= 0 ? ("?", "?") : (At(0.5), At(0.99));
     }
 
-    /// <summary>Loop time per entry over the interval (the histograms' sums, ms), largest first.</summary>
+    /// <summary>Time per entry over the interval (the histograms' sums, ms), largest first.</summary>
     private static List<(string Name, double Ms, double Count)> SumDiffs(JsonElement a, JsonElement b, Func<string, string> name,
-        string? histogram = null)
+        string? histogram = null, Func<string, bool>? keep = null)
     {
         var rows = new List<(string, double, double)>();
+        if (b.ValueKind != JsonValueKind.Object) return rows;
         foreach (var entry in b.EnumerateObject())
         {
-            var now = histogram == null ? entry.Value : entry.Value.GetProperty(histogram);
+            if (keep != null && !keep(entry.Name)) continue;
+            var now = histogram == null ? entry.Value : Child(entry.Value, histogram);
             double ms = Number(now, "sum"), count = Number(now, "count");
-            if (a.TryGetProperty(entry.Name, out var old))
+            if (a.ValueKind == JsonValueKind.Object && a.TryGetProperty(entry.Name, out var old))
             {
-                var then = histogram == null ? old : old.GetProperty(histogram);
+                var then = histogram == null ? old : Child(old, histogram);
                 ms -= Number(then, "sum");
                 count -= Number(then, "count");
             }
@@ -122,6 +155,14 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
         text.AppendJoin(", ", rows.Select(r => string.Create(CultureInfo.InvariantCulture, $"{r.Name} {r.Ms / 1000:F1} s ({r.Count:F0}x)")));
     }
 
+    // A queue burst records how many queued items ran each kind of work, not milliseconds.
+    private static void AppendBursts(StringBuilder text, List<(string Name, double Items, double Bursts)> rows)
+    {
+        if (rows.Count == 0) return;
+        text.Append("\n  queue bursts (queued items): ");
+        text.AppendJoin(", ", rows.Select(r => string.Create(CultureInfo.InvariantCulture, $"{r.Name} {r.Items:F0} in {r.Bursts:F0} bursts")));
+    }
+
     private static void AppendRuntime(StringBuilder text, JsonElement a, JsonElement b, double seconds)
     {
         text.Append(CultureInfo.InvariantCulture,
@@ -132,17 +173,35 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
 
     private static void AppendDatabase(StringBuilder text, JsonElement a, JsonElement b)
     {
-        var access = b.GetProperty("routedAccess");
+        var before = Child(a, "routedAccess");
+        var access = Child(b, "routedAccess");
         if (access.ValueKind != JsonValueKind.Object) return; // no database metrics on this host
-        double blocked = Diff(a.GetProperty("routedAccess"), access, "legacyLoopBlockedMs");
-        double writer = Diff(a.GetProperty("routedAccess"), access, "writerExecutionMs");
+        double blocked = Diff(before, access, "legacyLoopBlockedMs");
+        double writer = Diff(before, access, "writerExecutionMs");
         text.Append(CultureInfo.InvariantCulture, $"\n  database: loop waited {blocked / 1000:F1} s, writer busy {writer / 1000:F1} s");
-        if (access.TryGetProperty("loopWaits", out var waits) && waits.ValueKind == JsonValueKind.Array && waits.GetArrayLength() > 0)
+        AppendLabels(text, "loop waits", Child(before, "loopWaits"), Child(access, "loopWaits"));
+        AppendLabels(text, "writer", Child(before, "writerByLabel"), Child(access, "writerByLabel"));
+    }
+
+    /// <summary>The interval's top labels from two cumulative top lists (label, count, ms).</summary>
+    private static void AppendLabels(StringBuilder text, string title, JsonElement a, JsonElement b)
+    {
+        if (b.ValueKind != JsonValueKind.Array) return;
+        var old = new Dictionary<string, (double Ms, double Count)>(StringComparer.Ordinal);
+        if (a.ValueKind == JsonValueKind.Array)
+            foreach (var x in a.EnumerateArray()) old[x.GetProperty("label").GetString() ?? ""] = (Number(x, "ms"), Number(x, "count"));
+        var rows = new List<(string Label, double Ms, double Count)>();
+        foreach (var x in b.EnumerateArray())
         {
-            text.Append("; loop waits since start: ");
-            text.AppendJoin(", ", waits.EnumerateArray().Take(3).Select(w => string.Create(CultureInfo.InvariantCulture,
-                $"{w.GetProperty("label").GetString()} {Number(w, "ms") / 1000:F1} s (max {Number(w, "maxMs"):F0} ms)")));
+            string label = x.GetProperty("label").GetString() ?? "";
+            var then = old.GetValueOrDefault(label);
+            double ms = Number(x, "ms") - then.Ms;
+            if (ms > 0) rows.Add((label, ms, Number(x, "count") - then.Count));
         }
+        if (rows.Count == 0) return;
+        text.Append(CultureInfo.InvariantCulture, $"; {title}: ");
+        text.AppendJoin(", ", rows.OrderByDescending(r => r.Ms).Take(3)
+            .Select(r => string.Create(CultureInfo.InvariantCulture, $"{r.Label} {r.Ms / 1000:F1} s ({r.Count:F0}x)")));
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Loop profile could not be written")]
