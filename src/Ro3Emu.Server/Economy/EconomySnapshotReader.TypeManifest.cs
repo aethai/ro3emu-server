@@ -106,7 +106,7 @@ public static partial class EconomySnapshotReader
     // First-clear rewards: role.dungeons DungeonService.State.FirstPassPaid names the bosses whose _iPartAward was paid;
     // once-only markers, no balance and no asset (the goods are paid by the dungeon/first-pass-award receipt that writes
     // the marker).
-    public const string ExpectedFormatManifestHash = "A3ECEE99900F588A769DC553C1304940B58C85BF888C0D950462F6D4C3F95227";
+    public const string ExpectedFormatManifestHash = "7CDB4BCE956050D1A7A1A255F64FDC5E4C38E93CDF13821012FFF099ED60495E";
     public static string FormatManifestHash => State.FormatManifestHash;
 
     private sealed partial class State

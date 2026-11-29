@@ -16,6 +16,9 @@ public sealed class AdventureTreasureCursor
     public long PendingMonsterUid { get; set; }
     public long PendingMonsterAward { get; set; }
     public int PendingMonsterId { get; set; }
+    /// <summary>The map is spent when the hunt is dug, not when it is read; false for a hunt started before that, whose
+    /// map was spent on use.</summary>
+    public bool MapOnDig { get; set; }
 }
 
 public sealed partial class ActivityRuntimeState
@@ -41,10 +44,20 @@ public sealed partial class AdventureActivityService
     /// <summary>Test aid: forces the TreasureHuntResultRateConfig row a dig rolls.</summary>
     internal long? TreasureOutcomeForTest { get; set; }
 
+    /// <summary>The 5064 dataset: SeasonTreasureHunt (LC_DAL_SeasonTreasure).</summary>
+    private const uint TreasureSync = 5064;
+
+    /// <summary>How long a read map's hunt stays open (3 h, inferred).</summary>
+    private const long TreasureHuntSeconds = 10800;
+
     /// <summary>
     /// ItemConfig 1112001/1112002 action 304, called with ActivityGate and CharacterService's item-use lock held.
-    /// LC_DAL_SeasonTreasure consumes 5064.pointId and LC_System_SeasonTreasure starts the hunt.
-    /// The point selection among configured candidates is (inferred).
+    /// LC_DAL_SeasonTreasure consumes 5064.pointId and LC_System_SeasonTreasure starts the hunt. The map is usable anywhere
+    /// (_kMapLimit empty), while LC_System_SeasonTreasure._doStartHunt paths only on the current map: a point on another
+    /// map takes the player there, onto the point itself, once this use is answered (inferred; no 83251 SwitchScene/InScene:
+    /// LC_DAL_SeasonTreasure handles neither and would end the hunt). The point is any configured one (inferred). The map is
+    /// spent by the dig (CompleteTreasureHuntAsync; inferred), so an interrupted hunt keeps it; reading it again while its
+    /// hunt is open resumes that hunt.
     /// </summary>
     private async Task<int> StartTreasureMapAsync(GameSession session, ItemUseReq req,
         Action<Ro3Emu.Server.Accounts.Persistence.RoleItemPlanBuilder> persistCooldown, Action publishCooldown)
@@ -54,52 +67,66 @@ public sealed partial class AdventureActivityService
         var item = session.Items.FirstOrDefault(i => i.Guid == req.ItemGuid && i.Grid == 0);
         if (item == null || item.Entry is not (1112001 or 1112002) || item.Stack < 1 || item.IsLocked)
             return ErrorCodes.ItemMissing;
-        var cursor = session.Activities.ActivityRuntime.AdventureTreasure;
         // ItemUseResp has no parameter, so TaskExists would show its text's raw "${1}".
+        if (!CanTravelForTreasure(session)) return ErrorCodes.ItemCannotBeUsed;
+        var cursor = session.Activities.ActivityRuntime.AdventureTreasure;
         if (cursor.PendingMonsterAward != 0) return ErrorCodes.ItemCannotBeUsed;
-        if (cursor.PointId != 0 && Now < cursor.Began + 10800)
-            return _scene.TreasurePoint(cursor.PointId)?.Scene == session.SceneEntry
-                ? ErrorCodes.ItemCannotBeUsed : ErrorCodes.TreasurePointNotOnMap;
-        // LC_System_SeasonTreasure.StartHunt paths only on the current map and the client shows nothing else,
-        // so a point elsewhere would spend the map without a sign. Refusing here is (inferred).
+        if (cursor.PointId != 0 && Now < cursor.Began + TreasureHuntSeconds) return await LeadToTreasureAsync(session, resend: true);
         var points = _data.Table("TreasureHuntMapPointConfig").Values
-            .Where(r => GameData.Int(r, "_iId") > 0 && GameData.Int(r, "_iMapId") == session.SceneEntry
-                && _scene.TreasurePoint(GameData.Int(r, "_iId")) != null)
+            .Where(r => GameData.Int(r, "_iId") > 0 && _scene.TreasurePoint(GameData.Int(r, "_iId")) != null)
             .OrderBy(r => GameData.Int(r, "_iId")).ToArray();
         if (points.Length == 0) return ErrorCodes.TreasurePointNotOnMap;
         var chosen = points[Random.Shared.Next(points.Length)];
         var runtime = CloneRuntime(session);
         runtime.AdventureTreasure = new AdventureTreasureCursor
         {
-            PointId = GameData.Int(chosen, "_iId"), GroupId = 1, ItemId = item.Entry, Began = Now,
+            PointId = GameData.Int(chosen, "_iId"), GroupId = 1, ItemId = item.Entry, Began = Now, MapOnDig = true,
         };
-        // Use the canonical bag transaction and the selected GUID; publish the hunt and cooldown
-        // together before any StateChanged observer can see the consumed map.
-        var consumed = await _character.ExchangeLockedAsync(session, new ExchangeRequest
+        int result = await CommitAdventureAsync(session, session.Activities.NewActivities!.Clone(), runtime: runtime,
+            persist: persistCooldown, stateLockHeld: true, committed: publishCooldown);
+        return result != 0 ? result : await LeadToTreasureAsync(session, resend: false); // the commit synced 5064
+    }
+
+    private static bool CanTravelForTreasure(GameSession s) => s.InstanceId == 0 && !s.Dead && !s.SceneLoading
+        && s.Handoff == null && !s.WorldState.SceneRecoveryRequired;
+
+    /// <summary>The open hunt's dig NPC here, or the trip to its map as the role's own work once this use (its 31323 or
+    /// 31337 reply, its locks) is over. <paramref name="resend"/>: the hunt again, a full 5064 so an unchanged point still
+    /// reaches LC_DAL_SeasonTreasure._processPoint.</summary>
+    private async Task<int> LeadToTreasureAsync(GameSession session, bool resend)
+    {
+        long point = session.Activities.ActivityRuntime.AdventureTreasure.PointId;
+        if (_scene.TreasurePoint(point) is not { } target) return ErrorCodes.TreasurePointNotOnMap;
+        if (resend) await SendTreasureCursorAsync(session, full: true);
+        if (target.Scene == session.SceneEntry)
         {
-            Instances = new Dictionary<long, int> { [item.Guid] = 1 },
-            Popup = false,
-            Sync = false,
-            Persist = tx =>
-            {
-                tx.RoleBlob(session.Role!.Id, "activity_runtime", System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(runtime));
-                persistCooldown(tx);
-                // The family economy envelope owns map consumption and the resolved hunt source; later hunt rewards stay in the activity family.
-                tx.WithEconomy(_character.FamilyEconomy(session, "cd13a/character-treasure-use",
-                    [(item.Entry, 1L)], [], new { ItemGuid = item.Guid, Hunt = runtime.AdventureTreasure }));
-            },
-            Committed = () => { session.Activities.ActivityRuntime = runtime; publishCooldown(); },
-        });
-        if (consumed == null) return ErrorCodes.ItemsShort;
-        await SyncAsync(session);
-        await _scene.SpawnTreasureNpcAsync(session);
+            await _scene.SpawnTreasureNpcAsync(session);
+            return 0;
+        }
+        _loop.PostOwned(session, async () =>
+        {
+            if (session.Activities.ActivityRuntime.AdventureTreasure.PointId == point && session.SceneEntry != target.Scene
+                && CanTravelForTreasure(session))
+                await _scene.EnterSceneAsync(session, target.Scene, target.Position);
+        }, "treasure trip");
         return 0;
+    }
+
+    /// <summary>The hunt cursor as 5064 (DBTreasureInfo); <paramref name="full"/> sends it whole even when unchanged.</summary>
+    private static Task SendTreasureCursorAsync(GameSession session, bool full = false)
+    {
+        var c = session.Activities.ActivityRuntime.AdventureTreasure;
+        if (full) session.Synced.Remove(TreasureSync);
+        return CharacterService.SyncAsync(session, TreasureSync, new DBTreasureInfo
+        {
+            PointId = c.PointId, GroupId = c.GroupId, ItemId = c.ItemId, EventId = c.EventId,
+        });
     }
 
     internal async Task SyncTreasureAsync(GameSession session, DeadlineLease lease)
     {
         var c = session.Activities.ActivityRuntime.AdventureTreasure;
-        if (c.PointId != 0 && c.Began + 10800 <= Now)
+        if (c.PointId != 0 && c.Began + TreasureHuntSeconds <= Now)
         {
             var runtime = CloneRuntime(session);
             runtime.AdventureTreasure = new AdventureTreasureCursor();
@@ -114,10 +141,7 @@ public sealed partial class AdventureActivityService
             await _scene.RemoveTreasureNpcAsync(session);
             if (!_deadlines.IsCurrent(session, lease)) return;
         }
-        await CharacterService.SyncAsync(session, 5064, new DBTreasureInfo
-        {
-            PointId = c.PointId, GroupId = c.GroupId, ItemId = c.ItemId, EventId = c.EventId,
-        });
+        await SendTreasureCursorAsync(session);
     }
 
     private async Task<int> CompleteTreasureHuntAsync(GameSession session)
@@ -127,9 +151,13 @@ public sealed partial class AdventureActivityService
         {
             if (ActivityError(session, 106, 6) is var error and not 0) return error;
             var cursor = session.Activities.ActivityRuntime.AdventureTreasure;
-            if (cursor.PointId == 0 || cursor.PendingMonsterAward != 0 || cursor.Began + 10800 <= Now
+            if (cursor.PointId == 0 || cursor.PendingMonsterAward != 0 || cursor.Began + TreasureHuntSeconds <= Now
                 || _scene.TreasurePoint(cursor.PointId) is not { } target || target.Scene != session.SceneEntry)
                 return ErrorCodes.NpcMissing;
+            // The read map is spent by its dig (inferred), from any unlocked copy in the bag.
+            (int Entry, int Count)[] map = cursor.MapOnDig ? [((int)cursor.ItemId, 1)] : [];
+            if (map.Length > 0 && !session.Items.Any(i => i.Entry == cursor.ItemId && i.Grid == 0 && !i.IsLocked && i.Stack > 0))
+                return ErrorCodes.ItemsShort;
             var outcomes = _data.Table("TreasureHuntResultRateConfig").Values
                 .Where(r => TreasureGroup(r, cursor.GroupId) && GameData.Int(r, "_kGroupProbability") > 0)
                 .OrderBy(r => GameData.Int(r, "_iId")).ToArray();
@@ -169,7 +197,7 @@ public sealed partial class AdventureActivityService
                     if (assistGroup > 0) _ = _awards.Resolve(session, assistGroup, Playbook(session));
                 }
                 catch (AwardResolutionException) { return ErrorCodes.RewardMissing; }
-                monster = await _scene.SpawnTreasureMonsterAsync(session, monsterId, target.Position);
+                monster = await _scene.SpawnTreasureMonsterAsync(session, monsterId, target.Position, cursor.PointId);
                 if (monster == null) return ErrorCodes.FeatureUnavailable;
             }
             else return ErrorCodes.FeatureUnavailable;
@@ -184,17 +212,6 @@ public sealed partial class AdventureActivityService
             };
             if (monster != null && assistGroup > 0) TrackTreasureHelpers(monster.Uid);
             AwardGrant[] counted = TreasureCounterItem(session) is var counter and > 0 ? [.. grants, new(counter, 1)] : grants;
-            int result = await CommitAdventureAsync(session, session.Activities.NewActivities!.Clone(), extra: counted, runtime: runtime);
-            if (result != 0)
-            {
-                if (monster != null)
-                {
-                    _treasureHelpers.TryRemove(monster.Uid, out _);
-                    await _scene.RemoveTreasureMonsterAsync(monster);
-                }
-                return result;
-            }
-            await _scene.RemoveTreasureNpcAsync(session);
             var notice = new TreasureEventNotify
             {
                 Type = (ETreasureEventNum)type,
@@ -207,7 +224,20 @@ public sealed partial class AdventureActivityService
                     ItemInfos = { [10001] = new ItemAttrValue { LongVal = 0 } }
                 };
             if (monsterId != 0) notice.Param.Add(monsterId);
-            await session.SendGameAsync(NewActivityService.TreasureNotice, notice);
+            // The event goes before the commit's cleared 5064: LC_DAL_SeasonTreasure plays the chest at the hunt's point, which
+            // a 5064 with no point first would have ended (and a repeated point on the next map would not show without it).
+            int result = await CommitAdventureAsync(session, session.Activities.NewActivities!.Clone(), costs: map, extra: counted,
+                runtime: runtime, beforeSync: () => session.SendGameAsync(NewActivityService.TreasureNotice, notice));
+            if (result != 0)
+            {
+                if (monster != null)
+                {
+                    _treasureHelpers.TryRemove(monster.Uid, out _);
+                    await _scene.RemoveTreasureMonsterAsync(monster);
+                }
+                return result;
+            }
+            await _scene.RemoveTreasureNpcAsync(session);
             _tasks.OnTreasureDug(session); // quest target 106802, after the dig's commit
             if (announce) await AnnounceTreasureBossAsync(session);
             return 0;
@@ -250,6 +280,7 @@ public sealed partial class AdventureActivityService
         var role = owner.Role;
         var attachment = owner.Attachment;
         long assist = 0;
+        bool paid = false;
         using (var scope = owner.Owners is { } owners
             ? await owners.EnterWithGateAsync("treasure monster award", owner.ActivityGate,
                 [Ownership.ReservationKey.Realm]) : null)
@@ -265,9 +296,15 @@ public sealed partial class AdventureActivityService
                 // MailConfig 11603 (boss) / 1095 (elite): "Dig Rewards", claimed from the attachment.
                 var reward = TreasureMonsterReward(cursor.PendingMonsterAward);
                 bool boss = reward is { } row && new Data.Config.TreasureHuntMonsterRewardConfig(row).View == 1;
-                if (await MailTreasureAwardAsync(owner, boss ? TreasureBossKillMail : TreasureEliteKillMail,
-                    cursor.PendingMonsterAward, runtime) == 0 && reward is { } paid)
-                    assist = new Data.Config.TreasureHuntMonsterRewardConfig(paid).AssistAwardId;
+                paid = await MailTreasureAwardAsync(owner, boss ? TreasureBossKillMail : TreasureEliteKillMail,
+                    cursor.PendingMonsterAward, runtime) == 0;
+                if (paid && reward is { } paidReward) assist = new Data.Config.TreasureHuntMonsterRewardConfig(paidReward).AssistAwardId;
+                if (paid)
+                {
+                    // ETreasureEventNum_ContinueDig: LC_DAL_SeasonTreasure offers the next map (ShowFastUseTip).
+                    await owner.SendGameAsync(NewActivityService.TreasureNotice, new TreasureEventNotify { Type = ETreasureEventNum.ContinueDig });
+                    await SendTreasureCursorAsync(owner);
+                }
             }
             finally { owner.ActivityGate.Release(); }
         }

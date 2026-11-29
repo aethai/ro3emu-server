@@ -42,11 +42,7 @@ public sealed partial class SceneService
             data.TextOf(npcRow, "_kName"), (int)Data.GameData.Int(npcRow, "_iCamp"),
             target.Position.X, target.Position.Y, target.Position.Z, target.Position.Face, default);
         var entity = NpcEntity(npc);
-        entity.CustomDatas.Add(new CustomData
-        {
-            Id = ScenePointIdCustomData,
-            CustomParam = new CustomParam { Tp = CustomParam.Types.ParamType.Long, LongParam = hunt.PointId },
-        });
+        entity.CustomDatas.Add(ScenePointData(hunt.PointId));
         var view = new AoIViewChangeData();
         view.Bases.Add(entity);
         await session.SendGameAsync(GameAoiSink.SyncAoiView, view);
@@ -59,8 +55,17 @@ public sealed partial class SceneService
         return session.SendGameAsync(GameAoiSink.SyncAoiView, view);
     }
 
-    internal Task<MonsterUnit?> SpawnTreasureMonsterAsync(GameSession session, int npcId, MapPoint at) =>
-        monsters.SpawnSingleAsync(session.SceneEntry, npcId, at);
+    private static CustomData ScenePointData(long pointId) => new()
+    {
+        Id = ScenePointIdCustomData,
+        CustomParam = new CustomParam { Tp = CustomParam.Types.ParamType.Long, LongParam = pointId },
+    };
+
+    /// <summary>A dig's elite or boss, tagged with its hunt point as the dig NPC is: a client that follows a hunt finds
+    /// the units it dug up by ScenePointId (the Genesis client's treasure Auto Hunt does when its rate group is not
+    /// configured, Rare Treasure Map 1112002). 0 when the point is no longer known (a respawn after a restart).</summary>
+    internal Task<MonsterUnit?> SpawnTreasureMonsterAsync(GameSession session, int npcId, MapPoint at, long pointId = 0) =>
+        monsters.SpawnSingleAsync(session.SceneEntry, npcId, at, customData: pointId > 0 ? [ScenePointData(pointId)] : null);
 
     internal Task RemoveTreasureMonsterAsync(MonsterUnit monster) => world.RemoveUnitAsync(monster);
 
@@ -73,12 +78,21 @@ public sealed partial class SceneService
         if (session.Role == null || req.NpcUid != TreasureUid(session)
             || Data.Config.NPCConfig.Get(data, TreasureNpcId) is not { } npc || !npc.InteractId.Contains(req.InteractionId)) return false;
         var hunt = session.Activities.ActivityRuntime.AdventureTreasure;
+        if (hunt.PointId != 0 && TreasurePoint(hunt.PointId) is { } spot && !session.SceneLoading && spot.Scene == session.SceneEntry
+            && MonsterService.Distance(session.Position.X, session.Position.Z, spot.Position.X, spot.Position.Z) > 4f + InteractSlack)
+        {
+            // ETreasureEventNum_TooFar: LC_DAL_SeasonTreasure shows UIWords SeasonTreasureDistance "Distance to the Treasure:
+            // ${1} meters" with param[1], and the hunt goes on.
+            int meters = (int)MathF.Ceiling(MonsterService.Distance(session.Position.X, session.Position.Z, spot.Position.X, spot.Position.Z));
+            await session.SendGameAsync(NewActivityService.TreasureNotice, new TreasureEventNotify { Type = ETreasureEventNum.TooFar, Param = { meters } });
+            await session.SendGameAsync(NpcInteraction, new NpcInteractionRsp { Result = 0, Req = req });
+            return true;
+        }
         int result = hunt.PointId == 0 || TreasurePoint(hunt.PointId) is not { } target
             ? ErrorCodes.NpcMissing
             : session.SceneLoading || target.Scene != session.SceneEntry ? ErrorCodes.SwitchingScenes
-            : MonsterService.Distance(session.Position.X, session.Position.Z, target.Position.X, target.Position.Z) > 4f + InteractSlack
-                ? ErrorCodes.NpcTooFar : TreasureComplete == null ? ErrorCodes.FeatureUnavailable
-                : await TreasureComplete(session);
+            : TreasureComplete == null ? ErrorCodes.FeatureUnavailable
+            : await TreasureComplete(session);
         await session.SendGameAsync(NpcInteraction, new NpcInteractionRsp { Result = result, Req = req });
         return true;
     }
