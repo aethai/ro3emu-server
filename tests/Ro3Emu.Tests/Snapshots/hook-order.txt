@@ -435,6 +435,7 @@ SceneService.Loaded (27)
 SceneService.LoadedKeys (2)
   TerritoryWarsService.SceneKeys
   TerritoryEscortService.SceneKeys
+SceneService.PlayerEntering (0)
 SceneService.PublicLineOpened (2)
   MvpService.ActivateLine
   StallsService.ActivateLine

@@ -30,9 +30,48 @@ internal sealed class BotBrain(BotDirector director, RoleSessionService roleSess
     /// <summary>The latest tick's time: what a path or walk answer posted back to the loop measures against.</summary>
     private TimeSpan _now;
 
+    /// <summary>A map stays awake this long after its last real player left or after a player started entering it, so a
+    /// quick way back (a portal, a line switch) finds its bots busy, never asleep (inferred, our own rule).</summary>
+    private static readonly TimeSpan WakeHold = TimeSpan.FromSeconds(30);
+    /// <summary>Per map: until when it stays awake without a real player on it (loop-owned).</summary>
+    private readonly Dictionary<long, TimeSpan> _awakeUntil = [];
+    private readonly Dictionary<long, bool> _awakeThisTick = [];
+
+    /// <summary>
+    /// A real player starts entering <paramref name="worldScene"/> (SceneService.PlayerEntering, before his client loads it):
+    /// every bot of the map wakes now, each into its own state, so the player arrives in a map already in motion.
+    /// </summary>
+    internal void Wake(long worldScene)
+    {
+        if (director.Stopping) return; // bots on their way out are not woken
+        _awakeUntil[worldScene] = _now + WakeHold;
+        _awakeThisTick.Remove(worldScene);
+        foreach (var bot in director.Online)
+        {
+            if (bot.Role == null || bot.SceneLoading || bot.WorldScene != worldScene) continue;
+            var mind = bot.GetOrCreateSlot(Mind);
+            mind.Anchor ??= bot.Position.Clone();
+            if (mind.State == BotMind.Phase.Asleep) Rouse(bot, mind, _now);
+        }
+    }
+
+    /// <summary>Whether the bot is asleep (its map has no real player); tests read it on the loop.</summary>
+    internal static bool IsAsleep(GameSession bot) => bot.GetSlot(Mind) is not { } mind || mind.State == BotMind.Phase.Asleep;
+
+    /// <summary>Whether bots on the map live for real: a real player is there, or was there a moment ago, or is arriving.</summary>
+    private bool Awake(long worldScene)
+    {
+        if (_awakeThisTick.TryGetValue(worldScene, out bool awake)) return awake;
+        if (world.HasPlayers(worldScene)) _awakeUntil[worldScene] = _now + WakeHold;
+        awake = _awakeUntil.TryGetValue(worldScene, out var until) && _now < until;
+        _awakeThisTick[worldScene] = awake;
+        return awake;
+    }
+
     public void Tick(GameTime time)
     {
         _now = time.Now;
+        _awakeThisTick.Clear();
         if (director.Stopping) return;
         var bots = director.Online;
         int phase = _phase++ % Phases;
@@ -53,12 +92,33 @@ internal sealed class BotBrain(BotDirector director, RoleSessionService roleSess
         if (bot.Role == null || bot.SceneLoading) return;
         var mind = bot.GetOrCreateSlot(Mind);
         mind.Anchor ??= bot.Position.Clone();
+        if (!Awake(bot.WorldScene))
+        {
+            // Nobody to see it: it stops where it is (a walk ends at its last step; a meditation goes on).
+            if (mind.State == BotMind.Phase.Asleep) return;
+            if (mind.State == BotMind.Phase.Walking) Halt(bot); // a player arriving later must not see it walk in place
+            mind.Generation++;
+            mind.State = BotMind.Phase.Asleep;
+            return;
+        }
         switch (mind.State)
         {
+            case BotMind.Phase.Asleep: Rouse(bot, mind, now); break;
             case BotMind.Phase.Walking: Step(bot, mind, now); break;
             case BotMind.Phase.Waiting when now >= mind.Until: Choose(bot, mind, now); break;
             case BotMind.Phase.Planning when now >= mind.Until: mind.Generation++; Wait(mind, now, 1, 3); break;
         }
+    }
+
+    /// <summary>A woken bot takes up a varied activity at once, never all bots of a map in the same way and second.</summary>
+    private void Rouse(GameSession bot, BotMind mind, TimeSpan now)
+    {
+        // A meditation kept while asleep ends first: a one-step walk would not end it (only a walk in progress does).
+        if (bot.Social.Emote != null) loop.PostOwned(bot, () => emoji.EndAsync(bot), "bot emote end");
+        double roll = _random.NextDouble();
+        if (roll < 0.45) { StartPath(bot, mind, now); return; }
+        if (roll < 0.6) { Emote(bot, Meditate); Wait(mind, now, 10, 40); return; }
+        Wait(mind, now, 0, 6);
     }
 
     private void Choose(GameSession bot, BotMind mind, TimeSpan now)
@@ -160,6 +220,14 @@ internal sealed class BotBrain(BotDirector director, RoleSessionService roleSess
         }, "bot walk");
     }
 
+    /// <summary>Ends a walk where the bot stands (bStop), as a client does when it stops.</summary>
+    private void Halt(GameSession bot)
+    {
+        var at = bot.Position.Clone();
+        var stop = new WalkReq { Pos = at, Dir = bot.Face, Face = bot.Face, BStop = true, SpeedRate = 0 };
+        loop.PostOwned(bot, () => roleSessions.WalkAsync(bot, stop), "bot halt");
+    }
+
     private void Turn(GameSession bot)
     {
         float face = (float)(_random.NextDouble() * 360 - 180);
@@ -180,7 +248,8 @@ internal sealed class BotBrain(BotDirector director, RoleSessionService roleSess
 /// <summary>One bot's idle state (loop-owned).</summary>
 internal sealed class BotMind
 {
-    internal enum Phase { Waiting, Planning, Walking }
+    /// <summary>Asleep: its map has no real player; it does nothing until the map wakes.</summary>
+    internal enum Phase { Asleep, Waiting, Planning, Walking }
 
     internal Phase State { get; set; }
     internal TimeSpan Until { get; set; }
