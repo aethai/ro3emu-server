@@ -148,9 +148,21 @@ public sealed class StealthEffects : IGameTicker
         {
             var around = _combat.MonstersNear(s, s.Position, skill.Range.FirstOrDefault() / 100f)
                 .Take((int)Math.Max(1, skill.TargetMax)).ToList();
-            await _combat.CastExtraAsync(s, skill.Row, around);
+            await _combat.CastExtraAsync(s, RevealRow(skill), around);
         }
     }
+
+    /// <summary>DJ Reverb's ring of discs (11532701, Soul Echo): its _kDamageParam1 is 3750 where the same row's _kDescData ${3} and
+    /// the resonance row's text say 450%. The other resonance rows' numbers always agree with their hits (Resonance Focus 17 and
+    /// 1700, Dance Move 100 and 10000), 37.5% would be below Rolling Cutter's, and its show is one hit of one effect: the 450%
+    /// stands (inferred).</summary>
+    internal static JsonElement RevealRow(SkillConfig skill) =>
+        skill.ScriptLogic == DiscRingScript && skill.DescData.Length > DiscRingRatioIndex
+        && double.TryParse(skill.DescData[DiscRingRatioIndex], NumberStyles.Float, CultureInfo.InvariantCulture, out double percent)
+            ? skill.WithDamage([(long)Math.Round(percent * 100)], skill.DamageParam2) : skill.Row;
+
+    private const string DiscRingScript = "weizhuangqianghuaS1";
+    private const int DiscRingRatioIndex = 2;
 
     private async Task RemoveGroupAsync(GameSession s, long group)
     {
