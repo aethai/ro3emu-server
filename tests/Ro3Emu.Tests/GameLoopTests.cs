@@ -63,6 +63,21 @@ public sealed class GameLoopTests : IAsyncLifetime
         finally { await fakeLoop.StopAsync(default); }
     }
 
+    [Fact]
+    public async Task NowMsUnderTheSystemClockIsTheWallClock()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        await loop.StartAsync(default);
+        try
+        {
+            long before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            long now = loop.NowMs;
+            long after = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            Assert.InRange(now, before, after);
+        }
+        finally { await loop.StopAsync(default); }
+    }
+
     private sealed class PinnedWallClock(DateTimeOffset now) : TimeProvider
     {
         private long _ticks = now.UtcTicks;

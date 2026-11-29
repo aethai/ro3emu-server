@@ -64,6 +64,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     private WorkPermit _orphan = null!;
     private long _startedAt;
     private readonly object _clockSync = new();
+    private readonly bool _systemClock;
     private long _wallAnchorMs;
     private long _wallAnchorElapsedMs;
     private volatile bool _started;
@@ -78,6 +79,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         _log = log;
         _metrics = metrics;
         _time = time ?? TimeProvider.System;
+        _systemClock = ReferenceEquals(_time, TimeProvider.System);
         _orphan = new WorkPermit(this, 0, "orphan continuation", false, 0) { RefCount = int.MaxValue / 2 };
         _context = new LoopContext(this);
         _thread = new Thread(Run) { IsBackground = true, Name = "game-loop" };
@@ -93,13 +95,15 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     /// Current realm UTC wall clock in Unix milliseconds. Tracks <see cref="TimeProvider.GetUtcNow"/> under real and
     /// controllable fake clocks without double-counting, and advances with monotonic loop time when a test clock pins
     /// its calendar date without overriding <see cref="TimeProvider.GetTimestamp"/>.
+    /// The system clock's date moves every millisecond, which is all the anchor would add: it is read without the lock
+    /// (the loop reads this hundreds of thousands of times a second, and the lock was 12% of its time at 200 players).
     /// </summary>
     public long NowMs
     {
         get
         {
             long wallMs = _time.GetUtcNow().ToUnixTimeMilliseconds();
-            if (!_started) return wallMs;
+            if (!_started || _systemClock) return wallMs;
             long elapsedMs = (long)Now.TotalMilliseconds;
             lock (_clockSync)
             {
