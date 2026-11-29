@@ -165,15 +165,18 @@ public sealed partial class CombatEffectsService
         if (radiusOverride == null && GameData.Int(row, "_iRelease") is not (SkillRelease.Lock or SkillRelease.DragRect
             or SkillRelease.DragCircle)) center = action.Origin;
         float height = GameData.Int(row, "_iAreaHeightRange") / 100f;
+        // Read once for every candidate below, not by name from the row per candidate.
+        bool dash = Script(row) is "yingliu" or "yingliuS1";
+        var area = PetCombatService.SkillArea.Of(row);
         // A radius override is a plain circle around the given center; otherwise the row's own area.
         bool InShape(MonsterUnit m) => radiusOverride is { } radius
             ? (height <= 0 || MathF.Abs(m.Y - center.Y) <= height) && Distance(center, m.Pos) <= radius + 0.1f
-            : Script(row) is "yingliu" or "yingliuS1" ? InDashStrip(row, action, m.Pos)
-            : SkillAreaContains(row, action.Origin, center, action.Request.Face, m.Pos);
+            : dash ? InDashStrip(row, action, m.Pos)
+            : area.Contains(action.Origin, center, action.Request.Face, m.Pos);
         var map = _world.Map(s.WorldScene);
         // Only the units near the area are tested (a field map holds ~1500 and every area hit tested them all); the
         // bound holds every shape InShape accepts, so the result is the same set in the same order.
-        IEnumerable<WorldUnit> candidates = Script(row) is "yingliu" or "yingliuS1" ? map.Units
+        IEnumerable<WorldUnit> candidates = dash ? map.Units
             : map.Near(center.X, center.Z, (radiusOverride ?? AreaBound(row)) + MapInstance.CellSize);
         return [.. candidates.OfType<MonsterUnit>().Where(m => m.Hp > 0 && CanHitMonster(s, m) && Relation(row, false, race: m.Template.Race) && InShape(m))
             .OrderBy(m => Distance(center, m.Pos)).ThenBy(m => m.Uid).Take(max)];
@@ -329,8 +332,9 @@ public sealed partial class CombatEffectsService
         var around = ctx.Field != null || new SkillConfig(ctx.Row).Release is SkillRelease.DragRect or SkillRelease.DragCircle
             ? ctx.Center : ctx.Action.Origin;
         bool rectangle = ctx.Field != null && new SkillConfig(ctx.Row).Range.Length > 1;
+        var area = PetCombatService.SkillArea.Of(ctx.Row);
         allies.AddRange(AlliesAround(s, ctx.Row, ctx.Script, around, p => rectangle
-            ? SkillAreaContains(ctx.Row, ctx.Action.Origin, ctx.Center, ctx.Action.Request.Face, p.Position)
+            ? area.Contains(ctx.Action.Origin, ctx.Center, ctx.Action.Request.Face, p.Position)
             : p == s || radius > 0 && Distance(p.Position, around) <= radius));
         if (allies.Count == 0 && Relation(ctx.Row, true, true)) allies.Add(s);
         return allies;

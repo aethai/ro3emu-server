@@ -187,7 +187,8 @@ public sealed partial class CombatService
     {
         if (session.Progress is not { } progress || !_skills.InTree(progress.Career, group)
             || _skills.Level(progress, group) is not (> 0 and var level)) return null;
-        return SkillConfig.Get(_data, _skills.RealId(group, level)) is { BasicType: 0 } row ? row : null;
+        int id = _skills.RealId(group, level);
+        return _skills.BasicType(id) == 0 ? SkillConfig.Get(_data, id) : null;
     }
 
     /// <summary>The SkillConfig row of each learned mode-0 passive at its level.</summary>

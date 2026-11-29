@@ -61,16 +61,29 @@ public sealed partial class SkillService
     private (long Next, bool Live) FollowUpStep(GameSession session, SkillConfig row)
     {
         long first = 0;
+        foreach (var (status, named) in FollowUpSteps(row))
+        {
+            if (Live(session, status)) return (named, true);
+            if (first == 0) first = named;
+        }
+        return (first, false);
+    }
+
+    // Each form's first follow-up status and the row it names: static per row, and FormsOf scans every mode row.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, (long Status, long Named)[]> _followUpSteps = new();
+
+    private (long Status, long Named)[] FollowUpSteps(SkillConfig row) => _followUpSteps.GetOrAdd(row.Id, _ =>
+    {
+        var steps = new List<(long, long)>();
         foreach (var form in FormsOf(row))
             foreach (var tuple in form.Buff1)
                 if (tuple is [var status, ..] && FollowUps.TryGetValue(status, out long named))
                 {
-                    if (Live(session, status)) return (named, true);
-                    if (first == 0) first = named;
+                    steps.Add((status, named));
                     break;
                 }
-        return (first, false);
-    }
+        return [.. steps];
+    });
 
     private IEnumerable<SkillConfig> FormsOf(SkillConfig row)
     {

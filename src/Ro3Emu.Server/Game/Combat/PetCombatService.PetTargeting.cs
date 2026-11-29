@@ -20,16 +20,32 @@ public sealed partial class PetCombatService
     /// third value has no client reader). Rect360 runs from the caster along the aim (LC_SelectorManager centres it at caster
     /// + dir * length / 2) and an Arrow likewise (inferred); FixRect is centred on the caster's z offset, DragRect on the
     /// aimed point. The 0.5 m behind the caster and the 0.1 m edges are InBossArea's slack (inferred).</summary>
-    internal static bool SkillAreaContains(JsonElement row, Vec3 origin, Vec3 requested, float face, Vec3 point)
+    internal static bool SkillAreaContains(JsonElement row, Vec3 origin, Vec3 requested, float face, Vec3 point) =>
+        SkillArea.Of(row).Contains(origin, requested, face, point);
+
+    /// <summary>
+    /// A row's area fields (_iRelease, _iAreaHeightRange, _kRange, _ro3GuardianForwardRectangle), read once: a hit tests
+    /// every nearby candidate, and reading them by name from the JSON row for each one was a tenth of the loop's JSON
+    /// time at 200 players. Taken from the row itself, not cached by id: guardian and pet procs build rows that keep
+    /// their _iID and change these fields.
+    /// </summary>
+    internal readonly record struct SkillArea(int Release, float Height, double[] Range, bool ForwardRectangle)
     {
-        int release = (int)GameData.Int(row, "_iRelease");
+        internal static SkillArea Of(JsonElement row) => new((int)GameData.Int(row, "_iRelease"), GameData.Int(row, "_iAreaHeightRange") / 100f,
+            Numbers(row, "_kRange"), row.TryGetProperty("_ro3GuardianForwardRectangle", out _));
+
+        internal bool Contains(Vec3 origin, Vec3 requested, float face, Vec3 point) =>
+            AreaContains(Release, Height, Range, ForwardRectangle, origin, requested, face, point);
+    }
+
+    private static bool AreaContains(int release, float height, double[] range, bool forwardRectangle, Vec3 origin, Vec3 requested,
+        float face, Vec3 point)
+    {
         Vec3 center = release is SkillRelease.Lock or SkillRelease.DragRect or SkillRelease.DragCircle ? requested : origin;
-        float height = GameData.Int(row, "_iAreaHeightRange") / 100f;
         if (height > 0 && MathF.Abs(point.Y - center.Y) > height) return false;
-        var range = Numbers(row, "_kRange");
         double radius = range.FirstOrDefault(300) / 100;
         var (forward, side) = FacingOffset(point.X - center.X, point.Z - center.Z, face);
-        if (row.TryGetProperty("_ro3GuardianForwardRectangle", out _))
+        if (forwardRectangle)
             return Math.Abs(side) <= radius / 2 && forward >= 0 && forward <= range.ElementAtOrDefault(1) / 100;
         if (release is SkillRelease.FixRect or SkillRelease.Arrow or SkillRelease.Rect360 or SkillRelease.DragRect)
         {
@@ -46,8 +62,11 @@ public sealed partial class PetCombatService
             || Math.Atan2(Math.Abs(side), forward) <= (range.Length > 1 ? range[1] : 90) * Math.PI / 360);
     }
 
-    internal GameSession[] GuardianPlayerTargets(GameSession source, ActiveSkillCast cast, Vec3 center) => [.. _sessions.All()
-        .Where(p => CanPlayerHit(source, p) && SkillAreaContains(cast.Row, cast.Origin, center, cast.Request.Face, p.Position))];
+    internal GameSession[] GuardianPlayerTargets(GameSession source, ActiveSkillCast cast, Vec3 center)
+    {
+        var area = SkillArea.Of(cast.Row);
+        return [.. _sessions.All().Where(p => CanPlayerHit(source, p) && area.Contains(cast.Origin, center, cast.Request.Face, p.Position))];
+    }
 
     private long GuardianOwlTarget(GameSession source, GuardianPetRules.Skill pet, ActiveSkillCast cast)
     {

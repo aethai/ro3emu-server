@@ -155,10 +155,21 @@ public sealed partial class SkillService
 
     private int Initial(RoleProgress p, int group)
     {
-        if (_data.Row("SkillConfig", RealId(group, 1)) is not { } row) return 0;
-        int activation = (int)GameData.Int(row, "_iActivateCondition");
-        return activation <= 0 || p.Level >= activation ? (int)GameData.Int(row, "_iInitialLevel") : 0;
+        var (activation, initial) = InitialOf(group);
+        return activation <= 0 || p.Level >= activation ? initial : 0;
     }
+
+    // Level() asks every passive of every stat sheet for its starting level; a group's level-1 row is static game data, and
+    // reading its fields by name from the JSON row was the largest share of the loop's time at 200 players.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, (int Activation, int Initial)> _initials = new();
+
+    private (int Activation, int Initial) InitialOf(int group) => _initials.GetOrAdd(group, g =>
+        SkillConfig.Get(_data, RealId(g, 1)) is { } row ? ((int)row.ActivateCondition, (int)row.InitialLevel) : (0, 0));
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, long> _basicTypes = new();
+
+    /// <summary>SkillConfig._iBasicType of a row id (1 active, 0 passive), or -1 when the row does not exist.</summary>
+    internal long BasicType(int rowId) => _basicTypes.GetOrAdd(rowId, id => SkillConfig.Get(_data, id) is { } row ? row.BasicType : -1);
 
     /// <summary>Skill points per job rank: earned from JobLvConfig._iSkillPoint (whole earlier ranks, current rank up to the job level) minus spent.</summary>
     private Dictionary<int, int> SkillPoints(RoleProgress p)
@@ -557,7 +568,7 @@ public sealed partial class SkillService
 
     /// <summary>Active skills can go on the bar: SkillConfig._iBasicType 1 (passives such as Sword Mastery have 0).</summary>
     private bool IsActive(int group) =>
-        RealId(group, 1) is var id and > 0 && _data.Row("SkillConfig", id) is { } row && GameData.Int(row, "_iBasicType") == 1;
+        RealId(group, 1) is var id and > 0 && BasicType(id) == 1;
 
     /// <summary>The skill group of a career's normal attack (JobConfig._kSkillNormalID).</summary>
     private int CareerNormalGroup(int career) =>
