@@ -192,7 +192,10 @@ public sealed class RewardService
                 else
                 {
                     monster.RewardCommit = null;
-                    // Not committed: undo the AFK stage, or its count would hold the lazy clock writes for the session.
+                    // Not committed: undo the stages, the later one first as a retry does (a stage restores the wrapper it
+                    // found, so undoing AFK under a hunt stage would bring back a stale one). An AFK stage left behind would
+                    // hold the lazy clock writes for the session.
+                    settlement.ResetHuntStage?.Invoke();
                     settlement.ResetAfkStage?.Invoke();
                 }
             }
