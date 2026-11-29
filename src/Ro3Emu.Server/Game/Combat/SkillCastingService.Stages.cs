@@ -95,6 +95,9 @@ public sealed partial class SkillCastingService
     internal bool ReturnsToShadow(GameSession s, JsonElement row) => Script(row) is "RetreatingShadows" or "RetreatingShadowsS1" or ShadowReturnScript or ShadowReturnSeasonScript
         && _shadowSpots.TryGetValue(s, out var spot) && spot.At != null && spot.Until > Now;
 
+    /// <summary>Where the caster's shadow stands while it does (ResonancePassives: Hip-Hop Impersonation), else null.</summary>
+    internal Vec3? ShadowAt(GameSession s) => _shadowSpots.TryGetValue(s, out var spot) && spot.At is { } at && spot.Until > Now ? at.Clone() : null;
+
     internal void LeaveShadow(GameSession s, ActiveSkillCast action)
     {
         var skill = new SkillConfig(action.Row);

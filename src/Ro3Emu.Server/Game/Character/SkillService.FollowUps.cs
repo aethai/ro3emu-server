@@ -42,24 +42,41 @@ public sealed partial class SkillService
 
     /// <summary>The row a wheel slot holding <paramref name="rowId"/> shows now. The statuses chain, each follow-up row giving
     /// the next (Shadow Guard, Thousand Shadows, Shadow Loop), and a cast spends the status before it: the slot shows the row
-    /// of the last live status along the chain.</summary>
+    /// of the last live status along the chain. A mode row of the slot's row may give a status of its own (Move back Shadow Echo's
+    /// Hip-Hop form 1532911 gives 11533401, offering 11533201): the live one of the row's forms counts.</summary>
     internal long FollowUpOf(GameSession session, long rowId)
     {
         long shown = rowId;
         for (int step = 0; step < MaxFollowUps && SkillConfig.Get(_data, rowId) is { } row; step++)
         {
-            long next = 0;
-            foreach (var tuple in row.Buff1)
-                if (tuple is [var status, ..] && FollowUps.TryGetValue(status, out long named))
-                {
-                    next = named;
-                    if (Live(session, status)) shown = named;
-                    break;
-                }
+            var (next, live) = FollowUpStep(session, row);
+            if (live) shown = next;
             if (next == 0) break;
             rowId = next;
         }
         return shown;
+    }
+
+    /// <summary>The follow-up row the first status of this row (or of one of its mode rows) names, the live one first.</summary>
+    private (long Next, bool Live) FollowUpStep(GameSession session, SkillConfig row)
+    {
+        long first = 0;
+        foreach (var form in FormsOf(row))
+            foreach (var tuple in form.Buff1)
+                if (tuple is [var status, ..] && FollowUps.TryGetValue(status, out long named))
+                {
+                    if (Live(session, status)) return (named, true);
+                    if (first == 0) first = named;
+                    break;
+                }
+        return (first, false);
+    }
+
+    private IEnumerable<SkillConfig> FormsOf(SkillConfig row)
+    {
+        yield return row;
+        foreach (var ((group, level, _), id) in ModeRows)
+            if (group == row.SkillId && level == row.Level && id != row.Id && SkillConfig.Get(_data, id) is { } form) yield return form;
     }
 
     /// <summary>The live status that offers this row's group and level (a mode row of it included), or null.</summary>

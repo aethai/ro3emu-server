@@ -193,6 +193,7 @@ public sealed partial class CombatService : IGameTicker
     internal Task EnergyReleaseAsync(GameSession s, ActiveSkillCast action) => Casting.EnergyReleaseAsync(s, action);
     internal Task HighEnergyTakeOffAsync(GameSession s, ActiveSkillCast action) => Casting.HighEnergyTakeOffAsync(s, action);
     internal bool ReturnsToShadow(GameSession s, JsonElement row) => Casting.ReturnsToShadow(s, row);
+    internal Vec3? ShadowAt(GameSession s) => Casting.ShadowAt(s);
     internal void LeaveShadow(GameSession s, ActiveSkillCast action) => Casting.LeaveShadow(s, action);
     internal Task ReturnToShadowAsync(GameSession s, ActiveSkillCast action) => Casting.ReturnToShadowAsync(s, action);
     internal int SkillMs(GameSession s, JsonElement row) => Casting.SkillMs(s, row);
