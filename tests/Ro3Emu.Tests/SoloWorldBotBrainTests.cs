@@ -43,7 +43,8 @@ public sealed class SoloWorldBotBrainTests
         await RunLoopAsync(server, TimeSpan.FromSeconds(12));
         int moved = await server.OnLoopAsync(() => Task.FromResult(starts.Count(p =>
             MathF.Abs(p.Key.Position.X - p.Value.X) + MathF.Abs(p.Key.Position.Z - p.Value.Z) > 1)));
-        Assert.True(moved > 0, "no bot walked");
+        // Most bots walk: straight paths too (one waypoint), not only those around an obstacle.
+        Assert.True(moved >= 3, $"only {moved} of 6 bots walked");
         Assert.Equal(0, server.Service<AccountStore>().BotWrites);
     }
 }

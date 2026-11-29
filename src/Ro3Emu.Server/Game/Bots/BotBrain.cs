@@ -9,7 +9,7 @@ namespace Ro3Emu.Server.Game.Bots;
 /// play an emote. Not the original game's: every rate and duration here is ours (inferred). A step goes through
 /// RoleSessionService.WalkAsync under the bot's own role, so the walk check and the AOI treat it as a client's walk.
 /// </summary>
-internal sealed partial class BotBrain(BotDirector director, RoleSessionService roleSessions, EmojiService emoji, World world,
+internal sealed class BotBrain(BotDirector director, RoleSessionService roleSessions, EmojiService emoji, World world,
     WorldData worldData, GameLoop loop) : IGameTicker
 {
     /// <summary>A bot decides about every 0.85 s: under the client's 1 s walk keep-alive, so viewers see a smooth walk.</summary>
@@ -19,9 +19,13 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
     private const int MaxPathNodes = 4000, MaxPathsInFlight = 16;
     private const int Meditate = 10001;
     private static readonly int[] NoviceEmotes = [50001, 50002];
+    /// <summary>How long a path search may take before the bot gives up on it (a lost answer must not hold it).</summary>
+    private static readonly TimeSpan PlanningLimit = TimeSpan.FromSeconds(5);
 
     private static readonly SessionSlot<BotMind> Mind = new(clearOnRoleReset: true);
     private readonly Random _random = new();
+    /// <summary>Where each phase's slice resumes when the previous pass ran out of its budget.</summary>
+    private readonly int[] _resume = new int[Phases];
     private int _phase, _pathsInFlight;
     /// <summary>The latest tick's time: what a path or walk answer posted back to the loop measures against.</summary>
     private TimeSpan _now;
@@ -32,12 +36,16 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
         if (director.Stopping) return;
         var bots = director.Online;
         int phase = _phase++ % Phases;
+        int slice = (bots.Count - phase + Phases - 1) / Phases; // bots phase, phase + Phases, ...
+        if (slice <= 0) return;
         long started = Stopwatch.GetTimestamp();
-        for (int i = phase; i < bots.Count; i += Phases)
+        int first = _resume[phase] % slice, done = 0;
+        for (; done < slice; done++)
         {
-            Decide(bots[i], time.Now);
-            if (Stopwatch.GetElapsedTime(started).TotalMilliseconds > TickBudgetMs) break; // the rest waits a round
+            Decide(bots[phase + (first + done) % slice * Phases], time.Now);
+            if (Stopwatch.GetElapsedTime(started).TotalMilliseconds > TickBudgetMs) { done++; break; }
         }
+        _resume[phase] = (first + done) % slice; // a pass cut short resumes where it stopped
     }
 
     private void Decide(GameSession bot, TimeSpan now)
@@ -49,11 +57,14 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
         {
             case BotMind.Phase.Walking: Step(bot, mind, now); break;
             case BotMind.Phase.Waiting when now >= mind.Until: Choose(bot, mind, now); break;
+            case BotMind.Phase.Planning when now >= mind.Until: mind.Generation++; Wait(mind, now, 1, 3); break;
         }
     }
 
     private void Choose(GameSession bot, BotMind mind, TimeSpan now)
     {
+        // A looping emote (meditate, 50002) ends only when asked; walking stops it only mid-walk.
+        if (bot.Social.Emote != null) loop.PostOwned(bot, () => emoji.EndAsync(bot), "bot emote end");
         double roll = _random.NextDouble();
         if (roll < 0.55) { StartPath(bot, mind, now); return; }
         if (roll < 0.85) { Turn(bot); Wait(mind, now, 3, 15); return; }
@@ -72,62 +83,80 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
     private void StartPath(GameSession bot, BotMind mind, TimeSpan now)
     {
         var anchor = mind.Anchor!;
-        if (worldData.Map(bot.SceneEntry)?.Nav is not { } nav || _pathsInFlight >= MaxPathsInFlight) { Wait(mind, now, 2, 6); return; }
+        if (worldData.Map(bot.SceneEntry)?.Nav is not { } nav || Volatile.Read(ref _pathsInFlight) >= MaxPathsInFlight)
+        {
+            Wait(mind, now, 2, 6);
+            return;
+        }
         float tx = anchor.X + (float)(_random.NextDouble() * 2 - 1) * Roam, tz = anchor.Z + (float)(_random.NextDouble() * 2 - 1) * Roam;
         var from = bot.Position.Clone();
         long scene = bot.SceneEntry, generation = ++mind.Generation;
         mind.State = BotMind.Phase.Planning;
-        _pathsInFlight++;
+        mind.Until = now + PlanningLimit;
+        Interlocked.Increment(ref _pathsInFlight);
         _ = Task.Run(() => nav.FindPath(from.X, from.Y, from.Z, tx, tz, maxNodes: MaxPathNodes)).ContinueWith(found =>
         {
-            try
-            {
-                loop.Post(() =>
-                {
-                    _pathsInFlight--;
-                    if (mind.Generation != generation || mind.State != BotMind.Phase.Planning) return Task.CompletedTask;
-                    var path = found.IsCompletedSuccessfully ? found.Result : null;
-                    if (path is not { Count: > 1 } || director.Stopping || bot.SceneEntry != scene) Wait(mind, _now, 2, 6);
-                    else { mind.Path = path; mind.Next = 1; mind.LastStep = _now; mind.State = BotMind.Phase.Walking; }
-                    return Task.CompletedTask;
-                });
-            }
-            catch (InvalidOperationException) { } // the loop no longer takes work: a stop
+            Interlocked.Decrement(ref _pathsInFlight); // freed here, whatever becomes of the answer
+            if (director.Stopping) return;
+            var path = found.IsCompletedSuccessfully ? found.Result : null;
+            try { loop.Post(() => { Adopt(bot, mind, generation, scene, from, path); return Task.CompletedTask; }); }
+            catch (InvalidOperationException) { } // the loop took no more work; the planning limit frees the bot
         }, TaskScheduler.Default);
     }
 
-    /// <summary>Moves the bot along its path by what its speed covers since the last step, as one walk request.</summary>
+    /// <summary>On the loop: start walking a found path unless the bot moved on (a newer plan, another map).</summary>
+    private void Adopt(GameSession bot, BotMind mind, long generation, long scene, Vec3 from, List<(float X, float Y, float Z)>? path)
+    {
+        if (mind.Generation != generation || mind.State != BotMind.Phase.Planning) return;
+        // FindPath gives the waypoints after the start: one for a straight line, more around obstacles.
+        if (path is not { Count: > 0 } || director.Stopping || bot.SceneEntry != scene) { Wait(mind, _now, 2, 6); return; }
+        mind.Path = path;
+        mind.Next = 0;
+        mind.Cursor = (from.X, from.Y, from.Z);
+        mind.LastStep = _now;
+        mind.State = BotMind.Phase.Walking;
+    }
+
+    /// <summary>
+    /// Moves the bot along its path by what its speed covers since the last step, never past a waypoint (a step that
+    /// cut a corner would leave the walkable leg), as one walk request from where the previous step ended.
+    /// </summary>
     private void Step(GameSession bot, BotMind mind, TimeSpan now)
     {
         var path = mind.Path!;
         double seconds = Math.Min(MaxStepSeconds, (now - mind.LastStep).TotalSeconds);
         mind.LastStep = now;
         float budget = (float)(SceneService.WalkSpeed(bot) * seconds);
-        var at = bot.Position;
-        float x = at.X, y = at.Y, z = at.Z;
-        while (budget > 0 && mind.Next < path.Count)
+        var (x0, y0, z0) = mind.Cursor;
+        var (px, py, pz) = path[mind.Next];
+        float dx = px - x0, dz = pz - z0, leg = MathF.Sqrt(dx * dx + dz * dz);
+        float x = px, y = py, z = pz;
+        if (leg > budget && leg > 0)
         {
-            var (px, py, pz) = path[mind.Next];
-            float dx = px - x, dz = pz - z, leg = MathF.Sqrt(dx * dx + dz * dz);
-            if (leg <= budget) { x = px; y = py; z = pz; budget -= leg; mind.Next++; continue; }
-            x += dx / leg * budget; z += dz / leg * budget; budget = 0;
+            float t = budget / leg;
+            x = x0 + dx * t; y = y0 + (py - y0) * t; z = z0 + dz * t;
         }
+        else mind.Next++;
         bool done = mind.Next >= path.Count;
-        float face = MathF.Atan2(x - at.X, z - at.Z) * 180f / MathF.PI;
+        float face = MathF.Atan2(dx, dz) * 180f / MathF.PI;
         var ground = worldData.Map(bot.SceneEntry)?.Grounded(new MapPoint(x, y, z, face)) ?? new MapPoint(x, y, z, face);
+        mind.Cursor = (ground.X, ground.Y, ground.Z);
         var walk = new WalkReq
         {
             Pos = new Vec3 { X = ground.X, Y = ground.Y, Z = ground.Z },
             Dir = face, Face = face, BStop = done, SpeedRate = done ? 0 : 1,
         };
-        if (done) Wait(mind, now, 3, 15);
         long generation = mind.Generation;
+        if (done) Wait(mind, now, 3, 15);
         loop.PostOwned(bot, async () =>
         {
             await roleSessions.WalkAsync(bot, walk);
             // Refused (the walk check kept the old position): give up this path.
             if (mind.Generation == generation && mind.State == BotMind.Phase.Walking && !Same(bot.Position, walk.Pos))
+            {
+                mind.Generation++;
                 Wait(mind, _now, 2, 6);
+            }
         }, "bot walk");
     }
 
@@ -158,7 +187,9 @@ internal sealed class BotMind
     internal Vec3? Anchor { get; set; }
     internal List<(float X, float Y, float Z)>? Path { get; set; }
     internal int Next { get; set; }
+    /// <summary>Where the previous step ended: the next one starts there even if that walk is still queued.</summary>
+    internal (float X, float Y, float Z) Cursor { get; set; }
     internal TimeSpan LastStep { get; set; }
-    /// <summary>Bumped by each new path: a late path result or walk answer of an older plan is ignored.</summary>
+    /// <summary>Bumped by each new path or giving up: a late path result or walk answer of an older plan is ignored.</summary>
     internal long Generation { get; set; }
 }
