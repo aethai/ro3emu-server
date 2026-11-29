@@ -174,4 +174,35 @@ public sealed partial class AuctionTests
         await Service<AuctionService>().SettleAsync(lot.Id);
         Assert.Equal(closing.Cut.CommitSequence, AuctionCut().Cut.CommitSequence);
     }
+    [Fact]
+    public async Task ADeletedPartyMemberNoLongerHoldsBackADungeonLot()
+    {
+        // A party member deleted after the run: the lot settles to its living winner, and one held back earlier settles too.
+        var roles = Service<RoleStore>();
+        var winner = roles.Create("keepe03", 1, "KeepE03", 1, 1000, 1)!;
+        var deleted = roles.Create("gonef03", 1, "GoneF03", 1, 1000, 1)!;
+        long now = clock.GetUtcNow().ToUnixTimeSeconds();
+        AuctionStore.Item Lot(string reason) => new()
+        {
+            SourceKey = "test:deleted-member:" + Guid.NewGuid().ToString("N"),
+            Type = AuctionType.Dungeon, SrcType = 5001, Entry = Entry,
+            State = AuctionState.Bidding, Start = now - 100, End = now - 1,
+            Owner = winner.Id, Price = 500, Reserve = 500, Currency = 1,
+            Eligible = [winner.Id, deleted.Id], Joined = [winner.Id, deleted.Id], SettlementRecoveryReason = reason,
+        };
+        var fresh = Lot("");
+        var held = Lot($"deleted-recipient:{deleted.Id}");
+        SaveRows(fresh);
+        SaveRows(held);
+        Assert.True(roles.Delete("gonef03", deleted.Id));
+
+        foreach (var lot in new[] { fresh, held })
+        {
+            await Service<AuctionService>().SettleAsync(lot.Id);
+            var settled = Service<AuctionStore>().Get(lot.Id)!;
+            Assert.Equal(AuctionState.Settled, settled.State);
+            Assert.Equal(winner.Id, settled.Winner);
+            Assert.Equal("", settled.SettlementRecoveryReason);
+        }
+    }
 }

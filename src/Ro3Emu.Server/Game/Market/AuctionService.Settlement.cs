@@ -32,7 +32,7 @@ public sealed partial class AuctionService
         // DBAuction keeps only the guild participation history (MG_DB.proto DBAuction); World/Act history is the
         // global 82004 list.
         if (row.Type is AuctionType.Dungeon or AuctionType.Guild)
-            foreach (long role in row.Joined.Append(winner).Where(r => r != 0).Distinct())
+            foreach (long role in row.Joined.Append(winner).Where(r => r != 0 && roles.Get(r) != null).Distinct())
             {
                 byte[]? before = roles.LoadAuction(role);
                 var own = before is { } saved ? DBAuction.Parser.ParseFrom(saved) : new DBAuction();
@@ -95,7 +95,14 @@ public sealed partial class AuctionService
     private long[] DividendRoles(AuctionStore.Item row) => [.. row.Eligible
         .Where(role => !(row.Type == AuctionType.Guild || row.Type == AuctionType.World && row.GuildId != 0)
             || guilds.ForRole(role)?.Id == row.GuildId)
+        .Where(role => roles.Get(role) != null) // a deleted character takes no share
         .Distinct().Order()];
+
+    /// <summary>A lot held back by an earlier settlement for a deleted recipient settles once that recipient is not its
+    /// winner: dividends and history now skip deleted roles. A deleted winner still holds it.</summary>
+    private bool SettlesPastDeletedRoles(AuctionStore.Item row) =>
+        row.SettlementRecoveryReason.StartsWith("deleted-recipient:", StringComparison.Ordinal)
+        && (row.Owner == 0 || roles.Get(row.Owner) != null);
 
     public async Task SettleAsync(long id)
     {
@@ -107,8 +114,9 @@ public sealed partial class AuctionService
         {
             var row = store.Get(id);
             if (row == null || row.State == AuctionState.Settled || row.End > Now
-                || row.SettlementRecoveryReason.Length != 0) return;
+                || row.SettlementRecoveryReason.Length != 0 && !SettlesPastDeletedRoles(row)) return;
             object priorLot = LotEvidence(row);
+            row.SettlementRecoveryReason = ""; // a lot held for a deleted party member settles now
             winner = row.Owner;
             if (winner == 0 && row.Type == AuctionType.Dungeon)
             {
@@ -136,13 +144,13 @@ public sealed partial class AuctionService
             else
             {
                 // Non-dungeon rows are never server-minted without a source; retain their durable row on unsold expiry.
+                // A deleted participant takes no dividend (the budget splits among the others) and no history line; only
+                // a deleted winner, whose paid escrow buys an item nobody can receive, holds the lot back (inferred).
                 dividendRoles = winner != 0 && !row.RandomAward ? DividendRoles(row) : [];
-                var recipients = dividendRoles.Append(winner)
-                    .Concat(winner != 0 && !row.RandomAward && row.Type is (AuctionType.Dungeon or AuctionType.Guild)
-                        ? row.Joined : Array.Empty<long>()).Where(role => role != 0).Distinct().ToArray();
-                if (recipients.FirstOrDefault(role => roles.Get(role) == null) is var missing and > 0)
+                if (winner != 0 && !row.RandomAward && roles.Get(winner) == null)
                 {
-                    // Retain the paid escrow and source row until a product policy resolves a deleted claimant.
+                    long missing = winner;
+                    // Retain the paid escrow and source row until a product policy resolves a deleted winner.
                     row.SettlementRecoveryReason = $"deleted-recipient:{missing}";
                     row.Revision++;
                     var recovery = roles.NewTransaction();

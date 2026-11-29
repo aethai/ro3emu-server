@@ -81,7 +81,7 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
             foreach (var run in (await store.PendingRunsAsync()).Where(r => r.Ready)) await FinalizeDungeonRunAsync(run.Id);
             await ProcessPrebuysAsync();
             foreach (var row in (await store.OpenItemsAsync()).Where(r => r.End <= Now
-                && r.SettlementRecoveryReason.Length == 0))
+                && (r.SettlementRecoveryReason.Length == 0 || SettlesPastDeletedRoles(r))))
                 await SettleAsync(row.Id);
         }
         catch (Exception e) { log.LogError(e, "Auction recovery sweep failed"); }
