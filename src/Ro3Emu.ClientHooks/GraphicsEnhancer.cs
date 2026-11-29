@@ -91,7 +91,6 @@ namespace Ro3Emu.ClientHooks
         private static int _benchmarkStage; // 0=Vanilla, 1=Enhanced, 2=Cinematic
         private static int _benchmarkFrameInStage;
         private static Preset _preBenchmarkPreset;
-        private static bool _preBenchmarkEnabled;
         private static readonly List<float> StageDeltaTimes = new List<float>(BenchmarkFramesPerStage + 60);
         private static readonly List<long> StageDrawCalls = new List<long>(BenchmarkFramesPerStage + 60);
         private static readonly List<long> StageTriangles = new List<long>(BenchmarkFramesPerStage + 60);
@@ -165,13 +164,14 @@ namespace Ro3Emu.ClientHooks
             }
 
             // Only an explicit RO3EMU_AUTO_BENCHMARK=1 runs the benchmark by itself (for scripted measurements).
-            if (_enabled && Environment.GetEnvironmentVariable("RO3EMU_AUTO_BENCHMARK") == "1")
+            if (Environment.GetEnvironmentVariable("RO3EMU_AUTO_BENCHMARK") == "1")
             {
+                _enabled = true; // an explicit request for a scripted measurement turns it on
                 _autoBenchmarkTriggerTime = Time.unscaledTime + 8f;
                 Debug.Log("[Ro3Emu.Graphics] Automated benchmark scheduled to run in 8s");
             }
 
-            InitRecorders();
+            if (_enabled) InitRecorders();
 
             if (_runner == null)
             {
@@ -241,6 +241,7 @@ namespace Ro3Emu.ClientHooks
         {
             _globalLua = global;
             _luaPatched = false;
+            _chatHooked = false; // a new LuaEnv needs the /gfx hook again
             if (_enabled) PatchLuaQualityOnce();
             HookChat(global);
         }
@@ -302,7 +303,7 @@ namespace Ro3Emu.ClientHooks
         private static void HookChat(Obf_R.Obf_ff global)
         {
             if (_chatHooked) return;
-            _chatHooked = true;
+            _chatHooked = true; // reset by Install, once per LuaEnv
             try
             {
                 var chat = global?.Obf_RuA<Obf_R.Obf_ff>("LC_ChatHelper");
@@ -339,7 +340,7 @@ namespace Ro3Emu.ClientHooks
                 else if (arg == "1" || arg == "enhanced" || arg == "med") SetPreset(Preset.Enhanced);
                 else if (arg == "2" || arg == "cinematic" || arg == "ultra" || arg == "high") SetPreset(Preset.Cinematic);
                 else if (arg == "bench" || arg == "benchmark" || arg == "test") StartBenchmark();
-                else if (arg == "perf" || arg == "hud" || arg == "fps") { _showPerfHud = !_showPerfHud; ShowNotice("Performance HUD: " + (_showPerfHud ? "ON" : "OFF")); }
+                else if (arg == "perf" || arg == "hud" || arg == "fps") ToggleHud();
                 else if (arg == "report") { _showBenchmarkModal = true; }
                 else
                 {
@@ -372,7 +373,7 @@ namespace Ro3Emu.ClientHooks
             if (!f8) { try { if (Input.GetKeyDown(KeyCode.F8)) f8 = true; } catch { } }
 
             if (f10) CyclePreset();
-            if (f9) { _showPerfHud = !_showPerfHud; ShowNotice("Performance HUD: " + (_showPerfHud ? "ON" : "OFF")); }
+            if (f9) ToggleHud();
             if (f8) StartBenchmark();
         }
 
@@ -429,12 +430,22 @@ namespace Ro3Emu.ClientHooks
             }
         }
 
+        private static void ToggleHud()
+        {
+            if (!_enabled) { ShowNotice("Turn the graphics enhancer on first (F10 or /gfx)"); return; }
+            InitRecorders();
+            _showPerfHud = !_showPerfHud;
+            ShowNotice("Performance HUD: " + (_showPerfHud ? "ON" : "OFF"));
+        }
+
         public static void StartBenchmark()
         {
             if (_benchmarkActive) return;
+            // It switches presets, so it only runs with the enhancer on: off must not touch the client.
+            if (!_enabled) { ShowNotice("Turn the graphics enhancer on first (F10 or /gfx)"); return; }
+            InitRecorders();
             _benchmarkActive = true;
             _preBenchmarkPreset = _currentPreset;
-            _preBenchmarkEnabled = _enabled;
             _benchmarkStage = 0;
             _benchmarkFrameInStage = 0;
             StageDeltaTimes.Clear();
@@ -536,7 +547,6 @@ namespace Ro3Emu.ClientHooks
         {
             _benchmarkActive = false;
             SetPreset(_preBenchmarkPreset, false);
-            if (!_preBenchmarkEnabled) TurnOff(); // a benchmark from off leaves it off
 
             _benchmarkReportSummary = BuildBenchmarkMarkdownReport();
             SaveBenchmarkReport(_benchmarkReportSummary);
@@ -1208,7 +1218,7 @@ namespace Ro3Emu.ClientHooks
             subStyle.normal.textColor = new Color(0.8f, 0.8f, 0.8f, alpha);
 
             GUI.Label(new Rect(x, y + 4f, width, 24f), _bannerMessage, style);
-            GUI.Label(new Rect(x, y + 26f, width, 18f), "[F10] Cambiar Preset | [F9] Profiler HUD | [F8] Benchmark", subStyle);
+            GUI.Label(new Rect(x, y + 26f, width, 18f), "[F10] Preset | [F9] Profiler HUD | [F8] Benchmark", subStyle);
 
             GUI.color = prevColor;
         }
@@ -1252,7 +1262,7 @@ namespace Ro3Emu.ClientHooks
 
             var hintStyle = new GUIStyle(GUI.skin.label) { fontSize = 10 };
             hintStyle.normal.textColor = new Color(0.7f, 0.7f, 0.7f);
-            GUI.Label(new Rect(x + 10, y + 154, width - 20, 18), "[F8] Benchmark | [F9] Ocultar | [F10] Preset", hintStyle);
+            GUI.Label(new Rect(x + 10, y + 154, width - 20, 18), "[F8] Benchmark | [F9] Hide | [F10] Preset", hintStyle);
         }
 
         private static void DrawBenchmarkProgress()

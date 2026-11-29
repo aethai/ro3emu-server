@@ -10,13 +10,12 @@ the frame rate is capped at 60 FPS.
 
 ## What the presets change
 
-- **Enhanced** (the preset F10 turns on first):
-  - character and monster models load LODX (`ShowBase`/`Fur`) with 4-bone skinning, and cast real 3D shadows;
-  - 4096 px sun shadows in 4 cascades, soft shadows high;
-  - SMAA High, 16x anisotropic filtering, a larger mipmap budget;
-  - the client's dynamic quality downgrade (`LC_QualityCtrl.UpdateDynamicQuality`) is neutralized.
-- **Cinematic**: Enhanced plus a longer shadow distance, shadows from additional lights, a higher render scale, HDR, FSR
-  sharpening, SSAO, bloom, cloud shadows and SSR. It is the heaviest tier, meant for strong GPUs.
+- **Enhanced** (the preset F10 turns on first): character and monster models load LODX (`ShowBase`/`Fur`) with
+  4-bone skinning and cast real 3D shadows; 4096 px sun shadows in 4 cascades with soft shadows; SMAA High, FSR
+  sharpening, SSAO, bloom, cloud shadows and SSR; 16x anisotropic filtering and a larger mipmap budget; the client's
+  dynamic quality downgrade (`LC_QualityCtrl.UpdateDynamicQuality`) is neutralized.
+- **Cinematic**: the same features at their highest values (longer shadow distance, shadows from more additional
+  lights, a higher render scale and mipmap budget). It is the heaviest tier, meant for strong GPUs.
 - **Vanilla**: the mobile settings, used as the benchmark baseline.
 
 ## Controls
@@ -37,6 +36,6 @@ in the running client stay until it restarts. `RO3EMU_GRAPHICS_PRESET` (0-2) pic
 
 ## Benchmark
 
-`F8` or `/gfx bench` measures Vanilla, Enhanced and Cinematic in turn: 30 warm-up frames and 240 measured frames each.
-It then restores the previous choice (off stays off) and writes a comparison to `<game>/ro3emu/benchmark_report.md`.
-`RO3EMU_AUTO_BENCHMARK=1` runs it by itself 8 s after start, for scripted measurements.
+With the enhancer on, `F8` or `/gfx bench` measures Vanilla, Enhanced and Cinematic in turn: 30 warm-up frames and 240 measured frames each.
+It then restores the previous preset and writes a comparison to `<game>/ro3emu/benchmark_report.md`.
+`RO3EMU_AUTO_BENCHMARK=1` turns the enhancer on and runs the benchmark 8 s after start, for scripted measurements.
