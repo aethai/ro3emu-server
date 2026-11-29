@@ -59,16 +59,19 @@ internal sealed partial class BotRoster(AccountStore accounts, RoleStore roles, 
     /// Bot <paramref name="index"/>'s account and role, creating them the first time; null when it cannot exist. A bot
     /// found outside its home (the towns or fields changed) is moved there before its login.
     /// </summary>
-    internal async Task<Member?> EnsureAsync(int index, long home)
+    internal async Task<Member?> EnsureAsync(int index, long home, bool farms = false)
     {
         string account = Account(index);
         if (!await accounts.EnsureBotAccountAsync(account)) return null;
-        if (Spot(index, home) is not { } spot) return null;
+        if ((farms ? FarmSpot(index, home) : Spot(index, home)) is not { } spot) return null;
         var existing = await roles.ForAccountAsync(account);
         if (existing.Count > 0)
         {
-            if (existing[0].SceneEntry != home) roles.SavePosition(existing[0].Id, home, spot.X, spot.Y, spot.Z, spot.Face);
-            return new Member(account, existing[0].Id);
+            var role = existing[0];
+            // A farmer stands at its own spawn point at every start (its fights moved it; bots save no position).
+            if (role.SceneEntry != home || farms && MathF.Abs(role.X - spot.X) + MathF.Abs(role.Z - spot.Z) > 1)
+                roles.SavePosition(role.Id, home, spot.X, spot.Y, spot.Z, spot.Face);
+            return new Member(account, role.Id);
         }
         int sex = new Random(index).Next(1, 3);
         for (int attempt = 0; attempt < NameAttempts; attempt++)
@@ -94,6 +97,25 @@ internal sealed partial class BotRoster(AccountStore accounts, RoleStore roles, 
             Face = (float)(random.NextDouble() * 360),
         });
     }
+
+    /// <summary>
+    /// Where farmer <paramref name="index"/> stands on its field: beside one of the map's monster spawn points
+    /// (m_kWorldMonsterSpawnGroups), always the same, so the farmers of a field spread over its hunting grounds as players
+    /// on auto battle do instead of crowding the born point (inferred).
+    /// </summary>
+    private MapPoint? FarmSpot(int index, long field)
+    {
+        var map = world.Map(field);
+        var points = map?.SpawnGroups.SelectMany(group => group.Points).ToArray() ?? [];
+        if (map == null || points.Length == 0) return Spot(index, field);
+        var random = new Random(index);
+        var at = points[random.Next(points.Length)];
+        return map.Standable(new MapPoint(at.X + (float)(random.NextDouble() * 2 - 1) * FarmScatter, at.Y,
+            at.Z + (float)(random.NextDouble() * 2 - 1) * FarmScatter, (float)(random.NextDouble() * 360)));
+    }
+
+    /// <summary>How far from its spawn point a farmer may stand (inferred).</summary>
+    private const float FarmScatter = 4f;
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Bot {Account}: no free name after {Attempts} attempts")]
     private static partial void LogNoName(ILogger logger, string account, int attempts);

@@ -75,7 +75,7 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     {
         try
         {
-            if (await roster.EnsureAsync(index, home) is not { } member) return false;
+            if (await roster.EnsureAsync(index, home, Fields.Contains(home)) is not { } member) return false;
             return await LoginAsync(member, stop);
         }
         catch (Exception e) when (e is not OperationCanceledException)
