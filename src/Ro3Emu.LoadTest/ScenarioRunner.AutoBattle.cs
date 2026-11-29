@@ -102,7 +102,7 @@ public sealed partial class ScenarioRunner
         ulong locked = 0;
         FollowCooldowns(actor);
         // A refused walk is snapped back (SceneService.WalkCheck -> TeleportInMapAsync): carry on from where the server has it.
-        actor.Reducer.OnSelfMoved = at => { actor.X = at.X; actor.Y = at.Y; actor.Z = at.Z; actor.Route.Clear(); Count("farm-snapback"); };
+        actor.Reducer.OnSelfMoved = at => { actor.SnapTo(at); Count("farm-snapback"); };
         actor.Reducer.OnDeath = uid => { if (uid == locked) Count("farm-kill"); }; // the target this farmer locked died
         try
         {
@@ -172,8 +172,9 @@ public sealed partial class ScenarioRunner
         var pos = target.MovementInfo.Pos;
         long now = Environment.TickCount64;
         if (now < actor.HoldUntil) return;
-        float budget = actor.LastStepAt == 0 ? StepMetres
-            : actor.HoldUntil > actor.LastStepAt ? HeldFloorMetres + RunMetresPerSecond * (now - actor.HoldUntil) / 1000f
+        TakeSnapback(actor);
+        float budget = actor.HoldUntil > actor.LastStepAt ? HeldFloorMetres + RunMetresPerSecond * (now - actor.HoldUntil) / 1000f
+            : actor.LastStepAt == 0 ? StepMetres
             : RunMetresPerSecond * (now - actor.LastStepAt) / 1000f;
         var (wx, wy, wz) = NextWaypoint(actor, pos);
         float leg = MathF.Sqrt((wx - actor.X) * (wx - actor.X) + (wz - actor.Z) * (wz - actor.Z));
@@ -182,10 +183,19 @@ public sealed partial class ScenarioRunner
         actor.LastStepAt = now;
         float x = actor.X + (wx - actor.X) / leg * step, z = actor.Z + (wz - actor.Z) / leg * step;
         float y = Nav(actor)?.WalkHeight(x, z, actor.Y) ?? wy;
-        if (step >= leg - 0.05f && actor.Route.Count > 0) actor.Route.Dequeue();
+        if (leg - step < 0.3f && actor.Route.Count > 0) actor.Route.Dequeue();
         Count("farm-walk");
         await actor.Sender!.SendAsync(() => actor.Bot.WalkAsync(x, y, z, stop: true), ct);
         actor.X = x; actor.Y = y; actor.Z = z;
+        TakeSnapback(actor);
+    }
+
+    /// <summary>A position the server moved the farmer to (received off the farmer's task) replaces its own, and its route.</summary>
+    private static void TakeSnapback(BotActor actor)
+    {
+        if (actor.TakeSnap() is not { } at) return;
+        actor.X = at.X; actor.Y = at.Y; actor.Z = at.Z;
+        actor.Route.Clear();
     }
 
     private const float HeldFloorMetres = 1.5f;
@@ -201,7 +211,12 @@ public sealed partial class ScenarioRunner
             if (MathF.Abs(end.X - target.X) + MathF.Abs(end.Z - target.Z) < 2f) return actor.Route.Peek();
             actor.Route.Clear();
         }
-        if (Nav(actor)?.FindPath(actor.X, actor.Y, actor.Z, target.X, target.Z, maxLeg: 12f, maxNodes: 4000) is { Count: > 0 } path)
+        // Both ends onto walkable ground first, as SceneService.NavProblem and MonsterService do: a monster may stand in a
+        // cell the 1 m grid marks blocked.
+        var nav = Nav(actor);
+        var from = nav?.NearestWalkable(actor.X, actor.Z, actor.Y) ?? (actor.X, actor.Y, actor.Z);
+        var to = nav?.NearestWalkable(target.X, target.Z, target.Y) ?? (target.X, target.Y, target.Z);
+        if (nav?.FindPath(from.X, from.Y, from.Z, to.X, to.Z, maxLeg: 12f, maxNodes: 4000) is { Count: > 0 } path)
         {
             foreach (var point in path) actor.Route.Enqueue(point);
             Count("farm-route");

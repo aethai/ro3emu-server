@@ -31,10 +31,14 @@ public sealed partial class ScenarioRunner
         static long Number(JsonElement row, string field) =>
             row.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt64() : 0;
 
-        // A damaging row released around the caster reaches its _kRange[0]; any other has no area to walk into.
-        static float AreaOf(JsonElement row) => Number(row, "_iDmgType") == 1 && row.TryGetProperty("_kRange", out var range)
+        // A row that deals damage (_kDamageParam1, physical or magic) reaches its _kRange[0] around the caster; a buff has
+        // no area to walk into.
+        static float AreaOf(JsonElement row) => Damages(row) && row.TryGetProperty("_kRange", out var range)
             && range.ValueKind == JsonValueKind.Array && range.GetArrayLength() > 0 && range[0].ValueKind == JsonValueKind.Number
             ? range[0].GetInt64() / 100f : 0;
+
+        static bool Damages(JsonElement row) => row.TryGetProperty("_kDamageParam1", out var ratios)
+            && ratios.ValueKind == JsonValueKind.Array && ratios.EnumerateArray().Any(v => v.ValueKind == JsonValueKind.Number && v.GetDouble() != 0);
     }
 
     /// <summary>The distance to close before casting <paramref name="skill"/>: its reach less half a metre, at least a metre.
