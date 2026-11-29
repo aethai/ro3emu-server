@@ -25,8 +25,27 @@ public sealed class GameAoiSink : IAoiSink
     public Task EnterAsync(GameSession viewer, GameSession subject)
     {
         var view = new AoIViewChangeData();
-        view.Bases.Add(RoleSessionService.PlayerEntity(subject));
+        var entity = RoleSessionService.PlayerEntity(subject);
+        Walking(entity.MovementInfo, subject);
+        view.Bases.Add(entity);
         return viewer.SendGameAsync(SyncAoiView, view);
+    }
+
+    /// <summary>How long after its last walk request a player still counts as walking for a viewer that just got it.</summary>
+    private static readonly TimeSpan WalkStillOn = TimeSpan.FromMilliseconds(1200);
+
+    /// <summary>
+    /// A player who is walking reaches a new viewer already walking (31037 with MoveTypeWalk, as monsters do:
+    /// MonsterUnit.CurrentMovement), not standing until his next 31081; the client starts the walk on the enter
+    /// (LC_UnitManager: OnMovement when moveType is not MoveTypeNone). The player's own ENTITYSELF stays as it is.
+    /// </summary>
+    private static void Walking(MovementInfo info, GameSession subject)
+    {
+        var state = subject.WorldState;
+        if (!state.Walking || subject.Dead || subject.Speed <= 0 || subject.UtcNow - state.LastWalkUtc > WalkStillOn) return;
+        info.MoveType = MovementType.MoveTypeWalk;
+        info.MoveDuration = WalkDurationMs;
+        info.MovementWalk = new MovementWalk { Dir = state.WalkDir, Speed = subject.Speed / 100f, Acc = 0, EndHeight = subject.Position.Y };
     }
 
     public Task MoveAsync(GameSession viewer, GameSession subject, WalkReq walk) =>

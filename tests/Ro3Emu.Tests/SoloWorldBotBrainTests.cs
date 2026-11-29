@@ -97,11 +97,11 @@ public sealed class SoloWorldBotBrainTests
         var asleep = await server.OnLoopAsync(() => { monsters.Engage(monster, bot); return Task.FromResult(monster.Target); });
         Assert.Null(asleep); // nobody sees the map: the bot takes no part in a fight
 
-        var awake = await server.OnLoopAsync(() =>
+        var awake = await server.OnLoopAsync(async () =>
         {
-            director.Brain!.Wake(bot.WorldScene);
+            await director.Brain!.WakeAsync(bot.WorldScene);
             monsters.Engage(monster, bot);
-            return Task.FromResult(monster.Target);
+            return monster.Target;
         });
         Assert.Same(bot, awake);
     }
@@ -111,20 +111,28 @@ public sealed class SoloWorldBotBrainTests
     {
         await using var server = await TestServer.StartClientAsync(o =>
         {
-            o.SoloWorld.Bots = 6;
+            o.SoloWorld.Bots = 40;
             o.SoloWorld.Towns = [10100]; // Prontera
-            o.SoloWorld.Fields = []; // all six in town
+            o.SoloWorld.Fields = []; // all of them in town
         });
-        await server.Service<BotDirector>().Started.WaitAsync(TimeSpan.FromSeconds(60));
-        // As when a player starts entering Prontera (SceneService.PlayerEntering).
-        await server.OnLoopAsync(() => server.Service<BotDirector>().Brain!.Wake(10100));
-        var starts = await server.OnLoopAsync(() => Task.FromResult(
-            server.Service<BotDirector>().Online.ToDictionary(b => b, b => b.Position.Clone())));
-        await RunLoopAsync(server, TimeSpan.FromSeconds(20)); // long enough that unlucky rolls (meditating, turning) still leave 3 walking
+        var director = server.Service<BotDirector>();
+        await director.Started.WaitAsync(TimeSpan.FromSeconds(90));
+        // As when a player starts entering Prontera (SceneService.PlayerEntering): every bot takes a state at once, a share
+        // of them already walking between the town's places, none waiting for a path search (that froze bots for seconds).
+        await server.OnLoopAsync(() => director.Brain!.WakeAsync(10100));
+        var phases = await server.OnLoopAsync(() => Task.FromResult(director.Online.Select(BotBrain.PhaseOf).ToArray()));
+        Assert.DoesNotContain(BotMind.Phase.Asleep, phases);
+        Assert.DoesNotContain(BotMind.Phase.Planning, phases);
+        int walking = phases.Count(p => p == BotMind.Phase.Walking);
+        Assert.True(walking >= 6, $"only {walking} of 40 bots were walking when the player arrived");
+        var nav = server.Service<Ro3Emu.Server.Maps.WorldData>().Map(10100)!.Nav!;
+        var standing = await server.OnLoopAsync(() => Task.FromResult(director.Online.Select(b => b.Position.Clone()).ToArray()));
+        Assert.All(standing, at => Assert.True(nav.IsWalkable(at.X, at.Y, at.Z), $"a bot was placed off the ground at {at}"));
+        var starts = await server.OnLoopAsync(() => Task.FromResult(director.Online.ToDictionary(b => b, b => b.Position.Clone())));
+        await RunLoopAsync(server, TimeSpan.FromSeconds(20));
         int moved = await server.OnLoopAsync(() => Task.FromResult(starts.Count(p =>
             MathF.Abs(p.Key.Position.X - p.Value.X) + MathF.Abs(p.Key.Position.Z - p.Value.Z) > 1)));
-        // Most bots walk: straight paths too (one waypoint), not only those around an obstacle.
-        Assert.True(moved >= 3, $"only {moved} of 6 bots walked");
+        Assert.True(moved >= 8, $"only {moved} of 40 bots walked");
         Assert.Equal(0, server.Service<AccountStore>().BotWrites);
     }
 }

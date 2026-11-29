@@ -80,8 +80,9 @@ public sealed partial class SceneService(
     public Func<GameSession, long, int>? PreferredLine { get; set; }
     public SyncHook<RuntimeMapKey> PublicLineOpened { get; } = new("Scene.PublicLineOpened");
     /// <summary>A real player starts entering a public map: its line and monsters are ready, its client has not been told
-    /// to load it yet. In-process bots of that map wake here, so the player never sees them start moving.</summary>
-    public SyncHook<RuntimeMapKey> PlayerEntering { get; } = new("Scene.PlayerEntering");
+    /// to load it yet. In-process bots of that map wake here, so the player never sees them start moving; their new places
+    /// are set before this returns, so the player's first view of the map already has them.</summary>
+    public AsyncHook<RuntimeMapKey> PlayerEntering { get; } = new("Scene.PlayerEntering");
 
     /// <summary>
     /// Sends the player to <paramref name="scene"/> at <paramref name="at"/> (default: the map's born point). Walks are
@@ -191,7 +192,15 @@ public sealed partial class SceneService(
                     if (s.Handoff == handoff && !s.WorldState.SceneRecoveryRequired) RequireReconnect(s, handoff);
                     return false;
                 }
-                if (!s.IsBot) PlayerEntering.Invoke(destination);
+                if (!s.IsBot)
+                {
+                    await PlayerEntering.InvokeAsync(destination);
+                    if (!CurrentTransfer())
+                    {
+                        if (s.Handoff == handoff && !s.WorldState.SceneRecoveryRequired) RequireReconnect(s, handoff);
+                        return false;
+                    }
+                }
             }
             log.LogInformation("{Name} -> scene {Scene} {Map} at {X:F1} {Y:F1} {Z:F1}", s.Role?.Name, scene, data.MapName(scene), arrival.X, arrival.Y, arrival.Z);
             await s.SendGameAsync(MsgId.SwitchSceneLine, new SwitchSceneLineResp

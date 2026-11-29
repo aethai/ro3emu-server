@@ -53,4 +53,6 @@ public readonly partial record struct NPCConfig(JsonElement Row)
     [ConfigField("_kTitle")] public partial JsonElement? Title { get; }
     [ConfigField("_kTopHatredBuff")] public partial long[] TopHatredBuff { get; }
     [ConfigField("_kShowIcon")] public partial string ShowIcon { get; }
+    /// <summary>Where the client shows the NPC (2 the map, 3 the minimap; Lua_CFG_NPCConfig): the ones players are meant to find.</summary>
+    [ConfigField("_kShow")] public partial long[] Show { get; }
 }
