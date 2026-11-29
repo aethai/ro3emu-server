@@ -78,6 +78,16 @@ public sealed class ServerMetrics : IDisposable
         counts.AddOrUpdate(counts.Count < 512 ? key : "(other)", 1, static (_, n) => n + 1);
     }
 
+    /// <summary>Every loop item's time, by the work it ran (bounded to 256 names): what the loop spends its time on beyond
+    /// tickers and message handlers (await continuations, posted work).</summary>
+    public void RecordItemWork(string name, double durationMs)
+    {
+        var work = Current.ItemWork;
+        if (!work.TryGetValue(name, out var histogram))
+            histogram = work.GetOrAdd(work.Count < 256 ? name : "(other)", static _ => new());
+        histogram.Record(durationMs);
+    }
+
     /// <summary>Loop items over 10 ms, by the work they ran (bounded to 256 names).</summary>
     public void RecordSlowItem(string name, double durationMs) =>
         Current.SlowItems.GetOrAdd(Current.SlowItems.Count < 256 ? name : "(other)", static _ => new()).Record(durationMs);
@@ -180,6 +190,7 @@ public sealed class ServerMetrics : IDisposable
                 tickerDurationMs = e.TickerDurationMs.Snapshot(),
                 tickers = e.Tickers.ToDictionary(x => x.Key, x => x.Value.Snapshot()),
                 slowItems = e.SlowItems.ToDictionary(x => x.Key, x => x.Value.Snapshot()),
+                itemWork = e.ItemWork.ToDictionary(x => x.Key, x => x.Value.Snapshot()),
                 dbCallSites = e.DbCallSites.ToDictionary(x => x.Key, x => x.Value),
             },
             inbound = e.Inbound.ToDictionary(x => x.Key, x => new
@@ -282,6 +293,7 @@ public sealed class ServerMetrics : IDisposable
         public readonly ConcurrentDictionary<string, DatabaseMetrics> Database = new();
         public readonly ConcurrentDictionary<string, FixedHistogram> Tickers = new();
         public readonly ConcurrentDictionary<string, FixedHistogram> SlowItems = new();
+        public readonly ConcurrentDictionary<string, FixedHistogram> ItemWork = new();
         public readonly ConcurrentDictionary<string, long> DbCallSites = new();
         public readonly ConcurrentDictionary<string, long> HookErrors = new();
         public long BusyTicks, Overruns, FramesIn, FramesOut, SocketSends, BytesIn, BytesOut, PartialSends, WriterErrors, Commits, Exceptions, ErrorLogs, DatabaseProfileErrors;

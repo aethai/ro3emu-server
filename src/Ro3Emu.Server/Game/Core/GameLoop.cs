@@ -613,8 +613,13 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                     long finished = Stopwatch.GetTimestamp();
                     itemTicks += finished - started; items++;
                     _metrics?.RecordQueueItem(item.EnqueuedAt, started, finished);
-                    if (_metrics != null && Stopwatch.GetElapsedTime(started, finished).TotalMilliseconds >= SlowItemMs)
-                        _metrics.RecordSlowItem(Describe(item.Callback, item.State), Stopwatch.GetElapsedTime(started, finished).TotalMilliseconds);
+                    if (_metrics != null)
+                    {
+                        string work = WorkName(item.Callback, item.State);
+                        double ms = Stopwatch.GetElapsedTime(started, finished).TotalMilliseconds;
+                        _metrics.RecordItemWork(work, ms);
+                        if (ms >= SlowItemMs) _metrics.RecordSlowItem(work, ms);
+                    }
                 }
                 else if (!_queue.IsCompleted) waiter.Wait(_nextTick - Now);
             }
@@ -647,29 +652,6 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         foreach (var group in _queue.ToArray().GroupBy(i => Describe(i.Callback, i.State)).OrderByDescending(g => g.Count()).Take(5))
             _metrics!.RecordSlowItem("queue burst: " + group.Key, group.Count());
     }
-
-    /// <summary>A name for a slow work item (reflection only on the slow path): the async method a continuation
-    /// resumes, or the delegate a Post/InvokeAsync closure wraps.</summary>
-    private static string Describe(SendOrPostCallback callback, object? state)
-    {
-        object? target = state ?? callback.Target;
-        if (target == null) return callback.Method.DeclaringType?.Name + "." + callback.Method.Name;
-        // An await continuation posts the state machine's MoveNext as a plain Action: name what it resumes.
-        if (target is Delegate posted)
-        {
-            if (!IsStateMachine(posted.Target?.GetType()))
-                return (posted.Method.DeclaringType?.FullName?.Split('.').Last() ?? "?") + "." + posted.Method.Name;
-            target = posted.Target!;
-        }
-        var type = target.GetType();
-        if (IsStateMachine(type)) return type.GetGenericArguments().Last().FullName?.Split('.').Last() ?? type.Name;
-        foreach (var field in type.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
-            if (field.GetValue(target) is Delegate inner && inner.Method.DeclaringType != typeof(GameLoop))
-                return (inner.Method.DeclaringType?.FullName?.Split('.').Last() ?? "?") + "." + inner.Method.Name;
-        return type.FullName?.Split('.').Last() ?? type.Name;
-    }
-
-    private static bool IsStateMachine(Type? type) => type is { IsGenericType: true } && type.Name.StartsWith("AsyncStateMachineBox", StringComparison.Ordinal);
 
     /// <summary>Counts the work the loop runs: each queued item, timer and ticker gets a new number. A memo keyed by it
     /// (CharacterService.Stats) can never outlive the work it was made in.</summary>

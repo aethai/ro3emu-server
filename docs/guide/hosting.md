@@ -85,6 +85,10 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
 - **Writer cache:** the database writer keeps a 256 MB SQLite page cache (`Ro3Emu__WriterCacheMegabytes`). On a realm of
   several GB a smaller one misses on the receipt, ledger and item indexes, and every miss is a disk read inside a write
   that other saves wait behind. `/ro3emu/metrics` shows where the writer spends its time (`database.routedAccess.writerByLabel`).
+- **Loop profile in the log:** every 10 minutes (`Ro3Emu__LoopProfileLogMinutes`, `0` off) the server logs where the game
+  loop spent that interval: busy share, tick p50/p99, overruns, CPU, gen2 GC and memory, then the tickers, messages and
+  work items (await continuations and posted work, by the method they run) that took the most loop time, and the loop's
+  waits on the database. Attach a few of these lines to a performance report: they show what grew with uptime or players.
 - **Database size:** every reward, purchase and activity writes a receipt so a lost or repeated request is never paid
   twice. A retry comes within seconds, so receipts older than a day are trimmed to their hashes every hour, in small
   batches that run only while no game save is waiting (`Ro3Emu__ReceiptRetention__Days`, 1, `__BatchSize`, `__IntervalMinutes`; `Days` 0 keeps them whole).

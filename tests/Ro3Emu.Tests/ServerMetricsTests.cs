@@ -24,6 +24,39 @@ public sealed class ServerMetricsTests
             }
         }))).WaitAsync(TimeSpan.FromSeconds(30));
     }
+    private static Task FirstPostedWork() => Task.CompletedTask;
+    private static Task SecondPostedWork() => Task.CompletedTask;
+
+    private static async Task ResumedWork()
+    {
+        await Task.Yield();
+    }
+
+    [Fact]
+    public async Task LoopItemWorkIsTimedByWhatEachItemRan()
+    {
+        using var metrics = new ServerMetrics(observeRuntime: false);
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance, metrics);
+        await loop.StartAsync(default);
+        // Posts share one closure type: the name must come from the work it carries, not from the first post seen.
+        for (int i = 0; i < 3; i++) loop.Post(FirstPostedWork);
+        loop.Post(SecondPostedWork);
+        await loop.InvokeAsync(ResumedWork);
+        int captured = 0; // a capturing lambda runs from a closure class nested in this test class
+        await loop.InvokeAsync(() => { captured++; return Task.CompletedTask; });
+        Assert.Equal(1, captured);
+        await loop.InvokeAsync(() => Task.CompletedTask); // the item before it is recorded once this one runs
+        var work = Snapshot(metrics).GetProperty("loop").GetProperty("itemWork");
+        var names = work.EnumerateObject().Select(x => x.Name).ToList();
+        Assert.Contains("ServerMetricsTests." + nameof(FirstPostedWork), names);
+        Assert.Contains("ServerMetricsTests." + nameof(SecondPostedWork), names);
+        // Through InvokeAsync's own wrappers to the caller's method, and the await continuation to the method it resumes.
+        Assert.Contains("ServerMetricsTests." + nameof(ResumedWork), names);
+        Assert.Contains("ServerMetricsTests." + nameof(LoopItemWorkIsTimedByWhatEachItemRan), names);
+        Assert.DoesNotContain(names, n => n.StartsWith("GameLoop", StringComparison.Ordinal) || n.Contains('<', StringComparison.Ordinal));
+        Assert.Equal(3, work.GetProperty("ServerMetricsTests." + nameof(FirstPostedWork)).GetProperty("count").GetInt64());
+    }
+
     private static JsonElement Snapshot(ServerMetrics metrics) => JsonSerializer.SerializeToElement(metrics.Snapshot(), WebJson);
 
     [Fact]

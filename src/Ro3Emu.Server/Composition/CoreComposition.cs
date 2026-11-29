@@ -53,6 +53,7 @@ internal static partial class CoreComposition
         services.AddHostedService<RealmStartupService>();
         // Starts before the loop: by then the host has built every hosted service and, through them, every ticker.
         services.AddHostedService<GameLoopTickers>();
+        services.AddHostedService<Diagnostics.LoopProfileLog>();
         services.AddHostedService(sp => sp.GetRequiredService<GameLoop>());
         services.AddSingleton<AccountStore>();
         services.AddSingleton<RoleStore>();
