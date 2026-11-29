@@ -23,8 +23,10 @@ namespace Ro3Emu.ClientHooks
     /// <item>Upgrades URP pipeline to 4K shadows, 4 shadow cascades, Soft Shadows High, and additional light shadows.</item>
     /// <item>Enables SMAA High anti-aliasing + FSR Contrast Adaptive Sharpening (RCAS).</item>
     /// <item>Forces 16x anisotropic filtering and removes aggressive mobile mipmap limits.</item>
-    /// <item>Unlocks cinematic post-processing: UEBloom with sun merge, screen-space rim lighting, cloud shadows, SSR, and dynamic close-up Bokeh DOF.</item>
+    /// <item>Unlocks post-processing: bloom, cloud shadows and SSR.</item>
     /// <item>Neutralizes client dynamic downgrade heuristics.</item>
+    /// <item>Off by default: until the player turns it on (F10, /gfx), it changes nothing in the client. /gfx off turns it
+    /// off again; the client's own settings come back on the next start.</item>
     /// <item>Live switching via F10 or /gfx chat command with persistent PlayerPrefs.</item>
     /// <item>Integrated performance profiler HUD (F9) and automated 3-stage comparative benchmark (F8 / /gfx bench).</item>
     /// </list>
@@ -59,7 +61,10 @@ namespace Ro3Emu.ClientHooks
         private const int BenchmarkFramesPerStage = 240;
         private const int BenchmarkWarmupFrames = 30;
 
-        private static Preset _currentPreset = Preset.Cinematic;
+        private static Preset _currentPreset = Preset.Enhanced;
+        // Off until the player turns it on (F10, /gfx) or a saved choice says so: the stock client is untouched until then.
+        private static bool _enabled;
+        private static bool _luaPatched;
         private static bool _initialized;
         private static int _frameCounter;
         private static Obf_R.Obf_ff _globalLua;
@@ -86,6 +91,7 @@ namespace Ro3Emu.ClientHooks
         private static int _benchmarkStage; // 0=Vanilla, 1=Enhanced, 2=Cinematic
         private static int _benchmarkFrameInStage;
         private static Preset _preBenchmarkPreset;
+        private static bool _preBenchmarkEnabled;
         private static readonly List<float> StageDeltaTimes = new List<float>(BenchmarkFramesPerStage + 60);
         private static readonly List<long> StageDrawCalls = new List<long>(BenchmarkFramesPerStage + 60);
         private static readonly List<long> StageTriangles = new List<long>(BenchmarkFramesPerStage + 60);
@@ -95,6 +101,8 @@ namespace Ro3Emu.ClientHooks
 
         private delegate object SendMsg(object chIdx, object chId, object winType, object sendType, object text, object extra, object cd);
         private static readonly SendMsg SendWrapper = SendChat;
+        // Kept alive here: Lua holds pushed delegates only weakly through xLua's object pool.
+        private static readonly Action NoDynamicQuality = () => { };
         private static Obf_R.Obf_Ef _originalSend;
         private static bool _chatHooked;
         private static float _autoBenchmarkTriggerTime = -1f;
@@ -105,10 +113,17 @@ namespace Ro3Emu.ClientHooks
         /// <summary>Called from UiTweaks.Tick every frame.</summary>
         public static void Tick()
         {
+            try { TickCore(); }
+            catch (Exception e) { Debug.LogWarning("[Ro3Emu.Graphics] " + e.Message); }
+        }
+
+        private static void TickCore()
+        {
             if (!_initialized)
             {
                 Init();
             }
+            if (!_enabled) { CheckInput(); return; }
 
             if (_autoBenchmarkTriggerTime > 0f && Time.unscaledTime >= _autoBenchmarkTriggerTime && !_benchmarkActive)
             {
@@ -124,77 +139,24 @@ namespace Ro3Emu.ClientHooks
                 TickBenchmark();
             }
 
-            // Every 30th frame: ensure newly spawned entities have 3D shadows and attempt LODX once
-            if (++_frameCounter % 30 == 0)
+            // Every 120th frame (about 1-2 s): newly spawned entities get 3D shadows and LODX once. A scan of every renderer
+            // costs a frame spike on crowded maps, so not more often.
+            if (++_frameCounter % 120 == 0)
             {
                 UpdateCharacterVisuals();
             }
         }
 
-        /// <summary>
-        /// Picks the default preset from hardware. Integrated GPUs (Intel Iris/UHD,
-        /// AMD Radeon 6xxM/7xxM iGPU names) and low-VRAM discrete cards get Vanilla;
-        /// discrete GPUs default to Cinematic. Only used when the player has never
-        /// chosen a preset (no PlayerPrefs and no ro3emu/graphics.txt).
-        /// </summary>
-        private static Preset DetectDefaultPreset()
-        {
-            try
-            {
-                string gpu = SystemInfo.graphicsDeviceName ?? "";
-                int vramMb = SystemInfo.graphicsMemorySize;
-                string g = gpu.ToLowerInvariant();
-
-                // Intel integrated graphics: Iris Xe, UHD, HD Graphics
-                if (g.Contains("iris") || g.Contains("uhd graphics") || g.Contains("hd graphics"))
-                {
-                    Debug.Log("[Ro3Emu.Graphics] Modern iGPU detected (" + gpu + "), default preset: Enhanced");
-                    return Preset.Enhanced;
-                }
-
-                // AMD integrated: "AMD Radeon(TM) 680M/780M" style names carry an M-suffix iGPU series
-                if (g.Contains("radeon") && (g.Contains(" graphics") || System.Text.RegularExpressions.Regex.IsMatch(g, @"radeon\(tm\) \d{3}m\b")))
-                {
-                    Debug.Log("[Ro3Emu.Graphics] Modern AMD iGPU detected (" + gpu + "), default preset: Enhanced");
-                    return Preset.Enhanced;
-                }
-
-                // Low-VRAM discrete cards (< 4 GB) also stay on Vanilla
-                if (vramMb > 0 && vramMb < 4096)
-                {
-                    Debug.Log("[Ro3Emu.Graphics] Low VRAM (" + vramMb + " MB), default preset: Vanilla");
-                    return Preset.Vanilla;
-                }
-            }
-            catch { }
-            return Preset.Cinematic;
-        }
-
         private static void Init()
         {
             _initialized = true;
+            // A preset counts only when the player chose one (PlayerPrefs, or RO3EMU_GRAPHICS_PRESET); -1 is "off".
             int saved = -1;
             string envPreset = Environment.GetEnvironmentVariable("RO3EMU_GRAPHICS_PRESET");
-            if (!string.IsNullOrEmpty(envPreset) && int.TryParse(envPreset, out int ep))
-            {
-                saved = ep;
-            }
-            else
-            {
-                try
-                {
-                    string cfgFile = Path.Combine(Application.dataPath, "..", "ro3emu", "graphics.txt");
-                    if (File.Exists(cfgFile))
-                    {
-                        var lines = File.ReadAllLines(cfgFile);
-                        if (lines.Length > 0 && int.TryParse(lines[0].Trim(), out int fp)) saved = fp;
-                        if (lines.Length > 1 && int.TryParse(lines[1].Trim(), out int fHud)) _showPerfHud = fHud == 1;
-                    }
-                }
-                catch { }
-            }
-            if (saved < 0) saved = PlayerPrefs.GetInt(PrefKey, (int)DetectDefaultPreset());
-            _currentPreset = (Preset)Mathf.Clamp(saved, 0, 2);
+            if (!string.IsNullOrEmpty(envPreset) && int.TryParse(envPreset, out int ep)) saved = ep;
+            else if (PlayerPrefs.HasKey(PrefKey)) saved = PlayerPrefs.GetInt(PrefKey, -1);
+            _enabled = saved is >= 0 and <= 2;
+            if (_enabled) _currentPreset = (Preset)saved;
 
             string envHud = Environment.GetEnvironmentVariable("RO3EMU_GRAPHICS_FPS_HUD");
             if (!string.IsNullOrEmpty(envHud) && (envHud == "1" || envHud.Equals("true", StringComparison.OrdinalIgnoreCase)))
@@ -202,17 +164,12 @@ namespace Ro3Emu.ClientHooks
                 _showPerfHud = true;
             }
 
-            try
+            // Only an explicit RO3EMU_AUTO_BENCHMARK=1 runs the benchmark by itself (for scripted measurements).
+            if (_enabled && Environment.GetEnvironmentVariable("RO3EMU_AUTO_BENCHMARK") == "1")
             {
-                string autoFlag = Path.Combine(Application.dataPath, "..", "ro3emu", "run_benchmark.flag");
-                if (File.Exists(autoFlag) || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("RO3EMU_AUTO_BENCHMARK")))
-                {
-                    try { if (File.Exists(autoFlag)) File.Delete(autoFlag); } catch { }
-                    _autoBenchmarkTriggerTime = Time.unscaledTime + 8f;
-                    Debug.Log("[Ro3Emu.Graphics] Automated benchmark scheduled to run in 8s");
-                }
+                _autoBenchmarkTriggerTime = Time.unscaledTime + 8f;
+                Debug.Log("[Ro3Emu.Graphics] Automated benchmark scheduled to run in 8s");
             }
-            catch { }
 
             InitRecorders();
 
@@ -227,6 +184,7 @@ namespace Ro3Emu.ClientHooks
             {
                 UnityEngine.SceneManagement.SceneManager.sceneLoaded += (scene, mode) =>
                 {
+                    if (!_enabled) return;
                     ProcessedLodRenderers.Clear();
                     _vanillaSweepDone = false;
                     MaintainPipeline();
@@ -234,8 +192,8 @@ namespace Ro3Emu.ClientHooks
             }
             catch { }
 
-            ApplyCurrentPreset(false);
-            Debug.Log("[Ro3Emu.Graphics] Enhancer initialized in preset: " + _currentPreset + ", HUD: " + (_showPerfHud ? "ON" : "OFF"));
+            if (_enabled) ApplyCurrentPreset(false);
+            Debug.Log("[Ro3Emu.Graphics] Enhancer initialized: " + (_enabled ? _currentPreset.ToString() : "off") + ", HUD: " + (_showPerfHud ? "ON" : "OFF"));
         }
 
         private static void InitRecorders()
@@ -282,8 +240,16 @@ namespace Ro3Emu.ClientHooks
         public static void Install(Obf_R.Obf_ff global)
         {
             _globalLua = global;
-            PatchLuaQuality(global);
+            _luaPatched = false;
+            if (_enabled) PatchLuaQualityOnce();
             HookChat(global);
+        }
+
+        private static void PatchLuaQualityOnce()
+        {
+            if (_luaPatched || _globalLua == null) return;
+            _luaPatched = true;
+            PatchLuaQuality(_globalLua);
         }
 
         private static void PatchLuaQuality(Obf_R.Obf_ff global)
@@ -300,8 +266,7 @@ namespace Ro3Emu.ClientHooks
                     ctrl.Obf_luA<string, object>("m_iLocalPlayerLevel", (long)1);
                     ctrl.Obf_luA<string, object>("m_iMonsterQualityLevel", (long)1);
 
-                    Action emptyAction = () => { };
-                    ctrl.Obf_luA<string, Action>("UpdateDynamicQuality", emptyAction);
+                    ctrl.Obf_luA<string, Action>("UpdateDynamicQuality", NoDynamicQuality);
 
                     var getQualityType = ctrl.Obf_RuA<Obf_R.Obf_Ef>("GetQualityType");
                     var lodRes = getQualityType?.Obf_HuA(ctrl, (long)5); // 5 = QS_LodLevelCtrl
@@ -369,7 +334,8 @@ namespace Ro3Emu.ClientHooks
                 }
 
                 string arg = parts[1].ToLowerInvariant();
-                if (arg == "0" || arg == "vanilla" || arg == "off") SetPreset(Preset.Vanilla);
+                if (arg == "off") TurnOff();
+                else if (arg == "0" || arg == "vanilla" || arg == "low") SetPreset(Preset.Vanilla);
                 else if (arg == "1" || arg == "enhanced" || arg == "med") SetPreset(Preset.Enhanced);
                 else if (arg == "2" || arg == "cinematic" || arg == "ultra" || arg == "high") SetPreset(Preset.Cinematic);
                 else if (arg == "bench" || arg == "benchmark" || arg == "test") StartBenchmark();
@@ -377,7 +343,7 @@ namespace Ro3Emu.ClientHooks
                 else if (arg == "report") { _showBenchmarkModal = true; }
                 else
                 {
-                    ShowNotice("Usage: /gfx [vanilla | enhanced | cinematic | bench | perf]");
+                    ShowNotice("Usage: /gfx [off | vanilla | enhanced | cinematic | bench | perf | report]");
                 }
                 return null;
             }
@@ -413,29 +379,31 @@ namespace Ro3Emu.ClientHooks
         public static void CyclePreset()
         {
             if (_benchmarkActive) return;
-            Preset next = _currentPreset switch
-            {
-                Preset.Vanilla => Preset.Enhanced,
-                Preset.Enhanced => Preset.Cinematic,
-                _ => Preset.Vanilla
-            };
-            SetPreset(next);
+            if (!_enabled) { SetPreset(Preset.Enhanced); return; }
+            if (_currentPreset == Preset.Vanilla) { TurnOff(); return; }
+            SetPreset(_currentPreset == Preset.Enhanced ? Preset.Cinematic : Preset.Vanilla);
+        }
+
+        /// <summary>Back to the client's own settings: nothing is applied any more, and the next start keeps them. The values
+        /// already changed in this run stay until the client restarts (they are not snapshotted).</summary>
+        public static void TurnOff()
+        {
+            if (_benchmarkActive) return;
+            _enabled = false;
+            PlayerPrefs.SetInt(PrefKey, -1);
+            PlayerPrefs.Save();
+            ShowNotice("Graphics enhancer off: the client's own settings return after a restart");
         }
 
         public static void SetPreset(Preset preset, bool notify = true)
         {
             _currentPreset = preset;
+            _enabled = true;
+            PatchLuaQualityOnce();
             if (!_benchmarkActive)
             {
                 PlayerPrefs.SetInt(PrefKey, (int)_currentPreset);
                 PlayerPrefs.Save();
-                try
-                {
-                    string ro3emuDir = Path.Combine(Application.dataPath, "..", "ro3emu");
-                    Directory.CreateDirectory(ro3emuDir);
-                    File.WriteAllText(Path.Combine(ro3emuDir, "graphics.txt"), $"{(int)_currentPreset}\n{(_showPerfHud ? 1 : 0)}", System.Text.Encoding.UTF8);
-                }
-                catch { }
             }
 
             ProcessedLodRenderers.Clear();
@@ -452,9 +420,9 @@ namespace Ro3Emu.ClientHooks
             {
                 string desc = _currentPreset switch
                 {
-                    Preset.Vanilla => "Vanilla (Stock Mobile Quality)",
+                    Preset.Vanilla => "Vanilla (the mobile settings)",
                     Preset.Enhanced => "Enhanced (LODX ShowBase + 4K Shadows + SMAA + 16x Aniso)",
-                    Preset.Cinematic => "Cinematic (Ultra Shaders + UEBloom + Rim Light + Cloud Shadows + Bokeh DoF)",
+                    Preset.Cinematic => "Cinematic (ultra shaders + bloom + cloud shadows + SSR)",
                     _ => _currentPreset.ToString()
                 };
                 ShowNotice("Graphics: " + desc);
@@ -466,6 +434,7 @@ namespace Ro3Emu.ClientHooks
             if (_benchmarkActive) return;
             _benchmarkActive = true;
             _preBenchmarkPreset = _currentPreset;
+            _preBenchmarkEnabled = _enabled;
             _benchmarkStage = 0;
             _benchmarkFrameInStage = 0;
             StageDeltaTimes.Clear();
@@ -567,6 +536,7 @@ namespace Ro3Emu.ClientHooks
         {
             _benchmarkActive = false;
             SetPreset(_preBenchmarkPreset, false);
+            if (!_preBenchmarkEnabled) TurnOff(); // a benchmark from off leaves it off
 
             _benchmarkReportSummary = BuildBenchmarkMarkdownReport();
             SaveBenchmarkReport(_benchmarkReportSummary);
@@ -598,21 +568,22 @@ namespace Ro3Emu.ClientHooks
 
             if (v != null && e != null && c != null)
             {
-                float fpsDelta = ((c.AvgFps - v.AvgFps) / v.AvgFps) * 100f;
+                static float Pct(float now, float baseline) => baseline > 0.001f ? (now - baseline) / baseline * 100f : 0f;
+                float fpsDelta = Pct(c.AvgFps, v.AvgFps);
                 float msDelta = c.AvgFrametimeMs - v.AvgFrametimeMs;
 
                 sb.AppendLine($"| **Average FPS** | **{v.AvgFps:F1} FPS** | **{e.AvgFps:F1} FPS** | **{c.AvgFps:F1} FPS** | {fpsDelta:+0.0;-0.0}% |");
-                sb.AppendLine($"| **1% Low FPS** | {v.OnePercentLowFps:F1} FPS | {e.OnePercentLowFps:F1} FPS | {c.OnePercentLowFps:F1} FPS | {((c.OnePercentLowFps - v.OnePercentLowFps)/v.OnePercentLowFps)*100f:+0.0;-0.0}% |");
-                sb.AppendLine($"| **0.1% Low FPS** | {v.ZeroPointOnePercentLowFps:F1} FPS | {e.ZeroPointOnePercentLowFps:F1} FPS | {c.ZeroPointOnePercentLowFps:F1} FPS | {((c.ZeroPointOnePercentLowFps - v.ZeroPointOnePercentLowFps)/v.ZeroPointOnePercentLowFps)*100f:+0.0;-0.0}% |");
+                sb.AppendLine($"| **1% Low FPS** | {v.OnePercentLowFps:F1} FPS | {e.OnePercentLowFps:F1} FPS | {c.OnePercentLowFps:F1} FPS | {Pct(c.OnePercentLowFps, v.OnePercentLowFps):+0.0;-0.0}% |");
+                sb.AppendLine($"| **0.1% Low FPS** | {v.ZeroPointOnePercentLowFps:F1} FPS | {e.ZeroPointOnePercentLowFps:F1} FPS | {c.ZeroPointOnePercentLowFps:F1} FPS | {Pct(c.ZeroPointOnePercentLowFps, v.ZeroPointOnePercentLowFps):+0.0;-0.0}% |");
                 sb.AppendLine($"| **Avg Frame Time** | {v.AvgFrametimeMs:F2} ms | {e.AvgFrametimeMs:F2} ms | {c.AvgFrametimeMs:F2} ms | {msDelta:+0.00;-0.00} ms |");
                 sb.AppendLine($"| **P99 Frame Time** | {v.P99FrametimeMs:F2} ms | {e.P99FrametimeMs:F2} ms | {c.P99FrametimeMs:F2} ms | {c.P99FrametimeMs - v.P99FrametimeMs:+0.00;-0.00} ms |");
-                sb.AppendLine($"| **Frame Time Jitter (σ)** | {v.FrametimeStdDev:F2} ms | {e.FrametimeStdDev:F2} ms | {c.FrametimeStdDev:F2} ms | {(c.FrametimeStdDev <= 1.5f ? "Estable" : "Fluctuante")} |");
+                sb.AppendLine($"| **Frame Time Jitter (σ)** | {v.FrametimeStdDev:F2} ms | {e.FrametimeStdDev:F2} ms | {c.FrametimeStdDev:F2} ms | {(c.FrametimeStdDev <= 1.5f ? "Stable" : "Unstable")} |");
                 sb.AppendLine($"| **Draw Calls (Batches)** | {v.AvgDrawCalls} | {e.AvgDrawCalls} | {c.AvgDrawCalls} | {(c.AvgDrawCalls > 0 ? $"+{c.AvgDrawCalls - v.AvgDrawCalls}" : "N/A")} |");
-                sb.AppendLine($"| **Triangles Rendered** | {(v.AvgTriangles > 0 ? $"{v.AvgTriangles / 1000f:F1}K" : "N/A")} | {(e.AvgTriangles > 0 ? $"{e.AvgTriangles / 1000f:F1}K" : "N/A")} | {(c.AvgTriangles > 0 ? $"{c.AvgTriangles / 1000f:F1}K" : "N/A")} | {(v.AvgTriangles > 0 ? $"+{((c.AvgTriangles - v.AvgTriangles)/(float)v.AvgTriangles)*100f:F1}%" : "LODX Mesh Density")} |");
-                sb.AppendLine("| **Shadow Cascades** | 1 (2048px) | 4 (4096px) | 4 (4096px) | +300% Nitidez Sombras |");
-                sb.AppendLine("| **Character Shadows** | Blob Quad Móvil | Sombras 3D Reales | Sombras 3D Reales | Contacto de suelo real |");
-                sb.AppendLine("| **Anti-Aliasing** | FXAA Borroso | SMAA High | SMAA High + FSR RCAS | Bordes nítidos sin ghosting |");
-                sb.AppendLine("| **Post-Procesado** | Básico móvil | Optimizado | UEBloom + Rim + DOF + Nubes | Fidelidad cinematográfica |");
+                sb.AppendLine($"| **Triangles Rendered** | {(v.AvgTriangles > 0 ? $"{v.AvgTriangles / 1000f:F1}K" : "N/A")} | {(e.AvgTriangles > 0 ? $"{e.AvgTriangles / 1000f:F1}K" : "N/A")} | {(c.AvgTriangles > 0 ? $"{c.AvgTriangles / 1000f:F1}K" : "N/A")} | {(v.AvgTriangles > 0 ? $"+{Pct(c.AvgTriangles, v.AvgTriangles):F1}%" : "LODX Mesh Density")} |");
+                sb.AppendLine("| **Shadow Cascades** | 1 (2048px) | 4 (4096px) | 4 (4096px) | Sharper shadows |");
+                sb.AppendLine("| **Character Shadows** | Mobile blob quad | Real 3D shadows | Real 3D shadows | Ground contact |");
+                sb.AppendLine("| **Anti-Aliasing** | FXAA | SMAA High | SMAA High + FSR RCAS | Sharp edges without ghosting |");
+                sb.AppendLine("| **Post-processing** | Mobile basic | SMAA, bloom | Bloom, cloud shadows, SSR | |");
             }
             return sb.ToString();
         }
@@ -624,8 +595,6 @@ namespace Ro3Emu.ClientHooks
                 string dir = Path.Combine(Application.dataPath, "..", "ro3emu");
                 Directory.CreateDirectory(dir);
                 File.WriteAllText(Path.Combine(dir, "benchmark_report.md"), report);
-                File.WriteAllText(Path.Combine(dir, "benchmark_report.txt"), report);
-                File.WriteAllText(Path.Combine(dir, "benchmark_done.flag"), "done");
             }
             catch { }
         }
@@ -677,17 +646,15 @@ namespace Ro3Emu.ClientHooks
 
                     if (wantOff)
                     {
-                        if (pr.enabled || (bool)typeof(RD_PlanarReflections)
-                                .GetField("m_IsReflectionEnabled", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-                                ?.GetValue(pr))
+                        // The flag lives on the nested settings (RD_PlanarReflections.ReflectionSetting).
+                        if (pr.enabled || pr.m_settings?.m_IsReflectionEnabled == true)
                         {
-                            SetField(pr, "m_IsReflectionEnabled", false);
+                            if (pr.m_settings != null) pr.m_settings.m_IsReflectionEnabled = false;
                             pr.enabled = false;
                         }
                     }
                     else
                     {
-                        SetField(pr, "m_IsReflectionEnabled", true);
                         if (pr.m_settings != null)
                         {
                             pr.m_settings.m_IsReflectionEnabled = true;
@@ -1135,32 +1102,6 @@ namespace Ro3Emu.ClientHooks
             catch { }
         }
 
-        private static void UpdateBokehDof()
-        {
-            var ctrl = RD_RenderEffectController.Instance;
-            if (ctrl == null || ctrl.m_kPostEffectMat == null) return;
-
-            var cam = Camera.main;
-            var player = ctrl.player;
-            if (cam != null && player != null)
-            {
-                float dist = Vector3.Distance(cam.transform.position, player.position);
-                if (dist < 7.5f)
-                {
-                    var mat = ctrl.m_kPostEffectMat;
-                    mat.SetInt("DOF_ON", 1);
-                    mat.SetInt("_DOFMode", 1); // Bokeh DOF
-                    mat.SetFloat("_FocalDistance", dist);
-                    mat.SetFloat("_FocalLength", 45f);
-                    mat.SetFloat("_Aperture", 2.2f);
-                    mat.SetFloat("_MaxRadius", Mathf.Lerp(2.8f, 0.4f, Mathf.Clamp01((dist - 2f) / 5.5f)));
-                    return;
-                }
-            }
-
-            ctrl.m_kPostEffectMat.SetInt("DOF_ON", 0);
-        }
-
         private static readonly HashSet<int> ProcessedLodRenderers = new HashSet<int>();
         private static bool _vanillaSweepDone;
 
@@ -1190,6 +1131,7 @@ namespace Ro3Emu.ClientHooks
                 if (_currentPreset >= Preset.Enhanced)
                 {
                     // Upgrade to LODX at most once per renderer instance, avoiding infinite reload loops
+                    if (ProcessedLodRenderers.Count > 8192) ProcessedLodRenderers.Clear(); // respawns leave dead ids
                     if (ProcessedLodRenderers.Add(id))
                     {
                         if (r.LODLevel != RD_VisibleBase.LODLevels.LODX)
@@ -1222,8 +1164,14 @@ namespace Ro3Emu.ClientHooks
 
         internal static void DrawGUI()
         {
+            try { DrawGuiCore(); }
+            catch (Exception e) { Debug.LogWarning("[Ro3Emu.Graphics] GUI: " + e.Message); }
+        }
+
+        private static void DrawGuiCore()
+        {
             DrawBanner();
-            if (_showPerfHud) DrawPerfHud();
+            if (_showPerfHud && _enabled) DrawPerfHud();
             if (_benchmarkActive) DrawBenchmarkProgress();
             if (_showBenchmarkModal) DrawBenchmarkModal();
         }
@@ -1290,16 +1238,16 @@ namespace Ro3Emu.ClientHooks
 
             long dcs = _drawCallsRecorder.Valid ? _drawCallsRecorder.LastValue : 0;
             long tris = _trianglesRecorder.Valid ? _trianglesRecorder.LastValue : 0;
-            string dcText = dcs > 0 ? $"Draw Calls: {dcs} | Tris: {tris / 1000f:F1}K" : "Batches: SRP Batcher Activo";
+            string dcText = dcs > 0 ? $"Draw Calls: {dcs} | Tris: {tris / 1000f:F1}K" : "Batches: SRP Batcher on";
             GUI.Label(new Rect(x + 10, y + 70, width - 20, 18), dcText, lineStyle);
 
-            string shadowText = _currentPreset >= Preset.Enhanced ? "Sombras: 4 Cascadas @ 4096px (Soft High)" : "Sombras: 1 Cascada @ 2048px (Stock)";
+            string shadowText = _currentPreset >= Preset.Enhanced ? "Shadows: 4 cascades @ 4096px (soft high)" : "Shadows: 1 cascade @ 2048px";
             GUI.Label(new Rect(x + 10, y + 90, width - 20, 18), shadowText, lineStyle);
 
-            string modelText = _currentPreset >= Preset.Enhanced ? "Modelos: LODX (ShowBase + 4-Bones)" : "Modelos: LOD1 (BattleBase Móvil)";
+            string modelText = _currentPreset >= Preset.Enhanced ? "Models: LODX (ShowBase + 4 bones)" : "Models: LOD1 (mobile BattleBase)";
             GUI.Label(new Rect(x + 10, y + 110, width - 20, 18), modelText, lineStyle);
 
-            string postText = _currentPreset == Preset.Cinematic ? "Post: UEBloom + Rim + DOF + SSR + FSR" : (_currentPreset == Preset.Enhanced ? "Post: SMAA High + Bloom + 16x Aniso" : "Post: FXAA Stock Móvil");
+            string postText = _currentPreset == Preset.Cinematic ? "Post: bloom + cloud shadows + SSR + FSR" : (_currentPreset == Preset.Enhanced ? "Post: SMAA High + Bloom + 16x Aniso" : "Post: mobile FXAA");
             GUI.Label(new Rect(x + 10, y + 130, width - 20, 18), postText, lineStyle);
 
             var hintStyle = new GUIStyle(GUI.skin.label) { fontSize = 10 };
@@ -1326,8 +1274,8 @@ namespace Ro3Emu.ClientHooks
             int curFrame = Mathf.Max(0, _benchmarkFrameInStage - BenchmarkWarmupFrames);
             float pct = Mathf.Clamp01(curFrame / (float)BenchmarkFramesPerStage);
 
-            GUI.Label(new Rect(x, y + 8, width, 22), $"EJECUTANDO BENCHMARK GRÁFICO [{stageName}]", titleStyle);
-            GUI.Label(new Rect(x, y + 32, width, 20), $"Midiendo fotogramas: {curFrame}/{BenchmarkFramesPerStage} ({pct * 100f:F0}%) | FPS Actual: {_liveAvgFps:F0}", subStyle);
+            GUI.Label(new Rect(x, y + 8, width, 22), $"RUNNING GRAPHICS BENCHMARK [{stageName}]", titleStyle);
+            GUI.Label(new Rect(x, y + 32, width, 20), $"Measuring frames: {curFrame}/{BenchmarkFramesPerStage} ({pct * 100f:F0}%) | Current FPS: {_liveAvgFps:F0}", subStyle);
         }
 
         private static void DrawBenchmarkModal()
@@ -1342,7 +1290,7 @@ namespace Ro3Emu.ClientHooks
             var titleStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = 16 };
             titleStyle.normal.textColor = new Color(0.35f, 0.9f, 1.0f);
 
-            GUI.Label(new Rect(x + 20, y + 12, width - 40, 26), "RESULTADOS DEL BENCHMARK DE RENDIMIENTO GRÁFICO", titleStyle);
+            GUI.Label(new Rect(x + 20, y + 12, width - 40, 26), "GRAPHICS BENCHMARK RESULTS", titleStyle);
 
             var bodyStyle = new GUIStyle(GUI.skin.label) { fontSize = 11 };
             bodyStyle.normal.textColor = Color.white;
@@ -1352,15 +1300,15 @@ namespace Ro3Emu.ClientHooks
             var c = BenchmarkResults.FirstOrDefault(r => r.Preset == Preset.Cinematic);
 
             float rowY = y + 46;
-            GUI.Label(new Rect(x + 30, rowY, width - 60, 20), $"Dispositivo: {SystemInfo.graphicsDeviceName} | Resolución: {Screen.width}x{Screen.height}", bodyStyle);
+            GUI.Label(new Rect(x + 30, rowY, width - 60, 20), $"Device: {SystemInfo.graphicsDeviceName} | Resolution: {Screen.width}x{Screen.height}", bodyStyle);
             rowY += 24;
 
             // Table Header
             var headStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = 12 };
             headStyle.normal.textColor = new Color(1.0f, 0.85f, 0.3f);
 
-            GUI.Label(new Rect(x + 30, rowY, 170, 20), "Métrica", headStyle);
-            GUI.Label(new Rect(x + 210, rowY, 120, 20), "Vanilla (Stock)", headStyle);
+            GUI.Label(new Rect(x + 30, rowY, 170, 20), "Metric", headStyle);
+            GUI.Label(new Rect(x + 210, rowY, 120, 20), "Vanilla (mobile)", headStyle);
             GUI.Label(new Rect(x + 340, rowY, 120, 20), "Enhanced", headStyle);
             GUI.Label(new Rect(x + 470, rowY, 140, 20), "Cinematic (Ultra)", headStyle);
             rowY += 22;
@@ -1376,23 +1324,23 @@ namespace Ro3Emu.ClientHooks
                     rowY += 18;
                 };
 
-                drawRow("FPS Promedio", $"{v.AvgFps:F1} FPS", $"{e.AvgFps:F1} FPS", $"{c.AvgFps:F1} FPS");
+                drawRow("Average FPS", $"{v.AvgFps:F1} FPS", $"{e.AvgFps:F1} FPS", $"{c.AvgFps:F1} FPS");
                 drawRow("1% Low FPS", $"{v.OnePercentLowFps:F1} FPS", $"{e.OnePercentLowFps:F1} FPS", $"{c.OnePercentLowFps:F1} FPS");
                 drawRow("0.1% Low FPS", $"{v.ZeroPointOnePercentLowFps:F1} FPS", $"{e.ZeroPointOnePercentLowFps:F1} FPS", $"{c.ZeroPointOnePercentLowFps:F1} FPS");
-                drawRow("Tiempo de Cuadro", $"{v.AvgFrametimeMs:F2} ms", $"{e.AvgFrametimeMs:F2} ms", $"{c.AvgFrametimeMs:F2} ms");
-                drawRow("P99 Tiempo Cuadro", $"{v.P99FrametimeMs:F2} ms", $"{e.P99FrametimeMs:F2} ms", $"{c.P99FrametimeMs:F2} ms");
+                drawRow("Frame time", $"{v.AvgFrametimeMs:F2} ms", $"{e.AvgFrametimeMs:F2} ms", $"{c.AvgFrametimeMs:F2} ms");
+                drawRow("P99 frame time", $"{v.P99FrametimeMs:F2} ms", $"{e.P99FrametimeMs:F2} ms", $"{c.P99FrametimeMs:F2} ms");
                 drawRow("Jitter / Stutter (σ)", $"{v.FrametimeStdDev:F2} ms", $"{e.FrametimeStdDev:F2} ms", $"{c.FrametimeStdDev:F2} ms");
-                drawRow("Cascadas Sombra", "1 (2048px)", "4 (4096px)", "4 (4096px)");
-                drawRow("Shaders Personaje", "LOD1 BattleBase", "LODX ShowBase", "LODX ShowBase");
-                drawRow("Post-Procesado", "Básico Móvil", "SMAA High", "UEBloom+Rim+DOF");
+                drawRow("Shadow cascades", "1 (2048px)", "4 (4096px)", "4 (4096px)");
+                drawRow("Character shaders", "LOD1 BattleBase", "LODX ShowBase", "LODX ShowBase");
+                drawRow("Post-processing", "Mobile basic", "SMAA High", "Bloom + SSR");
             }
 
             rowY += 12;
             var pathStyle = new GUIStyle(GUI.skin.label) { fontSize = 10 };
             pathStyle.normal.textColor = new Color(0.7f, 0.7f, 0.7f);
-            GUI.Label(new Rect(x + 30, rowY, width - 60, 20), "Informe completo guardado en: <Juego>/ro3emu/benchmark_report.md", pathStyle);
+            GUI.Label(new Rect(x + 30, rowY, width - 60, 20), "Full report saved to <game>/ro3emu/benchmark_report.md", pathStyle);
 
-            if (GUI.Button(new Rect(x + (width - 120) * 0.5f, y + height - 42, 120, 28), "Cerrar"))
+            if (GUI.Button(new Rect(x + (width - 120) * 0.5f, y + height - 42, 120, 28), "Close"))
             {
                 _showBenchmarkModal = false;
             }

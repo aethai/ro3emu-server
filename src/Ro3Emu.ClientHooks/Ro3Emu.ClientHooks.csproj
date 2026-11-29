@@ -17,7 +17,6 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- The client's managed DLLs: -p:ClientManaged=..., or the RO3_CLIENT_DIR environment variable (the ROO_PC folder). -->
     <ClientManaged Condition="'$(ClientManaged)' == '' and '$(RO3_CLIENT_DIR)' != ''">$(RO3_CLIENT_DIR)\ro3_Data\Managed</ClientManaged>
-    <ClientManaged Condition="'$(ClientManaged)' == '' and Exists('$(USERPROFILE)\Downloads\RO3Emu-win-x64\ro3_Data\Managed')">$(USERPROFILE)\Downloads\RO3Emu-win-x64\ro3_Data\Managed</ClientManaged>
     <ClientManaged Condition="'$(ClientManaged)' == ''">C:\RO3\ROO_PC\ro3_Data\Managed</ClientManaged>
     <!-- The client's DLLs reference mscorlib-era types the netstandard facades cover; don't warn about it. -->
     <NoWarn>$(NoWarn);MSB3277;CS1701;CS1702</NoWarn>
