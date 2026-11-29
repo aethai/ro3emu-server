@@ -59,6 +59,7 @@ public sealed partial class ResonancePassives
         combat.DamageAdjusters.Subscribe(PackDiscoDamage);
         combat.MonsterDamageApplied.Subscribe(BubblesTakeDamageAsync);
         combat.ResonanceBuffAllowed = PsalmShieldAllowed;
+        combat.ResonanceCritChance = MelodyBurstCrit;
         // Before SkillCastingService's refresh (-10), so a buff that ends with another is gone when the skills are republished.
         buffs.Changed.Subscribe(RuneKnightBuffsChangedAsync, order: -20);
         buffs.Changed.Subscribe(RoyalGuardBuffsChangedAsync, order: -20);
@@ -137,6 +138,7 @@ public sealed partial class ResonancePassives
         await WarlockAsync(s, cast, action, processed, hit);
         await RangerAsync(s, cast, action, processed);
         await GuillotineAsync(s, cast);
+        await MechanicAsync(s, cast, processed, hit);
     }
 
     /// <summary>

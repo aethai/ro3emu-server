@@ -22,7 +22,8 @@ public sealed partial class EmblemService
         VoiceOfTheSoul = 11230101, ResonanceFocus = 11230201, NeonSpotlight = 11230301, FinaleImpact = 11230401, PrismaticMeteor = 11230601,
         DiscoAccent = 11230801, RhythmicArrow = 11336001, InfiniteRhapsody = 11336101, GaleBeat = 11336201, CelestialSymphony = 11336301,
         WolfPackDisco = 11336501, DanceMove = 11336701, RockStep = 11531601, DJReverb = 11532001, ThomasFlare = 11531901,
-        GraffitiMastery = 11531801, TripleRhyme = 11532801, HipHop = 11532901;
+        GraffitiMastery = 11531801, TripleRhyme = 11532801, HipHop = 11532901, MelodyImpact = 11631601, MelodyVortex = 11631701,
+        MelodyHurricane = 11631801, MelodyTidalWave = 11631901, MelodyBombardment = 11631301, MelodyBurst = 11631501;
 
     /// <summary>Resonance row -> the BuffConfig rows whose skill tuples apply while it is held.</summary>
     private static readonly Dictionary<int, int[]> ResonanceModeBuffs = new()
@@ -108,6 +109,20 @@ public sealed partial class EmblemService
         // Hip-Hop Impersonation: 11532901 sets 15329 to mode 1 (RetreatingShadowsS1, whose status 11533401 offers the return
         // 11533201); the mimic is ResonancePassives.ShadowMimicAsync.
         [HipHop] = [11532901],
+        // The Mechanic's (each switch adds to the mode, so held together they reach the later forms): Melody Impact 11631601 and
+        // Melody Vortex 11631701 each add 2 to High-Energy Impact 16307 (AxeLeapAttackS1BD1 at 2, S1BD2 at 4; the flight adds 1
+        // for the landing, +400% in S1BD2); Melody Impact's Blade Marks are ResonancePassives.BladeMarksAsync.
+        [MelodyImpact] = [11631601],
+        [MelodyVortex] = [11631701],
+        // Melody Hurricane 11631801 adds 2 to Axe Tornado 16304 (+10%, its enhanced form AxeTornadoProS1BD1 pulls) and 1 to
+        // High-Energy Pulse 16350; Melody Tidal Wave 11631901 adds 2 more (AxeTornadoProS1BD2, +500%).
+        [MelodyHurricane] = [11631801],
+        [MelodyTidalWave] = [11631901],
+        // Melody Bombardment 11631301 adds 1 to Vulcan Arm 16313 and gives Flame Launcher 16315 the Melody Firepower Loaded 1631501,
+        // whose enhance (1631901, +2) with Melody Cannon's +2 makes Arm Cannon 16312 Melody Cannon - Enhance (mode 4, +30%, 4 hits).
+        [MelodyBombardment] = [11631301],
+        // Melody Burst 11631501 sets 16313 to mode 3 (VulcanArmS1BD3); its Crit Chance is ResonancePassives.MelodyBurstCrit.
+        [MelodyBurst] = [11631501],
         // "... effect radius of [Shadow Guard], [Thousand Shadows], and [Circling Shadow] by ${1} m ...": Freestyle Rap
         // 11532701 adds one to the modes of 15320/15322/15323 (_kRange 700, +1500).
         [FreestyleRap] = [11532701],

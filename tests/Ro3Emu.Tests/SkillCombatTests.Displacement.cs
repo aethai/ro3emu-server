@@ -49,10 +49,10 @@ public sealed partial class SkillCombatTests
         }
         // The skills the old reading moved (Stasis, Choral, VolleyArrows...) are no rules. The rules
         // among the walk-while-casting ones are there for their descriptions: Crescent Moon "pulls the targets closer",
-        // Earthshaker's final hit knocks back, Axe Tornado and the Madogear slam pull to their centre, Gravitational Impact pulls in.
+        // Earthshaker's final hit knocks back, Axe Tornado (both Melody forms) and the Madogear slam pull to their centre, Gravitational Impact pulls in.
         var unlocked = skills.Where(r => GameData.Int(r, "_bMovement") == 1).Select(r => Script(r)).ToHashSet();
         Assert.True(unlocked.Count > 40);
-        Assert.Equal(["AxeLeapAttackS1BD2", "AxeTornadoProS1BD1", "BackSlide", "MoonSlasher2", "MoonSlasher2s1", "PinpointAttack3",
+        Assert.Equal(["AxeLeapAttackS1BD2", "AxeTornadoProS1BD1", "AxeTornadoProS1BD2", "BackSlide", "MoonSlasher2", "MoonSlasher2s1", "PinpointAttack3",
             "RetreatingShadows", "RetreatingShadowsS1", "ShieldsProtection", "VectorShock", "VectorShock1"],
             [.. unlocked.Where(CombatService.Displacements.ContainsKey).OrderBy(s => s, StringComparer.Ordinal)]);
     }
