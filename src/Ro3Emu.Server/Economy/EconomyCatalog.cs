@@ -56,6 +56,14 @@ public sealed class EconomyCatalog
         if (!parameters.RootElement.TryGetProperty("AUCTION_CURRENCY", out var bonusRow)
             || bonusRow.ValueKind != JsonValueKind.Number || !bonusRow.TryGetInt64(out long bonusCurrency))
             throw new InvalidDataException("PublicParamConfig.AUCTION_CURRENCY is absent or invalid.");
+        string warehousePath = Path.Combine(config, "WarehouseConfig.json");
+        if (File.Exists(warehousePath))
+        {
+            byte[] warehouseBytes = File.ReadAllBytes(warehousePath);
+            using var warehouse = JsonDocument.Parse(warehouseBytes);
+            AddWarehousePrices(entries, warehouse.RootElement.EnumerateArray().Select(r => new Data.Config.WarehouseConfig(r)));
+            bytes = [.. bytes, ("WarehouseConfig.json", warehouseBytes)];
+        }
         using var sha = SHA256.Create();
         foreach (var file in bytes)
         {
@@ -65,6 +73,18 @@ public sealed class EconomyCatalog
         }
         sha.TransformFinalBlock([], 0, 0);
         return new EconomyCatalog(entries, bonusCurrency, Convert.ToHexString(sha.Hash!));
+    }
+
+    internal static void AddWarehousePrices(Dictionary<long, EconomyAssetKind> entries, IEnumerable<Data.Config.WarehouseConfig> tabs)
+    {
+        foreach (var tab in tabs)
+        {
+            int asset = tab.UnlockPrice().Asset;
+            if (asset == 0) continue;
+            if (entries.TryGetValue(asset, out var kind) && kind != EconomyAssetKind.Currency)
+                throw new InvalidDataException($"Warehouse price {asset} conflicts with ItemConfig.");
+            entries[asset] = EconomyAssetKind.Currency;
+        }
     }
 
     public bool TryAsset(long id, out EconomyAsset asset)

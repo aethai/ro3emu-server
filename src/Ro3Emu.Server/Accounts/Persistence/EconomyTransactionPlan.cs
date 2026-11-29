@@ -727,7 +727,7 @@ internal static class EconomyRoleAssetRead
                 }
                 string fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
                     $"Attrs={Extra(6)}|StringAttrs={Extra(8)}|Enchantments={Extra(7)}|BindType={bind}|BindExpire={expiry}|IsLocked={locked}")));
-                Add(new(EconomyAssetKind.Item, entry), new(owner, EconomyCompartment.Inventory,
+                Add(new(EconomyAssetKind.Item, entry), new(owner, Ro3Emu.Server.Accounts.ItemStore.Compartment(pack),
                     $"item/{guid}/pack-{pack}/grid-{grid}/sort-{sort}", guid.ToString(CultureInfo.InvariantCulture)), stack, fingerprint);
             }
         }

@@ -56,7 +56,14 @@ public sealed class ItemEnchantment
 /// <summary>Items of all roles, in the shared SQLite file.</summary>
 public sealed class ItemStore(AccountStore accounts)
 {
+    // Private custody sentinel, never serialized as a BackpackConfig tab.
+    internal const int WarehousePack = int.MaxValue;
+    internal static Economy.EconomyCompartment Compartment(long pack) => pack == WarehousePack
+        ? Economy.EconomyCompartment.Warehouse : Economy.EconomyCompartment.Inventory;
     private readonly AccountStore _accounts = accounts;
+
+    internal List<InvItem> LoadWarehouse(long role) =>
+        _accounts.ReadSync<List<InvItem>>(new ItemReadPlan(role, warehouse: true));
 
     public List<InvItem> Load(long roleId)
     {
@@ -65,11 +72,12 @@ public sealed class ItemStore(AccountStore accounts)
         return _accounts.ReadSync<List<InvItem>>(new ItemReadPlan(roleId));
     }
 
-    internal static List<InvItem> ReadItems(SqliteConnection db, SqliteTransaction tx, long roleId)
+    internal static List<InvItem> ReadItems(SqliteConnection db, SqliteTransaction tx, long roleId, bool warehouse = false)
     {
         using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "SELECT guid, entry, stack, pack, sort, grid, attrs, is_locked, enchantments, str_attrs, bind_type, bind_expire FROM item WHERE role_id = $r ORDER BY guid";
+        cmd.CommandText = $"SELECT guid, entry, stack, pack, sort, grid, attrs, is_locked, enchantments, str_attrs, bind_type, bind_expire FROM item WHERE role_id = $r AND pack {(warehouse ? "=" : "<>")} $w ORDER BY guid";
+        cmd.Parameters.AddWithValue("$w", WarehousePack);
         cmd.Parameters.AddWithValue("$r", roleId);
         using var r = cmd.ExecuteReader();
         var items = new List<InvItem>();
@@ -86,7 +94,8 @@ public sealed class ItemStore(AccountStore accounts)
         using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = "SELECT i.guid, i.entry, i.stack, i.pack, i.sort, i.grid, i.attrs, i.is_locked, i.enchantments, i.str_attrs, i.bind_type, i.bind_expire, i.role_id "
-            + "FROM item i JOIN role r ON r.id = i.role_id WHERE r.deleted_time = 0 AND i.attrs IS NOT NULL ORDER BY i.guid";
+            + "FROM item i JOIN role r ON r.id = i.role_id WHERE r.deleted_time = 0 AND i.pack <> $w AND i.attrs IS NOT NULL ORDER BY i.guid";
+        cmd.Parameters.AddWithValue("$w", WarehousePack);
         using var r = cmd.ExecuteReader();
         var items = new Dictionary<long, List<InvItem>>();
         while (r.Read())

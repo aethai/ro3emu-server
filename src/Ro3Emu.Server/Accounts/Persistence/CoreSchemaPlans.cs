@@ -126,6 +126,7 @@ internal sealed class RoleSchemaPlan : DbPlan
         // JSON Game.EquipLevels (strengthen / refine / refine luck per equipment grid, AUTO_SYNC 5007).
         SchemaSql.AddColumn(db, tx, "role", "equip_levels", "BLOB");
         // Serialized DBEquipInfo plan fields (5007) and AutoDecomposeSetting (5009).
+        SchemaSql.AddColumn(db, tx, "role", "warehouse", "BLOB");
         SchemaSql.AddColumn(db, tx, "role", "equip_plans", "BLOB");
         SchemaSql.AddColumn(db, tx, "role", "auto_decompose", "BLOB");
         SchemaSql.AddColumn(db, tx, "role", "bag_state", "BLOB");

@@ -16,6 +16,8 @@ public sealed partial class CharacterService
             throw new ArgumentException("Expected a converted C/D family command.", nameof(kind));
         EconomyAsset Asset(int entry) => data.Row("ItemConfig", entry) is { } row
             ? new(GameData.Int(row, "_iType") == ItemTypeCurrency ? EconomyAssetKind.Currency : EconomyAssetKind.Item, entry)
+            : kind == "cd13a/character-warehouse-unlock" && Data.Config.WarehouseConfig.All(data).Any(tab => tab.UnlockPrice().Asset == entry)
+            ? new(EconomyAssetKind.Currency, entry)
             : throw new InvalidOperationException("Missing family economy item configuration: " + entry);
         byte[] resolved = JsonSerializer.SerializeToUtf8Bytes(outcome);
         string fingerprint = Convert.ToHexString(SHA256.HashData(resolved));

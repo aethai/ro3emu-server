@@ -22,7 +22,9 @@ public sealed class CharacterMessages(CharacterService character, SkillService s
         // As Realm a cast waited behind every other player's work (31102 p99 1.4 s); NPC talk behind the market up to 3.4 s.
         routes.AdmitRole(id => id is CombatService.UseSkill or CombatService.SkillInterrupt
             or >= 31151 and <= 31160); // skill plans
-        routes.AdmitRole(id => id is SceneService.NpcInteraction);
+        routes.AdmitRole(id => id is SceneService.NpcInteraction or CharacterService.KafraWarehouse);
+        routes.Map(CharacterService.KafraWarehouse, "warehouse", (session, _, body) =>
+            character.WarehouseAsync(session, KafraWarehouseReq.Parser.ParseFrom(body.Span), scene));
         routes.AdmitRole(id => id is >= 33501 and <= 33515); // life jobs
         routes.AdmitRole(id => id is >= 82901 and <= 82903); // season page
         routes.AdmitRole(id => id is >= 83220 and <= 83222 or >= 83550 and <= 83553); // refinement and talent
@@ -527,7 +529,8 @@ public sealed class CharacterMessages(CharacterService character, SkillService s
             if (!await dungeons.TryInteractAsync(session, npcInteraction) // scripted scene actors (own UID namespace)
                 && !await gathering.TryInteractAsync(session, npcInteraction)
                 && !await timedBattles.TryInteractAsync(session, npcInteraction)
-                && !await campfire.TryInteractAsync(session, npcInteraction)) await scene.InteractAsync(session, npcInteraction);
+                && !await campfire.TryInteractAsync(session, npcInteraction)) await scene.InteractAsync(session, npcInteraction,
+                    (s, npc) => character.WarehouseAsync(s, new KafraWarehouseReq { NpcUid = npc }, scene));
         });
         // Emotes and sitting (EmojiService).
         routes.Map(EmojiService.StartPlay, "emoji", async (session, msgId, body) =>

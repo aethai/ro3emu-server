@@ -582,7 +582,7 @@ internal static class RoleColumns
         "lottery", "tower", "dungeons", "territory_wars", "territory_escort", "lifejob", "life_restrict",
         "life_runtime", "season_talent", "season_page", "season_page_meta", "season_refine", "pets", "mounts",
         "wardrobe", "totems", "totem_refine_epoch", "genre", "skill_plans", "pet_books", "equip_levels",
-        "equip_plans", "auto_decompose", "bag_state", "stat_plans", "world_state", "emblems", "guild_info",
+        "equip_plans", "auto_decompose", "warehouse", "bag_state", "stat_plans", "world_state", "emblems", "guild_info",
         "job_exp_catchup", "offline_buffs", "mailbox", "auction", "tasks", "task_runtime", "task_followup", "wild_afk", "career_special", "heroic_spirit", "paragon", "title", "area_concur", "growth_class", "first_heart", "personal", "personal_upvote", "popularity", "social_outfit", "emoji_info", "gifts", "barroom", "gm_state"
     };
 
@@ -709,9 +709,10 @@ internal sealed class ItemSnapshotWritePlan : DbPlan
     internal override object Execute(SqliteConnection db, SqliteTransaction tx)
     {
         var old = new HashSet<long>();
-        using (var query = DbSql.Command(db, tx, "SELECT guid FROM item WHERE role_id=$r"))
+        using (var query = DbSql.Command(db, tx, "SELECT guid FROM item WHERE role_id=$r AND pack <> $w"))
         {
             query.Parameters.AddWithValue("$r", _role);
+            query.Parameters.AddWithValue("$w", ItemStore.WarehousePack);
             using var reader = query.ExecuteReader();
             while (reader.Read()) old.Add(reader.GetInt64(0));
         }
@@ -956,11 +957,11 @@ internal sealed class RoleProgressReadPlan(long role) : DbReadPlan
     }
 }
 
-internal sealed class ItemReadPlan(long role) : DbReadPlan
+internal sealed class ItemReadPlan(long role, bool warehouse = false) : DbReadPlan
 {
     internal override int Bytes => 128;
     internal override string Label => "item/read";
-    internal override object Execute(SqliteConnection db, SqliteTransaction tx) => ItemStore.ReadItems(db, tx, role);
+    internal override object Execute(SqliteConnection db, SqliteTransaction tx) => ItemStore.ReadItems(db, tx, role, warehouse);
 }
 
 internal enum ItemWriteKind { Insert, Update, Delete, ApplyChanges, UpdateBatch, Equipment }

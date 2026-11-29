@@ -522,7 +522,7 @@ public static class EconomyLedgerReader
                             (location.Compartment != EconomyCompartment.Currency || location.Instance.Length != 0 ||
                              location.Key != $"role/{owner.Actor}/currency/{asset.Id}") ||
                         location.Compartment != EconomyCompartment.Pending && asset.Kind == EconomyAssetKind.Item &&
-                            (location.Compartment != EconomyCompartment.Inventory ||
+                            (location.Compartment is not (EconomyCompartment.Inventory or EconomyCompartment.Warehouse) ||
                              !long.TryParse(location.Instance, out long instance) || instance <= 0 ||
                              !location.Key.StartsWith("item/" + location.Instance + "/pack-", StringComparison.Ordinal))))
                         issues.Add(new(EconomyIssueKind.Corruption, "leg/" + op + "/" + leg.LegNumber,

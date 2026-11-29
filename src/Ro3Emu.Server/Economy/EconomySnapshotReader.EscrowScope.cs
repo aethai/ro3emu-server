@@ -130,8 +130,8 @@ public static partial class EconomySnapshotReader
                     var itemOwner = new EconomyOwner(EconomyOwnerKind.Role, Id(role));
                     string itemKey = $"item/{guid}/pack-{pack}/grid-{grid}/sort-{sort}";
                     ScopedHold(new(EconomyAssetKind.Item, entry), itemOwner,
-                        EconomyCompartment.Inventory, itemKey, stack, fingerprint, Id(guid));
-                    InventoryBinds.Add(new(itemOwner, EconomyCompartment.Inventory, itemKey, Id(guid)), bind);
+                        Ro3Emu.Server.Accounts.ItemStore.Compartment(pack), itemKey, stack, fingerprint, Id(guid));
+                    InventoryBinds.Add(new(itemOwner, Ro3Emu.Server.Accounts.ItemStore.Compartment(pack), itemKey, Id(guid)), bind);
                 }
                 if (!scope.CaravanRoles.Contains(role)) continue;
                 using var caravan = Command("SELECT state FROM guild_caravan_member WHERE role_id=$role");

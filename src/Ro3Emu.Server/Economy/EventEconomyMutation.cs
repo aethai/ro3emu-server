@@ -108,9 +108,13 @@ public static class EventEconomy
 {
     private static readonly ConditionalWeakTable<GameData, EconomyCatalog> Catalogs = [];
     public static EconomyCatalog Catalog(GameData data) => Catalogs.GetValue(data, value =>
-        new EconomyCatalog(value.Table("ItemConfig").ToDictionary(row => long.Parse(row.Key, CultureInfo.InvariantCulture),
-            row => GameData.Int(row.Value, "_iType") == 1 ? EconomyAssetKind.Currency : EconomyAssetKind.Item),
-            value.Table("PublicParamConfig").TryGetValue("AUCTION_CURRENCY", out var bonus) ? bonus.GetInt64() : 1));
+    {
+        var entries = value.Table("ItemConfig").ToDictionary(row => long.Parse(row.Key, CultureInfo.InvariantCulture),
+            row => GameData.Int(row.Value, "_iType") == 1 ? EconomyAssetKind.Currency : EconomyAssetKind.Item);
+        EconomyCatalog.AddWarehousePrices(entries, Data.Config.WarehouseConfig.All(value));
+        return new EconomyCatalog(entries,
+            value.Table("PublicParamConfig").TryGetValue("AUCTION_CURRENCY", out var bonus) ? bonus.GetInt64() : 1);
+    });
 
     public static EventEconomyMutation ForRole(GameData data, GameSession session, string kind, string source,
         IEnumerable<(int Entry, long Count)> costs, IEnumerable<AwardGrant> grants, object outcome)

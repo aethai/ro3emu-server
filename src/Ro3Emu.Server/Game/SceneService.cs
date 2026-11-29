@@ -21,6 +21,17 @@ public sealed partial class SceneService(IOptions<ServerOptions> options, World 
 
     /// <summary>NPCInteractConfig ids: 8 = walk into a portal (EnterTeleport), 9 = Kafra teleport (PublicParamConfig.CapraTeleportMap).</summary>
     private const int InteractPortal = 8;
+    // Private interaction for the companion client's Kafra storage UI (inferred).
+    internal const int InteractKafraWarehouse = 60009999;
+    internal int WarehouseAccess(GameSession s, long uid)
+    {
+        var npc = worldData.Npc(uid);
+        return s.Role == null || s.Progress == null || npc == null || npc.Kind != WorldNpcKind.Kafra
+            || npc.SceneEntry != s.SceneEntry ? ErrorCodes.NpcMissing
+            : s.SceneLoading ? ErrorCodes.SwitchingScenes : s.Dead ? ErrorCodes.TeleportDead
+            : !Near(s, npc) ? ErrorCodes.NpcTooFar : 0;
+    }
+
     private const int InteractKafraTeleport = 9;
 
     /// <summary>How far the player may stand from an NPC it talks to (NPCConfig._iInteractDistance is 2-4; client positions lag).</summary>
@@ -367,8 +378,17 @@ public sealed partial class SceneService(IOptions<ServerOptions> options, World 
     };
 
     /// <summary>32700: always echo the request (the client indexes req.*), then act for portals and Kafra teleports.</summary>
-    public async Task InteractAsync(GameSession s, NpcInteractionReq req)
+    public async Task InteractAsync(GameSession s, NpcInteractionReq req, Func<GameSession, long, Task>? openWarehouse = null)
     {
+        if (req.InteractionId == InteractKafraWarehouse)
+        {
+            int result = WarehouseAccess(s, req.NpcUid);
+            if (result == 0 && (openWarehouse == null || req.SceneConfigId != 0 && req.SceneConfigId != s.SceneEntry))
+                result = ErrorCodes.NpcParameter;
+            await s.SendGameAsync(NpcInteraction, new NpcInteractionRsp { Result = result, Req = req });
+            if (result == 0) await openWarehouse!(s, req.NpcUid);
+            return;
+        }
         if (await TryTreasureInteractAsync(s, req)) return;
         var npc = worldData.Npc(req.NpcUid);
         // (inferred from the codes' texts).

@@ -465,6 +465,8 @@ public sealed class RoleStore(AccountStore accounts)
 
     public byte[]? LoadAutoDecompose(long id) => LoadBlob(id, "auto_decompose");
 
+    internal byte[]? LoadWarehouse(long id) => LoadBlob(id, "warehouse");
+
     public byte[]? LoadBagState(long id) => LoadBlob(id, "bag_state");
     public void SaveBagState(long id, byte[] state) => SaveBlob(id, "bag_state", state);
     public void SaveBagState(long id, byte[] state, RoleItemPlanBuilder transaction) => SaveBlob(id, "bag_state", state, transaction);

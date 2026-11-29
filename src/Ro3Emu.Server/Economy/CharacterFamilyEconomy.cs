@@ -23,6 +23,8 @@ internal static class CharacterFamilyEconomy
     internal static IReadOnlySet<string> AllowedBlobs(string kind)
     {
         string[] parts = kind == ShopAppearanceKind ? ["shop", "wardrobe", "mounts", "equip_plans", "gifts"]
+            : kind is "cd13a/character-warehouse-unlock" or "cd13a/character-warehouse-deposit"
+                or "cd13a/character-warehouse-withdraw" ? ["warehouse", "equip_plans"]
             : kind == ItemActionKind ? ["bag_state", "emoji_info", "personal", "social_outfit"]
             : kind[6..].Split('-')[0] switch
             {
@@ -38,6 +40,7 @@ internal static class CharacterFamilyEconomy
 
     internal static (EconomyReason Cost, EconomyReason Goods) Reasons(string kind) => kind switch
     {
+        "cd13a/character-warehouse-unlock" => (EconomyReason.ShopPayment, EconomyReason.ShopGoods),
         "cd13a/equipment-refine" => (EconomyReason.RefineCost, EconomyReason.CraftOutput),
         "cd13a/equipment-craft" or "cd13a/equipment-combine" => (EconomyReason.CraftInput, EconomyReason.CraftOutput),
         "cd13a/equipment-decompose" => (EconomyReason.DecomposeInput, EconomyReason.DecomposeOutput),

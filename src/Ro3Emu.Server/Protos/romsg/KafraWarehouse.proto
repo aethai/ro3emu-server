@@ -1,0 +1,38 @@
+syntax = "proto3";
+package romsg;
+import "MG_Common.proto";
+
+// Private interoperability extension. WarehouseConfig supplies tabs and prices.
+// No personal-storage message was identified in the recovered message table.
+message KafraWarehouseReq {
+  int64 npc_uid = 1;
+  enum Operation { OPEN = 0; DEPOSIT = 1; WITHDRAW = 2; UNLOCK = 3; }
+  Operation operation = 2;
+  int32 tab = 3;
+  int64 item_guid = 4;
+  int32 quantity = 5;
+  int64 revision = 6;
+}
+message KafraWarehouseTab {
+  int32 id = 1;
+  int32 capacity = 2;
+  int32 price_asset = 3;
+  int64 price_amount = 4;
+  bool unlocked = 5;
+}
+message KafraWarehouseSlot {
+  int32 tab = 1;
+  int32 slot = 2;
+  ItemBaseInfo item = 3;
+}
+message KafraWarehouseResp {
+  int32 result = 1;
+  int64 npc_uid = 2;
+  int64 revision = 3;
+  repeated KafraWarehouseTab tabs = 4;
+  repeated KafraWarehouseSlot slots = 5;
+}
+message KafraWarehouseRecord {
+  int64 revision = 1;
+  repeated int32 purchased_tabs = 2;
+}

@@ -149,7 +149,7 @@ public static partial class EconomySnapshotReader
             ["tower"] = DBClimTower.Descriptor, ["lifejob"] = DBLifeJobInfo.Descriptor,
             ["life_restrict"] = DBRestrictInfo.Descriptor, ["season_talent"] = DBSeasonTalent.Descriptor,
             ["season_page"] = DBSeasonPage.Descriptor, ["season_refine"] = DBSeasonRefine.Descriptor,
-            ["equip_plans"] = DBEquipInfo.Descriptor, ["auto_decompose"] = AutoDecomposeSetting.Descriptor,
+            ["warehouse"] = KafraWarehouseRecord.Descriptor, ["equip_plans"] = DBEquipInfo.Descriptor, ["auto_decompose"] = AutoDecomposeSetting.Descriptor,
             ["bag_state"] = DBItemsInfo.Descriptor, ["stat_plans"] = BaseAttrInfo.Descriptor,
             ["pets"] = DBPetInfo.Descriptor, ["wardrobe"] = DBWardRobeInfo.Descriptor,
             ["totems"] = DBTotemInfo.Descriptor, ["genre"] = DBGenre.Descriptor, ["career_special"] = DBCareerSpecial.Descriptor, ["paragon"] = DBParagonLevel.Descriptor, ["title"] = DBTitleInfo.Descriptor, ["heroic_spirit"] = DBOdinStatue.Descriptor, ["area_concur"] = DBAreaConcurInfo.Descriptor, ["growth_class"] = DBGrowthClassInfo.Descriptor, ["first_heart"] = DBFirstHeartTaskActivityData.Descriptor, ["personal"] = DBPersonalInfo.Descriptor, ["personal_upvote"] = PersonalUpvoteList.Descriptor, ["popularity"] = DBPopularityStar.Descriptor, ["social_outfit"] = DBSocialOutfit.Descriptor, ["emoji_info"] = DBEmojiInfo.Descriptor,
@@ -315,7 +315,7 @@ public static partial class EconomySnapshotReader
                         string Extra(string name) => extras.TryGetValue(name, out var value) ? Canon(value) : "{}";
                         string fingerprint = Hash($"Attrs={Extra("Attrs")}|StringAttrs={Extra("StringAttrs")}" +
                             $"|Enchantments={Extra("Enchantments")}|BindType={bindType}|BindExpire={bindExpire}|IsLocked={locked}");
-                        Entry(entry, stack, Role(role, key), EconomyCompartment.Inventory,
+                        Entry(entry, stack, Role(role, key), Ro3Emu.Server.Accounts.ItemStore.Compartment(pack),
                             key + $"/pack-{pack}/grid-{grid}/sort-{sort}", fingerprint, instance: Id(guid));
                     });
                     Measure("item", Enumerable.Range(7, 3).Where(i => !r.IsDBNull(i)).Sum(i => Encoding.UTF8.GetByteCount(SqlText(r, i))));

@@ -40,7 +40,7 @@ public static partial class EconomySnapshotReader
         ["life_restrict"] = BlobFormat.Protobuf, ["life_runtime"] = BlobFormat.Json,
         ["season_talent"] = BlobFormat.Protobuf, ["season_page"] = BlobFormat.Protobuf,
         ["season_page_meta"] = BlobFormat.Json, ["season_refine"] = BlobFormat.Protobuf,
-        ["equip_levels"] = BlobFormat.Json, ["equip_plans"] = BlobFormat.Protobuf,
+        ["equip_levels"] = BlobFormat.Json, ["equip_plans"] = BlobFormat.Protobuf, ["warehouse"] = BlobFormat.Protobuf,
         ["auto_decompose"] = BlobFormat.Protobuf, ["bag_state"] = BlobFormat.Protobuf,
         ["stat_plans"] = BlobFormat.Protobuf, ["world_state"] = BlobFormat.Json,
         ["emblems"] = BlobFormat.Json, ["pets"] = BlobFormat.Protobuf,
