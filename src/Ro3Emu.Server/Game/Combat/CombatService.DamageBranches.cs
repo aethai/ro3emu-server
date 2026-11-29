@@ -26,8 +26,10 @@ public sealed partial class CombatService
         return script switch
         {
             _ when !hasSecond => 0,
-            "ShieldPress" or "ShieldPresss1" or "ShieldSpell" or "EarthDrive" or "Smite3" or "ProtectionAttack" or "ProtectionAttack2"
-                => monster != null ? 1 : 0,
+            // Powerful Shield Bash (Smite3) and its Ultra form (Smite2, 11636 mode 1): "Against Monster targets, the percentage
+            // DMG multiplier increases by 50%", [10000,15000] and [13000,19500].
+            "ShieldPress" or "ShieldPresss1" or "ShieldSpell" or "EarthDrive" or "Smite3" or "Smite2" or "ProtectionAttack"
+                or "ProtectionAttack2" => monster != null ? 1 : 0,
             "Soul_Strike" => monster?.Template is { Race: UndeadRace } or { Element: UndeadElement } ? 1 : 0,
             "Magnus_Exorcismus" or "Magnus_ExorcismusBD"
                 => monster?.Template is { Race: UndeadRace or DemonRace } or { Element: ShadowElement or UndeadElement } ? 1 : 0,

@@ -6,7 +6,8 @@ namespace Ro3Emu.Tests;
 
 public sealed partial class SkillCombatTests
 {
-    private const int ShieldPress = 1160801, EarthDrive = 1161101, SoulStrike = 1200801, Magnus = 1410901, HolyCross = 1141101, Ambush = 1500401, BowlingBash = 1110411;
+    private const int ShieldPress = 1160801, EarthDrive = 1161101, SoulStrike = 1200801, Magnus = 1410901, HolyCross = 1141101, Ambush = 1500401, BowlingBash = 1110411,
+        UltraShieldBash = 1163611;
 
     private async Task<int> BranchOn(GameSession s, int skill, int race, int element, bool playerTarget = false)
     {
@@ -27,6 +28,8 @@ public sealed partial class SkillCombatTests
         Assert.Equal(1, await BranchOn(a, ShieldPress, 1, 1)); // "Against Monsters"
         Assert.Equal(1, await BranchOn(a, EarthDrive, 1, 1));
         Assert.Equal(0, await BranchOn(a, ShieldPress, 1, 1, playerTarget: true));
+        Assert.Equal(1, await BranchOn(a, UltraShieldBash, 1, 1)); // "Against Monster targets", as Powerful Shield Bash (#704)
+        Assert.Equal(0, await BranchOn(a, UltraShieldBash, 1, 1, playerTarget: true));
         Assert.Equal(0, await BranchOn(a, SoulStrike, 1, 1));
         Assert.Equal(1, await BranchOn(a, SoulStrike, 5, 1)); // "Undead enemies": the race
         Assert.Equal(1, await BranchOn(a, SoulStrike, 1, 10)); // or the property
