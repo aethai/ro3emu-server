@@ -58,7 +58,7 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     private async Task RunAsync(CancellationToken stop)
     {
         var solo = options.Value.SoloWorld;
-        var roster = new BotRoster(accounts, roles, world, lines, log);
+        var roster = new BotRoster(accounts, roles, world, lines, services.Data, log);
         var homes = roster.Homes(solo.Bots, solo.Towns ?? SoloWorldOptions.DefaultTowns, [.. Fields], solo.FieldShare);
         if (homes.Length == 0) { LogNoTowns(log); return; }
         int ready = 0;
@@ -117,7 +117,9 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
             var loaded = new SceneLoadedReq { SceneId = session.SceneEntry, ViewMaxCount = 0, NameBoardMaxCount = 0 };
             return messages.HandleAsync(session, MsgId.SceneLoaded, loaded.ToByteArray());
         });
-        if (!await WaitAsync(() => session.Role != null && !session.SceneLoading, stop)) return false;
+        // Handoff clears last, after the Loaded hooks (the wardrobe among them): the login has written all it writes.
+        if (!await WaitAsync(() => session.Role != null && !session.SceneLoading && session.Handoff == null, stop)) return false;
+        await loop.InvokeAsync(() => WearAsync(session, member.Hair));
         await loop.InvokeAsync(() =>
         {
             _online.Add(session);
@@ -125,6 +127,23 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
             return Task.CompletedTask;
         });
         return true;
+    }
+
+    /// <summary>
+    /// A bot made before it got its own hair still wears the server's first default: it changes it once, through the
+    /// client's own wardrobe request (31183 with everything it wears), during its login, so the write is not a
+    /// sleeping bot's. Later starts find the hair worn and send nothing.
+    /// </summary>
+    private Task WearAsync(GameSession session, int hair)
+    {
+        if (hair == 0 || session.Profile.Wardrobe is not { } wardrobe || session.Role is not { } role) return Task.CompletedTask;
+        int[] defaults = BotLooks.DefaultHairs(services.Data, role.Sex);
+        if (defaults.Length == 0 || !wardrobe.CurUseAppearances.TryGetValue(RoleProto.HairSlot, out int worn)
+            || worn != defaults[0] || worn == hair) return Task.CompletedTask;
+        var wear = new WardRobeUseAppearanceReq();
+        wear.AppearanceIds.Add(wardrobe.CurUseAppearances.Where(slot => slot.Key != RoleProto.HairSlot && slot.Value != 0).Select(slot => slot.Value));
+        wear.AppearanceIds.Add(hair);
+        return messages.HandleAsync(session, WardrobeService.Use, wear.ToByteArray());
     }
 
     private async Task DiscardAsync(GameSession session)
