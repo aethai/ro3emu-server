@@ -443,6 +443,13 @@ public sealed partial class MapTests : IAsyncLifetime
             if (!minionsRetired) await Task.Delay(50);
         }
         Assert.True(minionsRetired, "Angeling's observed summon must create all three minions.");
+        // Healing a player Angeling is fighting counts as Healing Volume (the Healing tab).
+        await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() =>
+        {
+            var player = _app.Services.GetRequiredService<SessionRegistry>().All().Single(s => s.Account == "alice");
+            _app.Services.GetRequiredService<CombatService>().HealedRecipient.Invoke(player, player, 500);
+            return Task.CompletedTask;
+        });
 
         // This phase verifies a prepared lethal settlement, not FLEE probability. Keep the real
         // cast/damage/award path, using the same deterministic hit seam as other settlement tests.
@@ -696,6 +703,9 @@ public sealed partial class MapTests : IAsyncLifetime
         var report = await Next(alice, MvpService.ReportRank, MVPReportRankRsp.Parser);
         Assert.Equal((long)alice.Self!.Uuid, report.Info.EndPlayerId);
         Assert.Single(report.VersionList);
+        await alice.SendGameAsync(MvpService.ReportRank, new MVPReportRankReq { CfgId = 1, Tp = MVPRankType.Cure });
+        var healing = await Next(alice, MvpService.ReportRank, MVPReportRankRsp.Parser, r => r.Info.Tp == MVPRankType.Cure);
+        Assert.True(healing.Info.Teams.Single().Param1 >= 500);
         await alice.SendGameAsync(TaskService.TaskFollow, new TaskFollowReq { Id = 100014 });
         await Next(alice, TaskService.TaskFollow, TaskFollowResp.Parser); // wait for committed quest settlement
         await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() =>

@@ -298,6 +298,7 @@ public sealed partial class PetCombatService
         });
         if (!current()) return;
         Healed.Invoke(source, actual);
+        HealedRecipient.Invoke(source, recipient, actual);
         foreach (var observer in HealedAsync.Handlers)
         {
             if (!current()) break;

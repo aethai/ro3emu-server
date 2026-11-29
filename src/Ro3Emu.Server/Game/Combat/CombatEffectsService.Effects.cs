@@ -457,6 +457,7 @@ public sealed partial class CombatEffectsService
                 await _character.SetHpSpAsync(recipient, before[2000] + amount, null);
                 hit.Dsts.Add(new DamageInfo { DstID = recipient.Role!.Id, Damage = actual, DamageType = DamageType.Heal, HitResult = healResult, DstElement = 1 });
                 Healed.Invoke(s, actual);
+                HealedRecipient.Invoke(s, recipient, actual);
                 _monsters.AddHealHatred(s, recipient, actual);
                 await HealedAsync.InvokeAsync(s, actual);
             }

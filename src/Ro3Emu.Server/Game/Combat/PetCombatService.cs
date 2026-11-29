@@ -63,6 +63,7 @@ public sealed partial class PetCombatService
     private AsyncHook<GameSession, ActiveSkillCast, IReadOnlyList<MonsterUnit>, SkillHitInfo> CastResolved => _combat.CastResolved;
     private OrderedHook<Func<GameSession, long, long>> ExtraHeal => _combat.ExtraHeal;
     private SyncHook<GameSession, long> Healed => _combat.Healed;
+    private SyncHook<GameSession, GameSession, long> HealedRecipient => _combat.HealedRecipient;
     private AsyncHook<GameSession, long> HealedAsync => _combat.HealedAsync;
     private AsyncHook<TowerPetUnit> TowerPetDied => _combat.TowerPetDied;
     private OrderedHook<Func<MonsterUnit, long, bool, long>> MonsterDamageAdjusters => _combat.MonsterDamageAdjusters;

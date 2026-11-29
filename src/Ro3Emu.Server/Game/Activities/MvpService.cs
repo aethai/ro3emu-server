@@ -42,7 +42,7 @@ public sealed partial class MvpService : IGameTicker
     private sealed class Stat
     {
         public long Attack, BeAttack, Dead;
-        public long Cure { get; set; } // No healing event source yet; retained in the existing score formula.
+        public long Cure { get; set; } // Healing Volume: effective skill healing of a player in this MVP's fight (OnHealed)
         public long TeamId, Leader;
     }
 
@@ -159,6 +159,7 @@ public sealed partial class MvpService : IGameTicker
             ObligationRetry.NextRecovery, log);
         combat.EventDamageRecorded.Subscribe((s, m, damage) => { OnDealt(s, m, damage); return Task.CompletedTask; });
         combat.Taken.Subscribe(OnTaken);
+        combat.HealedRecipient.Subscribe(OnHealed);
         combat.BeforeLethalPublication.Subscribe(PrepareKilledAsync);
         combat.AfterLethalPublication.Subscribe(FinalizePreparedAsync);
         combat.LethalHitRolledBack.Subscribe(RollbackUnpublishedLethal);
@@ -446,6 +447,20 @@ public sealed partial class MvpService : IGameTicker
         if (lethal) stat.Dead++;
     }
 
+    /// <summary>
+    /// Healing Volume (rules text 26045, the Healing tab): effective healing, as the dungeon statistics count it
+    /// (CombatService.Healed: skills and guardian pets, not potions or regeneration), of a player this MVP is fighting
+    /// (in its threat table, as healing draws its hatred: MonsterService.AddHealHatred). Which heals count is inferred.
+    /// </summary>
+    private void OnHealed(GameSession healer, GameSession recipient, long actual)
+    {
+        if (actual <= 0 || healer.Role is not { } role || recipient.Role == null || recipient.WorldScene != healer.WorldScene) return;
+        foreach (var st in LiveStates())
+            if (st.Unit is { Dead: false, Hp: > 0 } boss && boss.WorldScene == healer.WorldScene && boss.ThreatTable.ContainsKey(recipient)
+                && !_preparedKills.ContainsKey(boss) && !_unknownKills.ContainsKey(boss))
+                StatOf(st, role.Id).Cure += actual;
+    }
+
     private void RollbackUnpublishedLethal(MonsterUnit m)
     {
         if (!_unpublishedLethalHits.Remove(m, out var hit) || Owner(m) is not { } st
@@ -617,7 +632,6 @@ public sealed partial class MvpService : IGameTicker
 
     private async Task<MvpObligationRow[]> SettleAsync(State st, long killer, long deadMs, string parentSource)
     {
-        var scores = Scores(st);
         var awards = st.Stats.Keys.ToDictionary(id => id, _ => new List<MVPPlayerAwardItem>());
         var online = _sessions.All().Where(s => s.Role != null && s.Progress != null && awards.ContainsKey(s.Role.Id))
             .ToDictionary(s => s.Role!.Id);
@@ -643,7 +657,8 @@ public sealed partial class MvpService : IGameTicker
         // Counts before this kill decide the decay; offline participants have no loaded counters (inferred: not capped).
         // Testing UnlimitedRewards (TEST AID, not original): no count is checked or spent, so nobody is capped.
         bool unlimited = _testing.UnlimitedRewards;
-        var teamsRanked = RankTeams(st.Stats.Select(kv => (kv.Key, kv.Value.TeamId, kv.Value.Leader, scores.GetValueOrDefault(kv.Key))),
+        var teams = Teams(st);
+        var teamsRanked = RankTeams(teams, ScorePoints,
             id => !unlimited && counters.TryGetValue(id, out var c) && (c.TeamNum >= TeamCap || c.JoinNum >= JoinCap), capped => DecayPercent(_data, capped));
         var (rarePlayer, rareTeam) = RollMvpAwards(st, killer, online, counters, teamsRanked, awards, unlimited);
         var nextDeaths = st.DeadMs.Append(deadMs).TakeLast(20).ToArray();
@@ -656,7 +671,7 @@ public sealed partial class MvpService : IGameTicker
             st.DeadMs.Clear(); st.DeadMs.AddRange(nextDeaths);
             _lastDeath[st.Def.CfgId] = Math.Max(_lastDeath.GetValueOrDefault(st.Def.CfgId), deadMs);
         });
-        StoreReports(st, killer, deadMs, rarePlayer, rareTeam, scores, teamsRanked, awards);
+        StoreReports(st, killer, deadMs, rarePlayer, rareTeam, teams, teamsRanked, awards);
         foreach (var participant in online.Values)
             foreach (var handler in ParticipantSettled.Handlers)
                 try { handler(participant); }
@@ -785,53 +800,69 @@ public sealed partial class MvpService : IGameTicker
 
     internal sealed record RankedTeam(long Key, long Leader, List<long> Members, long Score, bool Decayed);
 
-    /// <summary>
-    /// Parties ranked by points (rules text 10960000073): the members' scores summed; a party with members who have no
-    /// remaining Ranking or Participation count has a positive sum decayed, more such members more decay. The Point tab
-    /// shows the decay icon for param2 0. Which counts make a member "capped" (either one) is inferred.
-    /// </summary>
-    internal static List<RankedTeam> RankTeams(IEnumerable<(long Role, long Team, long Leader, long Score)> players,
-        Func<long, bool> capped, Func<int, int> decayPercent) =>
-        [.. players.GroupBy(p => p.Team != 0 ? p.Team : -p.Role).Select(g =>
-        {
-            var members = g.Select(p => p.Role).ToList();
-            long sum = g.Sum(p => p.Score);
-            int percent = decayPercent(members.Count(capped));
-            return new RankedTeam(g.Key, g.First().Leader, members, sum > 0 ? sum * percent / 100 : sum, percent < 100);
-        }).OrderByDescending(t => t.Score)];
+    /// <summary>A party's totals in one fight: a solo player is a party of one (key -role id).</summary>
+    internal sealed record TeamTotals(long Key, long Leader, List<long> Members, long Attack, long BeAttack, long Cure, long Dead);
 
-    /// <summary>PublicParamConfig RewardDecayRatio [50,60,70,80,90] as the percent kept: one capped member 90, two 80 ...
-    /// five or more 50 (order inferred: "the more such members, the greater the decay").</summary>
+    private static List<TeamTotals> Teams(State st) =>
+        [.. st.Stats.GroupBy(kv => kv.Value.TeamId != 0 ? kv.Value.TeamId : -kv.Key).Select(g => new TeamTotals(g.Key,
+            g.First().Value.Leader, [.. g.Select(kv => kv.Key)], g.Sum(kv => kv.Value.Attack), g.Sum(kv => kv.Value.BeAttack),
+            g.Sum(kv => kv.Value.Cure), g.Sum(kv => kv.Value.Dead)))];
+
+    /// <summary>The parties with any of a statistic, best first (ties by key): their 1-based place is their rank in it.</summary>
+    internal static List<TeamTotals> CategoryOrder(IEnumerable<TeamTotals> teams, Func<TeamTotals, long> value) =>
+        [.. teams.Where(t => value(t) > 0).OrderByDescending(value).ThenBy(t => t.Key)];
+
+    /// <summary>
+    /// Parties ranked by points (rules text 26045 / 10960000073: points are calculated for all participating parties from
+    /// damage dealt, damage taken, Healing Volume and death count, deaths deduct a small number of points). Each party
+    /// takes MVPScoreConfig _iDemage / _iDemageSuffer / _iHeal at its own rank in that statistic, and loses _iDeath at the
+    /// row of its death count (25 per death up to 10, then 250: "a small number"), never below 1. A party with members who
+    /// have no remaining Ranking or Participation count keeps 100 - RewardDecayRatio percent of a positive score, at least 1
+    /// (<see cref="DecayPercent"/>); the Point tab shows the decay icon for param2 0. Which counts make a member capped
+    /// (either one) is inferred; the client's own score breakdown (LC_MVPScoreBreakdown) computes the same.
+    /// </summary>
+    internal static List<RankedTeam> RankTeams(IReadOnlyList<TeamTotals> teams, Func<int, string, long> points,
+        Func<long, bool> capped, Func<int, int> decayPercent)
+    {
+        var score = teams.ToDictionary(t => t.Key, _ => 0L);
+        void Rank(Func<TeamTotals, long> value, string field)
+        {
+            int rank = 0;
+            foreach (var t in CategoryOrder(teams, value)) score[t.Key] += points(Math.Min(++rank, MaxScoreRank), field);
+        }
+        Rank(t => t.Attack, "_iDemage");
+        Rank(t => t.BeAttack, "_iDemageSuffer");
+        Rank(t => t.Cure, "_iHeal");
+        return [.. teams.Select(t =>
+        {
+            long raw = score[t.Key];
+            if (t.Dead > 0) raw = Math.Max(1, raw - points((int)Math.Min(t.Dead, MaxScoreRank), "_iDeath"));
+            int kept = decayPercent(t.Members.Count(capped));
+            bool decayed = kept < 100 && raw > 0;
+            return new RankedTeam(t.Key, t.Leader, t.Members, decayed ? Math.Max(1, raw * kept / 100) : raw, decayed);
+        }).OrderByDescending(t => t.Score).ThenBy(t => t.Key)];
+    }
+
+    /// <summary>MVPScoreConfig has rows 1 to 500.</summary>
+    private const int MaxScoreRank = 500;
+
+    private long ScorePoints(int row, string field) => _data.Row("MVPScoreConfig", row) is { } r ? GameData.Int(r, field) : 0;
+
+    /// <summary>The percent of its score a party keeps: PublicParamConfig RewardDecayRatio [50,60,70,80,90] in its own order
+    /// is the percent removed for one, two ... five or more capped members ("MVP Ranking Point Decay"; "the more such
+    /// members, the greater the reduction").</summary>
     internal static int DecayPercent(GameData data, int capped)
     {
         if (capped <= 0 || Data.Config.PublicParams.Of(data).RewardDecayRatio is not { Length: > 0 } raw) return 100;
-        var ratios = raw.Select(v => (int)v).OrderByDescending(v => v).ToArray();
-        return ratios[Math.Min(capped, ratios.Length) - 1];
+        return 100 - (int)Math.Clamp(raw[Math.Min(capped, raw.Length) - 1], 0, 100);
     }
 
-    /// <summary>MVPScoreConfig points by rank in each statistic, deaths subtract (inferred).</summary>
-    private Dictionary<long, long> Scores(State st)
-    {
-        var score = st.Stats.Keys.ToDictionary(id => id, _ => 0L);
-        void Rank(Func<Stat, long> value, string field, bool ascending, int sign)
-        {
-            var ranked = st.Stats.Where(kv => value(kv.Value) > 0);
-            ranked = ascending ? ranked.OrderBy(kv => value(kv.Value)) : ranked.OrderByDescending(kv => value(kv.Value));
-            int rank = 0;
-            foreach (var kv in ranked)
-            {
-                rank++;
-                if (_data.Row("MVPScoreConfig", Math.Min(rank, 500)) is { } row) score[kv.Key] += sign * GameData.Int(row, field);
-            }
-        }
-        Rank(s => s.Attack, "_iDemage", false, 1);
-        Rank(s => s.BeAttack, "_iDemageSuffer", false, 1);
-        Rank(s => s.Cure, "_iHeal", false, 1);
-        Rank(s => s.Dead, "_iDeath", true, -1);
-        return score;
-    }
-
-    private void StoreReports(State st, long killer, long deadMs, long rarePlayer, long rareTeam, Dictionary<long, long> scores,
+    /// <summary>
+    /// The five report tabs (43012). Points: the ranked parties with their score, param2 1 when not decayed. Damage, Damage
+    /// Taken and Healing: only the parties with any of it, in the order their points were taken (a party at 0 would be shown
+    /// as "Best Healing"). Deaths: every party, most deaths first, so each party's death count can be read back.
+    /// </summary>
+    private void StoreReports(State st, long killer, long deadMs, long rarePlayer, long rareTeam, List<TeamTotals> teams,
         List<RankedTeam> ranked, Dictionary<long, List<MVPPlayerAwardItem>> awards)
     {
         foreach (MVPRankType tp in Enum.GetValues<MVPRankType>())
@@ -844,25 +875,32 @@ public sealed partial class MvpService : IGameTicker
                 MVPRankType.Dead => s => s.Dead,
                 _ => _ => 0,
             };
+            Func<TeamTotals, long> teamValue = tp switch
+            {
+                MVPRankType.Attack => t => t.Attack,
+                MVPRankType.BeAttack => t => t.BeAttack,
+                MVPRankType.Cure => t => t.Cure,
+                MVPRankType.Dead => t => t.Dead,
+                _ => _ => 0,
+            };
             long total = Math.Max(1, st.Stats.Values.Sum(value));
             var info = new MVPReportRankInfo
             {
                 CfgId = st.Def.CfgId, Tp = tp, FirstPlayerId = st.FirstPlayer, EndPlayerId = killer, TimeStamp = deadMs, DeadMs = deadMs,
                 RarePlayerId = rarePlayer, RareTeamId = rareTeam,
             };
-            var order = tp == MVPRankType.Total ? ranked
-                : [.. ranked.OrderByDescending(t => t.Members.Sum(m => value(st.Stats[m])))];
-            foreach (var t in order.Take(100))
+            IEnumerable<(long Key, long Leader, List<long> Members, long Param1, long Param2)> rows = tp switch
             {
-                long teamValue = tp == MVPRankType.Total ? t.Score : t.Members.Sum(m => value(st.Stats[m]));
-                var team = new MVPReportTeamInfo
-                {
-                    TeamId = t.Key, LeaderId = t.Leader, Param1 = teamValue,
-                    Param2 = tp == MVPRankType.Total ? t.Decayed ? 0 : 1 : tp == MVPRankType.Dead ? 0 : teamValue * 10000 / total,
-                };
+                MVPRankType.Total => ranked.Select(t => (t.Key, t.Leader, t.Members, t.Score, t.Decayed ? 0L : 1L)),
+                MVPRankType.Dead => teams.OrderByDescending(t => t.Dead).ThenBy(t => t.Key).Select(t => (t.Key, t.Leader, t.Members, t.Dead, 0L)),
+                _ => CategoryOrder(teams, teamValue).Select(t => (t.Key, t.Leader, t.Members, teamValue(t), teamValue(t) * 10000 / total)),
+            };
+            foreach (var t in rows.Take(100))
+            {
+                var team = new MVPReportTeamInfo { TeamId = t.Key, LeaderId = t.Leader, Param1 = t.Param1, Param2 = t.Param2 };
                 foreach (var m in t.Members)
                 {
-                    long v = tp == MVPRankType.Total ? scores.GetValueOrDefault(m) : value(st.Stats[m]);
+                    long v = tp == MVPRankType.Total ? 0 : value(st.Stats[m]);
                     var player = new MVPReportPlayerInfo
                     {
                         PlayerId = m, Param1 = v, Param2 = tp is MVPRankType.Total or MVPRankType.Dead ? 0 : v * 10000 / total,
@@ -879,8 +917,10 @@ public sealed partial class MvpService : IGameTicker
 
     // ---- helpers ----
 
-    private State? Owner(MonsterUnit m) => _states?.Values.Concat(_lineStates.Values.SelectMany(v => v.Values))
-        .FirstOrDefault(st => !st.Retired && st.Unit == m);
+    private State? Owner(MonsterUnit m) => LiveStates().FirstOrDefault(st => st.Unit == m);
+
+    private IEnumerable<State> LiveStates() => (_states?.Values ?? Enumerable.Empty<State>())
+        .Concat(_lineStates.Values.SelectMany(v => v.Values)).Where(st => !st.Retired);
 
     private Stat StatOf(State st, long role)
     {

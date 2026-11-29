@@ -100,16 +100,42 @@ public sealed class MvpBossSkillsTests
     [ClientDataFact]
     public void TeamScoreDecaysWithCappedMembers()
     {
-        Assert.Equal([100, 90, 80, 70, 60, 50, 50], [.. Enumerable.Range(0, 7).Select(k => MvpService.DecayPercent(Data, k))]);
-        // Party 7 (600 points, one capped member) falls behind solo player 3 (560): 600 x 90 % = 540.
-        var ranked = MvpService.RankTeams([(1, 7, 1, 300), (2, 7, 1, 300), (3, 0, 0, 560), (4, 9, 4, -25)],
-            role => role == 2, k => MvpService.DecayPercent(Data, k));
-        Assert.Equal([-3L, 7L, 9L], [.. ranked.Select(t => t.Key)]);
-        Assert.Equal((540L, true), (ranked[1].Score, ranked[1].Decayed));
-        Assert.Equal((560L, false), (ranked[0].Score, ranked[0].Decayed));
-        Assert.Equal(-25, ranked[2].Score);
+        // RewardDecayRatio [50,60,70,80,90] is the percent removed: one capped member keeps 50 %, five or more 10 %.
+        Assert.Equal([100, 50, 40, 30, 20, 10, 10], [.. Enumerable.Range(0, 7).Select(k => MvpService.DecayPercent(Data, k))]);
         // The rules text that settles the decay.
         Assert.Contains("total score is Decayed", Data.Text(10960000073));
+    }
+
+    /// <summary>
+    /// Parties take the points of their own rank in each statistic, a party without any of one takes none, deaths cost the
+    /// row of the death count (never below 1), and a capped member decays a positive score. Invented point rows.
+    /// </summary>
+    [Fact]
+    public void PartiesScoreByTheirRankInEachStatisticAndTheirDeathCount()
+    {
+        long Points(int row, string field) => field switch
+        {
+            "_iDemage" => row switch { 1 => 400, 2 => 300, _ => 200 },
+            "_iDemageSuffer" => row switch { 1 => 80, 2 => 60, _ => 40 },
+            "_iHeal" => row switch { 1 => 50, 2 => 30, _ => 10 },
+            "_iDeath" => 25 * Math.Min(row, 10),
+            _ => 0,
+        };
+        MvpService.TeamTotals[] teams =
+        [
+            new(7, 1, [1, 2], Attack: 900, BeAttack: 100, Cure: 0, Dead: 0),
+            new(-3, 3, [3], Attack: 500, BeAttack: 300, Cure: 200, Dead: 2),
+            new(9, 4, [4], Attack: 0, BeAttack: 0, Cure: 50, Dead: 12),
+        ];
+        // Party 7: damage 1st (400) + taken 2nd (60), no healing, one capped member: 460 x 50 % = 230.
+        // Player 3: damage 2nd (300) + taken 1st (80) + healing 1st (50) - two deaths (50) = 380.
+        // Party 9: healing 2nd (30) - twelve deaths (row 12: 250) = 1 at least.
+        var ranked = MvpService.RankTeams(teams, Points, role => role == 2, k => k == 0 ? 100 : 50);
+        Assert.Equal([-3L, 7L, 9L], [.. ranked.Select(t => t.Key)]);
+        Assert.Equal([380L, 230L, 1L], [.. ranked.Select(t => t.Score)]);
+        Assert.Equal([false, true, false], [.. ranked.Select(t => t.Decayed)]);
+        // The Healing tab lists only the parties that healed.
+        Assert.Equal([-3L, 9L], [.. MvpService.CategoryOrder(teams, t => t.Cure).Select(t => t.Key)]);
     }
 
     [ClientLuaFact]
