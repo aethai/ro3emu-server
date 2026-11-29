@@ -91,6 +91,14 @@ public sealed class ServerOptions
     /// </summary>
     public int MeditationRecoveryPercent { get; set; } = 100;
 
+    /// <summary>
+    /// How long a stop (Ctrl+C, SIGTERM, the panel, POST /ro3emu/shutdown) waits for every online character to be logged
+    /// out and saved before the process exits. Logouts run one after another at roughly 80 a second, so 120 seconds covers
+    /// a few thousand players; a stop that runs out of time exits without the clean-shutdown marker. Accepted from 5 to
+    /// 3600. A service manager must allow more than this plus 30 seconds (systemd TimeoutStopSec, docs/guide/hosting.md).
+    /// </summary>
+    public int ShutdownDrainSeconds { get; set; } = 120;
+
     /// <summary>Game-message JSON log (data/logs/traffic-*.jsonl): "off", "on" or a comma-separated account list.
     /// Formatting and writes run off the game loop; keep it off for load tests and production.</summary>
     public string TrafficLog { get; set; } = "off";

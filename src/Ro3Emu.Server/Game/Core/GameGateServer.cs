@@ -33,6 +33,8 @@ public sealed class GameGateServer(
     private const ushort ConfirmEncryptKeyAck = 11;
 
     protected override string Name => "GameGate";
+    /// <summary>Logouts at a stop share the game loop's whole stop budget (Ro3Emu:ShutdownDrainSeconds).</summary>
+    protected override TimeSpan? SharedDrainRemaining() => loop.DrainRemaining();
 
     protected override IDisposable ReserveServeCompletion()
         => loop.ReserveCompletion("game connection")

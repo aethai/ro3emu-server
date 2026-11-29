@@ -91,6 +91,12 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   too (#473) is cleaned the same way after the update: the first runs trim the old receipts in the background, then
   `--vacuum` gives the space back. A clean stop also lets the next start skip its integrity check
   (`Ro3Emu__StartupIntegrityCheckAfterCleanShutdown=true` checks every time); after a crash or a restore it always runs.
+- **Stopping with players online**: a stop (Ctrl+C, `systemctl stop`, the panel, `POST /ro3emu/shutdown`) logs every
+  online character out and saves it before the process exits. Logouts run at roughly 80 a second, so a full realm
+  takes a while; the log reports how many are left every 5 seconds. `Ro3Emu__ShutdownDrainSeconds` (120, from 5 to
+  3600) bounds the whole wait; a stop that runs out of time exits without the clean-shutdown marker, and the
+  characters still logging out keep only their last periodic save. A service manager must allow that bound plus 30
+  seconds: the unit `./server.sh --service` writes sets `TimeoutStopSec=180`; raise it with the setting.
 - **Test realm switches** (not the original game, off by default): `Ro3Emu__Testing__AlwaysOpen=true` opens every
   To-Do activity at any hour of any weekday (Survivor Battle, Dragon Coffin Island, Ilmata, the bonfire, Festival
   Invitation, Wedding Crashers, Hunting Challenge, Mock Battle, the Commendation Vault...), each repeating back to back

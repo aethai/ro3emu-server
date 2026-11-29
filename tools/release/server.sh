@@ -120,6 +120,9 @@ if [ "$service" = 1 ]; then
     echo 'Restart=always'
     # A shutdown planned on the web panel exits 0 and stays down; its restart exits 75 and comes back.
     echo 'RestartPreventExitStatus=0'
+    # A stop logs every online character out first (Ro3Emu:ShutdownDrainSeconds, 120 by default, plus 30 s for the
+    # database); systemd would otherwise kill it after 90 s and lose the logouts still running.
+    echo 'TimeoutStopSec=180'
     # The server writes only below this folder (data, logs, its own updates); the rest of the system is read-only to it.
     # The single-file build unpacks below it too, not into ~/.net, which ProtectHome makes read-only.
     echo "Environment=DOTNET_BUNDLE_EXTRACT_BASE_DIR=$root/.net"
