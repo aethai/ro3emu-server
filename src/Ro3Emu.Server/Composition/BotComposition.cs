@@ -9,6 +9,7 @@ internal static class BotComposition
     internal static void AddBots(IServiceCollection services, ServerOptions options)
     {
         if (options.SoloWorld.Bots <= 0) return;
+        services.AddSingleton<BotServices>();
         services.AddSingleton<BotDirector>();
         services.AddHostedService(sp => sp.GetRequiredService<BotDirector>());
     }

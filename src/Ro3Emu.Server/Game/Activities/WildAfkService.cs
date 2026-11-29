@@ -426,6 +426,9 @@ public sealed partial class WildAfkService : IGameTicker
         }
     }
 
+    /// <summary>31054 SetAutoBattleReq: the client's auto battle switched on or off (ActivitiesMessages, the solo world's bots).</summary>
+    public const uint SetAutoBattle = 31054;
+
     /// <summary>31054 is client AI, no reply. Starting it alone does not manufacture kills or extend the monitor.</summary>
     public async Task SetAutoBattleAsync(GameSession s, bool enabled)
     {

@@ -423,6 +423,17 @@ public sealed class SoloWorldOptions
     /// <summary>Prontera, Izlude, Payon, Archer Village, Geffen, Morroc, Alberta: outdoor towns the client loads, with nav grids
     /// and public lines (MapConfig _iRoleAlert 200 or 75).</summary>
     public static readonly long[] DefaultTowns = [10100, 10101, 10200, 10201, 10300, 10500, 10600];
+
+    /// <summary>The field maps farming bots fight on (scene ids). Unset: <see cref="DefaultFields"/>.</summary>
+    public long[]? Fields { get; set; }
+
+    /// <summary>The share of bots that farm (0 to 1, inferred default 0.4), each field filled to half its public line's soft
+    /// limit at most; the rest stand in the towns.</summary>
+    public double FieldShare { get; set; } = 0.4;
+
+    /// <summary>Prontera South Gate (a new role's first map) and East Gate: Lunatic, Pupa, Poring and Fabre, levels 3 to 8
+    /// (NPCConfig _iLevel), monsters a Novice can beat.</summary>
+    public static readonly long[] DefaultFields = [10111, 10110];
 }
 
 /// <summary>

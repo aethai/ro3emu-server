@@ -25,7 +25,6 @@ public sealed class ActivitiesMessages(
     GenreService genre,
     GuildHuntingService hunting) : IMessageModule
 {
-    private const uint SetAutoBattle = 31054;
 
     public void Map(MessageRoutes routes)
     {
@@ -213,7 +212,7 @@ public sealed class ActivitiesMessages(
         routes.Map<SetClimTowerPetsReq>(TowerService.SetPets, "tower", RouteAdmission.Role, tower.SetPetsAsync);
         routes.Map<QueryClimbTowerFirstPassRangeReq>(TowerService.FirstPassRange, "tower", RouteAdmission.Role, tower.FirstPassRangeAsync);
         routes.Map(TowerService.ClaimFirstPass, "tower", RouteAdmission.Role, tower.ClaimFirstPassAsync);
-        routes.Map<SetAutoBattleReq>(SetAutoBattle, "afk", RouteAdmission.Role, (s, req) => afk.SetAutoBattleAsync(s, req.IsAutoBattle));
+        routes.Map<SetAutoBattleReq>(WildAfkService.SetAutoBattle, "afk", RouteAdmission.Role, (s, req) => afk.SetAutoBattleAsync(s, req.IsAutoBattle));
         routes.Map(WildAfkService.Info, "afk", RouteAdmission.Default, afk.InfoAsync);
         routes.Map<SetMonsterCollectionReq>(WildAfkService.Collection, "afk", RouteAdmission.Default, afk.CollectAsync);
         routes.Map(WildAfkService.Start, "afk", RouteAdmission.Default, s => afk.ToggleAsync(s, true));

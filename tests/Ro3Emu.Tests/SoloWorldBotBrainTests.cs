@@ -23,6 +23,7 @@ public sealed class SoloWorldBotBrainTests
         {
             o.SoloWorld.Bots = 4;
             o.SoloWorld.Towns = [SyntheticData.Town];
+            o.SoloWorld.Fields = []; // a town bot, not a farmer of 10111 (SoloWorldOptions.DefaultFields)
         });
         await server.Service<BotDirector>().Started.WaitAsync(TimeSpan.FromSeconds(30));
         await RunLoopAsync(server, TimeSpan.FromSeconds(3));
@@ -38,6 +39,7 @@ public sealed class SoloWorldBotBrainTests
         {
             o.SoloWorld.Bots = 4;
             o.SoloWorld.Towns = [SyntheticData.Town];
+            o.SoloWorld.Fields = []; // a town bot, not a farmer of 10111 (SoloWorldOptions.DefaultFields)
         });
         await server.Service<BotDirector>().Started.WaitAsync(TimeSpan.FromSeconds(30));
         await RunLoopAsync(server, TimeSpan.FromSeconds(2));
@@ -81,6 +83,7 @@ public sealed class SoloWorldBotBrainTests
         {
             o.SoloWorld.Bots = 1;
             o.SoloWorld.Towns = [SyntheticData.Town];
+            o.SoloWorld.Fields = []; // a town bot, not a farmer of 10111 (SoloWorldOptions.DefaultFields)
         });
         var director = server.Service<BotDirector>();
         await director.Started.WaitAsync(TimeSpan.FromSeconds(30));
@@ -110,6 +113,7 @@ public sealed class SoloWorldBotBrainTests
         {
             o.SoloWorld.Bots = 6;
             o.SoloWorld.Towns = [10100]; // Prontera
+            o.SoloWorld.Fields = []; // all six in town
         });
         await server.Service<BotDirector>().Started.WaitAsync(TimeSpan.FromSeconds(60));
         // As when a player starts entering Prontera (SceneService.PlayerEntering).

@@ -14,7 +14,7 @@ namespace Ro3Emu.Server.Game.Bots;
 /// </summary>
 public sealed partial class BotDirector(IOptions<ServerOptions> options, AccountStore accounts, RoleStore roles, WorldData world,
     PublicLineManager lines, SessionRegistry sessions, GameMessageHandler messages, RoleSessionService roleSessions, GameLoop loop,
-    EmojiService emoji, World aoi, SceneService scenes, ILogger<BotDirector> log) : IHostedService, IDisposable
+    BotServices services, SceneService scenes, ILogger<BotDirector> log) : IHostedService, IDisposable
 {
     private BotBrain? _brain;
 
@@ -37,13 +37,17 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     /// <summary>Completes when every bot of this start tried its login.</summary>
     internal Task Started => _run;
 
+    /// <summary>The farming fields of this realm (Ro3Emu:SoloWorld:Fields).</summary>
+    internal IReadOnlySet<long> Fields => _fields ??= [.. options.Value.SoloWorld.Fields ?? SoloWorldOptions.DefaultFields];
+    private HashSet<long>? _fields;
+
     /// <summary>The idle brain while bots run (tests read its states).</summary>
     internal BotBrain? Brain => _brain;
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
         if (options.Value.SoloWorld.Bots <= 0) return Task.CompletedTask;
-        _brain = new BotBrain(this, roleSessions, emoji, aoi, world, loop, accounts);
+        _brain = new BotBrain(this, roleSessions, world, loop, accounts, messages, services, Fields);
         var brain = _brain;
         scenes.PlayerEntering.Subscribe(destination => brain.Wake(destination.WorldScene));
         loop.Add(_brain);
@@ -55,23 +59,23 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     {
         var solo = options.Value.SoloWorld;
         var roster = new BotRoster(accounts, roles, world, lines, log);
-        var cycle = roster.TownCycle(solo.Towns ?? SoloWorldOptions.DefaultTowns);
-        if (cycle.Length == 0) { LogNoTowns(log); return; }
+        var homes = roster.Homes(solo.Bots, solo.Towns ?? SoloWorldOptions.DefaultTowns, [.. Fields], solo.FieldShare);
+        if (homes.Length == 0) { LogNoTowns(log); return; }
         int ready = 0;
         for (int first = 0; first < solo.Bots && !stop.IsCancellationRequested; first += LoginBatch)
         {
             var batch = Enumerable.Range(first, Math.Min(LoginBatch, solo.Bots - first))
-                .Select(index => JoinAsync(roster, index, cycle[index % cycle.Length], stop));
+                .Select(index => JoinAsync(roster, index, homes[index], stop));
             ready += (await Task.WhenAll(batch)).Count(joined => joined);
         }
         LogStarted(log, ready, solo.Bots);
     }
 
-    private async Task<bool> JoinAsync(BotRoster roster, int index, long town, CancellationToken stop)
+    private async Task<bool> JoinAsync(BotRoster roster, int index, long home, CancellationToken stop)
     {
         try
         {
-            if (await roster.EnsureAsync(index, town) is not { } member) return false;
+            if (await roster.EnsureAsync(index, home, Fields.Contains(home)) is not { } member) return false;
             return await LoginAsync(member, stop);
         }
         catch (Exception e) when (e is not OperationCanceledException)
