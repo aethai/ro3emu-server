@@ -921,6 +921,8 @@ public sealed class BotActor(string account, BotClient bot, WorldReducer reducer
     public SceneLocation Location => Reducer.Location;
     public int LineNumber => Location.LineNumber;
     public float HomeX { get; set; }
+    /// <summary>Environment.TickCount64 of the farmer's last step (0 before the first).</summary>
+    public long LastStepAt { get; set; }
     public float HomeZ { get; set; }
     public float X { get; set; }
     public float Y { get; set; }

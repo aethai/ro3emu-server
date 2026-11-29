@@ -16,7 +16,6 @@ public sealed partial class ScenarioRunner
     private const int ProductionCastIntervalMs = 690, ProductionAuctionReadIntervalMs = 270, TownStepIntervalMs = 4000;
     private static readonly long[] ProductionFarmMaps = [10312, 10312, 10240, 10110, 10143, 10352];
     private const long ProductionTown = 10100;
-    private const float ProductionReach = 3f; // the client's auto battle walks into melee range; 8 m drew SkillDistance
     private const uint SetAutoBattle = 31054; // ActivitiesMessages: 31054 SetAutoBattleReq, no reply
 
     private static bool ProductionFarmer(int index) => index % 11 < 6;
@@ -40,7 +39,6 @@ public sealed partial class ScenarioRunner
                 actor.Bar = kit.Bar;
                 actor.RestUntil = new();
                 actor.Attacks = kit.Attacks;
-                actor.Reducer.OnReward = _ => Count("farm-kill-reward"); // a kill's reward notice (31322), per farmer
                 using (var applied = actor.Bot.Inbox.Expect(e => e.IsGame(GmCommands.GeneralProcGm)))
                 {
                     await actor.Bot.SendGameAsync(GmCommands.GeneralProcGm, new GeneralGMProcReq { GmListId = kit.Preset });
@@ -71,7 +69,7 @@ public sealed partial class ScenarioRunner
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         stop.CancelAfter(TimeSpan.FromSeconds(seconds));
         var bots = _actors.Select((actor, i) => ProductionFarmer(i)
-            ? FarmAsync(actor, i, stop.Token, options.CastIntervalMs > 0 ? options.CastIntervalMs : ProductionCastIntervalMs, ProductionAuctionReadIntervalMs, ProductionReach)
+            ? FarmAsync(actor, i, stop.Token, options.CastIntervalMs > 0 ? options.CastIntervalMs : ProductionCastIntervalMs, ProductionAuctionReadIntervalMs)
             : TownIdleAsync(actor, i, stop.Token));
         await Task.WhenAll(bots.Append(SnapshotLoopAsync(stop.Token)));
     }

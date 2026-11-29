@@ -17,44 +17,10 @@ namespace Ro3Emu.LoadTest;
 public sealed partial class ScenarioRunner
 {
     private const int CastIntervalMs = 205, AuctionReadIntervalMs = 525, PingIntervalMs = 6400;
-    private const float CastReach = 8f, StepMetres = 2.5f;
+    /// <summary>The longest step and the run speed a farmer walks at (6 m/s, inferred from a level 99 character's speed).</summary>
+    private const float StepMetres = 2.5f, RunMetresPerSecond = 6f;
 
     private sealed record AutoBattleKit(int Preset, int[] Bar, int[] Attacks);
-
-    /// <summary>A skill's reach, height window (m) and cooldown (ms) from SkillConfig (_iDistanceMax, _iHeightRange, _iCD), as the
-    /// client's auto battle uses them: walk into the chosen skill's range, cast it again once its cooldown ran out.</summary>
-    private sealed record SkillReach(float Max, float Height, int CooldownMs);
-
-    private Dictionary<int, SkillReach>? _skillReach;
-
-    private Dictionary<int, SkillReach> SkillReaches()
-    {
-        if (_skillReach != null) return _skillReach;
-        using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(options.RepositoryRoot, "data", "config", "SkillConfig.json")));
-        var table = new Dictionary<int, SkillReach>();
-        foreach (var row in doc.RootElement.EnumerateObject())
-            if (int.TryParse(row.Name, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int id))
-                table[id] = new(Number(row.Value, "_iDistanceMax") / 100f, Number(row.Value, "_iHeightRange") / 100f,
-                    (int)Math.Min(int.MaxValue, Number(row.Value, "_iCD")));
-        return _skillReach = table;
-
-        static long Number(JsonElement row, string field) =>
-            row.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt64() : 0;
-    }
-
-    /// <summary>The distance to close before casting <paramref name="skill"/>: its reach less half a metre, at least a metre;
-    /// a skill without one in its data, <paramref name="fallback"/>.</summary>
-    private float ReachOf(int skill, float fallback) =>
-        SkillReaches().TryGetValue(skill, out var row) && row.Max > 0 ? Math.Max(1f, row.Max - 0.5f) : fallback;
-
-    /// <summary>The nearest monster within the skill's height window of the bot (its data's, else 3 m), else the nearest.</summary>
-    private EntityBase? TargetFor(BotActor actor, int skill)
-    {
-        float height = SkillReaches().TryGetValue(skill, out var row) && row.Height > 0 ? row.Height : 3f;
-        var monsters = actor.Reducer.Monsters();
-        return monsters.Where(m => MathF.Abs(m.MovementInfo.Pos.Y - actor.Y) <= height).MinBy(m => Distance(actor, m))
-            ?? monsters.MinBy(m => Distance(actor, m));
-    }
 
     /// <summary>GMCombinationConfig rows that set level 99 and a skill bar (GmsetSkillWheel), in id order.</summary>
     private AutoBattleKit[] AutoBattleKits()
@@ -126,13 +92,15 @@ public sealed partial class ScenarioRunner
     /// <summary>One farming player: a cast every 205 ms (walking up first when the target is out of reach), its own
     /// auction list every 525 ms and a ping every 6.4 s, each on its own clock with a per-bot phase.</summary>
     private async Task FarmAsync(BotActor actor, int index, CancellationToken ct,
-        int castIntervalMs = CastIntervalMs, int auctionReadIntervalMs = AuctionReadIntervalMs, float castReach = CastReach)
+        int castIntervalMs = CastIntervalMs, int auctionReadIntervalMs = AuctionReadIntervalMs)
     {
         var clock = Stopwatch.StartNew();
         double phase = (index * 37 % 1000) / 1000.0;
         double nextCast = phase * castIntervalMs, nextAuction = phase * auctionReadIntervalMs, nextPing = phase * PingIntervalMs;
         int barSlot = 0;
         ulong locked = 0;
+        FollowCooldowns(actor);
+        actor.Reducer.OnDeath = uid => { if (uid == locked) Count("farm-kill"); }; // the target this farmer locked died
         try
         {
             while (!ct.IsCancellationRequested)
@@ -157,9 +125,10 @@ public sealed partial class ScenarioRunner
                 if (actor.MaybeDead) { await ReviveAsync(actor, ct); continue; }
                 // The skill first, then its target and range: the client's auto battle walks into the chosen skill's reach.
                 int slot = barSlot, skill = NextSkill(actor, ref barSlot);
+                if (skill == 0) { Count("farm-wait"); continue; }
                 var target = TargetFor(actor, skill);
                 if (target == null) { Count("farm-search"); barSlot = slot; continue; }
-                float distance = Distance(actor, target), reach = ReachOf(skill, castReach);
+                float distance = Distance(actor, target), reach = ReachOf(skill);
                 if (distance > reach)
                 {
                     await StepTowardAsync(actor, target, distance, reach, ct);
@@ -176,7 +145,10 @@ public sealed partial class ScenarioRunner
                 var reply = actor.Bot.Inbox.Expect(e => e.IsGame(CombatService.UseSkill));
                 await actor.Sender!.SendAsync(() => actor.Bot.SendGameAsync(CombatService.UseSkill,
                     new CastSkillReq { SkillId = skill, TargetId = (long)target.Uuid, TargetPos = target.MovementInfo.Pos }), ct);
-                _ = TallyCastAsync(actor, reply, ct, skill);
+                // The client's auto battle waits for the cast's answer and, once accepted, for its chant and action before the
+                // next skill (LC_AutoAttack_AttackSubState, IsSkillCasterNow); a refusal is retried on the next turn.
+                if (await TallyCastAsync(actor, reply, ct, skill) == 0)
+                    nextCast = Math.Max(nextCast, clock.Elapsed.TotalMilliseconds + BusyMsOf(skill));
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -186,31 +158,40 @@ public sealed partial class ScenarioRunner
     private async Task StepTowardAsync(BotActor actor, EntityBase target, float distance, float reach, CancellationToken ct)
     {
         var pos = target.MovementInfo.Pos;
-        float step = MathF.Min(StepMetres, distance - reach + 1f);
+        long now = Environment.TickCount64;
+        // At run speed: the distance since the last step, not a fixed stride per turn (a 100 ms turn would run 25 m/s).
+        float budget = actor.LastStepAt == 0 ? StepMetres : RunMetresPerSecond * (now - actor.LastStepAt) / 1000f;
+        float step = MathF.Min(MathF.Min(StepMetres, budget), distance - reach + 1f);
+        if (step < 0.3f) return; // too soon for a step worth sending
+        actor.LastStepAt = now;
         float x = actor.X + (pos.X - actor.X) / distance * step, z = actor.Z + (pos.Z - actor.Z) / distance * step;
         Count("farm-walk");
-        await actor.Sender!.SendAsync(() => actor.Bot.WalkAsync(x, actor.Y, z, stop: true), ct);
-        actor.X = x; actor.Z = z;
+        // Toward the target over its ground: the farmer's own height follows it (the server grounds the walk).
+        await actor.Sender!.SendAsync(() => actor.Bot.WalkAsync(x, pos.Y, z, stop: true), ct);
+        actor.X = x; actor.Y = pos.Y; actor.Z = z;
     }
 
-    /// <summary>The cast's 31102 answer by result code (farm-cast-0 = accepted), without holding up the next cast.</summary>
-    private async Task TallyCastAsync(BotActor actor, BotExpectation reply, CancellationToken ct, int skill = 0)
+    /// <summary>The cast's 31102 answer by result code (farm-cast-0 = accepted), waited for at most the client's 0.5 s
+    /// (LC_AutoAttack_Config CastSkillRspWaitTime); -1 when unanswered.</summary>
+    private async Task<int> TallyCastAsync(BotActor actor, BotExpectation reply, CancellationToken ct, int skill = 0)
     {
         using (reply)
         {
             try
             {
-                var answer = CastSkillRsp.Parser.ParseFrom((await reply.WaitAsync(TimeSpan.FromSeconds(5), ct)).Body);
+                var answer = CastSkillRsp.Parser.ParseFrom((await reply.WaitAsync(TimeSpan.FromMilliseconds(500), ct)).Body);
                 Count("farm-cast-" + answer.Result);
                 if (answer.Result == ErrorCodes.SkillBadState) actor.MaybeDead = true;
                 if (actor.RestUntil != null && RestAfter(answer.Result) is > 0 and var rest)
                     actor.RestUntil[skill] = Environment.TickCount64 + rest;
                 // An accepted skill waits out its own cooldown, as auto battle does, instead of being tried and refused.
-                else if (answer.Result == 0 && actor.RestUntil != null && SkillReaches().TryGetValue(skill, out var row) && row.CooldownMs > 0)
+                else if (answer.Result == 0 && actor.RestUntil != null && Skills().TryGetValue(skill, out var row) && row.CooldownMs > 0)
                     actor.RestUntil[skill] = Environment.TickCount64 + Math.Min(row.CooldownMs, 600_000);
+                return answer.Result;
             }
             catch (Exception e) when (e is TimeoutException or OperationCanceledException) { Count("farm-cast-unanswered"); }
         }
+        return -1;
     }
 
     /// <summary>A dead farmer revives at the map's resurrection point (31013), as players on auto battle do, and
@@ -230,8 +211,8 @@ public sealed partial class ScenarioRunner
         if (actor.Reducer.SelfPosition() is { } at) { actor.X = at.X; actor.Z = at.Z; }
     }
 
-    /// <summary>The next skill of the bar in order, past those resting after a refusal; all resting, the career's normal
-    /// attack (S10), else the next one anyway.</summary>
+    /// <summary>The next skill of the bar in order, past those resting (cooldown or a refusal); all resting, the career's
+    /// normal attack (S10); that resting too, 0: the farmer waits, as auto battle does with nothing ready.</summary>
     private static int NextSkill(BotActor actor, ref int barSlot)
     {
         long now = Environment.TickCount64;
@@ -242,7 +223,7 @@ public sealed partial class ScenarioRunner
         }
         foreach (int attack in actor.Attacks)
             if (actor.RestUntil == null || !actor.RestUntil.TryGetValue(attack, out long until) || until <= now) return attack;
-        return actor.Bar[barSlot++ % actor.Bar.Length];
+        return actor.RestUntil == null ? actor.Bar[barSlot++ % actor.Bar.Length] : 0;
     }
 
     private static int RestAfter(int result) => result switch
@@ -250,7 +231,9 @@ public sealed partial class ScenarioRunner
         ErrorCodes.SkillCooldown => 2000,
         ErrorCodes.SkillRequirements => 20000,
         ErrorCodes.SkillNotLearned or ErrorCodes.SkillUnknown => 600000,
-        ErrorCodes.SkillDistance or ErrorCodes.SkillTargetInvalid => 1500,
+        ErrorCodes.SkillDistance or ErrorCodes.SkillTargetInvalid or ErrorCodes.SkillHeight => 1500,
+        ErrorCodes.SkillBusy => 300,
+        ErrorCodes.SkillCostShort or ErrorCodes.SkillEnergyShort => 5000,
         _ => 0,
     };
 
