@@ -43,6 +43,7 @@ internal sealed class BotBrain(BotDirector director, RoleSessionService roleSess
     /// </summary>
     internal void Wake(long worldScene)
     {
+        if (director.Stopping) return; // bots on their way out are not woken
         _awakeUntil[worldScene] = _now + WakeHold;
         _awakeThisTick.Remove(worldScene);
         foreach (var bot in director.Online)
@@ -112,6 +113,8 @@ internal sealed class BotBrain(BotDirector director, RoleSessionService roleSess
     /// <summary>A woken bot takes up a varied activity at once, never all bots of a map in the same way and second.</summary>
     private void Rouse(GameSession bot, BotMind mind, TimeSpan now)
     {
+        // A meditation kept while asleep ends first: a one-step walk would not end it (only a walk in progress does).
+        if (bot.Social.Emote != null) loop.PostOwned(bot, () => emoji.EndAsync(bot), "bot emote end");
         double roll = _random.NextDouble();
         if (roll < 0.45) { StartPath(bot, mind, now); return; }
         if (roll < 0.6) { Emote(bot, Meditate); Wait(mind, now, 10, 40); return; }
