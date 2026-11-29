@@ -76,9 +76,15 @@ namespace Ro3Emu.ClientHooks
 
         private static bool Overflows(TMP_Text tmp)
         {
-            if (tmp.isTextOverflowing) return true;
             var rect = tmp.rectTransform.rect;
             var bounds = tmp.textBounds.size;
+            // One line that fits its width stays as it is: Latin glyphs stand taller than the 18-unit rows laid out for CJK (item
+            // attribute lines, UI_Sys_Soul_PropertyListWidget), and that height alone shrank "HP +500" to 60 % (issue #742). Only
+            // where TMP draws it whole (Overflow); a truncating, ellipsizing or paging label still shrinks rather than lose text.
+            float width = rect.width - tmp.margin.x - tmp.margin.z;
+            if (tmp.overflowMode == TextOverflowModes.Overflow && tmp.textInfo.lineCount == 1 && width > 1f && bounds.x <= width * 1.08f)
+                return false;
+            if (tmp.isTextOverflowing) return true;
             return rect.height > 1f && bounds.y > rect.height * 1.08f || rect.width > 1f && !tmp.enableWordWrapping && bounds.x > rect.width * 1.08f;
         }
 
