@@ -132,6 +132,7 @@ public sealed partial class ResonancePassives
         await ArchBishopAsync(s, cast, action, processed, hit);
         await RuneKnightAsync(s, cast, processed, hit);
         await RoyalGuardAsync(s, cast);
+        await WarlockAsync(s, cast, action, processed, hit);
     }
 
     /// <summary>
