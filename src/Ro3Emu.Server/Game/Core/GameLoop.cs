@@ -56,7 +56,9 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     private const int MaxOrdinaryWork = 4096;
     private const int MaxCleanupWork = 4096;
     private int _ordinaryWork, _cleanupWork;
-    private GameLoopPhase _phase = GameLoopPhase.Accepting;
+    // Written under _lifecycle; read without it (Phase, the loop's own checks): a read is as stale as one taken under
+    // the lock the moment it is released.
+    private volatile GameLoopPhase _phase = GameLoopPhase.Accepting;
     private bool _drainFailed;
     private long _orphanContinuations;
     private readonly HashSet<string> _orphanSites = [];
@@ -139,7 +141,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     public Task WorkerExited => _workerExited.Task;
     public bool IsWorkerActive => _started && !_workerExited.Task.IsCompleted;
 
-    public GameLoopPhase Phase { get { lock (_lifecycle) return _phase; } }
+    public GameLoopPhase Phase => _phase;
 
     public GameLoopDrainStatus DrainStatus
     {
@@ -266,7 +268,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
             {
                 permit.PendingCallbacks++;
                 _queue.Add((callback, state, Stopwatch.GetTimestamp(), permit));
-                _workAvailable.Set();
+                Wake();
                 return;
             }
             _orphanContinuations++;
@@ -280,7 +282,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
             if (first) _log.LogWarning("Untracked game loop continuation {Site} (permit {Permit}) runs as an orphan; track its root", site, permit?.Name ?? "none");
             _orphan.PendingCallbacks++;
             _queue.Add((callback, state, Stopwatch.GetTimestamp(), _orphan));
-            _workAvailable.Set();
+            Wake();
         }
     }
 
@@ -295,8 +297,19 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                 throw new InvalidOperationException($"A game loop continuation {Describe(callback, state)} lost permit {permit.Id}:{permit.Name} in {_phase}.");
             permit.PendingCallbacks++;
             _queue.Add((callback, state, Stopwatch.GetTimestamp(), permit));
-            _workAvailable.Set();
+            Wake();
         }
+    }
+
+    // 1 while the loop is about to wait or waits for work. A producer that adds an item and then sees 0 needs no SetEvent:
+    // the loop sets the flag (a full fence) before it looks at the queue, so it either sees the item or the producer sees
+    // the flag. Every enqueue used to call SetEvent (a kernel call) inside _lifecycle, which every network thread and
+    // await continuation takes.
+    private int _sleeping;
+
+    private void Wake()
+    {
+        if (Volatile.Read(ref _sleeping) != 0) _workAvailable.Set();
     }
 
     /// <summary>Runs work on the loop and completes when it has finished (inline when already on the loop).</summary>
@@ -640,7 +653,12 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                         if (ms >= SlowItemMs) _metrics.RecordSlowItem(work, ms);
                     }
                 }
-                else if (!_queue.IsCompleted) waiter.Wait(_nextTick - Now);
+                else if (!_queue.IsCompleted)
+                {
+                    Interlocked.Exchange(ref _sleeping, 1);
+                    if (_queue.Count == 0) waiter.Wait(_nextTick - Now);
+                    Volatile.Write(ref _sleeping, 0);
+                }
             }
         }
         finally
