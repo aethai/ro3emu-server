@@ -33,6 +33,7 @@ public sealed partial class CheatMonitor(IOptions<ServerOptions> options, Accoun
     /// <summary>Counts and logs one refused request of <paramref name="session"/>.</summary>
     public void Refused(GameSession session, string kind, string detail)
     {
+        if (session.IsBot) return; // a bot's refused step is its own path's, not a cheat
         string account = session.Account ?? "";
         long role = session.Role?.Id ?? 0, now = clock.GetUtcNow().ToUnixTimeMilliseconds(), count;
         lock (_sync)

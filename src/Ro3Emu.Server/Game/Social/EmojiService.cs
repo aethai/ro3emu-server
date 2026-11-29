@@ -353,7 +353,7 @@ public sealed partial class EmojiService : IGameTicker
     }
 
     /// <summary>Target 106903 CheckAreaAction [map, region, emojiId]: counted when the emote really plays.</summary>
-    private Task QuestAsync(GameSession session) =>
+    private Task QuestAsync(GameSession session) => session.IsBot ? Task.CompletedTask : // a bot's quests are never saved
         _tasks.OnEmotePlayedAsync(session, session.Social.Emote!.EmojiId,
             (map, region) => session.SceneEntry == map && RegionsOf(map).TryGetValue(region, out var r) && r.Contains(session.Position));
 
