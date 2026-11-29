@@ -241,13 +241,14 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
             else Add(id, value);
         }
         // Grid levels: StrengthenTable / RefiningTable _kAttr are totals at a level, counted for a
-        // worn grid (inferred); resonance (§5) adds the reached Strengthen/RefiningEffectTable row's _kEffect.
-        foreach (var item in CharacterInventoryService.Equipped(session).Where(i => i.Grid <= EquipInfoSlots))
+        // worn grid (inferred; a two-handed weapon wears grid 2 too); resonance (§5) adds the reached
+        // Strengthen/RefiningEffectTable row's _kEffect.
+        foreach (int grid in inv.WornGrids(CharacterInventoryService.Equipped(session)))
         {
             var equipRows = new[]
             {
-                inv.StrengthenRow(item.Grid, session.Profile.EquipLevels.Strength.GetValueOrDefault(item.Grid)),
-                inv.RefineRow(item.Grid, session.Profile.EquipLevels.Refine.GetValueOrDefault(item.Grid))
+                inv.StrengthenRow(grid, session.Profile.EquipLevels.Strength.GetValueOrDefault(grid)),
+                inv.RefineRow(grid, session.Profile.EquipLevels.Refine.GetValueOrDefault(grid))
             };
             foreach (var row in equipRows)
                 if (row is { } r)

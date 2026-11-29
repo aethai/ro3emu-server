@@ -415,11 +415,11 @@ public sealed partial class TaskService
         }
         if (settlement.TaskParticipantIds == null)
         {
+            // The killer and every credited role, by role rather than a scan of every session.
             var credited = _participants.TryGetValue(monster, out var ids) ? ids : [];
-            settlement.TaskParticipantIds = [.. _sessions.All()
-                .Where(s => s.Role != null && s.Tasks != null && s.WorldScene == monster.WorldScene &&
-                    (ReferenceEquals(s, killer) || credited.Contains(s.Role.Id)))
-                .Select(s => s.Role!.Id).Distinct().Order()];
+            settlement.TaskParticipantIds = [.. credited.Append(killer.Role?.Id ?? 0).Select(_sessions.ByRole)
+                .Where(s => s is { Role: not null, Tasks: not null } && s.WorldScene == monster.WorldScene)
+                .Select(s => s!.Role!.Id).Distinct().Order()];
         }
         return [.. settlement.TaskParticipantIds.Select(id => ReservationKey.Role(id))];
     }
@@ -437,34 +437,14 @@ public sealed partial class TaskService
         foreach (long role in candidates)
         {
             context.AssertRole(role);
-            var session = _sessions.All().SingleOrDefault(s => s.Role?.Id == role && s.Tasks != null &&
-                s.WorldScene == monster.WorldScene && s.Attachment?.Cancelled != true);
-            if (session?.Owner is not { } owner || !context.CanPin(owner)) continue;
+            var session = _sessions.ByRole(role);
+            if (session is not { Tasks: { } live } || session.WorldScene != monster.WorldScene || session.Attachment?.Cancelled == true) continue;
+            if (session.Owner is not { } owner || !context.CanPin(owner)) continue;
             context.Pin(owner);
-            var next = session.Tasks!.Clone();
-            bool changed = false;
-            foreach (var info in next.Infos.Values.Where(x => x.Status == Running))
-            {
-                if (!Defs().TryGetValue(info.TaskId, out var def)) continue;
-                for (int index = 0; index < def.Targets.Length && index < info.CompleteNum.Count; index++)
-                {
-                    var target = def.Targets[index];
-                    bool matches = target[0] switch
-                    {
-                        TKill => ReferenceEquals(session, killer) && target.Length >= 3 && target.AsSpan(1, target.Length - 2).Contains(monster.Template.NpcId),
-                        TKillInvolved => target.Length >= 3 && target.AsSpan(1, target.Length - 2).Contains(monster.Template.NpcId),
-                        TMapKill => target.Length == 3 && target[1] == monster.SceneEntry,
-                        TKillOnMap => ReferenceEquals(session, killer) && target.Length == 3 && target[2] == monster.SceneEntry,
-                        _ => false
-                    };
-                    if (!matches) continue;
-                    long required = Required(session, target);
-                    if (required <= 0 || info.CompleteNum[index] >= required) continue;
-                    info.CompleteNum[index] = Math.Min(required, checked(info.CompleteNum[index] + 1));
-                    changed = true;
-                }
-            }
-            if (!changed) continue;
+            // Most kills advance nothing: look first, clone the role's whole task book only when a target counts it.
+            if (!AdvanceKillTargets(live, session, killer, monster, apply: false)) continue;
+            var next = live.Clone();
+            AdvanceKillTargets(next, session, killer, monster, apply: true);
             byte[]? beforeTasks = _roles.LoadTasks(role);
             frozen.Add((role, beforeTasks, next.ToByteArray()));
             applied.Add((session, session.Attachment, next));
@@ -476,8 +456,10 @@ public sealed partial class TaskService
             settlement.EnlistAfterCards = priorAfterCards;
             settlement.Applied = priorApplied;
             settlement.TaskObligationsStaged = false;
+            settlement.TaskAdvancedIds = [];
             settlement.ResetTaskStage = null;
         };
+        settlement.TaskAdvancedIds = [.. frozen.Select(x => x.Role)];
         if (frozen.Count > 0)
         {
             settlement.EnlistAfterCards = builder =>
@@ -505,18 +487,51 @@ public sealed partial class TaskService
         settlement.TaskObligationsStaged = true;
     }
 
+    /// <summary>Counts one kill on the running kill targets of <paramref name="tasks"/>; with <paramref name="apply"/> false it
+    /// only tells whether any target would advance.</summary>
+    private bool AdvanceKillTargets(DBTaskInfo tasks, GameSession session, GameSession killer, MonsterUnit monster, bool apply)
+    {
+        bool changed = false;
+        foreach (var info in tasks.Infos.Values)
+        {
+            if (info.Status != Running || !Defs().TryGetValue(info.TaskId, out var def)) continue;
+            for (int index = 0; index < def.Targets.Length && index < info.CompleteNum.Count; index++)
+            {
+                var target = def.Targets[index];
+                if (!KillCounts(target, session, killer, monster)) continue;
+                long required = Required(session, target);
+                if (required <= 0 || info.CompleteNum[index] >= required) continue;
+                if (!apply) return true;
+                info.CompleteNum[index] = Math.Min(required, checked(info.CompleteNum[index] + 1));
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private static bool KillCounts(long[] target, GameSession session, GameSession killer, MonsterUnit monster) => target[0] switch
+    {
+        TKill => ReferenceEquals(session, killer) && target.Length >= 3 && target.AsSpan(1, target.Length - 2).Contains(monster.Template.NpcId),
+        TKillInvolved => target.Length >= 3 && target.AsSpan(1, target.Length - 2).Contains(monster.Template.NpcId),
+        TMapKill => target.Length == 3 && target[1] == monster.SceneEntry,
+        TKillOnMap => ReferenceEquals(session, killer) && target.Length == 3 && target[2] == monster.SceneEntry,
+        _ => false
+    };
+
     private async Task OnKillAsync(GameSession killer, MonsterUnit monster)
     {
-        var participants = _participants.TryGetValue(monster, out var credited) ? credited.ToHashSet() : [];
-        if (killer.Role != null) participants.Add(killer.Role.Id);
+        _participants.TryGetValue(monster, out var credited);
         _participants.Remove(monster);
         if (monster.RewardSettlement?.TaskObligationsStaged == true)
         {
-            await RoleFanout.EachAsync(_sessions.All().Where(s => s.Role != null &&
-                monster.RewardSettlement.TaskParticipantIds?.Contains(s.Role.Id) == true),
+            // Like ProgressAsync, only a role whose counts moved settles: the others' task books are unchanged.
+            if (monster.RewardSettlement.TaskAdvancedIds.Length == 0) return;
+            await RoleFanout.EachAsync(monster.RewardSettlement.TaskAdvancedIds.Select(_sessions.ByRole).OfType<GameSession>(),
                 async s => { using var gate = await LockTasksAsync(s); await SettleAsync(s, countsOnly: true); });
             return;
         }
+        var participants = credited?.ToHashSet() ?? [];
+        if (killer.Role != null) participants.Add(killer.Role.Id);
         await RoleFanout.EachAsync(_sessions.All().Where(s => s.Role != null && s.WorldScene == monster.WorldScene && participants.Contains(s.Role.Id)),
             s => ProgressAsync(s, null, t => t[0] switch
             {

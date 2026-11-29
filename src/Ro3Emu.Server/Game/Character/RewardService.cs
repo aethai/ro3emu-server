@@ -197,6 +197,8 @@ public sealed class RewardService
                     // hold the lazy clock writes for the session.
                     settlement.ResetHuntStage?.Invoke();
                     settlement.ResetAfkStage?.Invoke();
+                    settlement.ResetTaskStage?.Invoke();
+                    settlement.TaskParticipantIds = null; // the retry reserves whoever is credited by then
                 }
             }
             catch
