@@ -50,7 +50,7 @@ public sealed class SoloWorldLooksTests : IDisposable
         string[] names = [.. Enumerable.Range(0, 5000).Select(index => BotNames.For(index))];
         Assert.All(names, name => Assert.True(BotNames.Valid(name), name));
         Assert.Equal(names, Enumerable.Range(0, 5000).Select(index => BotNames.For(index))); // the same at every start
-        Assert.True(names.Distinct(StringComparer.OrdinalIgnoreCase).Count() > 2500, "most names differ; a taken one gets another draw");
+        Assert.True(names.Distinct(StringComparer.OrdinalIgnoreCase).Count() > 3500, "most names differ; a taken one gets another draw");
         Assert.Contains(names, name => name.All(char.IsLower));
         Assert.Contains(names, name => name.Any(char.IsDigit));
         Assert.Contains(names, name => name.Contains('_'));
@@ -95,13 +95,37 @@ public sealed class SoloWorldLooksTests : IDisposable
     {
         await using (var first = await StartAsync(withHairs: false, bots: 6)) // no hair table: the bots keep the server's
             await OnlineAsync(first);
-        await using var server = await StartAsync(withHairs: true, bots: 6);
-        var bots = await OnlineAsync(server);
-        var data = server.Service<GameData>();
-        int[] worn = await WornAsync(server, bots);
-        var roster = Enumerable.Range(0, 6).ToDictionary(BotRoster.Account);
-        for (int i = 0; i < bots.Length; i++)
-            Assert.Equal(BotLooks.Hair(data, roster[bots[i].Account!], bots[i].Role!.Sex), worn[i]);
-        Assert.Equal(0, server.Service<AccountStore>().BotWrites); // changed during the login, before the bots were steady
+        Dictionary<long, long> revisions;
+        await using (var server = await StartAsync(withHairs: true, bots: 6))
+        {
+            var bots = await OnlineAsync(server);
+            var data = server.Service<GameData>();
+            int[] worn = await WornAsync(server, bots);
+            var roster = Enumerable.Range(0, 6).ToDictionary(BotRoster.Account);
+            for (int i = 0; i < bots.Length; i++)
+                Assert.Equal(BotLooks.Hair(data, roster[bots[i].Account!], bots[i].Role!.Sex), worn[i]);
+            Assert.Equal(0, server.Service<AccountStore>().BotWrites); // changed during the login, before the bots were steady
+            revisions = Wardrobes(server, bots);
+        }
+        await using var third = await StartAsync(withHairs: true, bots: 6); // once: the next start sends nothing
+        Assert.Equal(revisions, Wardrobes(third, await OnlineAsync(third)));
+    }
+
+    private static Dictionary<long, long> Wardrobes(TestServer server, GameSession[] bots) => bots.ToDictionary(
+        bot => bot.Role!.Id, bot => server.Service<AccountStore>().RoleVector(bot.Role!.Id, sqlOnly: true).Revision("wardrobe"));
+
+    [Fact]
+    public void EveryOneOf5000BotsGetsANameWithinItsAttempts()
+    {
+        // As the role table's unique name (COLLATE NOCASE) and BotRoster's retries see it.
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int failed = 0;
+        for (int index = 0; index < 5000; index++)
+        {
+            int attempt = 0;
+            while (attempt < BotRoster.NameAttempts && !taken.Add(BotNames.For(index, attempt))) attempt++;
+            if (attempt == BotRoster.NameAttempts) failed++;
+        }
+        Assert.Equal(0, failed);
     }
 }

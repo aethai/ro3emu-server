@@ -15,7 +15,7 @@ internal sealed partial class BotRoster(AccountStore accounts, RoleStore roles, 
     private const int NoviceCareer = 1000, Area = 1;
     /// <summary>How far from a town's born point a new bot may stand (inferred).</summary>
     private const float Scatter = 14f;
-    private const int NameAttempts = 5;
+    internal const int NameAttempts = 20;
 
     /// <summary>A bot that can log in, and the hair it wears (<see cref="BotLooks"/>; 0: whatever the server gave it).</summary>
     internal sealed record Member(string Account, long RoleId, int Hair);

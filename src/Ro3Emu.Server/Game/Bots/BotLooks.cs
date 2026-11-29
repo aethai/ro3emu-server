@@ -14,7 +14,7 @@ internal static class BotLooks
     internal static int[] DefaultHairs(GameData data, int sex) =>
     [
         .. WardRobeConfig.All(data)
-            .Where(row => row.Type == RoleProto.HairSlot && row.DefaultLightUp == 1 && row.Disable == 0 && (row.SexNeed == 0 || row.SexNeed == sex))
+            .Where(row => row.Type == RoleProto.HairSlot && row.DefaultLightUp > 0 && row.Disable <= 0 && (row.SexNeed == 0 || row.SexNeed == sex))
             .Select(row => (int)row.Id).Where(id => id > 0).Order(),
     ];
 

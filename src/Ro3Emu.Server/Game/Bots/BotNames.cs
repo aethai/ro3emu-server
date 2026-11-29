@@ -2,7 +2,7 @@ namespace Ro3Emu.Server.Game.Bots;
 
 /// <summary>
 /// Role names for in-process players, in the mix of styles real players pick: fantasy names, short handles, two-word
-/// compounds, lowercase handles, a handle with a number, RO-flavoured puns. A bot's name follows from its number, so it
+/// compounds, lowercase handles, a name with a number, RO-flavoured twists. A bot's name follows from its number, so it
 /// keeps it across restarts. Only what the client's create box accepts: 3 to 14 characters of [A-Za-z0-9_]
 /// (PublicParamConfig.NickNameLengthDefault, AllBlacklistCharacters with InputTextFilters[1] letting only '_' through;
 /// UI_Sys_ChooseRolePanelCtrl). The styles, word lists and their shares are ours (inferred).
@@ -36,14 +36,25 @@ internal static class BotNames
         "Kitsune", "Tanuki", "Neko", "Inu", "Usagi", "Kuma", "Tora", "Kage", "Yami", "Hikari", "Akira", "Kenji", "Taro",
         "Lumi", "Aiko", "Emi", "Saki", "Rei", "Momo", "Nana", "Lulu", "Coco", "Fifi", "Bibi", "Didi", "Kiki", "Mimi",
         "Zeke", "Jax", "Rex", "Max", "Leo", "Kit", "Dax", "Fox", "Ace", "Rook", "Knox", "Colt", "Jett", "Kane", "Rhys",
+        "Aria", "Bree", "Cleo", "Dove", "Edda", "Faye", "Gigi", "Hope", "Iris", "Jade", "Kira", "Lexi", "Mila", "Nell", "Opal",
+        "Pia", "Quinn", "Rosa", "Suki", "Tess", "Uma", "Vivi", "Xia", "Yara", "Zoe", "Axel", "Bjorn", "Cato", "Dane",
+        "Ezra", "Finn", "Gage", "Hugo", "Ivan", "Joss", "Kurt", "Lars", "Milo", "Nico", "Otto", "Pax", "Rafe", "Seth", "Theo",
+        "Ugo", "Vito", "Wade", "Yuri", "Zane", "Akio", "Daiki", "Haru", "Itsuki", "Jun", "Kaito", "Kenta", "Riku", "Shou",
+        "Sota", "Yuto", "Airi", "Chika", "Fumi", "Haruka", "Kaori", "Mai", "Miyu", "Nao", "Rina", "Sayo", "Yui", "Minho",
+        "Jisoo", "Hyun", "Seojun", "Bao", "Lan", "Mei", "Ling", "Wei", "Tuan", "Linh", "Anh", "Arjun", "Dev", "Ravi",
+        "Asha", "Lucas", "Mateo", "Diego", "Rafael", "Bruno", "Luca", "Marco", "Elena", "Sofia", "Ines", "Clara", "Nina",
+        "Smudge", "Pebble", "Crumpet", "Nugget", "Sprout", "Twig", "Button", "Pickle", "Gizmo", "Widget", "Doodle",
+        "Blip", "Zippy", "Fizz", "Bolt", "Glitch", "Static", "Cipher", "Vector", "Prism", "Quartz", "Cobalt", "Indigo",
+        "Scarlet", "Azure", "Ivory", "Sable", "Umber", "Rune", "Glyph", "Sigil", "Hex", "Charm", "Omen", "Myth", "Saga",
     ];
 
     private static readonly string[] Firsts =
     [
-        "Silent", "Dark", "Shadow", "Crimson", "Silver", "Golden", "Frozen", "Burning", "Wild", "Lone", "Lost", "Night",
-        "Moon", "Sun", "Star", "Storm", "Iron", "Steel", "Swift", "Lucky", "Sleepy", "Happy", "Little", "Big", "Mad", "Cool",
-        "Holy", "Angry", "Lazy", "Brave", "Tiny", "Sweet", "Salty", "Spicy", "Pink", "Blue", "Red", "Black", "White", "Grey",
-        "Ghost", "Blood", "Soul", "Dream", "Sky", "Sea", "Fire", "Ice", "Wind", "Thunder", "Mystic", "Royal", "Rogue",
+        "Silent", "Dark", "Crimson", "Silver", "Golden", "Frozen", "Burning", "Wild", "Lone", "Lost", "Night", "Sun",
+        "Iron", "Steel", "Swift", "Lucky", "Sleepy", "Happy", "Little", "Big", "Mad", "Cool", "Holy", "Angry", "Lazy", "Brave",
+        "Tiny", "Sweet", "Salty", "Spicy", "Pink", "Blue", "Red", "Black", "White", "Grey", "Ghost", "Blood", "Dream", "Sky",
+        "Sea", "Fire", "Ice", "Wind", "Thunder", "Mystic", "Royal", "Quiet", "Bright", "Hidden", "Fallen", "Rising", "Broken",
+        "Velvet", "Gentle", "Fierce", "Clever", "Fluffy", "Grumpy", "Shiny", "Dusty",
     ];
 
     private static readonly string[] Seconds =
@@ -54,17 +65,17 @@ internal static class BotNames
         "Bean", "Potato", "Toast", "Pie", "Cake", "Bun", "Noob", "Pro", "King", "Queen", "Prince", "Lord", "Lady", "Boy", "Girl",
     ];
 
-    // Words of the game world players play on in their names (RO monsters and things), spelt their own way.
+    // The game world in players' own spelling (RO monsters and things): twists, never a city, item or boss name as it is.
     private static readonly string[] Puns =
     [
-        "Poringo", "PoringLuv", "PoporingX", "Lunatica", "LunaticBun", "FabreFan", "Drops", "Dropsy", "Zenyy", "ZenyHunter",
-        "PecoRider", "Pecopeco", "Yoyo", "Chonchon", "Picky", "SuperPicky", "Willowy", "Mandra", "Rocker", "Hornet", "Creamy",
-        "Smokie", "Baphy", "BaphoJr", "Osiris", "Eddga", "Mistress", "Moonlight", "Phreeoni", "Maya", "Orcish", "OrcLord",
-        "Deviruchi", "Isis", "Marin", "Kafrina", "Prontera", "Izlude", "Payon", "Geffen", "Morroc", "Alberta", "Ygg",
-        "Yggdrasil", "Mvp", "MvpHunter", "Refine", "Plus10", "CardHunter", "Elunium", "Oridecon", "Emperium",
+        "Poringo", "PoringLuv", "PoporingX", "Lunatica", "LunaticBun", "FabreFan", "Dropsy", "Zenyy", "ZenyHunter", "PecoRider",
+        "Pecopeco", "SuperPicky", "Willowy", "Mandra", "Smokie", "Baphy", "BaphoJr", "OrcLord", "Devirucci", "MvpHunter",
+        "Plus10", "CardHunter", "Yggy", "Chonchonn", "PorinKing", "ZenyBag", "PecoLove", "PoringMom",
     ];
 
-    private static readonly string[] Blocked = ["gm", "admin", "system", "mod", "kafra", "bot", "staff", "official"];
+    // Words a staff or system name would use anywhere, and short ones only at the start or end (gm, bot, mod).
+    private static readonly string[] Blocked = ["admin", "system", "staff", "official", "kafra", "moderator"];
+    private static readonly string[] BlockedEdges = ["gm", "bot", "mod"];
 
     /// <summary>The name of bot <paramref name="index"/> (0-based); <paramref name="attempt"/> &gt; 0 when it was taken.</summary>
     internal static string For(int index, int attempt = 0)
@@ -72,26 +83,44 @@ internal static class BotNames
         var random = new Random(Seed(index, attempt));
         for (int draw = 0; ; draw++)
         {
-            string name = Draw(random);
+            // A retry (the name was taken) draws from the large combinations only, not from the short lists again.
+            string name = attempt == 0 ? Draw(random) : Combined(random);
             if (Valid(name) || draw > 32) return Valid(name) ? name : "Adventurer" + random.Next(1000, 9999);
         }
     }
 
     private static string Draw(Random r) => r.Next(100) switch
     {
-        < 28 => Pick(r, Starts) + Pick(r, Ends),
+        < 30 => Fantasy(r),
         < 42 => Pick(r, Handles),
-        < 60 => Pick(r, Firsts) + Pick(r, Seconds),
-        < 70 => Lower(r),
-        < 84 => Pick(r, Handles) + Number(r),
+        < 62 => Compound(r),
+        < 72 => Lower(r),
+        < 90 => (r.Next(2) == 0 ? Pick(r, Handles) : Fantasy(r)) + Number(r),
         < 93 => Pick(r, Puns),
         _ => Flourish(r),
     };
 
-    /// <summary>Lowercase handles, sometimes joined by an underscore: "mochi", "dark_fang".</summary>
+    private static string Combined(Random r) => r.Next(4) switch
+    {
+        0 => Fantasy(r),
+        1 => Compound(r),
+        2 => Lower(r),
+        _ => (r.Next(2) == 0 ? Pick(r, Handles) : Fantasy(r)) + Number(r),
+    };
+
+    /// <summary>Two syllables, never the same twice ("Nornor").</summary>
+    private static string Fantasy(Random r)
+    {
+        string start = Pick(r, Starts), end = Pick(r, Ends);
+        return start.EndsWith(end, StringComparison.OrdinalIgnoreCase) ? start + "a" : start + end;
+    }
+
+    private static string Compound(Random r) => Pick(r, Firsts) + Pick(r, Seconds);
+
+    /// <summary>Lowercase handles, sometimes joined by an underscore: "aelin", "dark_fang".</summary>
     private static string Lower(Random r) => r.Next(3) == 0
         ? (Pick(r, Firsts) + "_" + Pick(r, Seconds)).ToLowerInvariant()
-        : (Pick(r, Handles) + (r.Next(2) == 0 ? "" : Pick(r, Ends))).ToLowerInvariant();
+        : Fantasy(r).ToLowerInvariant();
 
     /// <summary>A number the way people add one: a year, a birthday, a lucky pair (not the bot's own number).</summary>
     private static string Number(Random r) => r.Next(5) switch
@@ -101,21 +130,23 @@ internal static class BotNames
         _ => r.Next(10, 100).ToString(System.Globalization.CultureInfo.InvariantCulture),
     };
 
-    /// <summary>Decorated handles: a doubled last letter, an x on both ends, a trailing underscore.</summary>
+    /// <summary>Decorated handles: a stretched last vowel, an x on both ends, a trailing underscore.</summary>
     private static string Flourish(Random r)
     {
         string word = Pick(r, Handles);
+        char last = char.ToLowerInvariant(word[^1]);
         return r.Next(3) switch
         {
-            0 => word + word[^1] + word[^1],
-            1 => "x" + word + "x",
+            0 when "aeiouy".Contains(last) && char.ToLowerInvariant(word[^2]) != last => word + last,
+            1 when char.ToLowerInvariant(word[0]) != 'x' && last != 'x' => "x" + word + "x",
             _ => word + "_",
         };
     }
 
     internal static bool Valid(string name) =>
         name.Length is >= MinLength and <= MaxLength && name.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_')
-        && !Blocked.Any(word => name.Contains(word, StringComparison.OrdinalIgnoreCase));
+        && !Blocked.Any(word => name.Contains(word, StringComparison.OrdinalIgnoreCase))
+        && !BlockedEdges.Any(word => name.StartsWith(word, StringComparison.OrdinalIgnoreCase) || name.EndsWith(word, StringComparison.OrdinalIgnoreCase));
 
     private static string Pick(Random r, string[] words) => words[r.Next(words.Length)];
 
