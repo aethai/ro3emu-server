@@ -61,6 +61,11 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   the first held kill, instead of once per kill: the client re-runs its bag listeners on every 5009, which stalled each
   kill for about 100 ms. Gear drops and every other bag change still sync at once. `Ro3Emu__KillBagSyncMs` (0 to 10000,
   `0` one update per kill) and `Ro3Emu__KillBagSyncMaxMs` (0 to 60000) change the two times.
+- **A bonus of its own for each pet faction** (not the original game, off by default): the client gives all four
+  factions the same bonus (PublicParamConfig `PetCampDestinyAttribute`, max HP +15%) for 3 deployed fight pets of one
+  faction. `Ro3Emu:PetCampAttributes` sets a faction's own bonus by its PetBaseConfig `_iCamp`, as AttributeConfig id to
+  value in 1/10000 (0 to 10000), the way that row holds them, e.g. `Ro3Emu__PetCampAttributes__2__1011=1500`. A faction
+  left out keeps the client's row. Server-side only: the client's faction tooltip still shows the Destiny row.
 - **Backups:** the database is backed up to `data/backups/` at start and every 6 hours (newest 20 kept). All but the
   newest two are gzip-compressed (`.db.gz`, about a quarter of the size); `Ro3Emu.Server --restore-backup` takes either
   kind. `Ro3Emu__Backup__Keep`, `Ro3Emu__Backup__IntervalHours` and `Ro3Emu__Backup__Uncompressed` (or `Backup` under
