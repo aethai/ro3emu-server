@@ -66,9 +66,10 @@ public sealed class ServerMetricsTests
         using var metrics = new ServerMetrics(observeRuntime: false);
         using var loop = new GameLoop(NullLogger<GameLoop>.Instance, metrics);
         await loop.StartAsync(default);
-        // InvokeAsync<T> resumes in its own Complete state machine once the work completes from another thread.
+        // InvokeAsync<T> resumes in its own Complete state machine once the work it awaits completes.
         var invoked = loop.InvokeAsync(CompletesOffTheLoop);
-        await Task.Run(() => _offLoop.SetResult(true));
+        // Completed by a later loop item, so the first has already awaited it (completing it first leaves no continuation).
+        loop.Post(() => { _offLoop.SetResult(true); return Task.CompletedTask; });
         Assert.True(await invoked);
         await loop.InvokeAsync(() => Task.CompletedTask);
         var work = Snapshot(metrics).GetProperty("loop").GetProperty("itemWork");
