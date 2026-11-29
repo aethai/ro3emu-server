@@ -415,11 +415,11 @@ public sealed partial class TaskService
         }
         if (settlement.TaskParticipantIds == null)
         {
+            // The killer and every credited role, by role rather than a scan of every session.
             var credited = _participants.TryGetValue(monster, out var ids) ? ids : [];
-            settlement.TaskParticipantIds = [.. _sessions.All()
-                .Where(s => s.Role != null && s.Tasks != null && s.WorldScene == monster.WorldScene &&
-                    (ReferenceEquals(s, killer) || credited.Contains(s.Role.Id)))
-                .Select(s => s.Role!.Id).Distinct().Order()];
+            settlement.TaskParticipantIds = [.. credited.Append(killer.Role?.Id ?? 0).Select(_sessions.ByRole)
+                .Where(s => s is { Role: not null, Tasks: not null } && s.WorldScene == monster.WorldScene)
+                .Select(s => s!.Role!.Id).Distinct().Order()];
         }
         return [.. settlement.TaskParticipantIds.Select(id => ReservationKey.Role(id))];
     }
@@ -520,16 +520,18 @@ public sealed partial class TaskService
 
     private async Task OnKillAsync(GameSession killer, MonsterUnit monster)
     {
-        var participants = _participants.TryGetValue(monster, out var credited) ? credited.ToHashSet() : [];
-        if (killer.Role != null) participants.Add(killer.Role.Id);
+        _participants.TryGetValue(monster, out var credited);
         _participants.Remove(monster);
         if (monster.RewardSettlement?.TaskObligationsStaged == true)
         {
             // Like ProgressAsync, only a role whose counts moved settles: the others' task books are unchanged.
+            if (monster.RewardSettlement.TaskAdvancedIds.Length == 0) return;
             await RoleFanout.EachAsync(monster.RewardSettlement.TaskAdvancedIds.Select(_sessions.ByRole).OfType<GameSession>(),
                 async s => { using var gate = await LockTasksAsync(s); await SettleAsync(s, countsOnly: true); });
             return;
         }
+        var participants = credited?.ToHashSet() ?? [];
+        if (killer.Role != null) participants.Add(killer.Role.Id);
         await RoleFanout.EachAsync(_sessions.All().Where(s => s.Role != null && s.WorldScene == monster.WorldScene && participants.Contains(s.Role.Id)),
             s => ProgressAsync(s, null, t => t[0] switch
             {
