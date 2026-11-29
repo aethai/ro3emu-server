@@ -230,6 +230,21 @@ public class WorldTests
     };
 
     [Fact]
+    public async Task AMapWithOnlySessionsWithoutAClientRestsAndItsUnitsHaveNoViewer()
+    {
+        var silent = Silent("S", 100, 100);
+        await _world.JoinAsync(silent);
+        var unit = Unit(9, 105, 100);
+        await _world.AddUnitAsync(unit);
+        Assert.False(_world.HasPlayers(10111)); // monsters there rest as on an empty map
+        Assert.Empty(unit.Viewers);
+        Assert.Empty(silent.VisibleUnits);
+        await _world.JoinAsync(Player("A", 101, 100));
+        Assert.True(_world.HasPlayers(10111));
+        Assert.Single(unit.Viewers);
+    }
+
+    [Fact]
     public async Task ASessionWithoutAClientIsSeenButNeverSees()
     {
         var real = Player("A", 100, 100);

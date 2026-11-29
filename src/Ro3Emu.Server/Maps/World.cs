@@ -120,7 +120,8 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
             Map(unit.WorldScene).Add(unit);
             List<GameSession> near;
             lock (_sync) near = [.. NearLocked(unit.WorldScene, unit.X, unit.Z)];
-            foreach (var player in near.Where(p => InRange(p, unit, ViewRadius)))
+            // A session without a client is no viewer: it would wake and draw monsters nobody sees (World.Observable).
+            foreach (var player in near.Where(p => p.ReceivesMessages && InRange(p, unit, ViewRadius)))
             {
                 unit.Viewers.Add(player);
                 player.VisibleUnits.Add(unit);
@@ -151,7 +152,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
             lock (_sync) everyone = _grids.TryGetValue(unit.WorldScene, out var grid) ? [.. grid.Values.SelectMany(list => list)] : [];
             foreach (var player in everyone)
             {
-                if (!unit.Viewers.Add(player)) continue;
+                if (!player.ReceivesMessages || !unit.Viewers.Add(player)) continue;
                 player.VisibleUnits.Add(unit);
                 await Safe(player, () => sink.UnitsChangedAsync(player, [unit], []));
                 entered.Add(player);
@@ -200,7 +201,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
             foreach (var player in candidates)
             {
                 bool visible = unit.Viewers.Contains(player);
-                if (!visible && InRange(player, unit, ViewRadius))
+                if (!visible && player.ReceivesMessages && InRange(player, unit, ViewRadius))
                 {
                     unit.Viewers.Add(player);
                     player.VisibleUnits.Add(unit);
@@ -234,7 +235,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     /// <summary>Units the player should see from where it stands now, compared with what it shows.</summary>
     private async Task RefreshUnitsAsync(GameSession player, List<WorldUnit> entered)
     {
-        if (!_maps.TryGetValue(player.WorldScene, out var map)) return;
+        if (!player.ReceivesMessages || !_maps.TryGetValue(player.WorldScene, out var map)) return; // no viewer without a client
         var left = new List<long>();
         // Candidates: units near the player plus the ones it shows (they may have walked away).
         var candidates = map.Near(player.Position.X, player.Position.Z, LeaveRadius).Concat(player.VisibleUnits).Concat(map.Far)
@@ -722,10 +723,11 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
         lock (_sync) return [.. session.Observers];
     }
 
-    /// <summary>Is any player on the runtime map (without copying the list, for the map tick).</summary>
+    /// <summary>Is any player with a client on the runtime map (without copying the list, for the map tick). Sessions without
+    /// one (in-process bots) do not count: a map with only them rests like an empty one, as their units have no viewer.</summary>
     public bool HasPlayers(long worldScene)
     {
-        lock (_sync) return _scenes.TryGetValue(worldScene, out var members) && members.Count != 0;
+        lock (_sync) return _scenes.TryGetValue(worldScene, out var members) && members.Exists(member => member.ReceivesMessages);
     }
 
     public IReadOnlyList<GameSession> PlayersIn(long sceneEntry)

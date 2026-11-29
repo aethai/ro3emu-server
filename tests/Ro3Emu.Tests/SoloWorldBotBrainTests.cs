@@ -29,6 +29,23 @@ public sealed class SoloWorldBotBrainTests
         Assert.Equal(4, online);
     }
 
+    [Fact]
+    public async Task BotsSleepWithoutAPlayerAndWakeWhenOneStartsEntering()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o =>
+        {
+            o.SoloWorld.Bots = 4;
+            o.SoloWorld.Towns = [SyntheticData.Town];
+        });
+        await server.Service<BotDirector>().Started.WaitAsync(TimeSpan.FromSeconds(30));
+        await RunLoopAsync(server, TimeSpan.FromSeconds(2));
+        Task<int> Asleep() => server.OnLoopAsync(() => Task.FromResult(server.Service<BotDirector>().Online.Count(BotBrain.IsAsleep)));
+        Assert.Equal(4, await Asleep()); // nobody to see them
+        await using var player = await server.InWorldAsync("Visitor"); // enters the bots' town
+        await server.UntilAsync(() => server.Service<BotDirector>().Online.All(b => !BotBrain.IsAsleep(b)), "bots awake");
+        Assert.Equal(0, server.Service<AccountStore>().BotWrites);
+    }
+
     [ClientDataFact]
     public async Task BotsWalkAroundAClientTownAndSaveNothing()
     {
@@ -38,6 +55,8 @@ public sealed class SoloWorldBotBrainTests
             o.SoloWorld.Towns = [10100]; // Prontera
         });
         await server.Service<BotDirector>().Started.WaitAsync(TimeSpan.FromSeconds(60));
+        // As when a player starts entering Prontera (SceneService.PlayerEntering).
+        await server.OnLoopAsync(() => server.Service<BotDirector>().Brain!.Wake(10100));
         var starts = await server.OnLoopAsync(() => Task.FromResult(
             server.Service<BotDirector>().Online.ToDictionary(b => b, b => b.Position.Clone())));
         await RunLoopAsync(server, TimeSpan.FromSeconds(20)); // long enough that unlucky rolls (meditating, turning) still leave 3 walking

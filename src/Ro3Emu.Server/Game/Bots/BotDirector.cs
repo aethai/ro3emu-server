@@ -14,7 +14,7 @@ namespace Ro3Emu.Server.Game.Bots;
 /// </summary>
 public sealed partial class BotDirector(IOptions<ServerOptions> options, AccountStore accounts, RoleStore roles, WorldData world,
     PublicLineManager lines, SessionRegistry sessions, GameMessageHandler messages, RoleSessionService roleSessions, GameLoop loop,
-    EmojiService emoji, World aoi, ILogger<BotDirector> log) : IHostedService, IDisposable
+    EmojiService emoji, World aoi, SceneService scenes, ILogger<BotDirector> log) : IHostedService, IDisposable
 {
     private BotBrain? _brain;
 
@@ -37,10 +37,15 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     /// <summary>Completes when every bot of this start tried its login.</summary>
     internal Task Started => _run;
 
+    /// <summary>The idle brain while bots run (tests read its states).</summary>
+    internal BotBrain? Brain => _brain;
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
         if (options.Value.SoloWorld.Bots <= 0) return Task.CompletedTask;
         _brain = new BotBrain(this, roleSessions, emoji, aoi, world, loop);
+        var brain = _brain;
+        scenes.PlayerEntering.Subscribe(destination => brain.Wake(destination.WorldScene));
         loop.Add(_brain);
         _run = Task.Run(() => RunAsync(_stopping.Token), CancellationToken.None);
         return Task.CompletedTask;
