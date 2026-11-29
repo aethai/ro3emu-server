@@ -61,8 +61,10 @@ public sealed partial class GameLoop
             }
             catch (TimeoutException) when (Left() > TimeSpan.Zero)
             {
+                if (!_log.IsEnabled(LogLevel.Information)) continue;
                 var debt = DrainStatus;
-                LogDrainProgress(_log, debt.Outstanding, debt.Queued, Left().TotalSeconds);
+                double seconds = Left().TotalSeconds;
+                LogDrainProgress(_log, debt.Outstanding, debt.Queued, seconds);
             }
         }
     }

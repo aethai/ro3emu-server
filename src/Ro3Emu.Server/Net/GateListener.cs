@@ -175,8 +175,8 @@ public abstract partial class GateListener(IPAddress address, int port, ILogger 
             }
             catch (TimeoutException) when (Left() > TimeSpan.Zero)
             {
-                Log.LogInformation("Shutdown: {Name} waits for {Count} connections to log out, {Seconds:F0} s left",
-                    Name, OutstandingServeTasks, Left().TotalSeconds);
+                double seconds = Left().TotalSeconds;
+                if (Log.IsEnabled(LogLevel.Information)) LogDrainProgress(Log, Name, OutstandingServeTasks, seconds);
             }
         }
     }
@@ -226,6 +226,9 @@ public abstract partial class GateListener(IPAddress address, int port, ILogger 
     // The reasons are the framing's and protobuf's own short messages, not client text.
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Name}: {Remote} sent data that is not a client frame ({Reason}); closing ({Suppressed} more since the last such line)")]
     private static partial void LogNotAFrame(ILogger logger, string name, string remote, string reason, long suppressed);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Shutdown: {Name} waits for {Count} connections to log out, {Seconds:F0} s left")]
+    private static partial void LogDrainProgress(ILogger logger, string name, int count, double seconds);
 
     // Anyone on the internet can trigger these once per connection: at most one line each per 10 s for this gate.
     private readonly Micro.LogThrottle _notAFrameLog = new(), _handshakeLog = new(), _crowdedLog = new();
