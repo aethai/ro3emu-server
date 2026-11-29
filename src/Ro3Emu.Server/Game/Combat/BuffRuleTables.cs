@@ -34,9 +34,11 @@ internal sealed partial class BuffRuleTables
     public sealed record HaloRule(int Id, float Radius, int TickMs, int TargetMax, int TargetType, bool Hostile,
         bool IncludeSelf, int[] Applied);
 
-    /// <summary>Battle Chant's halves with no HaloConfig row of their own, and the row each reads as. 11506 is "you and up to ${5} allies"
-    /// (its _kLogicData the DEF buff) at Battle Chant's radius and count; Battle Chant Enhance's 11546 and 11547 are the same two (inferred).</summary>
-    private static readonly (long Group, int Like, bool Allies)[] AurasWithoutARow = [(11506, 1150501, true), (11546, 1150501, false), (11547, 1150501, true)];
+    /// <summary>Auras with no HaloConfig row of their own, and the row each reads as. Battle Chant's 11506 is "you and up to ${5} allies"
+    /// (its _kLogicData the DEF buff) at Battle Chant's radius and count; Battle Chant Enhance's 11546 and 11547 are the same two. King's
+    /// Grace's Unyielding Will orbit 11161401 (111614, its _kLogicData 11161501) is King's Grace Orbit 1161401's (all inferred).</summary>
+    private static readonly (long Group, int Like, bool Allies)[] AurasWithoutARow =
+        [(11506, 1150501, true), (11546, 1150501, false), (11547, 1150501, true), (111614, 1161401, false)];
 
     /// <summary>HaloConfig holds an aura's first levels only (Battle Chant 1150501 and 1150502, Shield Defense 1161602); a carrier's other levels
     /// name their own target buff in _kLogicData (1150510 -> 1150210, -50 ATK) and take the numbers of their group's first row (inferred).</summary>

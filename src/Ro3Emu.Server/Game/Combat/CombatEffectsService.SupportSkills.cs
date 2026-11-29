@@ -10,6 +10,11 @@ public sealed partial class CombatEffectsService
 {
     /// <summary>Rows whose text names the caster as well as the ally they lock: Heal "for you and the designated ST ally", Highness Heal
     /// "to You and one designated ally", Kyrie Eleison "yourself and a designated ST ally". The data has no flag.</summary>
+    /// <summary>King's Grace (_iRelease 2, the allies around): its _kBuff1 orbit and shield and its cleanse are the caster's
+    /// ("removing all Control effects from you", "redirecting ... to you", "grants you a Shield"); the allies get their share from
+    /// the orbit's aura (CombatService.KingsGrace).</summary>
+    private static bool BuffsTheCasterOnly(string script) => script == "KingsGrace";
+
     private static bool ReachesCasterToo(string script) => script is "Heal" or "HighHeal" or "S1_Poem" or "Kyrie_Eleison" or "Aspersio";
 
     /// <summary>"you and up to ${2} allies within a ${1}m radius", on a row whose TargetMax 10 and radius say so while its selector [2,2,-1] says self only.

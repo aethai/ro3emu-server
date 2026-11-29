@@ -17,6 +17,7 @@ public sealed partial class ResonancePassives
     private const int SwitchEarthDrive = 11164701, SwitchEarthDriveMounted = 11164801;
     private const int SwitchShieldPress = 11164301; // sets 11608 to mode 1 (ShieldPresss1, "Enhanced Shield Press")
     private const int EarthshakerMode = 2, MountedEarthshakerMode = 3;
+    private const int KingsGrace = 11612, KingsGraceOrbitResonance = 11161401; // its mode-1 _kBuff1 orbit
 
     private ActiveBuff? LiveBuff(GameSession s, Func<ActiveBuff, bool> match)
     {
@@ -28,7 +29,8 @@ public sealed partial class ResonancePassives
     private async Task RoyalGuardAsync(GameSession s, SkillConfig cast)
     {
         if (s.Role is not { } role) return;
-        if (cast.SkillId == FearlessCharge && cast.Mode is EarthshakerMode or MountedEarthshakerMode)
+        if (cast.SkillId == KingsGrace && Holds(s, EmblemService.UnyieldingWill)) GraceEndHeal(s);
+        else if (cast.SkillId == FearlessCharge && cast.Mode is EarthshakerMode or MountedEarthshakerMode)
         {
             foreach (var spent in s.Buffs.Where(b => b.ConfigId is SwitchEarthDrive or SwitchEarthDriveMounted).ToArray())
                 await _buffs.RemoveAsync(s, spent);
@@ -43,6 +45,24 @@ public sealed partial class ResonancePassives
         else if (cast.SkillId == ShieldPressGroup && cast.Mode != 0)
             foreach (var spent in s.Buffs.Where(b => b.ConfigId == SwitchShieldPress).ToArray()) await _buffs.RemoveAsync(s, spent);
     }
+
+    /// <summary>Unyielding Will: "When [King's Grace] ends, restores HP equal to damage taken during its duration * ${2}%." It
+    /// ends with its orbit: the heal comes in the orbit's last moment, only while that same orbit is still on (not dispelled,
+    /// not ended by death, not refreshed by a new cast).</summary>
+    private void GraceEndHeal(GameSession s)
+    {
+        if (s.Role is not { } role || LiveBuff(s, b => b.ConfigId == KingsGraceOrbitResonance && b.SourceId == role.Id) is not { } orbit) return;
+        double percent = Desc(EmblemService.UnyieldingWill, 1);
+        long guid = orbit.Guid, ends = orbit.ExpireMs;
+        Later(s, TimeSpan.FromMilliseconds(Math.Max(0, ends - _loop.NowMs - GraceEndLeadMs)), async () =>
+        {
+            if (!s.Buffs.Any(b => b.Guid == guid && b.ExpireMs == ends && b.ExpireMs > _loop.NowMs)) return;
+            long amount = (long)(_combat.KingsGraceTaken(s) * percent / 100);
+            if (amount > 0) await _combat.HealPlayerAsync(s, role, amount);
+        }, "unyielding will");
+    }
+
+    private const int GraceEndLeadMs = 50;
 
     /// <summary>Accented Assault: "When [Powerful Shield Bash]'s [Shield Stance] reaches ${1} stacks, [Shield Press] becomes
     /// [Enhanced Shield Press]." The full meter turns into Ultra Shield Bash (BuffService.ShieldStanceFull); the Shield Press

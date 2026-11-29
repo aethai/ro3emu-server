@@ -115,9 +115,10 @@ CombatService.CastLanded (4)
   CasualBattleService.CastLandedAsync
   TotemEffects.OnCastAsync
   StealthEffects.BackSlideCamouflageAsync
-CombatService.CastResolved (9)
+CombatService.CastResolved (10)
   CombatService.AutoCounterOnCastAsync
   CombatService.ShieldBlockOnCastAsync
+  CombatService.KingsGraceOnCastAsync
   CombatEffectsService.SupportSkillOnCastAsync
   SkillCastingService.ReadingExtraCastAsync
   SkillCastingService.ClassLoopsOnCastAsync
