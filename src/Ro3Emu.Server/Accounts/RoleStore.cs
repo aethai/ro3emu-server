@@ -166,6 +166,14 @@ public sealed class RoleStore(AccountStore accounts)
             id: id, scene: sceneEntry, x: x, y: y, z: z, face: face));
     }
 
+    /// <summary><see cref="SavePosition"/> as an awaited barrier: the logout's final position, without blocking the loop.</summary>
+    internal Task SavePositionAsync(long id, long sceneEntry, float x, float y, float z, float face) =>
+        _accounts.WriteLegacyBarrierAsync<int>(new RoleIdentityWritePlan(RoleIdentityWriteKind.Position,
+            id: id, scene: sceneEntry, x: x, y: y, z: z, face: face));
+
+    /// <summary><see cref="SaveOfflineBuffs"/> for the logout, awaited instead of blocking the loop.</summary>
+    internal Task SaveOfflineBuffsAsync(long id, byte[] state) => SaveBlobAsync(id, "offline_buffs", state);
+
     /// <summary>
     /// Lazy public position: written on the writer's lazy lane against the caller's expected revision of
     /// the position part (a CAS chain), so an overtaken capture is refused instead of overwriting a newer position.
@@ -561,6 +569,29 @@ public sealed class RoleStore(AccountStore accounts)
         var save = _accounts.Snapshots.BeginSave(id, column);
         bool committed = false;
         try { committed = _accounts.WriteLegacySync<int>(new RoleBlobWritePlan(id, column, value)) > 0; }
+        finally { _accounts.Snapshots.EndSave(id, column, save, value, committed); }
+    }
+
+    /// <summary><see cref="SaveBlob"/> (no transaction, not forced) with the commit awaited: same staging, same skips of
+    /// unchanged bytes, same snapshot write-through.</summary>
+    private async Task SaveBlobAsync(long id, string column, byte[] value)
+    {
+        if (_accounts.TryStage(id, column, value,
+            () => _accounts.Snapshots.Unchanged(id, column, value) || _accounts.Snapshots.PersistedEqual(id, column, value)))
+            return;
+        if (_accounts.Snapshots.Unchanged(id, column, value))
+        {
+            SnapshotVerify.Same(value, () => _accounts.ReadSync<byte[]?>(new RoleBlobReadPlan(id, column)), $"role {id} {column} skipped write");
+            return;
+        }
+        if (_accounts.Snapshots.PersistedEqual(id, column, value))
+        {
+            SnapshotVerify.Same(value, () => _accounts.ReadSync<byte[]?>(new RoleBlobReadPlan(id, column)), $"role {id} {column} unchanged save");
+            return;
+        }
+        var save = _accounts.Snapshots.BeginSave(id, column);
+        bool committed = false;
+        try { committed = await _accounts.WriteLegacyBarrierAsync<int>(new RoleBlobWritePlan(id, column, value)) > 0; }
         finally { _accounts.Snapshots.EndSave(id, column, save, value, committed); }
     }
 

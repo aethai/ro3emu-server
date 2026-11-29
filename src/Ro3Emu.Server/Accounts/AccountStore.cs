@@ -412,10 +412,7 @@ public sealed partial class AccountStore : IDisposable
     {
         bool cached = CaptureLegacy(plan);
         try { return WriteSync<T>(plan); }
-        catch (OwnerRevisionConflictException) when (cached ||
-            plan is RoleIdentityWritePlan && plan.RoleWrites.Count == 1 &&
-            plan.RoleWrites[0].Part == RevisionStore.Position &&
-            plan.EntityWrites.Count == 0 && plan.EntityDeltaWrites.Count == 0)
+        catch (OwnerRevisionConflictException) when (cached || IsPositionBarrier(plan))
         {
             // The position barrier's fresh SQL capture can be overtaken by an in-flight lazy write during
             // handover. Other fresh plans may contain mixed entity/role state and must keep their conflict.
@@ -430,6 +427,38 @@ public sealed partial class AccountStore : IDisposable
             return WriteSync<T>(plan);
         }
     }
+    /// <summary>Test observer of an awaited barrier write after its capture (plan, on loop), like <see cref="WriteSyncPlanObserved"/>.</summary>
+    internal Action<DbPlan, bool>? BarrierPlanObserved { get; set; }
+
+    /// <summary>
+    /// <see cref="WriteLegacySync"/> without blocking the loop on the commit: the same capture and the same single retry
+    /// after a refused capture (a cached vector, or the position barrier overtaken by an in-flight lazy write during a
+    /// handover), with the same epoch check. A logout awaits it so concurrent logouts share the writer's group commits.
+    /// </summary>
+    internal async Task<T> WriteLegacyBarrierAsync<T>(DbPlan plan)
+    {
+        bool cached = CaptureLegacy(plan);
+        BarrierPlanObserved?.Invoke(plan, OnLoop);
+        try { return await WriteAsync<T>(plan); }
+        catch (OwnerRevisionConflictException) when (cached || IsPositionBarrier(plan))
+        {
+            var initial = plan.ExpectedRevisions!;
+            if (cached) VectorCacheRetries++;
+            plan.ResetExpectations();
+            CaptureLegacy(plan, fresh: true);
+            foreach (var (role, vector) in initial)
+                if (!plan.ExpectedRevisions!.TryGetValue(role, out var fresh) || fresh.Deleted ||
+                    fresh.Epoch != vector.Epoch)
+                    throw;
+            BarrierPlanObserved?.Invoke(plan, OnLoop);
+            return await WriteAsync<T>(plan);
+        }
+    }
+
+    private static bool IsPositionBarrier(DbPlan plan) =>
+        plan is RoleIdentityWritePlan && plan.RoleWrites.Count == 1 && plan.RoleWrites[0].Part == RevisionStore.Position &&
+        plan.EntityWrites.Count == 0 && plan.EntityDeltaWrites.Count == 0;
+
     internal async Task<T> WriteLegacyAsync<T>(DbPlan plan)
     {
         if (!CaptureLegacy(plan)) return await WriteAsync<T>(plan);

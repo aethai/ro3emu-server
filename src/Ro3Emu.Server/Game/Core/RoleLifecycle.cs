@@ -166,10 +166,11 @@ public static class RoleLifecycleOrder
 }
 
 /// <summary>Per-handover transient state shared across leave steps (e.g. AFK deferring the daily boundary).</summary>
-public sealed class RoleLeaveContext(GameSession session, Action savePosition)
+public sealed class RoleLeaveContext(GameSession session, Func<Task> savePosition)
 {
     public GameSession Session { get; } = session;
-    public Action SavePosition { get; } = savePosition;
+    /// <summary>The leave's position barrier (and offline buffs), awaited: concurrent logouts overlap their commits.</summary>
+    public Func<Task> SavePosition { get; } = savePosition;
     public bool DeferDailyBoundary { get; set; }
 }
 

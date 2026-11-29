@@ -25,7 +25,7 @@ public sealed partial class RoleSystems
 
         var builder = new RoleLifecycleBuilder();
         builder.OnLeaveContext(RoleLifecycleOrder.LeavePosition, "position", "RoleSession.SavePosition",
-            ctx => { ctx.SavePosition(); return Task.CompletedTask; },
+            ctx => ctx.SavePosition(),
             condition: ctx => ctx.Session.RolePositionReady);
 
         foreach (var lifecycle in lifecycles)
@@ -79,7 +79,7 @@ public sealed partial class RoleSystems
     }
 
     /// <summary>Each essential step runs through <paramref name="step"/>, which collects its failure.</summary>
-    internal async Task LeaveAsync(GameSession session, Func<string, Func<Task>, Task> step, Action savePosition)
+    internal async Task LeaveAsync(GameSession session, Func<string, Func<Task>, Task> step, Func<Task> savePosition)
     {
         var context = new RoleLeaveContext(session, savePosition);
         int index = 0;

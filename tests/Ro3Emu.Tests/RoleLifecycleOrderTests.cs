@@ -81,7 +81,7 @@ public sealed class RoleLifecycleOrderTests
         var session = new GameSession(null!, null!);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            systems.LeaveAsync(session, (_, work) => work(), () => { }));
+            systems.LeaveAsync(session, (_, work) => work(), () => Task.CompletedTask));
 
         Assert.True(resetRan);
     }

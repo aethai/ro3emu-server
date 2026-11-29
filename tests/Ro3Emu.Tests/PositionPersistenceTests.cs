@@ -200,7 +200,7 @@ public sealed class PositionPersistenceTests(ITestOutputHelper output) : IAsyncL
                 positions.MarkDirty(s, urgent: true);
                 return Task.CompletedTask;
             });
-            accounts.WriteSyncPlanObserved = (plan, onLoop) =>
+            accounts.BarrierPlanObserved = (plan, onLoop) =>
             {
                 if (plan.Label != "role/Position") return;
                 int attempt = Interlocked.Increment(ref barrierAttempts);
@@ -233,7 +233,7 @@ public sealed class PositionPersistenceTests(ITestOutputHelper output) : IAsyncL
         {
             releaseLazy.Set();
             accounts.BeforeCommitForTest = null;
-            accounts.WriteSyncPlanObserved = null;
+            accounts.BarrierPlanObserved = null;
             await bot.DisposeAsync();
         }
     }

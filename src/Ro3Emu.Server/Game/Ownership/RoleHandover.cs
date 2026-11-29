@@ -5,7 +5,7 @@ namespace Ro3Emu.Server.Game.Ownership;
 
 /// <summary>One detach and durable fence for each role attachment, shared by every exit path.</summary>
 public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore roles, Deadlines deadlines,
-    ILogger<RoleHandover> log)
+    ILogger<RoleHandover> log) : IDisposable
 {
     private Func<GameSession, Task>? _cleanup;
     private Func<GameSession, ReservationKey[]>? _cleanupKeys;
@@ -66,17 +66,30 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
     /// <summary>How long the revision fence waits for room in a full reader queue.</summary>
     internal TimeSpan FenceQueuePatience { get; set; } = TimeSpan.FromSeconds(60);
 
-    /// <summary>The fence's read stays in one step with what follows it; only a refused read waits and asks again.</summary>
+    /// <summary>The fence's durable vector; a refused read (full reader queue) waits and asks again.</summary>
     private async Task<RoleRevisionVector> ReadFenceAsync(long role)
     {
         var patience = new QueueFullPatience(FenceQueuePatience);
         while (true)
         {
-            try { return roles.ReadRevisionVector(role); }
+            // Awaited off the loop thread, a few at a time: thousands of logouts at a stop would overrun the reader queue.
+            await _fenceReads.WaitAsync();
+            try { return await roles.ReadRevisionVectorAsync(role); }
             catch (Exception e) when (patience.MayRetry(e)) { }
+            finally { _fenceReads.Release(); }
             await patience.WaitAsync();
         }
     }
+
+    private static bool Behind(RoleRevisionVector durable, RoleOwner owner) =>
+        owner.Revisions.Any(part => durable.Revision(part.Key) < part.Value);
+
+    /// <summary>Fence reads in flight at once: well under the reader pool's queue (DbReadPool.MaxWaitingJobs), leaving room
+    /// for the realm's other reads.</summary>
+    internal const int ConcurrentFenceReads = 128;
+    private readonly SemaphoreSlim _fenceReads = new(ConcurrentFenceReads);
+
+    public void Dispose() => _fenceReads.Dispose();
 
     private async Task FinishAsync(GameSession session, RoleOwner owner, AttachmentLease lease)
     {
@@ -100,8 +113,9 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
             }
             PhaseForTest?.Invoke("BeforeFence", session);
             var durable = await ReadFenceAsync(owner.RoleId);
-            if (durable.Deleted || durable.Epoch != owner.LifecycleEpoch ||
-                owner.Revisions.Any(part => durable.Revision(part.Key) < part.Value))
+            // The read is awaited: a commit recorded on the loop meanwhile is already in SQL, so one more read sees it.
+            if (Behind(durable, owner)) durable = await ReadFenceAsync(owner.RoleId);
+            if (durable.Deleted || durable.Epoch != owner.LifecycleEpoch || Behind(durable, owner))
                 throw new InvalidOperationException($"Role {owner.RoleId} handover revision fence failed.");
             owner.Revisions = durable.Parts;
             if (!ReferenceEquals(owner.Attachment, lease))

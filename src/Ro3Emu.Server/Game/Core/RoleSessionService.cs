@@ -13,7 +13,7 @@ public sealed partial class RoleSessionService(
     SeasonService seasons, GuildService guilds, WildAfkService afk, TimeProvider clock, Deadlines deadlines,
     Ownership.RoleHandover handover, SessionRegistry sessions, Persistence.PositionPersistence positions,
     Persistence.SettingsPersistence settings, ReconnectService reconnects, RoleSystems systems,
-    ILogger<RoleSessionService> log, Microsoft.Extensions.Options.IOptions<ServerOptions> options)
+    ILogger<RoleSessionService> log, Microsoft.Extensions.Options.IOptions<ServerOptions> options) : IDisposable
 {
     /// <summary>Novice; JobConfig[1000] picks the male/female unit.</summary>
     private const int NoviceCareer = 1000;
@@ -81,7 +81,7 @@ public sealed partial class RoleSessionService(
         // Read before leaving the scene, written after the position: the position barrier goes first.
         byte[]? offlineBuffs = session.OfflineBuffsLoaded ? buffs.OfflineState(session) : null;
         session.OfflineBuffsLoaded = false;
-        await systems.LeaveAsync(session, Step, () =>
+        await systems.LeaveAsync(session, Step, async () =>
         {
             if (roles.IsWriterFailed)
             {
@@ -89,8 +89,14 @@ public sealed partial class RoleSessionService(
                 LogShutdownSaveSkipped(log, snapshotRole ?? 0, session.Account ?? "", session.SceneEntry, p.X, p.Y, p.Z, offlineBuffs != null);
                 return;
             }
-            SavePosition(session);
-            if (offlineBuffs != null && snapshotRole is { } kept) roles.SaveOfflineBuffs(kept, offlineBuffs);
+            // Taken inside the step: a full-queue retry waits without holding a slot.
+            await _leaveWrites.WaitAsync();
+            try
+            {
+                await SavePositionAsync(session);
+                if (offlineBuffs != null && snapshotRole is { } kept) await roles.SaveOfflineBuffsAsync(kept, offlineBuffs);
+            }
+            finally { _leaveWrites.Release(); }
         });
         if (snapshotRole is { } released) roles.ReleaseLoginSnapshot(released);
         if (failures.Count != 0) throw new AggregateException("Essential role cleanup failed.", failures);
@@ -411,12 +417,21 @@ public sealed partial class RoleSessionService(
     /// <summary>The entity a remote client renders for this player (same shape as ENTITYSELF).</summary>
     public static EntityBase PlayerEntity(GameSession session) => SelfEntity(session);
 
-    private void SavePosition(GameSession session)
+    /// <summary>
+    /// Logouts writing their final position and offline buffs at once. Each holds at most one durable job, so a stop with
+    /// thousands online keeps the writer queue (DbWriter.MaxDurableJobs) far from full while its group commits stay fed.
+    /// </summary>
+    internal const int ConcurrentLeaveWrites = 256;
+    private readonly SemaphoreSlim _leaveWrites = new(ConcurrentLeaveWrites);
+
+    public void Dispose() => _leaveWrites.Dispose();
+
+    private async Task SavePositionAsync(GameSession session)
     {
         // A private floor is not a persistent world location; entry saved the outside return position.
         if (session.Role is not { } role || session.InstanceId != 0) return;
         var p = session.Position;
-        roles.SavePosition(role.Id, session.SceneEntry, p.X, p.Y, p.Z, session.Face);
+        await roles.SavePositionAsync(role.Id, session.SceneEntry, p.X, p.Y, p.Z, session.Face);
         session.WorldState.PositionSavedUtc = clock.GetUtcNow().UtcDateTime;
         positions.Persisted(session); // a durable barrier: no older lazy capture may follow it
     }
