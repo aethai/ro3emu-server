@@ -12,7 +12,7 @@ public sealed partial class DbWriter : IDisposable
     public const int MaxDurableJobs = 1024, MaxDurableBytes = 4 * 1024 * 1024, MaxLazyBytes = 4 * 1024 * 1024;
     private const int MaxLazyJobs = 1024;
     private readonly object _gate = new();
-    private readonly Queue<Job> _durable = new(), _lazy = new();
+    private readonly Queue<Job> _durable = new(), _lazy = new(), _background = new();
     private readonly Thread _thread;
     private readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly string _connectionString;
@@ -28,6 +28,9 @@ public sealed partial class DbWriter : IDisposable
     /// <summary>Fairness limit: a lazy job older than this alternates with durable work instead of waiting for an
     /// idle writer, so sustained durable load cannot starve lazy parts (position/settings).</summary>
     internal TimeSpan LazyMaxWait { get; set; } = TimeSpan.FromSeconds(2);
+    /// <summary>Upkeep that waited this long runs before queued game writes once (inferred; server tuning), so a writer that
+    /// is never idle still makes progress on it.</summary>
+    internal TimeSpan BackgroundMaxWait { get; set; } = TimeSpan.FromSeconds(10);
     /// <summary>Bounded backoff for transient lock-contention commit errors where SQLite guarantees rollback (BUSY/LOCKED).</summary>
     internal TimeSpan[] CommitRetryDelays { get; set; } =
         [TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(150), TimeSpan.FromMilliseconds(300)];
@@ -35,7 +38,8 @@ public sealed partial class DbWriter : IDisposable
     /// a fast local disk behaves like a slow VPS disk and every loop wait on the writer shows up.</summary>
     internal int CommitDelayMs { get; init; }
 
-    private sealed record Job(DbPlan Plan, bool Lazy, TaskCompletionSource<object?> Done, long EnqueuedAt);
+    private sealed record Job(DbPlan Plan, bool Lazy, TaskCompletionSource<object?> Done, long EnqueuedAt, bool Background = false,
+        Action<TimeSpan>? Ran = null);
 
     public DbWriter(string connectionString, DbAccessMetrics metrics, ServerMetrics? serverMetrics = null, ILogger? log = null,
         TimeSpan? stopTimeout = null)
@@ -63,7 +67,16 @@ public sealed partial class DbWriter : IDisposable
 
     public Task<T> ExecuteAsync<T>(DbPlan plan, bool lazy = false) => Cast<T>(Enqueue(plan, lazy));
 
-    private Task<object?> Enqueue(DbPlan plan, bool lazy)
+    /// <summary>
+    /// Durable upkeep (retention, space return) that must never hold up a game write: it starts only on an idle writer,
+    /// runs as its own group's first job and never joins a group of game writes, so a game write queued behind it waits
+    /// for that one job at most (#484 follow-up: a loop sync write waited behind retention batches on a large old file).
+    /// </summary>
+    /// <param name="ran">Told how long the job's group held the writer, from BEGIN to its commit, before it completes.</param>
+    public Task<T> ExecuteInBackgroundAsync<T>(DbPlan plan, Action<TimeSpan>? ran = null) =>
+        Cast<T>(Enqueue(plan, lazy: false, background: true, ran));
+
+    private Task<object?> Enqueue(DbPlan plan, bool lazy, bool background = false, Action<TimeSpan>? ran = null)
     {
         if (plan.Bytes < 0) throw new ArgumentOutOfRangeException(nameof(plan));
         var done = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -83,7 +96,11 @@ public sealed partial class DbWriter : IDisposable
                 return Task.FromException<object?>(new DbQueueFullException("Database writer admission closed or full."));
             }
             if (lazy) { _lazyJobs++; _lazyBytes += plan.Bytes; _lazy.Enqueue(new(plan, true, done, Stopwatch.GetTimestamp())); }
-            else { _durableJobs++; _durableBytes += plan.Bytes; _durable.Enqueue(new(plan, false, done, Stopwatch.GetTimestamp())); }
+            else
+            {
+                _durableJobs++; _durableBytes += plan.Bytes;
+                (background ? _background : _durable).Enqueue(new(plan, false, done, Stopwatch.GetTimestamp(), background, ran));
+            }
             _metrics.WriterAdmitted(lazy, plan.Bytes);
             Monitor.Pulse(_gate);
         }
@@ -134,8 +151,8 @@ public sealed partial class DbWriter : IDisposable
                 Job first;
                 lock (_gate)
                 {
-                    while (_durable.Count == 0 && _lazy.Count == 0 && !_stopping) Monitor.Wait(_gate);
-                    if (_durable.Count == 0 && _lazy.Count == 0) break;
+                    while (Idle && !_stopping) Monitor.Wait(_gate);
+                    if (Idle) break;
                     first = NextJob();
                     _active = first;
                 }
@@ -150,14 +167,14 @@ public sealed partial class DbWriter : IDisposable
             lock (_gate)
             {
                 _stopping = true; _terminalError = error;
-                droppedDurable = [.. _durable];
+                droppedDurable = [.. _durable, .. _background];
                 droppedLazy = [.. _lazy];
                 foreach (var job in droppedDurable.Concat(droppedLazy))
                 {
                     job.Done.TrySetException(error);
                     _metrics.WriterFinished(job.Lazy, job.Plan.Bytes, false);
                 }
-                _durable.Clear(); _lazy.Clear();
+                _durable.Clear(); _lazy.Clear(); _background.Clear();
                 _durableJobs = _durableBytes = _lazyJobs = _lazyBytes = 0;
             }
             LogDroppedTerminalWork(droppedDurable, droppedLazy);
@@ -235,7 +252,7 @@ public sealed partial class DbWriter : IDisposable
                 {
                     if (group.Count >= MaxGroupJobs || Stopwatch.GetElapsedTime(groupStarted) > MaxGroupExecution
                         || _durable.Count == 0 && _lazy.Count == 0) break;
-                    job = NextJob();
+                    job = NextJob(joining: true);
                     _active = job;
                 }
             }
@@ -255,6 +272,7 @@ public sealed partial class DbWriter : IDisposable
         finally { tx?.Dispose(); }
         if (commitFailed && groupError is { } retryable && IsSafeRollbackRetryError(retryable))
             (groupError, commitFailed) = RetryCommittedGroup(db, group, retryable);
+        first.Ran?.Invoke(Stopwatch.GetElapsedTime(groupStarted));
         // Every committed job's snapshot invalidation runs before any job is released: a released job's write-through
         // (RoleSnapshots.EndSave) must already count a later job of the group that wrote the same part.
         if (groupError == null)
@@ -464,9 +482,12 @@ public sealed partial class DbWriter : IDisposable
     }
 
     /// <summary>Durable first; an overdue lazy job alternates with durable ones (never two overdue in a row while
-    /// durable work waits). Called under the gate with at least one job queued.</summary>
-    private Job NextJob()
+    /// durable work waits). Background upkeep only on an idle writer or once overdue, and never joining a group
+    /// (<paramref name="joining"/>). Called under the gate with at least one job queued (a game job when joining).</summary>
+    private Job NextJob(bool joining = false)
     {
+        if (!joining && _background.Count != 0 && (_durable.Count == 0 && _lazy.Count == 0
+            || Stopwatch.GetElapsedTime(_background.Peek().EnqueuedAt) > BackgroundMaxWait)) return _background.Dequeue();
         if (_durable.Count == 0) { _lastWasOverdueLazy = false; return _lazy.Dequeue(); }
         if (_lazy.Count != 0 && !_lastWasOverdueLazy && Stopwatch.GetElapsedTime(_lazy.Peek().EnqueuedAt) > LazyMaxWait)
         {
@@ -477,6 +498,8 @@ public sealed partial class DbWriter : IDisposable
         _lastWasOverdueLazy = false;
         return _durable.Dequeue();
     }
+
+    private bool Idle => _durable.Count == 0 && _lazy.Count == 0 && _background.Count == 0;
 
     public void Dispose()
     {
@@ -489,7 +512,7 @@ public sealed partial class DbWriter : IDisposable
             lock (_gate)
                 debt = (_durableJobs, _durableBytes, _lazyJobs, _lazyBytes,
                     string.Join(",", (_active is null ? Enumerable.Empty<DbPlan>() : [_active.Plan])
-                        .Concat(_durable.Select(x => x.Plan)).Concat(_lazy.Select(x => x.Plan))
+                        .Concat(_durable.Select(x => x.Plan)).Concat(_lazy.Select(x => x.Plan)).Concat(_background.Select(x => x.Plan))
                         .Select(x => x.Label.Length > 64 ? x.Label[..64] : x.Label).Distinct().Take(8)));
             _log?.LogError("Database writer shutdown timed out with durableJobs={DurableJobs}, durableBytes={DurableBytes}, "
                 + "lazyJobs={LazyJobs}, lazyBytes={LazyBytes}, labels={Labels}; worker retains its connection until accepted plans finish",
