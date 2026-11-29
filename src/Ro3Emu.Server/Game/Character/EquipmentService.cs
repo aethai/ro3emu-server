@@ -439,7 +439,33 @@ public sealed partial class EquipmentService
                 && GameData.Int(r, "_iEntriesNum") == EntryCount(instance) && GameData.Int(r, "_iSpecialNum") == SpecialCount(instance));
             if (row.ValueKind == JsonValueKind.Object && Pairs(row, "_kReturn") is { Count: > 0 } back) return back;
         }
-        return Pairs(item, "_kDecompose");
+        var returns = Pairs(item, "_kDecompose");
+        if (EmblemService.IsEmblem(_data, instance.Entry) && instance.Attrs is { Count: > 0 } attrs) AddEmblemExp(returns, attrs);
+        return returns;
+    }
+
+    /// <summary>
+    /// LC_CompositionHelper (function at line 687): a Soul Echo with kEmblemInfo also returns its iTotalExp, scaled by
+    /// the PublicParamConfig.EmblemLvExpRate row of its level (math.ceil of exp * rate / 10000) and paid in
+    /// EmblemCurrencyExp items, the largest value first, each as math.floor(exp / value) with the rest carried on.
+    /// </summary>
+    private void AddEmblemExp(List<(int Entry, long Count)> returns, Dictionary<int, long> attrs)
+    {
+        var p = Data.Config.PublicParams.Of(_data);
+        long exp = attrs.GetValueOrDefault((int)ItemAttrTypeEnum.ItemAttrTypeEmblemTotalExp);
+        long level = attrs.GetValueOrDefault((int)ItemAttrTypeEnum.ItemAttrTypeEmblemLevel);
+        if (exp <= 0) return;
+        if ((p.EmblemLvExpRate ?? []).FirstOrDefault(r => r.Length >= 3 && r[0] <= level && level <= r[1]) is { } rate)
+            exp = (exp * rate[2] + 9999) / 10000;
+        foreach (var currency in (p.EmblemCurrencyExp ?? []).Where(c => c.Length >= 2 && c[1] > 0).OrderByDescending(c => c[1]))
+        {
+            if (currency[1] > exp) continue;
+            long count = exp / currency[1];
+            int at = returns.FindIndex(r => r.Entry == currency[0]);
+            if (at >= 0) returns[at] = (returns[at].Entry, returns[at].Count + count);
+            else returns.Add(((int)currency[0], count));
+            exp -= count * currency[1];
+        }
     }
 
     /// <summary>A refusal: the ErrorCodes result for the client and the reason for the log.</summary>
