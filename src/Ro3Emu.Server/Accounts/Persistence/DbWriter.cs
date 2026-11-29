@@ -37,6 +37,8 @@ public sealed partial class DbWriter : IDisposable
     /// <summary>Load tests only (Ro3Emu:Testing:WriterCommitDelayMs): this thread sleeps before every group commit, so
     /// a fast local disk behaves like a slow VPS disk and every loop wait on the writer shows up.</summary>
     internal int CommitDelayMs { get; init; }
+    /// <summary>The writer connection's SQLite page cache (ServerOptions.WriterCacheMegabytes).</summary>
+    internal int CacheMegabytes { get; init; } = 32;
 
     private sealed record Job(DbPlan Plan, bool Lazy, TaskCompletionSource<object?> Done, long EnqueuedAt, bool Background = false,
         Action<TimeSpan>? Ran = null);
@@ -117,6 +119,9 @@ public sealed partial class DbWriter : IDisposable
 
     // A plan's instance fields are part of its receipt fingerprint, so a plan reports through this writer thread instead.
     [ThreadStatic] private static DbWriter? _onThread;
+    private readonly ItemFingerprints _fingerprints = new();
+    /// <summary>The item fingerprint memo of the writer running on this thread; null off a writer thread.</summary>
+    internal static ItemFingerprints? FingerprintsOnThread => _onThread?._fingerprints;
     /// <summary>Receives the stored rows the economy decoder could not read (<see cref="ReportStandingIssue"/>).</summary>
     internal Action<EconomyIssue>? StandingIssue { get; init; }
     /// <summary>For a plan's Execute: a stored row it found unreadable, left out of its economy checks.</summary>
@@ -144,7 +149,11 @@ public sealed partial class DbWriter : IDisposable
             DbWriteGuard.AttachWriter(db, _metrics);
             string syncMode = string.Equals(Environment.GetEnvironmentVariable("RO3EMU_DB_SYNCHRONOUS"), "NORMAL", StringComparison.OrdinalIgnoreCase)
                 ? "NORMAL" : "FULL";
-            using (var full = db.CreateCommand()) { full.CommandText = $"PRAGMA synchronous={syncMode}; PRAGMA cache_size=-32000; PRAGMA temp_store=MEMORY;"; full.ExecuteNonQuery(); }
+            using (var full = db.CreateCommand())
+            {
+                full.CommandText = $"PRAGMA synchronous={syncMode}; PRAGMA cache_size=-{CacheMegabytes * 1024}; PRAGMA temp_store=MEMORY;";
+                full.ExecuteNonQuery();
+            }
             _metrics.WriterThread(Environment.CurrentManagedThreadId);
             while (true)
             {
@@ -419,7 +428,7 @@ public sealed partial class DbWriter : IDisposable
         {
             // Invalidations a plan registered run after the group's commit (or its rollback), before its completion.
             if (_afterJob is { Count: > 0 } afterJob) { pending.AfterJob = [.. afterJob]; afterJob.Clear(); }
-            _metrics.WriterExecuted(Stopwatch.GetTimestamp() - executionStarted);
+            _metrics.WriterExecuted(Stopwatch.GetTimestamp() - executionStarted, plan.WaitLabel);
             DbWriteGuard.Plan(db, "writer/idle");
         }
         return groupError == null;

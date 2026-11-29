@@ -727,15 +727,9 @@ internal static class EconomyRoleAssetRead
                 long bind = row.GetInt64(9), expiry = row.GetInt64(10), locked = row.GetInt64(11);
                 if (guid <= 0 || entry <= 0 || stack <= 0 || pack < 0 || sort < 0 || bind < 0 || expiry < 0 || locked is not (0 or 1))
                     throw new InvalidDataException("Invalid item row in purchase scope.");
-                string Extra(int column)
-                {
-                    if (row.IsDBNull(column)) return "{}";
-                    using var json = JsonDocument.Parse(row.GetString(column));
-                    if (json.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid item metadata.");
-                    return Canon(json.RootElement);
-                }
-                string fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-                    $"Attrs={Extra(6)}|StringAttrs={Extra(8)}|Enchantments={Extra(7)}|BindType={bind}|BindExpire={expiry}|IsLocked={locked}")));
+                string? Text(int column) => row.IsDBNull(column) ? null : row.GetString(column);
+                var raw = new ItemFingerprints.Key(Text(6), Text(8), Text(7), bind, expiry, locked);
+                string fingerprint = DbWriter.FingerprintsOnThread is { } known ? known.Get(raw, Fingerprint) : Fingerprint(raw);
                 Add(new(EconomyAssetKind.Item, entry), new(owner, EconomyCompartment.Inventory,
                     $"item/{guid}/pack-{pack}/grid-{grid}/sort-{sort}", guid.ToString(CultureInfo.InvariantCulture)), stack, fingerprint);
             }
@@ -748,6 +742,23 @@ internal static class EconomyRoleAssetRead
         {
             var holding = new EconomyHolding(asset, location, quantity, fingerprint);
             if (!result.TryAdd((asset, location), holding)) throw new InvalidDataException("Duplicate purchase holding.");
+        }
+    }
+
+    /// <summary>An item row's fingerprint: its canonical metadata, bind and lock state, hashed. A pure function of the row's
+    /// stored text, so the writer memoizes it (<see cref="ItemFingerprints"/>): a kill reads the role's whole bag before and
+    /// after its write, and all but a few rows are the same text both times and on the role's next kill.</summary>
+    internal static string Fingerprint(ItemFingerprints.Key raw)
+    {
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            $"Attrs={Extra(raw.Attrs)}|StringAttrs={Extra(raw.StringAttrs)}|Enchantments={Extra(raw.Enchantments)}|BindType={raw.Bind}|BindExpire={raw.Expiry}|IsLocked={raw.Locked}")));
+
+        static string Extra(string? text)
+        {
+            if (text is null) return "{}";
+            using var json = JsonDocument.Parse(text);
+            if (json.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid item metadata.");
+            return Canon(json.RootElement);
         }
     }
 
