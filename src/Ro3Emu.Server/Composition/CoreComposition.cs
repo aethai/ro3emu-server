@@ -395,6 +395,7 @@ internal sealed class GameLoopTickers(IServiceProvider services) : IHostedServic
         Add<AdventureGroupService>();
         Add<GuildCaravanService>();
         Add<WildAfkService>();
+        Add<KillBagSync>(); // the held bag sync of kills, sent after a pause in the fight
         Add<MvpService>();
         Add<TerritoryWarsService>();
         Add<TerritoryEscortService>();

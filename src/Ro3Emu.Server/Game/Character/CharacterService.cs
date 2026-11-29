@@ -97,6 +97,8 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     internal Func<GameSession, MonsterUnit, Ownership.ReservationKey[]>? GetKillTaskParticipantKeys { get; set; }
     internal Action<GameSession, MonsterUnit, RewardSettlement>? StageKillTaskObligations { get; set; }
     internal TimeProvider UseClock { get; set; } = TimeProvider.System;
+    /// <summary>The held bag sync of kills (KillBagSync); null in hosts that do not wire it.</summary>
+    internal KillBagSync? KillBags { get; set; }
 
     /// <summary>What a new character finds in the bag: Beginner Potions, a Novice Dagger, a Cotton Shirt, some Zeny.</summary>
     internal static readonly (int Entry, int Count)[] StarterKit = [(1000000, 20), (2010121, 1), (2550120, 1), (ZenyId, 1000)];

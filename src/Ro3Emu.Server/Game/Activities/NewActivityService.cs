@@ -492,7 +492,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         ActivityRuntimeState? runtime = null,
         Action<Ro3Emu.Server.Accounts.Persistence.RoleItemPlanBuilder>? persist = null, bool stateLockHeld = false,
         Func<Task>? beforeSync = null, Action? committed = null, string? journeySource = null,
-        string? source = null, EscrowEconomyIntent? economy = null)
+        string? source = null, EscrowEconomyIntent? economy = null, bool holdKillBagSync = false)
     {
         if (economy != null && (journeySource != null || source != null))
             throw new InvalidOperationException("Activity settlement has more than one economic family.");
@@ -541,7 +541,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
                 session.Activities.NewActivities = next;
                 if (runtime != null) session.Activities.ActivityRuntime = runtime;
                 committed?.Invoke();
-            }, ownedAward: journeyEconomy);
+            }, ownedAward: journeyEconomy, holdKillBagSync: holdKillBagSync);
             if (!_deadlines.IsCurrent(session, lease) || session.Role?.Id != roleId)
                 throw new OperationCanceledException("Activity attachment changed during award delivery.");
             if (!accepted) return _character.ShortageOf(session, [.. (costs ?? []).Select(c => (c.Entry, (long)c.Count))]);
