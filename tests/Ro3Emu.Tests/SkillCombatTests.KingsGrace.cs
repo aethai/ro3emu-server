@@ -63,4 +63,18 @@ public sealed partial class SkillCombatTests
         long before = character.Stats(a)[AttributeId.Hp];
         Assert.True(SpinWait.SpinUntil(() => character.Stats(a)[AttributeId.Hp] > before, TimeSpan.FromSeconds(10))); // after 5.2 s
     }
+    [ClientDataFact] // "you and the selected allies gain Debuff Immunity" (inferred: while the orbit and the share last)
+    public async Task KingsGraceKeepsDebuffsOff()
+    {
+        await using var alice = await InWorld("Alice"); await using var bob = await InWorld("Bob");
+        var (a, b) = await GraceAsync(alice, null, KingsGraceShare);
+        var buffs = _app.Services.GetRequiredService<BuffService>();
+        await Loop.InvokeAsync(async () =>
+        {
+            foreach (var s in new[] { a, b }) await buffs.AddAsync(s, 902601, 5000, 1); // a Slow
+            Assert.DoesNotContain(a.Buffs, x => x.ConfigId == 902601);
+            Assert.DoesNotContain(b.Buffs, x => x.ConfigId == 902601);
+        });
+        Assert.True(buffs.ResistsDisplacement(a) && buffs.ResistsDisplacement(b)); // no knockback either
+    }
 }

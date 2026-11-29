@@ -26,6 +26,16 @@ public sealed partial class BuffService
     /// category 13. (inferred) A row with the category is refused whole, as for Berserk, even one that does more than slow.</summary>
     private const int StunCategory = 13, MoonlightFlowerGroup = 20525, OrcHeroGroup = 20527;
 
+    /// <summary>King's Grace 1161201: "you and the selected allies gain Debuff Immunity". Its buffs carry only _kBuffCategory [1007, 79]
+    /// (BuffTagConfig 1007 "Damage Sharing"; 79 has no row), no immunity category. (inferred) The caster's orbit (1161401, 11161401)
+    /// and the allies' share (1161501, 11161501) count as debuff immunity while they last, which (SpecialStatusConfig 24, Debuff
+    /// Immunity 903301's category 20) also keeps knockback and knock-up off.</summary>
+    private static bool KingsGraceImmunity(int configId) =>
+        configId / 100 is KingsGraceOrbitGroup or KingsGraceOrbitResonanceGroup or KingsGraceShareGroup or KingsGraceShareResonanceGroup;
+
+    private const int KingsGraceOrbitGroup = 11614, KingsGraceOrbitResonanceGroup = 111614, KingsGraceShareGroup = 11615,
+        KingsGraceShareResonanceGroup = 111615;
+
     /// <summary>Praefatio 1430201: "grants them Immunity to up to ${3} [Status Effect] and [Movement Restriction] effects".</summary>
     private const int PraefatioGroup = 14302;
     private const long PraefatioSkill = 1430200;
@@ -79,7 +89,7 @@ public sealed partial class BuffService
         return active.Any(b => b.ExpireMs > now
             && _data.Row("BuffConfig", b.ConfigId) is { } row && GameData.Int(row, "_iBuffID") != ControlChargeGroup
             && GuardianPetRules.Numbers(row, "_kBuffCategory") is var held
-            && (held.Contains(DebuffImmunityCategory) || held.Contains(AllNegativeImmunityCategory)
+            && (held.Contains(DebuffImmunityCategory) || held.Contains(AllNegativeImmunityCategory) || KingsGraceImmunity(b.ConfigId)
                 || control && held.Contains(ControlImmunityCategory)
                 || displacement && (held.Contains(DisplacementImmunityCategory) || b.ConfigId / 100 == EddgaGroup)
                 || slow && b.ConfigId / 100 is BerserkGroup or MoonlightFlowerGroup
@@ -88,7 +98,7 @@ public sealed partial class BuffService
 
     /// <summary>SpecialStatusConfig 22 Endure "免疫击退、击飞、僵直" and 23 control immunity, whose text lists knockback and launch too: nothing moves a holder.</summary>
     private bool HoldsDisplacementImmunity(IEnumerable<ActiveBuff> active) => active.Any(b => b.ExpireMs > _loop.NowMs
-        && (b.ConfigId / 100 == EddgaGroup
+        && (b.ConfigId / 100 == EddgaGroup || KingsGraceImmunity(b.ConfigId)
             || BuffConfig.Get(_data, b.ConfigId) is { } row
                 && row.BuffCategory.Any(c => c is DisplacementImmunityCategory or ControlImmunityCategory or AllNegativeImmunityCategory)));
 
