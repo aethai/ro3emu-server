@@ -206,7 +206,7 @@ public sealed class ReconnectService
     {
         try
         {
-            await channel.SendAsync(GameGateServer.DisconnectClient, new DisconnectClientInfo { Reason = reason });
+            if (channel.AcceptsOutbound) await channel.SendAsync(GameGateServer.DisconnectClient, new DisconnectClientInfo { Reason = reason });
             await channel.DisposeAsync();
         }
         catch (Exception e) { _log.LogDebug("Closing {Remote} failed: {Error}", channel.Remote, e.Message); }

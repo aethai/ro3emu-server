@@ -37,9 +37,42 @@ public class SilentChannelTests
     }
 
     [Fact]
+    public async Task ABroadcastSerializesOnceAtTheFirstRecipientThatReceives()
+    {
+        var silent = new GameSession(new SilentChannel(), null!);
+        var recording = new RecordingChannel();
+        var real = new GameSession(recording, null!);
+        var prepared = new PreparedMessage(30005, new SceneLoadedReq { SceneId = 10100 });
+        await silent.SendPreparedAsync(prepared);
+        Assert.False(prepared.IsSerialized);
+        await real.SendPreparedAsync(prepared);
+        await real.SendPreparedAsync(prepared);
+        Assert.True(prepared.IsSerialized);
+        Assert.Equal(2, recording.Frames.Count);
+        Assert.All(recording.Frames, frame => Assert.Same(prepared.Frame, frame));
+    }
+
+    [Fact]
     public void SessionsWithoutAChannelKeepTheirOldBehavior() =>
         // Offline tools build sessions with a null channel; they still count as receiving, as before.
         Assert.True(new GameSession(null!, null!).ReceivesMessages);
+
+    private sealed class RecordingChannel : Ro3Emu.Server.Net.IGameChannel
+    {
+        public List<byte[]> Frames { get; } = [];
+        public bool AcceptsOutbound => true;
+        public string Remote => "test";
+        public System.Net.IPAddress? LocalAddress => null;
+        public Ro3Emu.Server.Diagnostics.ConnectionMetrics? Metrics => null;
+        public bool PeerClosed => false;
+        public bool Encrypted => true;
+        public object? Session { get; set; }
+        public Task SendAsync(ushort index, IMessage message) => Task.CompletedTask;
+        public Task SendFrameAsync(byte[] frame) { Frames.Add(frame); return Task.CompletedTask; }
+        public void Abort() { }
+        public void AbortAfterFlush() { }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
 
     private sealed class ThrowingMessage : Google.Protobuf.IMessage
     {

@@ -72,11 +72,14 @@ public sealed class SessionRegistry(ILogger<SessionRegistry> log, Ownership.Owne
         session.PredecessorFence = Task.WhenAll(previous.PredecessorFence, oldHandover);
         log.LogInformation("{Account} logged in again; closing the older connection {Remote}", session.Account, previous.Channel?.Remote);
         if (previous.Channel == null) return;
-        try
+        if (previous.ReceivesMessages)
         {
-            await previous.Channel.SendAsync(GameGateServer.DisconnectClient, new DisconnectClientInfo { Reason = ReasonKicked });
+            try
+            {
+                await previous.Channel.SendAsync(GameGateServer.DisconnectClient, new DisconnectClientInfo { Reason = ReasonKicked });
+            }
+            catch (Exception e) { log.LogWarning(e, "Optional replacement kick notice failed for {Account}", session.Account); }
         }
-        catch (Exception e) { log.LogWarning(e, "Optional replacement kick notice failed for {Account}", session.Account); }
         try { await previous.Channel.DisposeAsync(); }
         catch (Exception e) { log.LogWarning(e, "Old connection close failed for {Account}; handover remains active", session.Account); }
     }
