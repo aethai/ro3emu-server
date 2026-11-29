@@ -76,6 +76,11 @@ public sealed class ServerMetricsTests
         Assert.DoesNotContain(work.EnumerateObject(), x => x.Name.StartsWith("GameLoop", StringComparison.Ordinal));
     }
 
+    private sealed class Generic<T>
+    {
+        public sealed class Leaf;
+    }
+
     private sealed class Outer
     {
         public sealed class Inner<T>
@@ -91,6 +96,9 @@ public sealed class ServerMetricsTests
             .Single(t => t.Name.Contains("RunAsync", StringComparison.Ordinal));
         Assert.Equal("ServerMetricsTests.Outer.Inner[Int32].RunAsync", GameLoop.Friendly(typeof(Outer.Inner<int>), "<RunAsync>d__0"));
         Assert.Equal("ServerMetricsTests.Outer.Inner[T].RunAsync", GameLoop.Friendly(machine, ""));
+        // At run time the state machine is closed and its DeclaringType open: the arguments come from the leaf.
+        Assert.Equal("ServerMetricsTests.Outer.Inner[Int32].RunAsync", GameLoop.Friendly(machine.MakeGenericType(typeof(int)), ""));
+        Assert.Equal("ServerMetricsTests.Generic[Int32].Leaf.Run", GameLoop.Friendly(typeof(Generic<int>.Leaf), "Run"));
         Assert.Equal("ServerMetricsTests.Tick", GameLoop.Friendly(typeof(ServerMetricsTests), "<<Tick>b__0>d"));
         Assert.Equal("ServerMetricsTests.Tick", GameLoop.Friendly(typeof(ServerMetricsTests), "<Tick>g__Local|4_0"));
     }

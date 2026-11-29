@@ -34,7 +34,7 @@ public sealed class LoopProfileLogTests
         Assert.Contains("work items (loop time", report, StringComparison.Ordinal);
         Assert.Contains($"{nameof(ProfiledWork)} 0.0 s (5x)", report, StringComparison.Ordinal);
         Assert.DoesNotContain("database:", report, StringComparison.Ordinal); // no database metrics on this host
-        Assert.Contains("timers: 0.0 s (1x)", report, StringComparison.Ordinal);
+        Assert.Contains("timers (included in work items): 0.0 s (1x)", report, StringComparison.Ordinal);
     }
 
     [Fact]

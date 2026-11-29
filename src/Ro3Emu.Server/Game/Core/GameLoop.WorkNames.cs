@@ -25,7 +25,15 @@ public sealed partial class GameLoop
         return PermitWork(item.Permit);
     }
 
-    private string PermitWork(WorkPermit permit) => permit.WorkName ??= permit.Work is { } work ? DelegateName(work) : permit.Name;
+    // Work is written once, before the permit's first item is queued; dropped once named so a long-lived permit does not
+    // keep the caller's closure (its session, request, buffers) alive.
+    private string PermitWork(WorkPermit permit)
+    {
+        if (permit.WorkName != null) return permit.WorkName;
+        permit.WorkName = permit.Work is { } work ? DelegateName(work) : permit.Name;
+        permit.Work = null;
+        return permit.WorkName;
+    }
 
     /// <summary>The async method a state machine box resumes; null for anything else and for the loop's own wrappers,
     /// whose continuation runs the caller's work and is charged to the permit.</summary>
@@ -66,6 +74,8 @@ public sealed partial class GameLoop
         object? target = state ?? callback.Target;
         if (target is Delegate posted) target = posted.Target ?? target;
         if (target != null && ResumedMethod(target.GetType()) is { } resumed) return resumed;
+        // A loop wrapper's own state machine: name the wrapper rather than the runtime's continuation plumbing.
+        if (target != null && IsStateMachine(target.GetType())) return Friendly(target.GetType().GetGenericArguments()[^1], "");
         var method = (state as Delegate ?? callback).Method;
         return Friendly(method.DeclaringType, method.Name);
     }
@@ -81,21 +91,38 @@ public sealed partial class GameLoop
     /// method, its lambdas, its closures or its async state machine.</summary>
     internal static string Friendly(Type? type, string method)
     {
+        // Closed type arguments live only on the leaf type: DeclaringType of a nested type is the open definition.
+        Type[] arguments = type is { IsGenericType: true } ? type.GetGenericArguments() : [];
         // Compiler types (<Method>d__12, <<Method>b__0>d, <>c__DisplayClass5_0, <>c) nest in the type that declared the method.
         for (; type != null && type.Name.StartsWith('<'); type = type.DeclaringType)
             if (method.Length == 0) method = type.Name;
         method = Unmangle(method);
-        string owner = type == null ? "?" : Owner(type);
+        string owner = type == null ? "?" : Owner(type, arguments);
         return method.Length == 0 ? owner : owner + "." + method;
     }
 
-    private static string Owner(Type type)
+    /// <summary>The owner chain outermost first, each type with its own share of the leaf's type arguments (its arity).</summary>
+    private static string Owner(Type type, Type[] arguments)
     {
-        string name = type.Name;
-        int tick = name.IndexOf('`', StringComparison.Ordinal);
-        if (tick > 0) name = name[..tick];
-        if (type.IsGenericType) name += "[" + string.Join(",", type.GetGenericArguments().Select(x => x.IsGenericParameter ? x.Name : Owner(x))) + "]";
-        return type.DeclaringType is { } outer && !outer.Name.StartsWith('<') ? Owner(outer) + "." + name : name;
+        var chain = new List<Type>();
+        for (var t = type; t != null; t = t.DeclaringType) chain.Insert(0, t);
+        var text = new System.Text.StringBuilder();
+        int used = 0;
+        foreach (var t in chain)
+        {
+            string name = t.Name;
+            int tick = name.IndexOf('`', StringComparison.Ordinal);
+            int arity = tick > 0 && int.TryParse(name.AsSpan(tick + 1), out int n) ? n : 0;
+            if (tick > 0) name = name[..tick];
+            if (text.Length > 0) text.Append('.');
+            text.Append(name);
+            if (arity > 0 && used + arity <= arguments.Length)
+            {
+                text.Append('[').AppendJoin(",", arguments[used..(used + arity)].Select(x => x.IsGenericParameter ? x.Name : Owner(x, x.IsGenericType ? x.GetGenericArguments() : []))).Append(']');
+                used += arity;
+            }
+        }
+        return text.ToString();
     }
 
     // "<Kill>b__12_0", "<Kill>d__3", "<<Kill>b__0>d", "<Kill>g__Local|4_0" -> "Kill".

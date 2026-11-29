@@ -358,9 +358,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         {
             if (!ReferenceEquals(permit.Owner, this) || !permit.IsOpen || _phase == GameLoopPhase.Stopped)
                 throw new InvalidOperationException("Connection cleanup has no live completion reservation.");
-            permit.RefCount++;
-            permit.Work = work;
-            permit.WorkName = null;
+            permit.RefCount++; // one reservation may run several cleanups: it keeps its own name (loop.itemWork)
         }
         EnqueueAdmitted(_ => _ = CompleteCleanup(work, done, permit), null, permit);
         return done.Task;
@@ -574,7 +572,12 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                         finally { _currentPermit.Value = priorPermit; SynchronizationContext.SetSynchronizationContext(prior); }
                         double timerMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                         _metrics?.RecordTimer(lateness, timerMs);
-                        _metrics?.RecordItemWork(PermitWork(permit), timerMs);
+                        if (_metrics != null)
+                        {
+                            string work = PermitWork(permit);
+                            _metrics.RecordItemWork(work, timerMs);
+                            if (timerMs >= SlowItemMs) _metrics.RecordSlowItem(work, timerMs);
+                        }
                         timers++;
                     }
                     if (Phase != GameLoopPhase.Accepting) _timers.Clear();

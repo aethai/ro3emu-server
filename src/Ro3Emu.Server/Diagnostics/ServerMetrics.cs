@@ -87,7 +87,8 @@ public sealed class ServerMetrics : IDisposable
         var e = Current;
         if (!e.ItemWork.TryGetValue(name, out var histogram))
         {
-            // A counter, not ConcurrentDictionary.Count (which takes every lock), once the names run out.
+            // A counter, not ConcurrentDictionary.Count (which takes every lock), once the names run out. The loop thread
+            // is the only writer, so a name is never counted twice.
             if (Volatile.Read(ref e.ItemWorkNames) >= MaxItemWorkNames) histogram = e.ItemWorkOther;
             else
             {
@@ -107,7 +108,7 @@ public sealed class ServerMetrics : IDisposable
 
     /// <summary>Loop items over 10 ms, by the work they ran (bounded to 256 names).</summary>
     public void RecordSlowItem(string name, double durationMs) =>
-        Current.SlowItems.GetOrAdd(Current.SlowItems.Count < 256 ? name : "(other)", static _ => new()).Record(durationMs);
+        Current.SlowItems.GetOrAdd(Current.SlowItems.Count < 256 ? name : "(other)", static _ => new()).Record(Math.Max(0, durationMs));
 
     /// <summary>One ticker's share of a tick, by ticker type (bounded: one entry per registered type).</summary>
     public void RecordTicker(string type, double durationMs) =>

@@ -183,6 +183,15 @@ public sealed class DbAccessMetrics
         .Select(p => (Label: p.Key, Count: Interlocked.Read(ref p.Value.Count), Ticks: Interlocked.Read(ref p.Value.Ticks), Max: Interlocked.Read(ref p.Value.MaxTicks)))
         .OrderByDescending(w => w.Ticks).Take(top)
         .Select(w => (object)new { label = w.Label, count = w.Count, ms = w.Ticks * 1000d / Stopwatch.Frequency, maxMs = w.Max * 1000d / Stopwatch.Frequency })];
+    /// <summary>Every loop wait and writer label with its totals (count, ms): the loop profile diffs these per interval,
+    /// where the snapshot's top lists, ranked by lifetime totals, would show a label entering the list as all new.</summary>
+    internal (Dictionary<string, (long Count, double Ms)> LoopWaits, Dictionary<string, (long Count, double Ms)> Writer) LabelTotals() =>
+        (Totals(_loopWaits), Totals(_writerLabels));
+
+    private static Dictionary<string, (long Count, double Ms)> Totals(System.Collections.Concurrent.ConcurrentDictionary<string, LoopWait> entries) =>
+        entries.ToDictionary(p => p.Key, p => (Interlocked.Read(ref p.Value.Count), Interlocked.Read(ref p.Value.Ticks) * 1000d / Stopwatch.Frequency),
+            StringComparer.Ordinal);
+
     internal void ResetLoopWaits() { _loopWaits.Clear(); _writerLabels.Clear(); }
     internal IReadOnlyDictionary<string, long> LoopWaitCounts() => _loopWaits.ToDictionary(p => p.Key, p => Interlocked.Read(ref p.Value.Count), StringComparer.Ordinal);
 }
