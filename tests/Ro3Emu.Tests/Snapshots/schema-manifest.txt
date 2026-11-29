@@ -1,4 +1,4 @@
-user_version=7
+user_version=8
 table account
   col created_utc TEXT nn=1 pk=0 def=
   col name TEXT nn=0 pk=1 def=
@@ -566,6 +566,7 @@ index item_role on item: CREATE INDEX item_role ON item(role_id)
 index mvp_award_pending_player on mvp_award_obligation: CREATE INDEX mvp_award_pending_player ON mvp_award_obligation(player_id,delivered)
 index operation_receipt_mail_seq on operation_receipt: CREATE INDEX operation_receipt_mail_seq ON operation_receipt(commit_seq) WHERE command_kind >= 'mail/' AND command_kind < 'mail0'
 index operation_source_key on operation_source: CREATE INDEX operation_source_key ON operation_source(source_key)
+index operation_source_operation on operation_source: CREATE INDEX operation_source_operation ON operation_source(operation_id)
 index role_account on role: CREATE INDEX role_account ON role(account)
 index timed_battle_pending_role on timed_battle_obligation: CREATE INDEX timed_battle_pending_role ON timed_battle_obligation(role_id,delivered)
 index trade_listing_entry on trade_listing: CREATE INDEX trade_listing_entry ON trade_listing(entry, unit_price, sale_time_ms, sku)
