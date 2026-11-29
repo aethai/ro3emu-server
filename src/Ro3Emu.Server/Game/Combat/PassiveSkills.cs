@@ -117,7 +117,9 @@ public sealed class PassiveSkills : IGameTicker
         if (cast.SkillId == Judex && Learned(s, DoubleHolyLight) is { Own: { LogicData: [var magicChance, var magic, var physicalChance, var physical, ..] } })
             foreach (var (chance, id) in new[] { (magicChance, magic), (physicalChance, physical) })
                 // Holy Spirit Surge: "During this time, the Chance to trigger [Duple Light] becomes ${3}%".
-                if (target.Hp > 0 && (s.Buffs.Any(b => b.ConfigId / 100 == HolySpiritSurgeGroup && b.ExpireMs > _loop.NowMs) || Roll(10000) < chance) && SkillConfig.Get(_data, id) is { } row)
+                // Its Sacred Music Incarnate form (Sacred Music True Form, 1431211): "[Twin Holy Light] has a ${3}% Chance".
+                if (target.Hp > 0 && (s.Buffs.Any(b => b.ConfigId / 100 is HolySpiritSurgeGroup or ResonancePassives.SacredMusicTrueFormGroup
+                    && b.ExpireMs > _loop.NowMs) || Roll(10000) < chance) && SkillConfig.Get(_data, id) is { } row)
                     await _combat.CastExtraAsync(s, row.Row, [target]);
         // Enchant Blade: "After dealing damage, increases your DEF by ${2}% for @{1} seconds." _kLogicData [the DEF buff,
         // whose _iTime is those seconds].

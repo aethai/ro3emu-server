@@ -29,7 +29,8 @@ public sealed partial class ResonancePassives
         if (target is not { Hp: > 0 }) return;
         int fewest = (int)Math.Max(1, Arg(EmblemService.Baptism, 0));
         int most = Math.Min(PhraseRows.Length, (int)Math.Max(fewest, Arg(EmblemService.Baptism, 1)));
-        int phrases = Math.Clamp(fewest + Piles(s, VoicePartGroup), fewest, most);
+        // Sacred Music Incarnate: Voice Part "will remain at its maximum Floors" while the true form lasts.
+        int phrases = TrueForm(s) ? most : Math.Clamp(fewest + Piles(s, VoicePartGroup), fewest, most);
         if (SkillConfig.Get(_data, PhraseRows[phrases - 1]) is not { } phrase) return;
         long before = target.Hp;
         await _combat.CastExtraAsync(s, phrase.Row, [target]);
@@ -39,9 +40,10 @@ public sealed partial class ResonancePassives
         if (s.Role is not { } role) return;
         for (int i = 0; i < phrases; i++)
         {
-            await _buffs.AddAsync(s, VoicePart, voiceMs, role.Id);
+            if (!TrueForm(s)) await _buffs.AddAsync(s, VoicePart, voiceMs, role.Id);
             await _buffs.AddAsync(s, LowHum, humMs, role.Id);
         }
+        await LowHumFullAsync(s, target.Pos); // Murmur's full Low Hum, from the phrases' stacks too
     }
 
     /// <summary>

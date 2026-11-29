@@ -96,6 +96,7 @@ public sealed partial class CombatEffectsService
     private AsyncHook<GameSession, ActiveSkillCast, IReadOnlyList<MonsterUnit>, SkillHitInfo> CastResolved => _combat.CastResolved;
     private Func<GameSession, JsonElement, int, JsonElement>? TargetCountRow => _combat.TargetCountRow;
     private Func<GameSession, GameSession, int, bool>? SkillBuffAllowed => _combat.SkillBuffAllowed;
+    private Func<GameSession, GameSession, int, long, bool>? ResonanceBuffAllowed => _combat.ResonanceBuffAllowed;
     private OrderedHook<Func<GameSession, MonsterUnit, JsonElement, DamageHitResult, long, long>> DamageAdjusters => _combat.DamageAdjusters;
     private OrderedHook<Func<GameSession, MonsterUnit, JsonElement, long, long>> ExtraHitDamage => _combat.ExtraHitDamage;
     private AsyncHook<GameSession, MonsterUnit, JsonElement, long> DealtAsync => _combat.DealtAsync;

@@ -465,6 +465,8 @@ public sealed partial class CombatService : IGameTicker
     internal Func<GameSession, JsonElement, int, JsonElement>? TargetCountRow { get; set; }
     /// <summary>May the caster's skill put this _kBuff1 buff on the recipient (TalentProcs: talent-gated buffs).</summary>
     internal Func<GameSession, GameSession, int, bool>? SkillBuffAllowed { get; set; }
+    /// <summary>A held resonance row's gate on a skill's buff (ResonancePassives: Psalm's shield cooldown).</summary>
+    internal Func<GameSession, GameSession, int, long, bool>? ResonanceBuffAllowed { get; set; } // caster, recipient, buff, cast id
     public OrderedHook<Func<GameSession, MonsterUnit, JsonElement, DamageHitResult, long, long>> DamageAdjusters { get; } = new("Combat.DamageAdjusters");
     public OrderedHook<Func<GameSession, MonsterUnit, JsonElement, long, long>> ExtraHitDamage { get; } = new("Combat.ExtraHitDamage");
     public AsyncHook<GameSession, MonsterUnit, JsonElement, long> DealtAsync { get; } = new("Combat.DealtAsync");
