@@ -32,13 +32,13 @@ public sealed partial class CharacterInventoryService
         if (!replaceCurrent || index != state.CurrentEquipPlan)
         {
             var old = state.EquipPlans[state.CurrentEquipPlan];
-            old.ItemsEquipGrid.Clear();
-            foreach (var item in stagedItems.Where(i => i.Grid > 0 && i.Pack == 2 && i.Grid <= 8)) old.ItemsEquipGrid[item.Grid] = item.Guid;
+            RecordWorn(old, stagedItems);
         }
         long sort = stagedItems.Where(i => i.Pack == 2).Select(i => i.Sort).DefaultIfEmpty().Max();
         foreach (var item in outgoing) { item.Grid = 0; item.Sort = ++sort; }
         foreach (var (item, grid) in incoming.Values) item.Grid = grid;
         state.CurrentEquipPlan = index;
+        RecordWorn(target, stagedItems); // as worn now: a two-handed weapon in both weapon grids
         return 0;
     }
 
@@ -89,12 +89,8 @@ public sealed partial class CharacterInventoryService
     }
 
     /// <summary>31400 edits the selected plan; other plans retain references to the same instances (inferred).</summary>
-    private static void RememberEquipment(GameSession session)
-    {
-        var plan = session.Profile.EquipmentPlans.EquipPlans[session.Profile.EquipmentPlans.CurrentEquipPlan];
-        plan.ItemsEquipGrid.Clear();
-        foreach (var item in Equipped(session)) plan.ItemsEquipGrid[item.Grid] = item.Guid;
-    }
+    private void RememberEquipment(GameSession session) =>
+        RecordWorn(session.Profile.EquipmentPlans.EquipPlans[session.Profile.EquipmentPlans.CurrentEquipPlan], Equipped(session));
 
     /// <summary>Consumed/deleted instances leave all plans; a plan never owns a second copy (inferred invariant).</summary>
     internal static bool PruneEquipmentPlans(GameSession session)
@@ -144,8 +140,7 @@ public sealed partial class CharacterInventoryService
                 var next = state.Clone();
                 var staged = session.Items.Select(i => i.Clone()).ToList();
                 var oldPlan = next.EquipPlans[next.CurrentEquipPlan];
-                oldPlan.ItemsEquipGrid.Clear();
-                foreach (var worn in Equipped(session)) oldPlan.ItemsEquipGrid[worn.Grid] = worn.Guid;
+                RecordWorn(oldPlan, Equipped(session));
                 foreach (var old in outgoing)
                 {
                     var moved = staged.Single(i => i.Guid == old.Guid);

@@ -231,13 +231,13 @@ public sealed partial class PowerService : IGameTicker
 
     private PowerUnit EquipRefine(GameSession s, IEnumerable<InvItem> worn) => new()
     {
-        NormalPower = worn.Select(i => i.Grid).Distinct()
+        NormalPower = _character.WornGrids(worn)
             .Sum(g => _character.RefineRow(g, s.Profile.EquipLevels.Refine.GetValueOrDefault(g)) is { } row ? new RefiningTable(row).Power : 0)
             + RefineResonance(s),
         SeasonPower = _seasonRefine.ActiveGroups(s).Sum(group => new RefiningSeasonAttrConfig(group).SeasonPower),
     };
 
-    private long EquipStrengthen(GameSession s, IEnumerable<InvItem> worn) => worn.Select(i => i.Grid).Distinct()
+    private long EquipStrengthen(GameSession s, IEnumerable<InvItem> worn) => _character.WornGrids(worn)
         .Sum(g => _character.StrengthenRow(g, s.Profile.EquipLevels.Strength.GetValueOrDefault(g)) is { } row ? new StrengthenTable(row).Power : 0)
         + StrengthenResonance(s);
 
