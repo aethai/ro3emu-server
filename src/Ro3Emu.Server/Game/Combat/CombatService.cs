@@ -452,6 +452,8 @@ public sealed partial class CombatService : IGameTicker
 
     /// <summary>Effective self-skill healing for authoritative dungeon statistics (MG_Common.RoleStatisticsInfo).</summary>
     public SyncHook<GameSession, long> Healed { get; } = new("Combat.Healed");
+    /// <summary>The same effective healing with the player healed: healer, recipient, amount (MvpService: Healing Volume).</summary>
+    internal SyncHook<GameSession, GameSession, long> HealedRecipient { get; } = new("Combat.HealedRecipient");
 
     // Totem passives need the row and final target before the existing post-hit event loses that context.
     public AsyncHook<GameSession, JsonElement> CastLanded { get; } = new("Combat.CastLanded");

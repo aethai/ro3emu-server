@@ -102,6 +102,7 @@ public sealed partial class CombatEffectsService
     private AsyncHook<GameSession, MonsterUnit, long> MonsterDamageApplied => _combat.MonsterDamageApplied;
     private OrderedHook<Func<GameSession, long, long>> ExtraHeal => _combat.ExtraHeal;
     private SyncHook<GameSession, long> Healed => _combat.Healed;
+    private SyncHook<GameSession, GameSession, long> HealedRecipient => _combat.HealedRecipient;
     private AsyncHook<GameSession, long> HealedAsync => _combat.HealedAsync;
     private AsyncHook<MonsterUnit, BossSkill, Vec3, Vec3, float> BossAreaLanded => _combat.BossAreaLanded;
     private Func<GameSession, int, Vec3?, Task>? MountFlightSwitch => _combat.MountFlightSwitch;
