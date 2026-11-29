@@ -762,7 +762,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
         // A way round a wall runs before the surround ring: a step toward the slot would turn it back into the wall.
         // A slot with no line to the target (behind a wall) is not taken: the monster would leave its shot to stand there.
         if (!(inReach && SwingHolds(m, now)) && (inReach || !OnDetour(m)) && SurroundSlot(m, target) is { } slot
-            && SlotInLine(m, slot, target) && WalksToSlot(m, map, slot, inReach, now)) return;
+            && SlotInLine(m, slot, target) && WalksToSlot(m, map, slot, inReach, dist, now)) return;
         if (inReach)
         {
             EndDetour(m);

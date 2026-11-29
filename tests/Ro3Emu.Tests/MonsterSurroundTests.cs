@@ -25,6 +25,18 @@ public sealed class MonsterSurroundTests
     /// <summary>12 slots: the ring of 8 m holds floor(2π·8 / 4) of them, 30° apart.</summary>
     private const int Slots = 12;
 
+    [Fact] // #733: 2 m from the player, 6 m inside the 8 m ring (more than the 4 m spacing): it attacks where it stands
+    public async Task AMonsterInReachDoesNotWalkFarBackOutToItsRing()
+    {
+        await using var f = await Fixture.StartAsync();
+        var m = await f.SpawnAsync(Surrounding, 14, away: 2f);
+        await f.EngageAsync([m]);
+        await f.HitAsync(m);
+        await f.HitAsync(m);
+        float now = await f.Read(() => Distance(m.X - PlayerX, m.Z - PlayerZ));
+        Assert.True(now <= 2.5f, $"stayed near the player, at {now} m");
+    }
+
     [Fact]
     public async Task AttackersOfOnePlayerSpreadOverItsRingWithinReachAndFollowIt()
     {

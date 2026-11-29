@@ -54,9 +54,13 @@ public sealed partial class MonsterService
     /// to the slot, also one a swing interrupted, then stands while it stays within half a spacing of the slot and
     /// within the margin between the ring and the attack range (the player moved a little); farther, it walks to the
     /// slot again (inferred). A walk that cannot start leaves the straight approach to the caller.
+    /// In reach, it steps back out toward its slot by at most one slot spacing: a player who came closer than that is attacked
+    /// where the monster stands. With a long attack range (Archer Skeleton: the ring at 80% of it) it walked many metres away
+    /// from a player who came close, where on the original server ranged monsters hold their ground (issue #733, inferred).
     /// </summary>
-    private bool WalksToSlot(MonsterUnit m, MapInstance map, (float X, float Z) slot, bool inReach, long now)
+    private bool WalksToSlot(MonsterUnit m, MapInstance map, (float X, float Z) slot, bool inReach, float dist, long now)
     {
+        if (inReach && m.Template.AttackRange * ApproachShare - dist > m.Template.SurroundDistance) return false;
         float away = Distance(m.X, m.Z, slot.X, slot.Z);
         float settled = Math.Min(m.Template.SurroundDistance / 2, m.Template.AttackRange * (1 - ApproachShare));
         bool heading = Distance(m.ToX, m.ToZ, slot.X, slot.Z) <= MinChaseStep;
