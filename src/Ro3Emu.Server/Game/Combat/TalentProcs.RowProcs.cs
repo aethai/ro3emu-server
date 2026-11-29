@@ -13,7 +13,8 @@ public sealed partial class TalentProcs
 {
     private const int EnchantPoisonGroup = 15120, FearBreezeGroup = 13301, MeltDownGroup = 16203, ChargeUpGroup = 11604, WargAutoGroup = 13317;
     private const long MeteoriteRow = 1235001, FearBreezeRows = 13304, WargStrike = 13312, WargBite = 13325;
-    private const int WargKingGroup = 13326, WargFollowers = 4, SwiftWarg = 13326;
+    // King of the Wargs' buff 1332601 and its Wolf Pack Disco form 11332501 (113325), whose _kLogicData holds the same two rows.
+    private const int WargKingGroup = 13326, RhythmicWargKingGroup = 113325, WargFollowers = 4, SwiftWarg = 13326;
 
     /// <summary>Warg Hunt (13323) casts as one of its _kLogicData rows [1332901, 1333001] (CombatService.WargHuntRow), so a
     /// resolved Warg Hunt is a cast of Warg Hunt (Melee) 13329 or (Ranged) 13330, at any of their modes.</summary>
@@ -77,7 +78,8 @@ public sealed partial class TalentProcs
         if ((processed.FirstOrDefault(m => m.Uid == action.Request.TargetId) ?? (processed.Count > 0 ? processed[0] : null)) is not { Hp: > 0 } target) return;
         // King of the Wargs: "casting [Warg Charge] causes ${2} wolf followers to charge alongside you, dealing ${2} Extra hits", "Casting [Warg Bite] causes ${4} wolf followers to bite":
         // its buff holds the two rows, the second already three words.
-        if (Holding(s, WargKingGroup) is { } king && BuffConfig.Get(_data, king.ConfigId)?.LogicData is [var chargeRow, var biteRow, ..])
+        if ((Holding(s, WargKingGroup) ?? Holding(s, RhythmicWargKingGroup)) is { } king
+            && BuffConfig.Get(_data, king.ConfigId)?.LogicData is [var chargeRow, var biteRow, ..])
         {
             if (cast.SkillId == WargStrike)
                 for (int follower = 0; follower < WargFollowers + RhythmicFollowers(s) && target.Hp > 0; follower++)

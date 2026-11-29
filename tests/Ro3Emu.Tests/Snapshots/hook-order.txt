@@ -126,7 +126,7 @@ CombatService.CastResolved (10)
   TalentProcs.OnCastResolvedAsync
   ResonancePassives.OnCastResolvedAsync
   PassiveSkills.OnCastResolvedAsync
-CombatService.DamageAdjusters (11)
+CombatService.DamageAdjusters (13)
   PetCombatService.<WireGuardians> lambda
   PetCombatService.<WireGuardians> lambda
   RaidTrialsService.TrialDamage
@@ -137,6 +137,8 @@ CombatService.DamageAdjusters (11)
   TotemEffects.AdjustDamage
   CardEffects.AdjustDamage
   ResonancePassives.MelodyVulcanDamage
+  ResonancePassives.GaleBeatDamage
+  ResonancePassives.PackDiscoDamage
   PassiveSkills.PreyOnTheWeakDamage
 CombatService.Dealt (5)
   TaskService.<.ctor> lambda

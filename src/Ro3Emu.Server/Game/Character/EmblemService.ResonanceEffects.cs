@@ -20,7 +20,8 @@ public sealed partial class EmblemService
         SweepAttack = 11130301, DemonKing = 11130401, BeatBounce = 11130601, DoubleVolume = 11130801, MoonlitEcho = 11164101,
         RadiantBloom = 11164201, GoldenMoonRing = 11164301, BrilliantNova = 11164401, UnyieldingWill = 11164601, AccentedAssault = 11164801,
         VoiceOfTheSoul = 11230101, ResonanceFocus = 11230201, NeonSpotlight = 11230301, FinaleImpact = 11230401, PrismaticMeteor = 11230601,
-        DiscoAccent = 11230801;
+        DiscoAccent = 11230801, RhythmicArrow = 11336001, InfiniteRhapsody = 11336101, GaleBeat = 11336201, CelestialSymphony = 11336301,
+        WolfPackDisco = 11336501, DanceMove = 11336701;
 
     /// <summary>Resonance row -> the BuffConfig rows whose skill tuples apply while it is held.</summary>
     private static readonly Dictionary<int, int[]> ResonanceModeBuffs = new()
@@ -79,6 +80,19 @@ public sealed partial class EmblemService
         [FinaleImpact] = [1235301],
         // "Increases the skill multiplier of [Comet] by ${1}%": Switch Comet 1234101 sets 12315 and 12325 to mode 1 (+20000).
         [DiscoAccent] = [1234101],
+        // The Ranger's: "[Focused Arrow Strike]'s damage multiplier increases by ${1}%": Shooting: BD1 11330101 adds 2 to 13305's mode
+        // and 1 to Unlimited Shooting 13307's, and +300 on tag 3105 (Focused Arrow Strike).
+        [RhythmicArrow] = [11330101],
+        // Infinite Rhapsody: Shooting: BD2 11330201 adds 1 to 13307's mode (its rows' buffs then give 13305 the BD2 form); the area
+        // hit is ResonancePassives.RhapsodyAsync.
+        [InfiniteRhapsody] = [11330201],
+        // "[Myriad Stars Chase the Moon] skill duration increases by ${2} seconds. When the skill ends, it deals one instance of
+        // ${3}% Neutral Physical damage": Shooting: BD4 11330701 adds 1 to 13320's mode (_iActionTime 3300 where mode 0 has 2370,
+        // its last point the _kDamageParam1[1] 15000; SkillCastingService.ChannelHits).
+        [CelestialSymphony] = [11330701],
+        // "[King of the Pack] becomes [Rhythmic King of the Pack]": Wolf Hunt: BD2 11332201 adds 1 to 13322's mode (its _kBuff1
+        // 11332501); the damage, resets and extensions are ResonancePassives.PackDiscoDamage and PackDiscoKillAsync.
+        [WolfPackDisco] = [11332201],
         // "... effect radius of [Shadow Guard], [Thousand Shadows], and [Circling Shadow] by ${1} m ...": Freestyle Rap
         // 11532701 adds one to the modes of 15320/15322/15323 (_kRange 700, +1500).
         [FreestyleRap] = [11532701],
