@@ -30,6 +30,8 @@ public sealed class RewardSettlement(string sourceKey, string commandKind, bool 
     internal Action<RoleItemPlanBuilder>? EnlistAfterCards { get; set; }
     internal bool TaskObligationsStaged { get; set; }
     internal long[]? TaskParticipantIds { get; set; }
+    /// <summary>The participants whose running tasks this kill advanced: only they settle after the commit.</summary>
+    internal long[] TaskAdvancedIds { get; set; } = [];
     internal Action? ResetTaskStage { get; set; }
     internal bool AfkRecordStaged { get; set; }
     internal Action? ResetAfkStage { get; set; }
