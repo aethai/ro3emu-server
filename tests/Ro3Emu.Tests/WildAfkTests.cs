@@ -540,6 +540,41 @@ public sealed class WildAfkTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task FieldKillsThatOnlyAddCurrencyShareOneBagSyncAfterThePause()
+    {
+        await using var bot = await InWorld();
+        await Eligible(bot);
+        await Warp(bot, 10111);
+        await Auto(bot, true);
+        await Kill(bot);
+        await Query(bot);
+        var options = Service<Microsoft.Extensions.Options.IOptions<Ro3Emu.Server.ServerOptions>>().Value;
+        var rewards = Service<RewardService>();
+        var resolve = rewards.ResolveKillForTest;
+        options.KillBagSyncMs = 1500;
+        rewards.ResolveKillForTest = (_, _) => ([(500, 5)], 10, 0); // Zeny only: no new bag instance
+        try
+        {
+            using var bagSync = bot.Inbox.Expect(e => e.IsGame(CharacterService.ItemsSync));
+            var first = bagSync.WaitAsync(Wait);
+            await KillRecorded(bot);
+            await KillRecorded(bot);
+            // #708: the kills' 5009 is held while they keep coming...
+            Assert.False(first.IsCompleted);
+            var lastKill = DateTime.UtcNow;
+            await first;
+            // ...and goes out once, after the pause.
+            Assert.True(DateTime.UtcNow - lastKill >= TimeSpan.FromMilliseconds(1000), "the bag sync did not wait for the pause");
+            Assert.Equal(0, await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Service<KillBagSync>().HeldCount)));
+        }
+        finally
+        {
+            rewards.ResolveKillForTest = resolve;
+            options.KillBagSyncMs = 2000;
+        }
+    }
+
+    [ClientDataFact]
     public async Task MonitorCapsIdleChargeAndAutoOffPauseAndSceneExitStopConsumption()
     {
         await using var bot = await InWorld();

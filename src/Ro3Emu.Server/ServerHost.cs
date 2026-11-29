@@ -101,6 +101,9 @@ public static class ServerHost
             throw new ArgumentOutOfRangeException(nameof(configuration), options.KillBagSyncMs, "Ro3Emu:KillBagSyncMs must be from 0 to 10000.");
         if (options.KillBagSyncMaxMs is < 0 or > 60000)
             throw new ArgumentOutOfRangeException(nameof(configuration), options.KillBagSyncMaxMs, "Ro3Emu:KillBagSyncMaxMs must be from 0 to 60000.");
+        if (options.KillBagSyncMs > 0 && options.KillBagSyncMaxMs > 0 && options.KillBagSyncMaxMs < options.KillBagSyncMs)
+            throw new ArgumentOutOfRangeException(nameof(configuration), options.KillBagSyncMaxMs,
+                "Ro3Emu:KillBagSyncMaxMs must be at least Ro3Emu:KillBagSyncMs.");
         if (options.SoloWorld.Bots is < 0 or > 5000)
             throw new ArgumentOutOfRangeException(nameof(configuration), options.SoloWorld.Bots, "Ro3Emu:SoloWorld:Bots must be from 0 to 5000.");
         if (options.ChatCooldowns.Any(c => c.Value is < 0 or > 3600))

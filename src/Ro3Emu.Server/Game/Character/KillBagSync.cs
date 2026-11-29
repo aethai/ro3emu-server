@@ -22,12 +22,12 @@ public sealed class KillBagSync(IOptions<ServerOptions> options, CharacterServic
 {
     private sealed class Held
     {
-        public required Role Role;
+        public required long RoleId;
         public long FirstKill, LastKill;
     }
 
     private readonly Dictionary<GameSession, Held> _held = [];
-    private readonly List<(GameSession Session, Role Role)> _due = [];
+    private readonly List<(GameSession Session, long RoleId)> _due = [];
 
     private long Now => clock.GetUtcNow().ToUnixTimeMilliseconds();
 
@@ -38,8 +38,9 @@ public sealed class KillBagSync(IOptions<ServerOptions> options, CharacterServic
         long now = Now;
         lock (_held)
         {
-            if (!_held.TryGetValue(session, out var held) || !ReferenceEquals(held.Role, role))
-                _held[session] = held = new Held { Role = role, FirstKill = now };
+            // By id: a career change replaces the session's Role record but keeps the character.
+            if (!_held.TryGetValue(session, out var held) || held.RoleId != role.Id)
+                _held[session] = held = new Held { RoleId = role.Id, FirstKill = now };
             held.LastKill = now;
         }
         return true;
@@ -58,13 +59,18 @@ public sealed class KillBagSync(IOptions<ServerOptions> options, CharacterServic
         {
             if (_held.Count == 0) return;
             foreach (var (session, held) in _held)
-                if (now >= Math.Min(held.LastKill + quiet, held.FirstKill + max) || !ReferenceEquals(session.Role, held.Role))
-                    _due.Add((session, held.Role));
+            {
+                bool left = session.Role?.Id != held.RoleId;
+                // In reconnect grace an increment would go out on the lost transport yet count as sent (Synced): keep
+                // holding until the client is back.
+                if (!left && (session.TransportLost || !session.ReceivesMessages)) continue;
+                if (left || now >= Math.Min(held.LastKill + quiet, held.FirstKill + max)) _due.Add((session, held.RoleId));
+            }
             foreach (var (session, _) in _due) _held.Remove(session);
         }
         // The role left or switched: its next login sends the whole bag.
-        foreach (var (session, role) in _due)
-            if (ReferenceEquals(session.Role, role)) loop.PostOwned(session, () => FlushAsync(session, role), "kill bag sync");
+        foreach (var (session, roleId) in _due)
+            if (session.Role?.Id == roleId) loop.PostOwned(session, () => FlushAsync(session, roleId), "kill bag sync");
         _due.Clear();
     }
 
@@ -74,14 +80,14 @@ public sealed class KillBagSync(IOptions<ServerOptions> options, CharacterServic
         get { lock (_held) return _held.Count; }
     }
 
-    private async Task FlushAsync(GameSession session, Role role)
+    private async Task FlushAsync(GameSession session, long roleId)
     {
         using var held = await CharacterService.LockAsync(session);
         lock (_held)
         {
             if (_held.ContainsKey(session)) return; // a new hold flushes later and carries this one
         }
-        if (!ReferenceEquals(session.Role, role) || session.Progress == null) return;
+        if (session.Role?.Id != roleId || session.Progress == null) return;
         await character.SyncItemsAsync(session);
     }
 }

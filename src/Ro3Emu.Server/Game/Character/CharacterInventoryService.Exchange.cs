@@ -456,7 +456,8 @@ public sealed partial class CharacterInventoryService
     /// #708). A new item instance (a gear drop: the quick-equip offer needs it in the bag) syncs at once.
     /// </summary>
     private bool HoldsKillBagSync(ExchangeStaging s) =>
-        s.Request.RewardSettlement?.CommandKind == "monster-kill"
+        // A quiet kill only: no level change, auto-decompose, card or watched entry that listeners read right away.
+        QuietKillReward(s)
         && s.Granted.All(g => s.BeforeItems.Any(b => b.Guid == g.Guid))
         && character.KillBags?.Defer(s.Session) == true;
 
