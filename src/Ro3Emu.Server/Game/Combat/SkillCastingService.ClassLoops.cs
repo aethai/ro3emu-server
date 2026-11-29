@@ -55,7 +55,7 @@ public sealed partial class SkillCastingService
     /// cast (ResonancePassives).</summary>
     internal static bool ComesFromALoop(string script, int buff) => buff / 100 is FirepowerGroup or MelodyFirepowerGroup
             && (script.StartsWith("VulcanArm", StringComparison.Ordinal) || script == "FlameLauncher")
-        || script == "AxeLeapAttack2" && buff == 1634601
+        || script is "AxeLeapAttack2" or "AxeLeapAttack2S1BD1" or "AxeLeapAttack2S1BD2" && buff == 1634601
         || buff == ResonancePassives.ElementalAttunement && script.StartsWith("TetraVortex", StringComparison.Ordinal);
 
     private async Task ClassLoopsOnCastAsync(GameSession s, ActiveSkillCast action, IReadOnlyList<MonsterUnit> processed, SkillHitInfo hit)
@@ -73,7 +73,7 @@ public sealed partial class SkillCastingService
             case "WolfAttackPlus":
                 foreach (var empowered in s.Buffs.Where(b => b.ConfigId == EmpoweredWargStrikeBuff).ToArray()) await _buffs.RemoveAsync(s, empowered);
                 break;
-            case "AxeLeapAttack2":
+            case "AxeLeapAttack2" or "AxeLeapAttack2S1BD1" or "AxeLeapAttack2S1BD2": // with its Melody forms (Soul Echo)
                 await HighEnergyLandingAsync(s, skill, processed);
                 break;
             // Aerial Bombardment: "You have [Immunity] while using the skill ... Increases MSPD by ${5}% for the skill's duration": its buff 1634901 is in no row.

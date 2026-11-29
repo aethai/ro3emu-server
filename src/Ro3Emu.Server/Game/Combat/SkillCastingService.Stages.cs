@@ -49,12 +49,14 @@ public sealed partial class SkillCastingService
         });
     }
 
-    /// <summary>When the take-off's show lands by itself: its attack point after the take-off's, else the action's end.</summary>
+    /// <summary>When the take-off's show lands by itself: its attack point after the take-off's, else the action's end. Melody
+    /// Vortex's show 163074 has a pull before it ([0, 3, 3.2, 3.37]: "Before it Deals DMG, it pulls"), so it lands at the third.</summary>
     private int LandingOffset(SkillConfig skill, ActiveSkillCast action)
     {
         var template = _data.SkillTemplate(skill.ScriptShow);
-        return SkillShow.AttackPoints(template) is [_, var landing, ..]
-            ? ImpactOffset(template, landing, action.ChantMs, action.ActionMs) : Math.Max(1, action.ActionMs);
+        double[] points = [.. SkillShow.AttackPoints(template)];
+        int index = skill.ScriptLogic == "AxeLeapAttackS1BD2" && points.Length > 2 ? 2 : 1;
+        return points.Length > index ? ImpactOffset(template, points[index], action.ChantMs, action.ActionMs) : Math.Max(1, action.ActionMs);
     }
 
     /// <summary>The landing: "For every ${7} enemies hit by this attack, gain @{2} stacks of Shield equal to ${8}% of your Max HP ... This also Enhances your next Axe Tornado, Launching

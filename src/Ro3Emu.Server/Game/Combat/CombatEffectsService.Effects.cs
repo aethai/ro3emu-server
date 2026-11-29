@@ -98,7 +98,8 @@ public sealed partial class CombatEffectsService
         if (await StartChannelAsync(s, action)) return;
         if (Script(row) == "VenomSplasher") { await PlantDynamiteAsync(s, action); return; }
         if (Script(row) == "BombSuicide1") { await EnergyReleaseAsync(s, action); return; }
-        if (Script(row) == "AxeLeapAttack") { await HighEnergyTakeOffAsync(s, action); return; }
+        // High-Energy Impact and its Melody forms (Soul Echo): the take-off rows, each landing ten rows up.
+        if (Script(row) is "AxeLeapAttack" or "AxeLeapAttackS1BD1" or "AxeLeapAttackS1BD2") { await HighEnergyTakeOffAsync(s, action); return; }
         if (Script(row) is "huixuanshizizhan" or "huixuanshizizhanS1") // its Graffiti Mastery form (Soul Echo) spends the blades too
         {
             await ApplyEffectsAsync(s, WithRow(action, await CrossRipperRowAsync(s, row)), action.Request.TargetPos ?? action.Origin);
@@ -689,8 +690,7 @@ public sealed partial class CombatEffectsService
     /// in front of it: the 1 m is (inferred) from Charge_Attack's "a point @{2} m in front of the designated ST enemy" and
     /// its _kDescData 1. Warg Strike's 1331203 and Warg Hunt (Ranged)'s 1333014 are in no m_kShows entry, so the move is the
     /// server's; each row's first attack point meets its charge gfx (fx_skill_wugstrike_02 at 0, fx_skill_wugdash_01 at 0.133).
-    /// Not here: Axe Tornado's
-    /// enhanced form (AxeTornadoProS1BD2) pulls only under Enhance; knock-ups (Sonic Burst, Energy Release) move nobody.
+    /// Not here: knock-ups (Sonic Burst, Energy Release) move nobody.
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, (DisplaceKind Kind, int DescIndex, float Metres)> Displacements =
         new Dictionary<string, (DisplaceKind, int, float)>
@@ -735,6 +735,7 @@ public sealed partial class CombatEffectsService
             ["MoonSlasher2"] = (DisplaceKind.TargetPull, -1, 1),          // Spear Formation - Crescent Moon: "pulls the targets closer"
             ["MoonSlasher2s1"] = (DisplaceKind.TargetPull, -1, 1),
             ["AxeTornadoProS1BD1"] = (DisplaceKind.TargetPull, -1, 1),    // "pulling them toward the tornado's center" (around you)
+            ["AxeTornadoProS1BD2"] = (DisplaceKind.TargetPull, -1, 1),    // Melody Tidal Wave's, with Melody Hurricane's pull
             ["AxeLeapAttackS1BD2"] = (DisplaceKind.TargetPull, -1, 1),    // "pulling them toward the center of the attack" (below you)
             ["AxeLeapAttack2S1BD2"] = (DisplaceKind.TargetPull, -1, 1),
             ["QunTiShouShu"] = (DisplaceKind.TargetPull, -1, 1),          // AoE Surgery: "Aliot pulls in up to ${2} enemies"
@@ -772,6 +773,7 @@ public sealed partial class CombatEffectsService
         ["MoonSlasher2"] = 1234212,
         ["MoonSlasher2s1"] = 1234212,
         ["AxeTornadoProS1BD1"] = 1234212,
+        ["AxeTornadoProS1BD2"] = 1234212,
         ["AxeLeapAttackS1BD2"] = 1234212,
         ["AxeLeapAttack2S1BD2"] = 1234212,
         ["QunTiShouShu"] = 1234212,
@@ -1131,7 +1133,7 @@ public sealed partial class CombatEffectsService
     {
         // Heal's enemy values are its second pair; AcolyteBD11 is its mode row under Holy Healing Light, with the same pairs and text.
         var (amount, result) = Damage(attacker, MonsterFighter(target), row, script is "Heal" or "AcolyteBD11" ? 1 : Math.Max(SonicBlowBranch(s, target, row), DamageBranch(s, target, row)),
-            GuardianPetRules.CriticalChance(row) + SkillParameterRules.CritChance(s, _data, row),
+            GuardianPetRules.CriticalChance(row) + SkillParameterRules.CritChance(s, _data, row) + (_combat.ResonanceCritChance?.Invoke(s, row) ?? 0),
             GuardianPetRules.CriticalAtHp(row, target.Hp, target.Template.MaxHp));
         if (row.TryGetProperty("_ro3GuardianFixedHit", out var fixedValue))
             return (GuardianPetRules.DirectDamage(row, fixedValue.GetInt64()), DamageHitResult.Normal);
