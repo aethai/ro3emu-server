@@ -196,6 +196,11 @@ public sealed class ServerOptions
     /// <summary>Database copies in DataDir/backups (DatabaseBackup).</summary>
     public BackupOptions Backup { get; set; } = new();
 
+    /// <summary>SQLite page cache of the database writer, in MB (inferred; server tuning). The writer's indexes (receipts,
+    /// sources, ledger legs, items) outgrow a small cache on a realm of several GB, and every miss is a disk read inside a
+    /// write transaction that every other save waits behind.</summary>
+    public int WriterCacheMegabytes { get; set; } = 256;
+
     /// <summary>Run SQLite PRAGMA quick_check(5) on startup before opening the writer. Fails fast on a corrupt file.</summary>
     public bool StartupIntegrityCheck { get; set; } = true;
 

@@ -103,6 +103,7 @@ public sealed partial class AccountStore : IDisposable
             RoleWritesCommitted = Snapshots.Committed, Caches = Caches, StandingIssue = ReportStandingEconomyIssue,
             TerminalFault = HandleWriterTerminalFault,
             CommitDelayMs = Math.Clamp(options.Value.Testing.WriterCommitDelayMs, 0, 1000),
+            CacheMegabytes = Math.Clamp(options.Value.WriterCacheMegabytes, 8, 8192),
         });
         _readers = new(() => new DbReadPool(_databasePath, AccessMetrics, _metrics, _log));
         _panelReaders = new(() => new DbReadPool(_databasePath, AccessMetrics, _metrics, _log, workerCount: 2, threadPrefix: "ro3-db-panel"));

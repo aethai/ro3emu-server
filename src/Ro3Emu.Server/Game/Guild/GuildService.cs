@@ -204,10 +204,17 @@ public sealed partial class GuildService(GameData data, GuildStore store, RoleSt
         if (!online && session.Role != null && Online(session.Role.Id) is { } current && current != session) return;
         var guild = Own(session);
         if (guild == null || !guild.Members.TryGetValue(session.Role!.Id, out var member)) return;
-        member.Level = session.Progress?.Level ?? member.Level;
-        member.Career = session.Progress?.Career ?? member.Career;
-        member.OfflineTime = online ? -1 : NowSec();
-        await SaveGuildAsync(guild);
+        int level = session.Progress?.Level ?? member.Level, career = session.Progress?.Career ?? member.Career;
+        long offline = online ? -1 : NowSec();
+        // Every scene load of an online member lands here (login, map change, dungeon entry) and holds the whole guild's
+        // scope: write the roster only when it changes, not on each load of a member already shown online at that level.
+        if (member.Level != level || member.Career != career || member.OfflineTime != offline)
+        {
+            member.Level = level;
+            member.Career = career;
+            member.OfflineTime = offline;
+            await SaveGuildAsync(guild);
+        }
         await PushMember(guild, member, GuildMemberInfoChangeNtf.Types.ChangeType.Update, online ? 0 : member.RoleId);
     }
 

@@ -71,6 +71,9 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
 - **Startup integrity check:** on startup `AccountStore` runs `PRAGMA quick_check(5)` before opening the writer
   (`Ro3Emu__StartupIntegrityCheck`, default `true`). Set `Ro3Emu__StartupFullIntegrityCheck=true` (default `false`) to
   run a full `PRAGMA integrity_check(5)` instead.
+- **Writer cache:** the database writer keeps a 256 MB SQLite page cache (`Ro3Emu__WriterCacheMegabytes`). On a realm of
+  several GB a smaller one misses on the receipt, ledger and item indexes, and every miss is a disk read inside a write
+  that other saves wait behind. `/ro3emu/metrics` shows where the writer spends its time (`database.routedAccess.writerByLabel`).
 - **Database size:** every reward, purchase and activity writes a receipt so a lost or repeated request is never paid
   twice. A retry comes within seconds, so receipts older than a day are trimmed to their hashes every hour, in small
   batches that run only while no game save is waiting (`Ro3Emu__ReceiptRetention__Days`, 1, `__BatchSize`, `__IntervalMinutes`; `Days` 0 keeps them whole).
