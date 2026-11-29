@@ -25,7 +25,8 @@ show is playable from day one, without season or server-day gates ([details](gui
 - equipment, appraisal, affixes, enchanting, strengthening, refining
 - crafting with its guarantee counters, award and choice boxes
 - cards (collection stars, insert rules, Flash cards, card effects)
-- Soul Echo, pets and the hatchery, mounts, wardrobe, totems, job items
+- Soul Echo, pets and the hatchery (optionally a bonus of its own for each pet faction, [hosting](guide/hosting.md)), mounts,
+  wardrobe, totems, job items
 - achievements, codex, Growth Classroom, Seven-Day Goal, profile card
 - titles, Paragon (Astral Level), the Starshatter ritual
 

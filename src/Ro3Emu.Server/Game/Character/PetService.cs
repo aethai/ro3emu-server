@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Security.Cryptography;
 using Google.Protobuf;
 using Google.Protobuf.Collections;
+using Microsoft.Extensions.Options;
 using Romsg;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Accounts.Persistence;
@@ -34,10 +35,19 @@ public sealed partial class PetService
     private readonly Dictionary<(int Pet, int Star, int Stage), JsonElement> _stars;
     private readonly Dictionary<(int Quality, int Level), JsonElement> _levels;
 
+    /// <summary>ServerOptions.PetCampAttributes (#685): each camp's own bonus, empty by default (the client's Destiny row).</summary>
+    private readonly Dictionary<int, Dictionary<int, int>> _campAttributes;
+
+    /// <summary>The 77012 line that gives the client hook those lists (PetCampRules.ClientCommand), null when empty.</summary>
+    private readonly string? _campCommand;
+
     public PetService(GameData data, CharacterService character, FunctionService functions, RoleStore roles,
-        PetFollowerService follower, TimeProvider clock, SeasonService seasons)
+        PetFollowerService follower, TimeProvider clock, SeasonService seasons, IOptions<ServerOptions> options)
     {
         this._data = data;
+        _campAttributes = options.Value.PetCampAttributes;
+        PetCampRules.Validate(data, _campAttributes);
+        _campCommand = PetCampRules.ClientCommand(_campAttributes);
         this._character = character;
         this._functions = functions;
         this._roles = roles;
@@ -56,6 +66,9 @@ public sealed partial class PetService
     {
         s.Pets = _roles.LoadPets(s.Role!.Id) is { } saved ? Normalize(DBPetInfo.Parser.ParseFrom(saved)) : NewState();
         _roles.SavePets(s.Role.Id, s.Pets.ToByteArray());
+        // The operator's faction bonus, if any, for the client hook's pet panels (#685); nothing when the option is empty.
+        if (_campCommand != null)
+            await s.SendGameRawAsync(GmCommands.ClientDiagnosticsMsg, System.Text.Encoding.UTF8.GetBytes(_campCommand));
         await SyncAsync(s);
         _character.Refresh(s);
         await _follower.RefreshAsync(s);
@@ -523,6 +536,8 @@ public sealed partial class PetService
         // (inferred) Only the set-up pets that also grant their attributes complete a camp: open slots, owned pets.
         long camp = PetCampRules.ActiveCamp(_data, plan.SetUpPets.Where(p => SlotOpen(s, 1, p.Key) && s.Pets.ListPet.ContainsKey(p.Value))
             .Select(p => p.Value));
+        // An operator's own bonus for this camp (#685), else the client's Destiny row.
+        var own = camp != 0 ? _campAttributes.GetValueOrDefault((int)camp) : null;
         foreach (var source in new[] { 1, 2 })
             foreach (var (slot, id) in Slots(plan, source))
                 if (SlotOpen(s, source, slot) && s.Pets.ListPet.TryGetValue(id, out var pet)
@@ -530,7 +545,7 @@ public sealed partial class PetService
                 {
                     bool boosted = source == 1 && camp != 0 && PetBaseConfig.Get(_data, id)?.Camp == camp;
                     foreach (var (attr, value) in GameData.Pairs(row, source == 1 ? "_kFightSkill" : "_kAssistSkill"))
-                        yield return (attr, value * (boosted ? PetCampRules.Scale(_data, attr) : 1)
+                        yield return (attr, value * (!boosted ? 1 : own == null ? PetCampRules.Scale(_data, attr) : PetCampRules.Scale(_data, attr, own))
                             * GameData.Int(limit, source == 1 ? "_iFightAttrAddition" : "_iAssistAttrAddition") / 10000.0);
                 }
     }

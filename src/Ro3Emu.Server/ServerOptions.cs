@@ -92,6 +92,15 @@ public sealed class ServerOptions
     public int MeditationRecoveryPercent { get; set; } = 100;
 
     /// <summary>
+    /// Each pet faction's own bonus (#685): PetBaseConfig _iCamp to [AttributeConfig id, value] entries, as
+    /// PublicParamConfig.PetCampDestinyAttribute holds them (the value in 1/10000 of the attribute's _iPreAttri, from 0 to
+    /// 10000). Empty by default, the original: the client reads the Destiny row for every camp (PetCampRules), so all four
+    /// factions give the same bonus. A camp left out keeps that row. The login sends the lists ("petcamp" over message
+    /// 77012) to the client hook Ro3Emu.ClientHooks.PetCampBonus, so the pet panels show the bonus the server applies.
+    /// </summary>
+    public Dictionary<int, Dictionary<int, int>> PetCampAttributes { get; set; } = [];
+
+    /// <summary>
     /// How long a stop (Ctrl+C, SIGTERM, the panel, POST /ro3emu/shutdown) waits for every online character to be logged
     /// out and saved before the process exits. Logouts run one after another at roughly 80 a second, so 120 seconds covers
     /// a few thousand players; a stop that runs out of time exits without the clean-shutdown marker. Accepted from 5 to
