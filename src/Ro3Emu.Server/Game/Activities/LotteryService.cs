@@ -85,6 +85,9 @@ public sealed partial class LotteryService
             pool.PoolId = id;
             pool.IsOpen = Open(session, row);
             pool.MaxDrawTypeOpen = Flat(row, "_kMaxRoll") is [> 0, > 0];
+            // A pity record kept under the row's type before (#730) moves to its id here too, so the panel shows it at login
+            // (only a type no other row shares: 200 and 201; the pet pools' 103-120 share theirs).
+            if (GameData.Int(row, "_iGuaranteedCnt") > 0) PityKey(row, next);
         }
         return next;
     }

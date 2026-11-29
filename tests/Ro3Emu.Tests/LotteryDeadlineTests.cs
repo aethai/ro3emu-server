@@ -112,6 +112,12 @@ public sealed partial class LotteryActivityTests
         Assert.Equal(201, key);
         Assert.Equal(7, old.PityRecords[201].PityCount);
         Assert.False(old.PityRecords.ContainsKey(4));
+        // The sync (login, daily reset) carries it over too.
+        var kept = new DBLotteryData();
+        kept.PityRecords[4] = new LotteryPityRecord { PityCount = 5 };
+        var projected = (DBLotteryData)typeof(LotteryService).GetMethod("Project", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(_app.Services.GetRequiredService<LotteryService>(), [session, kept, false])!;
+        Assert.Equal(5, projected.PityRecords[201].PityCount);
     }
 
     [ClientDataFact]
