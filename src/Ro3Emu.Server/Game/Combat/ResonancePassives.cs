@@ -59,6 +59,8 @@ public sealed partial class ResonancePassives
         combat.ResonanceBuffAllowed = PsalmShieldAllowed;
         // Before SkillCastingService's refresh (-10), so a buff that ends with another is gone when the skills are republished.
         buffs.Changed.Subscribe(RuneKnightBuffsChangedAsync, order: -20);
+        buffs.Changed.Subscribe(RoyalGuardBuffsChangedAsync, order: -20);
+        buffs.ShieldStanceFull.Subscribe(ShieldStanceFullAsync);
     }
 
     private static bool Holds(GameSession s, int row) => s.ResonanceSkills.Length > 0 && Array.IndexOf(s.ResonanceSkills, row) >= 0;
@@ -129,6 +131,7 @@ public sealed partial class ResonancePassives
         // After Baptism's phrases: a Low Hum or Organum that finishes the Judex target must not take the phrases away.
         await ArchBishopAsync(s, cast, action, processed, hit);
         await RuneKnightAsync(s, cast, processed, hit);
+        await RoyalGuardAsync(s, cast);
     }
 
     /// <summary>

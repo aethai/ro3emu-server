@@ -2,14 +2,17 @@ AppraisalService.Appraised (1)
   AchievementService.<.ctor> lambda
 AuctionService.GuildBid (1)
   TaskService.OnGuildAuctionBid
-BuffService.Changed (5)
+BuffService.Changed (6)
   ResonancePassives.RuneKnightBuffsChangedAsync
+  ResonancePassives.RoyalGuardBuffsChangedAsync
   SkillCastingService.RefreshSkillParametersAsync
   SkillService.RefreshFollowUpsAsync
   TalentProcs.OnBuffsChangedAsync
   StealthEffects.PublishAsync
 BuffService.ControlResisted (1)
   PassiveSkills.OnControlResistedAsync
+BuffService.ShieldStanceFull (1)
+  ResonancePassives.ShieldStanceFullAsync
 BuffService.UnitChanged (2)
   CombatService.PublishMonsterAttributesAsync
   PetCombatService.PublishTowerPetStatsAsync
