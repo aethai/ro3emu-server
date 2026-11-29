@@ -316,12 +316,31 @@ public sealed partial class LotteryService
         return session.Pets == null ? ErrorCodes.FeatureUnavailable : 0;
     }
 
+    /// <summary>
+    /// The draw's own DrawConfig._iID (issue #730): UI_Sys_LotteryWidgetCtrl and UI_Sys_LotteryGetWidgetCtrl show "Draw ${1} more
+    /// times" as _iGuaranteedCnt minus AppearanceLotteryPoolPityInfo[_iID].m_iPityCount, and LC_DAL_AppearanceLottery copies
+    /// pityRecords' keys as they come. A record kept under the row's _iType before is carried over when no other row shares that
+    /// type, so draws already made still count.
+    /// </summary>
+    private int PityKey(JsonElement row, DBLotteryData next)
+    {
+        int id = checked((int)GameData.Int(row, "_iID"));
+        int type = checked((int)GameData.Int(row, "_iType"));
+        if (!next.PityRecords.ContainsKey(id) && type != id && next.PityRecords.TryGetValue(type, out var old)
+            && _data.Table("DrawConfig").Values.Count(r => GameData.Int(r, "_iType") == type) == 1)
+        {
+            next.PityRecords[id] = old;
+            next.PityRecords.Remove(type);
+        }
+        return id;
+    }
+
     private int RollDrawOutcomes(JsonElement row, LotteryReq request, int count, DBLotteryData next, DBPetInfo petState,
         List<AwardGrant> goods, LotteryResp response, out int pityKey, out LotteryPityRecord pity)
     {
         var groups = Flat(row, "_kSubBanner").ToHashSet();
         var guaranteed = Flat(row, "_kGuaranteedBanner").ToHashSet();
-        pityKey = checked((int)GameData.Int(row, "_iType"));
+        pityKey = PityKey(row, next);
         if (!next.PityRecords.TryGetValue(pityKey, out pity!)) next.PityRecords[pityKey] = pity = new LotteryPityRecord();
         int guarantee = checked((int)GameData.Int(row, "_iGuaranteedCnt"));
         for (int index = 0; index < count; index++)
