@@ -1,6 +1,8 @@
 using Ro3Emu.Server.Accounts;
+using Ro3Emu.Server.Accounts.Persistence;
 using Ro3Emu.Server.Game;
 using Ro3Emu.Server.Game.Bots;
+using Ro3Emu.Server.Maps;
 
 namespace Ro3Emu.Tests;
 
@@ -44,6 +46,61 @@ public sealed class SoloWorldBotBrainTests
         await using var player = await server.InWorldAsync("Visitor"); // enters the bots' town
         await server.UntilAsync(() => server.Service<BotDirector>().Online.All(b => !BotBrain.IsAsleep(b)), "bots awake");
         Assert.Equal(0, server.Service<AccountStore>().BotWrites);
+    }
+
+    [Fact]
+    public async Task OnlyAWriteOfASleepingBotTripsTheCounter()
+    {
+        await using var server = await TestServer.StartSyntheticAsync();
+        var accounts = server.Service<AccountStore>();
+        const long Role = 424242;
+        var write = new RoleBlobWritePlan(Role, "tasks", [1]);
+        accounts.ObserveBotWrite(write);
+        Assert.Equal(0, accounts.BotWrites); // not a bot
+        accounts.MarkBotSteady(Role);
+        accounts.ObserveBotWrite(write);
+        Assert.Equal(1, accounts.BotWrites); // logged in and asleep: it did nothing that could write
+        accounts.MarkBotAwake(Role);
+        accounts.ObserveBotWrite(write);
+        Assert.Equal(1, accounts.BotWrites); // awake: it persists like a player
+        accounts.MarkBotAsleep(Role);
+        accounts.ObserveBotWrite(write);
+        Assert.Equal(1, accounts.BotWrites); // just asleep: the tail of an action started while awake
+        accounts.BotSleepGrace = TimeSpan.Zero;
+        accounts.ObserveBotWrite(write);
+        Assert.Equal(2, accounts.BotWrites);
+        accounts.ForgetBot(Role);
+        accounts.ObserveBotWrite(write);
+        Assert.Equal(2, accounts.BotWrites); // logged out
+    }
+
+    [Fact]
+    public async Task AMonsterDoesNotEngageASleepingBot()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o =>
+        {
+            o.SoloWorld.Bots = 1;
+            o.SoloWorld.Towns = [SyntheticData.Town];
+        });
+        var director = server.Service<BotDirector>();
+        await director.Started.WaitAsync(TimeSpan.FromSeconds(30));
+        var monsters = server.Service<MonsterService>();
+        var bot = await server.OnLoopAsync(() => Task.FromResult(director.Online.Single()));
+        var template = monsters.Template(16320001) ?? throw new InvalidOperationException("Missing synthetic monster.");
+        var monster = await server.OnLoopAsync(async () => await monsters.SpawnSingleAsync(bot.SceneEntry, 16320001,
+            new MapPoint(bot.Position.X, bot.Position.Y, bot.Position.Z, 0), bot.InstanceId,
+            customTemplate: template with { SpeedCm = 0, RoamDistance = 0, AttackRange = 3f })) ?? throw new InvalidOperationException("No monster.");
+
+        var asleep = await server.OnLoopAsync(() => { monsters.Engage(monster, bot); return Task.FromResult(monster.Target); });
+        Assert.Null(asleep); // nobody sees the map: the bot takes no part in a fight
+
+        var awake = await server.OnLoopAsync(() =>
+        {
+            director.Brain!.Wake(bot.WorldScene);
+            monsters.Engage(monster, bot);
+            return Task.FromResult(monster.Target);
+        });
+        Assert.Same(bot, awake);
     }
 
     [ClientDataFact]

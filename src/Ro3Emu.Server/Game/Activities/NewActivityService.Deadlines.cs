@@ -117,7 +117,7 @@ public sealed partial class NewActivityService
             return;
         }
         var now = _clock.GetUtcNow();
-        foreach (var session in _sessions.All())
+        foreach (var session in _sessions.Players()) // bots have no deadlines (ScheduleDeadline)
             if (session.Activities.ActivitiesReady && session.Role != null)
                 _deadlines.Set(session, DeadlineKey, now, OnDeadlineAsync, callbackOwnsScope: true);
     }

@@ -209,7 +209,8 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
         if (active.State == "Candidate" && !next!.Complete)
         {
             int maximum = _data.Row("DungeonConfig", Dungeon) is { } config ? checked((int)Math.Max(1, GameData.Int(config, "_iRoleCntLimit"))) : 20;
-            foreach (var s in _sessions.All().Where(s => s.Role != null && s.Activities.ActivitiesReady && s.Activities.DailyReady && _functions.IsOpen(s, Function)).OrderBy(s => s.Role!.Id))
+            // Bots (Ro3Emu:SoloWorld) do not take part in the festival yet: a sleeping one must not be written.
+            foreach (var s in _sessions.Players().Where(s => s.Role != null && s.Activities.ActivitiesReady && s.Activities.DailyReady && _functions.IsOpen(s, Function)).OrderBy(s => s.Role!.Id))
             {
                 if (next.Candidates.Count >= maximum) break;
                 changed |= next.Candidates.TryAdd(s.Role!.Id, new());
@@ -416,7 +417,7 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
         }
         finally { _gate.Release(); scope?.Dispose(); }
         if (deliver)
-            await RoleFanout.EachAsync(_sessions.All().Where(s => s.Role != null && s.Activities.ActivitiesReady && s.Activities.DailyReady), DeliverAsync);
+            await RoleFanout.EachAsync(_sessions.Players().Where(s => s.Role != null && s.Activities.ActivitiesReady && s.Activities.DailyReady), DeliverAsync);
         // The 5004 diff is empty unless the projected festival state moved (phase/segment boundary, candidates,
         // settlement); the per-session bet is synced by BetAsync and a login sends its own full projection.
         string projection = ProjectionKey();
@@ -424,7 +425,9 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
         _lastProjection = projection;
         // Each session's projection is its own role-owned work: a role that is logging out (not admitting new
         // mutations) is skipped instead of aborting this realm pass for every later session.
-        foreach (var session in _sessions.All().Where(s => s.Role != null && s.Activities.ActivitiesReady && s.Activities.DailyReady))
+        // Bots get no projection: its daily reconcile would roll their day over (DailyActivityService.SyncEventsAsync)
+        // outside the paced reset of DailyActivityService.Tick, and a sleeping bot persists nothing.
+        foreach (var session in _sessions.Players().Where(s => s.Role != null && s.Activities.ActivitiesReady && s.Activities.DailyReady))
             _loop.PostOwned(session, () => _daily.SyncEventsAsync(session), "festival projection");
     }
 
