@@ -451,6 +451,57 @@ public sealed class WildAfkTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task AFieldKillWaitsForAnInFlightLazyClockWriteInsteadOfOvertakingIt()
+    {
+        await using var bot = await InWorld();
+        await Eligible(bot);
+        await Warp(bot, 10111);
+        await Auto(bot, true);
+        await Kill(bot);
+        await Query(bot);
+        var lazy = Service<Ro3Emu.Server.Game.Persistence.WildAfkPersistence>();
+        long role = (long)bot.Self!.Uuid;
+        var accounts = Service<AccountStore>();
+        var rewards = Service<RewardService>();
+        var settle = rewards.BeforeAfkKill!;
+        var captured = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int loopWrites = 0;
+        accounts.BeforeLazyWriteForTest = async label =>
+        {
+            if (label != "role/write-blob" || !captured.TrySetResult()) return;
+            await release.Task;
+        };
+        rewards.BeforeAfkKill = s => { if (lazy.InFlight(s)) waiting.TrySetResult(); return settle(s); };
+        accounts.WriteSyncPlanObserved = (plan, onLoop) =>
+        { if (onLoop && plan is Ro3Emu.Server.Accounts.Persistence.RoleBlobWritePlan { Column: "wild_afk" }) Interlocked.Increment(ref loopWrites); };
+        try
+        {
+            lazy.Interval = TimeSpan.FromMilliseconds(200);
+            await RunningClock(bot);
+            await captured.Task.WaitAsync(Wait); // a lazy clock write is in flight and held
+            lazy.Interval = TimeSpan.FromHours(1);
+            long kills = StoredAfk(role).Info.TodayKillCount;
+            var kill = KillRecorded(bot);
+            await waiting.Task.WaitAsync(Wait); // the kill reached its stage with the write still in flight
+            release.TrySetResult();
+            await kill;
+            await Query(bot);
+            // The kill awaited the lazy write on the loop instead of overtaking it with a synchronous durable write.
+            Assert.Equal(0, loopWrites);
+            Assert.Equal(kills + 1, StoredAfk(role).Info.TodayKillCount);
+        }
+        finally
+        {
+            release.TrySetResult();
+            accounts.BeforeLazyWriteForTest = null;
+            accounts.WriteSyncPlanObserved = null;
+            rewards.BeforeAfkKill = settle;
+        }
+    }
+
+    [ClientDataFact]
     public async Task MonitorCapsIdleChargeAndAutoOffPauseAndSceneExitStopConsumption()
     {
         await using var bot = await InWorld();

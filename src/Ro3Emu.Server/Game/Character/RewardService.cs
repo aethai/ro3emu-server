@@ -44,6 +44,8 @@ public sealed class RewardService
     /// <summary>Actual committed kill drops, after EXP correction; excludes GM, quest and other item grants.</summary>
     public AsyncHook<GameSession, MonsterUnit, IReadOnlyList<(int Entry, long Count)>> KillDropsGranted { get; } = new("RewardService.KillDropsGranted");
     internal Action<GameSession, MonsterUnit, RewardSettlement, IReadOnlyList<(int Entry, int Count)>, long, long>? StageAfkKill { get; set; }
+    /// <summary>Awaited under the kill's role lock before anything is staged (WildAfkService: an in-flight lazy clock write).</summary>
+    internal Func<GameSession, Task>? BeforeAfkKill { get; set; }
     /// <summary>Monster Hunt: the area drop rolled with an ordinary field kill (MonsterHuntService).</summary>
     internal OrderedHook<Func<GameSession, MonsterUnit, IEnumerable<(int Entry, int Count)>>> ExtraKillDrops { get; } = new("RewardService.ExtraKillDrops");
     /// <summary>Monster Hunt: its kill counters join the kill's own transaction, after the AFK child (MonsterHuntService).</summary>
@@ -118,6 +120,7 @@ public sealed class RewardService
             bool bonus = QualifiesForBonus != null && await QualifiesForBonus(player, monster);
             var taskParticipants = _character.GetKillTaskParticipantKeys?.Invoke(player, monster) ?? [];
             using var held = await CharacterService.Lock(player, taskParticipants);
+            if (BeforeAfkKill?.Invoke(player) is { IsCompleted: false } settling) await settling;
             if (!SameRole()) throw new OperationCanceledException("Kill recipient detached before reward admission.");
             if (_outcomes.TryGetValue(monster, out var stale) && stale.Role.Id != role.Id) _outcomes.Remove(monster);
             if (!_outcomes.TryGetValue(monster, out var outcome))

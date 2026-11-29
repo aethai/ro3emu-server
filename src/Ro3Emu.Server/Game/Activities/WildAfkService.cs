@@ -81,6 +81,7 @@ public sealed partial class WildAfkService : IGameTicker
         rewards.QualifiesForBonus = BeforeKillAsync;
         rewards.IsFieldAutoBattle = IsFieldAutoBattle;
         rewards.StageAfkKill = StageAfkKill;
+        rewards.BeforeAfkKill = SettleLazyClockAsync;
         rewards.KillDropsGranted.Subscribe(DropsGrantedAsync);
         rewards.PartyShareGranted.Subscribe(PartyShareGrantedAsync);
         daily.BeforeReset = BeforeDailyResetAsync;
@@ -605,6 +606,20 @@ public sealed partial class WildAfkService : IGameTicker
 
     /// <summary>Freeze the granted field-kill record under the killer's role reservation and write it
     /// with the parent reward settlement. The already reconciled clock state stays intact, including fractions.</summary>
+    /// <summary>Before a kill is staged: let a lazy clock write already submitted finish, on the loop, so the kill does not
+    /// have to overtake it with a synchronous durable write (a loop wait on the writer). Once a kill is staged no new lazy
+    /// write starts (<see cref="Persistence.WildAfkPersistence"/> holds the part), and staging follows this in the same
+    /// continuation, so no tick submits another in between.</summary>
+    private static readonly TimeSpan SettleLimit = TimeSpan.FromSeconds(5); // (inferred; server tuning)
+
+    private async Task SettleLazyClockAsync(GameSession s)
+    {
+        // Bounded: a write that never settles (a stopping loop) leaves the synchronous overtake in StageAfkKill.
+        for (int round = 0; round < 3 && _lazySave.InFlight(s); round++)
+            try { await _lazySave.WhenSettled(s).WaitAsync(SettleLimit); }
+            catch (TimeoutException) { return; }
+    }
+
     private void StageAfkKill(GameSession s, MonsterUnit monster, RewardSettlement settlement,
         IReadOnlyList<(int Entry, int Count)> items, long baseExp, long jobExp)
     {
@@ -616,7 +631,8 @@ public sealed partial class WildAfkService : IGameTicker
         // The parent reward guards the stored bytes it reads below. Only a lazy clock write already submitted could change
         // them before the reward commits; that one is overtaken by a durable write now. An unsaved clock that is merely
         // dirty needs no write of its own: it is part of the record written with the reward. (A durable write here on
-        // every field kill while Bonus Time runs made each kill wait on SQLite, #484.)
+        // every field kill while Bonus Time runs made each kill wait on SQLite, #484.) The reward awaits an in-flight write
+        // first (SettleLazyClockAsync), so this only remains for a write that started meanwhile.
         if (_lazySave.InFlight(s)) Save(s);
         long at = Now;
         var next = JsonSerializer.Deserialize<State>(JsonSerializer.SerializeToUtf8Bytes(state))!;
