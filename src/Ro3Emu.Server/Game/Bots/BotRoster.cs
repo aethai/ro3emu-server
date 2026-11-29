@@ -8,7 +8,8 @@ namespace Ro3Emu.Server.Game.Bots;
 /// farming field) and reused at every later start. Towns are filled in proportion to their public lines' soft limits
 /// (MapConfig _iRoleAlert).
 /// </summary>
-internal sealed partial class BotRoster(AccountStore accounts, RoleStore roles, WorldData world, PublicLineManager lines, ILogger log)
+internal sealed partial class BotRoster(AccountStore accounts, RoleStore roles, WorldData world, PublicLineManager lines, Data.GameData data,
+    ILogger log)
 {
     /// <summary>Novice (JobConfig 1000), as a new character; the client's AreaId 1, as BotClient sends.</summary>
     private const int NoviceCareer = 1000, Area = 1;
@@ -16,7 +17,8 @@ internal sealed partial class BotRoster(AccountStore accounts, RoleStore roles, 
     private const float Scatter = 14f;
     private const int NameAttempts = 5;
 
-    internal sealed record Member(string Account, long RoleId);
+    /// <summary>A bot that can log in, and the hair it wears (<see cref="BotLooks"/>; 0: whatever the server gave it).</summary>
+    internal sealed record Member(string Account, long RoleId, int Hair);
 
     internal static string Account(int index) => $"{AccountStore.BotAccountPrefix}{index + 1:D4}";
 
@@ -71,14 +73,14 @@ internal sealed partial class BotRoster(AccountStore accounts, RoleStore roles, 
             // A farmer stands at its own spawn point at every start (its fights moved it; bots save no position).
             if (role.SceneEntry != home || farms && MathF.Abs(role.X - spot.X) + MathF.Abs(role.Z - spot.Z) > 1)
                 roles.SavePosition(role.Id, home, spot.X, spot.Y, spot.Z, spot.Face);
-            return new Member(account, role.Id);
+            return new Member(account, role.Id, BotLooks.Hair(data, index, role.Sex));
         }
-        int sex = new Random(index).Next(1, 3);
+        int sex = new Random(index).Next(1, 3), hair = BotLooks.Hair(data, index, sex);
         for (int attempt = 0; attempt < NameAttempts; attempt++)
         {
-            var role = await roles.CreateAsync(account, Area, BotNames.For(index, attempt), sex, NoviceCareer, 0,
+            var role = await roles.CreateAsync(account, Area, BotNames.For(index, attempt), sex, NoviceCareer, hair,
                 home, spot.X, spot.Y, spot.Z, spot.Face);
-            if (role != null) return new Member(account, role.Id);
+            if (role != null) return new Member(account, role.Id, hair);
         }
         LogNoName(log, account, NameAttempts);
         return null;
