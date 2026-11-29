@@ -175,6 +175,8 @@ CombatService.HealedAsync (3)
   TerritoryWarsService.BattleHealRecordedAsync
   SiegeService.SiegeHealRecordedAsync
   GuildLeagueService.HealedAsync
+CombatService.HealedRecipient (1)
+  MvpService.OnHealed
 CombatService.IncomingDamageAdjusters (3)
   RaidTrialsService.<WireCombat> lambda
   MvpService.<.ctor> lambda
