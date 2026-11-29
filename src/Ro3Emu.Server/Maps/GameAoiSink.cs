@@ -44,6 +44,8 @@ public sealed class GameAoiSink : IAoiSink
 
     public Task UnitsChangedAsync(GameSession viewer, IReadOnlyList<WorldUnit> entered, IReadOnlyList<long> left)
     {
+        // The unit visibility itself stays (monsters wake for any viewer); only the client packet is skipped.
+        if (!viewer.ReceivesMessages) return Task.CompletedTask;
         var view = new AoIViewChangeData();
         foreach (var unit in entered) view.Bases.Add(unit.Entity());
         foreach (var uid in left) view.LeaveAoi.Add((ulong)uid);
@@ -76,6 +78,7 @@ public sealed class GameAoiSink : IAoiSink
     /// <summary>31037 pet base follows the owner's base, as required by LC_Unit_Pet.OnCreateOver.</summary>
     public Task PetEnterAsync(GameSession viewer, PetFollowerActor pet)
     {
+        if (!viewer.ReceivesMessages) return Task.CompletedTask;
         var view = new AoIViewChangeData();
         view.Bases.Add(pet.Entity());
         return viewer.SendGameAsync(SyncAoiView, view);
@@ -83,6 +86,7 @@ public sealed class GameAoiSink : IAoiSink
 
     public Task PetLeaveAsync(GameSession viewer, PetFollowerActor pet)
     {
+        if (!viewer.ReceivesMessages) return Task.CompletedTask;
         var view = new AoIViewChangeData();
         view.LeaveAoi.Add((ulong)pet.Uid);
         return viewer.SendGameAsync(SyncAoiView, view);
@@ -90,7 +94,7 @@ public sealed class GameAoiSink : IAoiSink
 
     /// <summary>31081 follows the pet's own displacement and finite movement duration (inferred).</summary>
     public Task PetMoveAsync(GameSession viewer, GameSession owner, PetFollowerActor pet, WalkReq walk)
-        => viewer.SendGameAsync(MovementChange, PetMovement(owner, pet, walk));
+        => viewer.ReceivesMessages ? viewer.SendGameAsync(MovementChange, PetMovement(owner, pet, walk)) : Task.CompletedTask;
 
     public Task PetTurnAsync(GameSession viewer, PetFollowerActor pet, float face) =>
         viewer.SendGameAsync(EntityFaceToAllId, new EntityFaceToAll { EntityID = (ulong)pet.Uid, Face = face });

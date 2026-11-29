@@ -674,7 +674,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
             {
                 foreach (var (viewer, cell) in _cells)
                 {
-                    if (cell.Scene != scene || viewer.Visible.Count < viewer.ViewLimit || !include(viewer)) continue;
+                    if (cell.Scene != scene || !viewer.ReceivesMessages || viewer.Visible.Count < viewer.ViewLimit || !include(viewer)) continue;
                     RebalanceLocked(viewer, scene, swaps);
                 }
             }

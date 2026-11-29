@@ -221,6 +221,49 @@ public class WorldTests
         };
     }
 
+    /// <summary>A session on a channel with no client (an in-process player).</summary>
+    private static GameSession Silent(string name, float x, float z, long scene = 10111) => new(new SilentChannel(), null!)
+    {
+        Role = new Role(name.GetHashCode(), "acc", 1, name, 1, 1000, 1, 0, 0, 0, scene, x, 0, z, 0),
+        SceneEntry = scene,
+        Position = new Vec3 { X = x, Z = z },
+    };
+
+    [Fact]
+    public async Task ASessionWithoutAClientIsSeenButNeverSees()
+    {
+        var real = Player("A", 100, 100);
+        var silent = Silent("B", 110, 100);
+        await _world.JoinAsync(real);
+        await _world.JoinAsync(silent);
+        Assert.Contains(silent, real.Visible);
+        Assert.Empty(silent.Visible);
+        Assert.Contains("A+B", _sink.Events);
+        Assert.DoesNotContain("B+A", _sink.Events);
+
+        await _world.MoveAsync(silent, To(silent, 112, 100));
+        await _world.MoveAsync(real, To(real, 101, 100));
+        Assert.Contains("A~B", _sink.Events);
+        Assert.DoesNotContain("B~A", _sink.Events);
+
+        await _world.MoveAsync(silent, To(silent, 400, 100));
+        Assert.Contains("A-B", _sink.Events);
+        Assert.DoesNotContain(silent, real.Visible);
+        Assert.Empty(real.Observers);
+    }
+
+    [Fact]
+    public async Task ARebalanceNeverSwapsForASessionWithoutAClient()
+    {
+        var silent = Silent("S", 100, 100);
+        silent.ViewLimit = 1;
+        await _world.JoinAsync(silent);
+        await _world.JoinAsync(Player("A", 101, 100));
+        await _world.JoinAsync(Player("B", 102, 100));
+        Assert.Equal(0, await _world.RebalanceAsync(_ => true));
+        Assert.Empty(silent.Visible);
+    }
+
     private static WalkReq To(GameSession s, float x, float z)
     {
         s.Position = new Vec3 { X = x, Z = z };

@@ -6,7 +6,10 @@ public sealed partial class World
 {
     /// <summary>Directed gameplay visibility, in addition to distance/cap. A null policy preserves ordinary AOI.</summary>
     internal Func<GameSession, GameSession, bool>? CanObserve { get; set; }
-    private bool Observable(GameSession viewer, GameSession subject) => CanObserve?.Invoke(viewer, subject) != false;
+    /// <summary>A session with no client (GameSession.ReceivesMessages false) is seen by players but never sees them: it
+    /// would only hold AOI edges and swaps that nobody renders.</summary>
+    private bool Observable(GameSession viewer, GameSession subject) =>
+        viewer.ReceivesMessages && CanObserve?.Invoke(viewer, subject) != false;
 
     internal async Task RefreshVisibilityAsync(GameSession changed)
     {
