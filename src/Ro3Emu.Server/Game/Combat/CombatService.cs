@@ -46,7 +46,7 @@ public sealed partial class CombatService : IGameTicker
     public const uint ReviveInfo = 30112;
 
     private const int AttrStatus = 2701;
-    private const long FightBit = 1L << 15;           // eObjectStateBattling (16)
+    internal const long FightBit = 1L << 15;           // eObjectStateBattling (16)
     private const long CutSceneProtectionMs = 120_000;
     private const long AttackOutOfReachMs = 3000; // (inferred) a loop on a target it cannot reach ends instead of waiting for ever
     private const long OutOfCombatMs = 10000;          // PublicParamConfig.OutOfCombatTime
@@ -1185,7 +1185,8 @@ public sealed partial class CombatService : IGameTicker
                     gaveUp = now - a.OutOfReachSinceMs > AttackOutOfReachMs;
                 }
                 else a.OutOfReachSinceMs = 0;
-                if (gaveUp || s.SceneLoading || !CanHitMonster(s, a.Target) || MonsterService.Distance(a.Target, s) > 30)
+                // A sleeping bot (Game/Bots) fights on for nobody: its attack ends with its map.
+                if (gaveUp || s.SceneLoading || !CanHitMonster(s, a.Target) || MonsterService.Distance(a.Target, s) > 30 || Bots.BotBrain.Sleeps(s))
                 {
                     s.Attack = null;
                     if (s.SkillCast?.Request.SkillId == a.SkillId)

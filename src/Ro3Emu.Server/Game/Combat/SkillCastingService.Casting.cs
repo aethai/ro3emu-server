@@ -92,7 +92,7 @@ public sealed partial class SkillCastingService
         var row = EffectiveSkillRow(s, req.SkillId);
         var owned = req.OpUnitId == 0 || req.OpUnitId == s.Role?.Id ? null
             : s.Combat.SkillObjects.FirstOrDefault(u => u.Uid == req.OpUnitId && u.WorldScene == s.WorldScene && u.ExpiresMs > Now);
-        int error = s.Role == null || s.Progress == null || s.Dead || s.SceneLoading ? ErrorCodes.SkillBadState
+        int error = s.Role == null || s.Progress == null || s.Dead || s.SceneLoading || Bots.BotBrain.Sleeps(s) ? ErrorCodes.SkillBadState
             : row == null ? ErrorCodes.SkillUnknown
             : req.OpUnitId != 0 && req.OpUnitId != s.Role.Id && owned == null ? ErrorCodes.SkillRequirements
             : !float.IsFinite(req.Face) || req.TargetPos is { } pos && !Finite(pos) ? ErrorCodes.Parameter : 0;
@@ -762,6 +762,8 @@ public sealed partial class SkillCastingService
     {
         if (s.Role == null || s.Progress == null) return;
         using var held = await CharacterService.Lock(s);
+        // The loop ended while this swing waited for the lock (an interrupt, a sleeping bot's map): no swing after it.
+        if (s.Attack == null || Bots.BotBrain.Sleeps(s)) return;
         _character.ReuseStatsInThisWork(s);
         if (target != null && !CanHitMonster(s, target)) return;
         if (EffectiveSkillRow(s, skillId) is not { } row || !Learned(s, row) || !SkillModeAllowed(s, row)

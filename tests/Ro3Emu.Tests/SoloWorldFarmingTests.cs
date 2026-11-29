@@ -8,6 +8,55 @@ namespace Ro3Emu.Tests;
 /// <summary>Farming bots (Ro3Emu:SoloWorld:Fields): on an awake field they fight its monsters through the client's requests.</summary>
 public sealed class SoloWorldFarmingTests
 {
+    private const int Monster = 16320001;
+
+    private static Task<TestServer> FarmingAsync() => TestServer.StartSyntheticAsync(o =>
+    {
+        o.SoloWorld.Bots = 1;
+        o.SoloWorld.Towns = [SyntheticData.Town];
+        o.SoloWorld.Fields = [SyntheticData.Town];
+        o.SoloWorld.FieldShare = 1;
+    });
+
+    private static async Task<GameSession> FarmerAsync(TestServer server)
+    {
+        var director = server.Service<BotDirector>();
+        await director.Started.WaitAsync(TimeSpan.FromSeconds(30));
+        return await server.OnLoopAsync(() => Task.FromResult(director.Online.Single()));
+    }
+
+    [Fact]
+    public async Task AFarmerTurnsAutoBattleOnAndLocksTheMonsterBesideItWhenItsFieldWakes()
+    {
+        await using var server = await FarmingAsync();
+        var bot = await FarmerAsync(server);
+        var monsters = server.Service<MonsterService>();
+        var template = monsters.Template(Monster) ?? throw new InvalidOperationException("Missing synthetic monster.");
+        var monster = await server.OnLoopAsync(async () => await monsters.SpawnSingleAsync(bot.SceneEntry, Monster,
+            new MapPoint(bot.Position.X + 0.5f, bot.Position.Y, bot.Position.Z, 0), bot.InstanceId,
+            customTemplate: template with { SpeedCm = 0, RoamDistance = 0 })) ?? throw new InvalidOperationException("No monster.");
+        Assert.Equal(0, await server.OnLoopAsync(() => Task.FromResult(bot.Combat.LockTarget))); // asleep: nobody sees the field
+
+        await using var player = await server.InWorldAsync("Watcher"); // the field wakes
+        await server.UntilAsync(() => bot.Combat.LockTarget == monster.Uid, "the farmer locked the monster (31029)");
+        Assert.True(await server.OnLoopAsync(() => Task.FromResult(bot.Combat.AutoBattle)), "31054 turned auto battle on");
+        Assert.Equal(0, server.Service<AccountStore>().BotWrites);
+    }
+
+    [Fact]
+    public async Task ADeadFarmerRevivesOnceItsFieldWakes()
+    {
+        await using var server = await FarmingAsync();
+        var bot = await FarmerAsync(server);
+        await server.OnLoopAsync(() => server.Service<CombatService>().PlayerDiesAsync(bot));
+        Assert.True(await server.OnLoopAsync(() => Task.FromResult(bot.Dead)));
+
+        await using var player = await server.InWorldAsync("Watcher");
+        // A few seconds on the ground (3 to 8, inferred), then 31013 through the client's handler.
+        await server.UntilAsync(() => !bot.Dead, "the farmer revived", TimeSpan.FromSeconds(30));
+        Assert.Equal(0, server.Service<AccountStore>().BotWrites);
+    }
+
     [ClientDataFact]
     public async Task FarmersSpreadEvenlyAndFillAFieldToHalfItsSoftLimit()
     {

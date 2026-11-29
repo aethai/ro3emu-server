@@ -27,9 +27,15 @@ internal sealed partial class BotBrain
     {
         if (bot.Dead) { Fallen(bot, mind, now); return; }
         if (mind.State == BotMind.Phase.Reviving) { mind.State = BotMind.Phase.Waiting; mind.Until = now; } // up again
-        if (mind.Reanchor) { mind.Anchor = bot.Position.Clone(); mind.Reanchor = false; }
+        TakeNewAnchor(bot, mind);
         switch (mind.State)
         {
+            case BotMind.Phase.Walking when mind.Target is { } gone && !Alive(bot, gone):
+                // Another farmer took it on the way: stop here and look again.
+                mind.Generation++;
+                Halt(bot);
+                Wait(mind, now, 0, 1);
+                break;
             case BotMind.Phase.Walking when mind.Target is { } target && InReach(bot, mind.Cursor.X, mind.Cursor.Z, target):
                 StopAndAttack(bot, mind, now, target);
                 break;
@@ -43,21 +49,30 @@ internal sealed partial class BotBrain
     /// <summary>A farmer's map woke: auto battle on, and the fight starts in this wake, before the player's client loads.</summary>
     private void RouseFarmer(GameSession bot, BotMind mind, TimeSpan now)
     {
-        if (bot.Social.Emote != null) loop.PostOwned(bot, () => services.Emoji.EndAsync(bot), "bot emote end");
-        Send(bot, ActivitiesAutoBattle, new SetAutoBattleReq { IsAutoBattle = true });
+        EndEmote(bot);
         mind.NextBreak = now + TimeSpan.FromMinutes(10 + _random.NextDouble() * 15);
         if (bot.Dead) { Fallen(bot, mind, now); return; }
+        mind.State = BotMind.Phase.Waiting; // awake before the requests below run (Send drops those of a sleeping bot)
+        Send(bot, WildAfkService.SetAutoBattle, new SetAutoBattleReq { IsAutoBattle = true });
+        TakeNewAnchor(bot, mind);
         Seek(bot, mind, now);
     }
 
-    /// <summary>The 31054 id (ActivitiesMessages.SetAutoBattle).</summary>
-    private const uint ActivitiesAutoBattle = 31054;
+    /// <summary>After a revive the bot farms round where it stood up (the field's resurrection point).</summary>
+    private static void TakeNewAnchor(GameSession bot, BotMind mind)
+    {
+        if (!mind.Reanchor || bot.Dead) return;
+        mind.Anchor = bot.Position.Clone();
+        mind.Reanchor = false;
+    }
 
     /// <summary>Looks for a target as the client's PickBestTarget does; none in sight: a patrol walk round the anchor.</summary>
     private void Seek(GameSession bot, BotMind mind, TimeSpan now)
     {
         mind.Target = null;
-        if (now >= mind.NextBreak)
+        EndEmote(bot); // a break's meditation ends with it
+        var target = PickTarget(bot, mind);
+        if (now >= mind.NextBreak && target == null && (bot.StatusBits & CombatService.FightBit) == 0)
         {
             // A player on auto battle also stops now and then (inferred, our own rhythm): a sit of one to three minutes.
             mind.NextBreak = now + TimeSpan.FromMinutes(10 + _random.NextDouble() * 15);
@@ -65,10 +80,11 @@ internal sealed partial class BotBrain
             Wait(mind, now, 60, 180);
             return;
         }
-        if (PickTarget(bot, mind) is not { } target)
+        if (target == null)
         {
-            float angle = (float)(_random.NextDouble() * Math.Tau), reach = FarmRadius * (0.5f + 0.5f * (float)_random.NextDouble());
-            StartPathTo(bot, mind, now, mind.Anchor!.X + MathF.Sin(angle) * reach, mind.Anchor.Z + MathF.Cos(angle) * reach);
+            // LC_AutoAttack_SeekSubState._tryPatrolRoamMove: a point on the radius round the anchor.
+            float angle = (float)(_random.NextDouble() * Math.Tau);
+            StartPathTo(bot, mind, now, mind.Anchor!.X + MathF.Sin(angle) * FarmRadius, mind.Anchor.Z + MathF.Cos(angle) * FarmRadius);
             return;
         }
         mind.Target = target;
@@ -89,8 +105,7 @@ internal sealed partial class BotBrain
         float hunt = float.MaxValue, full = float.MaxValue, hurt = float.MaxValue;
         foreach (var unit in _near)
         {
-            if (unit is not MonsterUnit { Dead: false, Hp: > 0 } m || m.WorldScene != bot.WorldScene) continue;
-            if (Distance(m.X, m.Z, mind.Anchor!.X, mind.Anchor.Z) > ChaseArea) continue;
+            if (unit is not MonsterUnit m || !Alive(bot, m) || !InChaseArea(mind, m) || !services.Combat.CanHitMonster(bot, m)) continue;
             float d = Distance(m.X, m.Z, bot.Position.X, bot.Position.Z);
             if (m.Target == bot) { if (d < hunt) (hunting, hunt) = (m, d); }
             else if (m.Hp >= m.Template.MaxHp) { if (d < full) (fresh, full) = (m, d); }
@@ -100,10 +115,11 @@ internal sealed partial class BotBrain
         return hunting ?? fresh ?? damaged;
     }
 
-    /// <summary>Every decision while fighting: a new search once the target is gone, a chase when it moved off.</summary>
+    /// <summary>Every decision while fighting: a new search once the target is gone or out of the chase area, a chase when it
+    /// moved off.</summary>
     private void Fight(GameSession bot, BotMind mind, TimeSpan now)
     {
-        if (mind.Target is not { Dead: false } target || target.WorldScene != bot.WorldScene || now - mind.FightSince > GiveUp)
+        if (mind.Target is not { } target || !Alive(bot, target) || !InChaseArea(mind, target) || now - mind.FightSince > GiveUp)
         {
             Seek(bot, mind, now);
             return;
@@ -119,13 +135,16 @@ internal sealed partial class BotBrain
         var (x, y, z) = mind.Cursor;
         float face = FaceTo(x, z, target);
         var stop = new WalkReq { Pos = new Vec3 { X = x, Y = y, Z = z }, Dir = face, Face = face, BStop = true, SpeedRate = 0 };
-        mind.Generation++;
+        long generation = ++mind.Generation;
         mind.State = BotMind.Phase.Fighting;
         mind.FightSince = now;
+        bool Current() => mind.Generation == generation && mind.State == BotMind.Phase.Fighting && mind.Target == target && !bot.Dead;
         loop.PostOwned(bot, async () =>
         {
+            if (!Current()) return; // asleep, dead or on to another plan meanwhile
             await roleSessions.WalkAsync(bot, stop);
-            if (mind.State == BotMind.Phase.Fighting && mind.Target == target) Attack(bot, mind, target);
+            // A refused stop (the walk check kept the old position) or a target gone: the next decision looks again.
+            if (Current() && Alive(bot, target) && InReach(bot, bot.Position.X, bot.Position.Z, target)) Attack(bot, mind, target);
         }, "bot stop to attack");
     }
 
@@ -133,13 +152,13 @@ internal sealed partial class BotBrain
     private void Attack(GameSession bot, BotMind mind, MonsterUnit target)
     {
         mind.State = BotMind.Phase.Fighting;
-        int skill = services.Skills.CurrentAttack(bot);
-        if (skill <= 0) { Wait(mind, _now, 5, 10); return; }
         if (mind.Locked != target.Uid)
         {
             mind.Locked = target.Uid;
             Send(bot, CombatService.LockEnemy, new LockEnemyReq { EnemyId = target.Uid });
         }
+        int skill = services.Skills.CurrentAttack(bot);
+        if (skill <= 0) { Wait(mind, _now, 5, 10); return; }
         float face = FaceTo(bot.Position.X, bot.Position.Z, target);
         Send(bot, CombatService.UseSkill, new CastSkillReq { SkillId = skill, TargetId = target.Uid, Face = face });
     }
@@ -151,6 +170,7 @@ internal sealed partial class BotBrain
         {
             mind.Generation++;
             mind.Target = null;
+            mind.Locked = 0;
             mind.State = BotMind.Phase.Reviving;
             mind.Until = now + TimeSpan.FromSeconds(3 + _random.NextDouble() * 5);
             return;
@@ -161,20 +181,36 @@ internal sealed partial class BotBrain
         mind.Until = now + TimeSpan.FromSeconds(5); // asked again if the revive did not take
     }
 
-    /// <summary>A farmer whose map fell asleep: its attack loop and cast end so nothing fights on for a bot nobody sees.</summary>
-    private void Disarm(GameSession bot)
+    /// <summary>A farmer whose map fell asleep: its attack loop and cast end so nothing fights on for a bot nobody sees.
+    /// The combat side also refuses a sleeping bot's casts and swings (CombatService.Tick, SkillCastingService).</summary>
+    private void Disarm(GameSession bot, BotMind mind)
     {
+        mind.Target = null;
+        mind.Locked = 0;
         if (bot.Attack == null && bot.SkillCast == null) return;
-        loop.Post(() => services.Combat.InterruptAsync(bot));
+        try { loop.Post(() => services.Combat.InterruptAsync(bot)); }
+        catch (InvalidOperationException) { } // the loop took no more work: a stop
     }
 
-    /// <summary>A client request through the same handler as a socket's, from a loop post outside any role scope.</summary>
+    /// <summary>
+    /// A client request through the same handler as a socket's, from a loop post outside any role scope. A request that
+    /// reaches the loop after its bot fell asleep is dropped: a sleeping bot does nothing.
+    /// </summary>
     private void Send(GameSession bot, uint id, IMessage request)
     {
         byte[] body = request.ToByteArray();
-        try { loop.Post(() => bot.Role == null ? Task.CompletedTask : messages.HandleAsync(bot, id, body)); }
+        try { loop.Post(() => bot.Role == null || IsAsleep(bot) ? Task.CompletedTask : messages.HandleAsync(bot, id, body)); }
         catch (InvalidOperationException) { } // the loop took no more work: a stop
     }
+
+    private void EndEmote(GameSession bot)
+    {
+        if (bot.Social.Emote != null) loop.PostOwned(bot, () => services.Emoji.EndAsync(bot), "bot emote end");
+    }
+
+    private static bool Alive(GameSession bot, MonsterUnit m) => !m.Dead && m.Hp > 0 && m.WorldScene == bot.WorldScene;
+
+    private static bool InChaseArea(BotMind mind, MonsterUnit m) => Distance(m.X, m.Z, mind.Anchor!.X, mind.Anchor.Z) <= ChaseArea;
 
     private bool InReach(GameSession bot, float x, float z, MonsterUnit target) =>
         Distance(x, z, target.X, target.Z) <= AttackRange(bot) + target.Template.DamageRadius + ReachMargin;

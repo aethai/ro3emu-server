@@ -18,6 +18,7 @@ public sealed class SoloWorldBotTests : IAsyncLifetime
         {
             o.SoloWorld.Bots = Bots;
             o.SoloWorld.Towns = [SyntheticData.Town];
+            o.SoloWorld.Fields = []; // a town bot, not a farmer of 10111 (SoloWorldOptions.DefaultFields)
         });
         await BotsReadyAsync();
     }

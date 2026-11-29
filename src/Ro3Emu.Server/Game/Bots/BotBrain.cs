@@ -103,8 +103,7 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
             // Nobody to see it: it stops where it is (a walk ends at its last step; a meditation goes on).
             if (mind.State == BotMind.Phase.Asleep) return;
             if (mind.State == BotMind.Phase.Walking) Halt(bot); // a player arriving later must not see it walk in place
-            Disarm(bot);
-            mind.Target = null;
+            Disarm(bot, mind);
             mind.Generation++;
             mind.State = BotMind.Phase.Asleep;
             if (bot.Role != null) accounts.MarkBotAsleep(bot.Role.Id);
