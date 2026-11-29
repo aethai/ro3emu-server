@@ -16,7 +16,8 @@ public sealed partial class EmblemService
         ElementalEnsemble = 11230501, MixedAccompaniment = 11230701, CoordinatedHunt = 11336401, RhythmicWarg = 11336601,
         Organum = 11431001, Baptism = 11431401, Encore = 11533001, FreestyleRap = 11533101, MelodyCannon = 11631201,
         MelodyVulcan = 11631401, AbsoluteDefense = 11164701, Consonance = 11430101, Rhythm = 11430401, Psalm = 11430601,
-        Chorus = 11430801, Murmur = 11431201, SacredMusicIncarnate = 11431601;
+        Chorus = 11430801, Murmur = 11431201, SacredMusicIncarnate = 11431601, DragonsDescent = 11130101, HalfDragonForm = 11130201,
+        SweepAttack = 11130301, DemonKing = 11130401, BeatBounce = 11130601, DoubleVolume = 11130801;
 
     /// <summary>Resonance row -> the BuffConfig rows whose skill tuples apply while it is held.</summary>
     private static readonly Dictionary<int, int[]> ResonanceModeBuffs = new()
@@ -24,6 +25,13 @@ public sealed partial class EmblemService
         // "[Phantom Thrust]'s percentage damage multiplier increases by ${1}% ... within ${2} seconds of being HIT":
         // 1133501 sets 11308 to mode 1, whose rows add +15000 to _kDamageParam1 and put Target Mark 1133601 for 10000 ms.
         [PixelThrust] = [1133501],
+        // "When casting [Rift Impact], Transfigure into an electronic dragon, increasing the percentage damage multiplier by
+        // ${1}% and inflicting [Stun] ... for ${2} seconds": Dragon Knight: Fire Mark 1132601 sets 11301 to mode 1, whose rows
+        // add 5000 to _kDamageParam1 and a 1500 ms Stun.
+        [DragonsDescent] = [1132601],
+        // "[Wind-Pressure Blade] becomes [Dragon Claw Slam] ... gains an Extra ${1}%": Dragon Knight: Fire Mark 1132701 sets
+        // 11303 to mode 1, whose _kBuff1 1132801-1132805 give +40%..+60% where mode 0's 1130301-1130305 give +15%..+35%.
+        [HalfDragonForm] = [1132701],
         // "[Shield Block]'s DEF and MDEF bonuses increase by ${1}%": Shield Casting Passive 11164101 sets 11638 to mode 3, whose
         // block grants DMG Reduction 11165801 (+100% DEF/MDEF where 1164501 gives +50%) and Parry 11165501 (CombatService.ShieldBlock).
         [AbsoluteDefense] = [11164101],
