@@ -209,7 +209,7 @@ public sealed partial class CharacterService
             if (IsCurrency(entry)) { s.StagedProgress.Currency[entry] -= count; continue; }
             long remaining = count;
             var stacks = s.Items.Where(i => i.Grid == 0 && i.Entry == entry && !EmblemService.IsReserved(s.Session, i)
-                && !TotemService.IsReserved(s.Session, i)).OrderBy(i => i.Stack).ToList();
+                && !TotemService.IsReserved(s.Session, i)).OrderBy(i => i.IsLocked).ThenBy(i => i.Stack).ToList(); // a locked stack last
             foreach (var item in stacks)
             {
                 if (remaining == 0) break;

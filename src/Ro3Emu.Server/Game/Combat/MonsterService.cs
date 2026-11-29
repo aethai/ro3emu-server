@@ -368,14 +368,16 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
     /// A monster outside the map's spawn groups (field MVPs): no group respawn, the caller decides when it comes back.
     /// </summary>
     public async Task<MonsterUnit?> SpawnSingleAsync(long scene, int npcId, MapPoint at, long instanceId = 0,
-        int hpRatio = 10000, int damageRatio = 10000, MonsterTemplate? customTemplate = null, bool grounded = true)
+        int hpRatio = 10000, int damageRatio = 10000, MonsterTemplate? customTemplate = null, bool grounded = true,
+        IEnumerable<CustomData>? customData = null)
         => await SpawnSingleAsync(instanceId == 0 ? RuntimeMapKey.Public(scene) : RuntimeMapKey.Private(scene, instanceId),
-            npcId, at, hpRatio, damageRatio, customTemplate, grounded);
+            npcId, at, hpRatio, damageRatio, customTemplate, grounded, customData);
 
     /// <summary>Spawn an independent actor on an explicit public line/private room/event runtime; <paramref name="grounded"/>
     /// false keeps the given height (NpcLevelPointRespawnConfig _iNotGroundBorn).</summary>
     public async Task<MonsterUnit?> SpawnSingleAsync(RuntimeMapKey runtime, int npcId, MapPoint at,
-        int hpRatio = 10000, int damageRatio = 10000, MonsterTemplate? customTemplate = null, bool grounded = true)
+        int hpRatio = 10000, int damageRatio = 10000, MonsterTemplate? customTemplate = null, bool grounded = true,
+        IEnumerable<CustomData>? customData = null)
     {
         if ((customTemplate ?? Template(npcId)) is not { } template || template.NpcId != npcId
             || _worldData.Map(runtime.SceneEntry) is not { } map
@@ -404,6 +406,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
                 DamageRatio = damageRatio,
                 NextRoamMs = NowMs + _random.Next(template.RoamTimeMs), Brain = this,
             };
+            if (customData != null) monster.CustomData.AddRange(customData); // in its first AOI entity
             state?.Units.Add(monster);
             await _world.AddUnitAsync(monster);
             if (state is not { Retired: true })

@@ -248,8 +248,9 @@ public static partial class EconomySnapshotReader
             if (Try(value, "Purchases", out var purchases))
                 foreach (var purchase in Properties(purchases)) Fields(purchase.Value, "Total Day DayCount");
             if (!Try(value, "AdventureTreasure", out var cursor)) return;
-            Fields(cursor, "PointId GroupId ItemId EventId Began PendingMonsterUid PendingMonsterAward PendingMonsterId");
-            // Active hunt/monster cursor is a restorable paid opportunity. The award is not earned until its kill.
+            Fields(cursor, "PointId GroupId ItemId EventId Began PendingMonsterUid PendingMonsterAward PendingMonsterId MapOnDig");
+            // Active hunt/monster cursor is a restorable paid opportunity. The award is not earned until its kill. MapOnDig: the
+            // map stays in the bag (and in its balance) until the dig spends it.
             if (Long(cursor, "PendingMonsterAward") > 0 && Long(cursor, "PendingMonsterId") <= 0)
                 Issue(EconomyIssueKind.Corruption, key + "/AdventureTreasure", "Pending monster award has no monster identity.");
         }

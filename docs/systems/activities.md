@@ -7,7 +7,7 @@ This implementation covers the 47 `NewActivityConfig` rows whose `_kMultiverseAr
 | 102 | Season preparation donation/global milestones, 82960-82962, 5013 |
 | 103, 104 | Level and function-preview awards, 82976 plus legacy 83200/83201, 5013 |
 | 105 | Fragment requests, gift transfer, craft and progress, 82963-82967/82976 |
-| 106 | Treasure map consumption, authored hunt point, NPC interaction and actual encounter settlement, 5064/83251 |
+| 106 | Treasure map hunt point (any map, with the trip there), map spent on the dig, NPC interaction and actual encounter settlement, 5064/83251 |
 | 107, 108-110, 115, 116 | Configured season/racing/emblem/guild schedule and navigation projections; leaderboard participation remains owned by its gameplay source |
 | 111 | Persistent world-exploration nodes and piece consumption, 5042/83450/82976 |
 | 112 | Journey act/node/event graph and authored boss dungeons 8100002/4/5/6/7 |
