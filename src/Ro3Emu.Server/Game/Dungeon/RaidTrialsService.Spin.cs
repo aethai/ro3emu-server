@@ -44,7 +44,9 @@ public sealed partial class RaidTrialsService
         o.SpinCheckedAngle = 0f;
         o.SpinActive = true;
         o.SpinSeen.Clear();
-        foreach (var p in Fighters(a)) o.SpinSeen[p] = (p.Position.X, p.Position.Z); // a player who loads in later never saw it
+        // Everyone in the scene saw it fire, the fallen too (revived mid-turn they can still be swept); a player who loads
+        // in later never did. Damage still reaches only the living fighters.
+        foreach (var p in Present(a).Where(m => a.Loaded.Contains(m) && !m.SceneLoading)) o.SpinSeen[p] = (p.Position.X, p.Position.Z);
         var turning = new ContinueTurningInfo
         {
             Face = o.SpinStartFace,
@@ -88,12 +90,12 @@ public sealed partial class RaidTrialsService
         await TrialOutcomeAsync(a, run, run.Trial.Fail with { Who = Who.Failing }, caught, fighters, 1);
     }
 
-    /// <summary>The largest turn judged against one point of a player's walk (inferred: well under a beam's angular half
-    /// width at the arena's reach).</summary>
+    /// <summary>The turn between two looks at the beam and the player together (inferred): at 1 degree the beam's end moves
+    /// 0.6 m at 35 m and a running player about 0.3 m, well under its 3 m width, so nothing slips between two looks.</summary>
     private const float SpinStepDegrees = 1;
 
-    /// <summary>Whether a player who saw the beam fire was swept between two checks: the beam's turn and the player's walk
-    /// from where it stood at the last check, cut into matching steps.</summary>
+    /// <summary>Whether a player who saw the beam fire was in it at some moment between two checks: the beam's turn and
+    /// the player's walk from where it stood at the last check, both taken at the same moments.</summary>
     internal static bool SweptAlongTheWay(TrialUnit o, GameSession p, float prevDelta, float curDelta)
     {
         if (!o.SpinSeen.TryGetValue(p, out var from)) return false;
@@ -103,10 +105,9 @@ public sealed partial class RaidTrialsService
         int steps = Math.Max(1, (int)MathF.Ceiling(MathF.Abs(curDelta - prevDelta) / SpinStepDegrees));
         for (int i = 1; i <= steps; i++)
         {
-            float t0 = (i - 1f) / steps, t1 = (float)i / steps;
-            float px = from.X + (x - from.X) * t1, pz = from.Z + (z - from.Z) * t1;
-            if (SpinBeamHit(o.Unit.X, o.Unit.Z, o.SpinStartFace, prevDelta + (curDelta - prevDelta) * t0,
-                    prevDelta + (curDelta - prevDelta) * t1, spin.Beams, spin.Length, spin.Width, px, pz))
+            float t = (float)i / steps, angle = prevDelta + (curDelta - prevDelta) * t;
+            float px = from.X + (x - from.X) * t, pz = from.Z + (z - from.Z) * t;
+            if (SpinBeamHit(o.Unit.X, o.Unit.Z, o.SpinStartFace, angle, angle, spin.Beams, spin.Length, spin.Width, px, pz))
                 return true;
         }
         return false;

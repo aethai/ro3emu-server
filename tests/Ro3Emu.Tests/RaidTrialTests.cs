@@ -344,6 +344,10 @@ public sealed class RaidTrialTests : IAsyncLifetime
         runner.Position.Z = At(2.9f).Z;
         Assert.False(RaidTrialsService.SweptAlongTheWay(eye, runner, 0, 12.9f));
         Assert.True(RaidTrialsService.SpinBeamHit(0, 0, 0, 0, 12.9f, 1, 35, 3, At(2.9f).X, At(2.9f).Z)); // the old whole-arc check would
+        eye.SpinSeen[runner] = At(-9.2f); // closer behind, still at least 1.58 m from its line all the way
+        runner.Position.X = At(3.7f).X;
+        runner.Position.Z = At(3.7f).Z;
+        Assert.False(RaidTrialsService.SweptAlongTheWay(eye, runner, 0, 12.9f));
         eye.SpinSeen[runner] = At(20); // standing ahead of the beam as it turns onto her
         runner.Position.X = At(20).X;
         runner.Position.Z = At(20).Z;
