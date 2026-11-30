@@ -31,6 +31,7 @@ public sealed partial class PersonalService
     // The gift panel's effect ids (UI_Sys_Friend_GiftToFriendsPanelCtrl: Intimacy 107, TotalPopularity 108, Charity 109).
     private const int EffectIntimacy = 107, EffectPopularity = 108, EffectCharity = 109;
     private const int Function = 63;
+    private const int GiftSubType = 208; // ItemConfig._iSubType of a "Friend Gift Item" (balloons, fireworks).
     // enum_PersonalUnlockType (Lua_GameDefine.lua:13645-13660); the editor's lists check Theme, BackGround and Action
     // (UI_Sys_Personal_EditTheme/EditBg/EditRoleAction_ListWidgetCtrl via LC_PersonalHelper.CheckItemIsOpen).
     private const int UnlockTheme = 4, UnlockBackground = 5, UnlockAction = 6;
@@ -367,6 +368,9 @@ public sealed partial class PersonalService
     /// <summary>A gift's intimacy: the item's _iUseEffect 107 (Intimacy) times the count, as the gift panel previews it
     /// (UI_Sys_Friend_GiftToFriendsPanelCtrl._changeGiftShowInfo; a Sparkling Balloon 10, a Plain Balloon 5).</summary>
     public long GiftIntimacy(long item, int count) => GiftEffect(item, count, EffectIntimacy);
+
+    /// <summary>Whether the item is a friend gift item (ItemConfig sub type 208), so the gift panel's items all pass.</summary>
+    public bool IsGiftItem(long item) => Data.Config.ItemConfig.Get(_data, item) is { SubType: GiftSubType };
 
     /// <summary>Credits a committed gift: the receiver's popularity, the sender's affection.</summary>
     public async Task CreditGiftAsync(long sender, long receiver, int popularity, int affection)
