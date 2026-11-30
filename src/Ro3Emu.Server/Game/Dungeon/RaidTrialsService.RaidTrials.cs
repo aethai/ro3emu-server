@@ -214,8 +214,9 @@ public sealed partial class RaidTrialsService
     {
         if (run.Trial.Rule != Rule.Charge || ChargeTargets(a, run) is not [var target, ..])
             return _combat.PlayBossShowAsync(boss, (int)run.Trial.Show, ms);
-        float face = MonsterService.Angle(boss.X, boss.Z, target.Position.X, target.Position.Z);
-        return _combat.PlayBossShowAsync(boss, (int)run.Trial.Show, ms, target.Position.Clone(), face);
+        var at = WherePoint(target);
+        float face = MonsterService.Angle(boss.X, boss.Z, at.X, at.Z);
+        return _combat.PlayBossShowAsync(boss, (int)run.Trial.Show, ms, at, face);
     }
 
     /// <summary>What the trial's objects do on their own: hunt, shuffle, go off early.</summary>
@@ -236,7 +237,7 @@ public sealed partial class RaidTrialsService
         var trial = run.Trial;
         foreach (var p in fighters)
             if (trial.Marks == 0 || p.Role is { } role && run.Marked.Contains(role.Id))
-                await _combat.Effects.PlayWarningRangeAsync(run.Boss, p.Position, run.Boss.Face, trial.WarnEffect, (int)trial.Fail.Skill, p.Role?.Id ?? 0);
+                await _combat.Effects.PlayWarningRangeAsync(run.Boss, WherePoint(p), run.Boss.Face, trial.WarnEffect, (int)trial.Fail.Skill, p.Role?.Id ?? 0);
     }
 
     private void ScheduleTrialWarnings(Attempt a, TrialRun run, int everyMs) => TrialLater(a, everyMs, async () =>
@@ -265,8 +266,9 @@ public sealed partial class RaidTrialsService
     private async Task TrialBeamAsync(Attempt a, TrialRun run, ReconstructedDungeons.TrialCast cast, GameSession target)
     {
         var boss = run.Boss;
-        float face = MathF.Atan2(target.Position.X - boss.X, target.Position.Z - boss.Z) * 180 / MathF.PI;
-        await _combat.PlayBossShowAsync(boss, (int)cast.Skill, 2000, target.Position.Clone(), face);
+        var at = WherePoint(target);
+        float face = MathF.Atan2(at.X - boss.X, at.Z - boss.Z) * 180 / MathF.PI;
+        await _combat.PlayBossShowAsync(boss, (int)cast.Skill, 2000, at, face);
         await BreakTrialObjectsAsync(a, run, o =>
         {
             var (forward, side) = CombatService.FacingOffset(o.Unit.X - boss.X, o.Unit.Z - boss.Z, face);
@@ -350,7 +352,10 @@ public sealed partial class RaidTrialsService
         if (place.AtBoss) raw.Add(new MapPoint(boss.X, boss.Y, boss.Z, boss.Face));
         foreach (var p in fighters)
             if (place.OnPlayers || place.OnMarked && marked.Contains(p.Role!.Id))
-                raw.Add(new MapPoint(p.Position.X, p.Position.Y, p.Position.Z, p.Face));
+            {
+                var (x, z) = Where(p); // under them now, not at their last walk report
+                raw.Add(new MapPoint(x, p.Position.Y, z, p.Face));
+            }
         return place.Inward <= 0 ? raw
             : [.. raw.Select(p => new MapPoint(p.X + (boss.X - p.X) * place.Inward, p.Y, p.Z + (boss.Z - p.Z) * place.Inward, p.Face))];
     }

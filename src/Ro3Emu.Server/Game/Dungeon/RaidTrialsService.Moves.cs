@@ -113,8 +113,8 @@ public sealed partial class RaidTrialsService
         }
         float radius = Math.Max(1, run.Trial.Radius);
         var fighters = Fighters(a);
-        GameSession[] caught = [.. fighters.Where(p => !run.Swept.Contains(p) && hunters.Any(o =>
-            MonsterService.Distance(o.Unit.X, o.Unit.Z, Where(p).X, Where(p).Z) <= radius))];
+        GameSession[] caught = [.. fighters.Where(p => !run.Swept.Contains(p) && Where(p) is var (x, z) && hunters.Any(o =>
+            MonsterService.Distance(o.Unit.X, o.Unit.Z, x, z) <= radius))];
         if (caught.Length == 0 || !TrialLive(a, run)) return;
         run.Swept.UnionWith(caught);
         await TrialOutcomeAsync(a, run, run.Trial.Fail with { Who = Who.Failing }, caught, fighters, 1);
@@ -181,7 +181,7 @@ public sealed partial class RaidTrialsService
         if (early.Length == 0) return;
         var fighters = Fighters(a);
         float radius = run.Trial.Radius;
-        GameSession[] caught = [.. fighters.Where(p => early.Any(o => InTrialArea(o, radius, Where(p).X, Where(p).Z)))];
+        GameSession[] caught = [.. fighters.Where(p => Where(p) is var (x, z) && early.Any(o => InTrialArea(o, radius, x, z)))];
         foreach (var o in early) o.Gone = true;
         foreach (var o in early) await _instances.RemovePropAsync(a.Room, o.Unit);
         if (caught.Length > 0 && TrialLive(a, run)) await TrialOutcomeAsync(a, run, run.Trial.Fail with { Who = Who.Failing }, caught, fighters, 1);

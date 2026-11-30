@@ -379,6 +379,7 @@ public sealed partial class RoleSessionService(
         {
             // The client cannot move now: what it reports later may not include distance covered meanwhile.
             SceneService.HoldWalk(session, clock.GetUtcNow().UtcDateTime, walking: false);
+            session.WorldState.Walking = false; // it cannot be moving on now
             return;
         }
         // A skill's 31112 moved the player: the client stops its walk and its perform agent puts the unit at the move's
@@ -395,6 +396,8 @@ public sealed partial class RoleSessionService(
         session.WorldState.WalkDir = float.IsFinite(walk.Dir) ? walk.Dir : walk.Face;
         session.WorldState.LastWalkUtc = clock.GetUtcNow().UtcDateTime; // also when the walk check is off
         session.WorldState.Walking = !walk.BStop && walk.SpeedRate > 0;
+        (session.WorldState.WalkFromX, session.WorldState.WalkFromZ) = (walk.Pos.X, walk.Pos.Z);
+        session.WorldState.WalkSpeedMps = float.IsFinite(walk.SpeedRate) ? session.Speed / 100f * Math.Clamp(walk.SpeedRate, 0, 1) : 0;
         positions.MarkDirty(session, urgent: walk.BStop); // Written lazily, never on the loop
         await systems.MovedAsync(session, walk);
     }

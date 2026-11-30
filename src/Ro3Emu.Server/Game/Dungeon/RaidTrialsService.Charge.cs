@@ -84,12 +84,13 @@ public sealed partial class RaidTrialsService
     {
         if (!TrialLive(a, run) || !Aimable(run, target)) return false;
         var boss = run.Boss;
-        float face = MonsterService.Angle(boss.X, boss.Z, Where(target).X, Where(target).Z);
+        var at = WherePoint(target);
+        float face = MonsterService.Angle(boss.X, boss.Z, at.X, at.Z);
         if (run.Trial.Show > 0)
         {
             await _combat.InterruptBossShowAsync(boss, run.ShowSession);
             run.ShowSession = await _combat.PlayBossShowAsync(boss, (int)run.Trial.Show, (int)PacedMs(charge.AtMs + 1000),
-                target.Position.Clone(), face);
+                at, face);
         }
         await WarnChargeAsync(run, charge, target);
         return true;
