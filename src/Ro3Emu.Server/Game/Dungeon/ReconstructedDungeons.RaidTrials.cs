@@ -21,9 +21,11 @@ public sealed partial class ReconstructedDungeons
     /// <see cref="Occupy"/> every object at once, <see cref="Collect"/> every object by walking into it, <see cref="Kill"/>
     /// every object (or the chosen one), <see cref="Carry"/> an object to the boss (touch it, then hit the boss),
     /// <see cref="Lure"/> the boss into an object's area (it stands there when the window closes), <see cref="Compose"/>
-    /// activates every circle in the order the party chooses so the boss replays their recorded skills in that order.
+    /// activates every circle in the order the party chooses so the boss replays their recorded skills in that order,
+    /// <see cref="Charge"/>: the boss charges each marked player down a lane, and an object on the lane stops it (the
+    /// players in the lane up to where it stops are caught; <see cref="RaidTrial.Charge"/>).
     /// </summary>
-    public enum TrialRule { Stand, Avoid, Shelter, Guard, Spread, Occupy, Collect, Kill, Carry, Lure, Compose }
+    public enum TrialRule { Stand, Avoid, Shelter, Guard, Spread, Occupy, Collect, Kill, Carry, Lure, Compose, Charge }
 
     /// <summary>Who an outcome reaches: the players who failed (or passed), everyone present, the marked players, or the
     /// players inside an object left at the end (a ghost ship's lane).</summary>
@@ -77,6 +79,15 @@ public sealed partial class ReconstructedDungeons
         /// <summary>When <see cref="Collide"/> is set, two objects of the same colour touching along their lanes vanish
         /// harmlessly (guide 1100102 "When bubbles of the same color touch, they disappear").</summary>
         public bool CancelSameColor { get; init; }
+
+        /// <summary>A destructible monster that walks to the boss (it never fights) and takes this long from where it
+        /// appears; one that gets within the trial's radius of the boss is gone, and the trial's fail outcome reaches the
+        /// players once for it (Baphomet's illusions, guide 1050903 "move toward the centre"). 0: it does not walk.</summary>
+        public int ApproachMs { get; init; }
+
+        /// <summary>A line effect from the boss to the object while it lives (custom data 64 Battle_TwoTargetLine; Baphomet's
+        /// 4399902 to his illusions). 0: none.</summary>
+        public int Tether { get; init; }
     }
 
     /// <summary>
@@ -100,6 +111,13 @@ public sealed partial class ReconstructedDungeons
     /// <paramref name="Show"/>, and executes each recorded step every <paramref name="StepMs"/> in the order the party
     /// activated the circles. <paramref name="StepTip"/> notifies a player when a circle registers.</summary>
     public sealed record TrialReplay(int Tip, int StepTip, long Show, int StepMs, IReadOnlyList<TrialReplayStep> Pool);
+
+    /// <summary>A <see cref="TrialRule.Charge"/> trial's charges: <paramref name="WarnEffect"/> (a rectangle from the boss
+    /// that keeps facing its target, the trial's width) is drawn toward every marked player at once; charge i starts
+    /// i x <paramref name="GapMs"/> in (its show and lane played again from the second on), takes its aim at
+    /// <paramref name="AimMs"/> (the warning's end) and runs down the lane at <paramref name="AtMs"/> on
+    /// <paramref name="Skill"/>'s displacement effect.</summary>
+    public sealed record TrialCharge(long Skill, int WarnEffect, int AimMs, int AtMs, int GapMs);
 
     /// <summary>
     /// One trial: it starts <paramref name="FirstMs"/> after the boss engages and then every <paramref name="EveryMs"/>, and
@@ -132,6 +150,12 @@ public sealed partial class ReconstructedDungeons
 
         /// <summary>Skills replayed in activation order after a <see cref="TrialRule.Compose"/> trial.</summary>
         public TrialReplay? Replay { get; init; }
+
+        /// <summary>The charges of a <see cref="TrialRule.Charge"/> trial.</summary>
+        public TrialCharge? Charge { get; init; }
+
+        /// <summary>The boss takes no damage while the trial runs (Baphomet at 20% HP, 4314474).</summary>
+        public bool Invulnerable { get; init; }
     }
 
     /// <summary>
@@ -169,6 +193,7 @@ public sealed partial class ReconstructedDungeons
         foreach (var trial in trials)
         {
             if (trial.Show > 0) own.Add(trial.Show);
+            if (trial.Charge is { Skill: > 0 } charge) own.Add(charge.Skill);
             AddOutcomeSkills(own, trial.Fail);
             AddOutcomeSkills(own, trial.Success);
             AddOutcomeSkills(own, trial.Collide);
@@ -244,11 +269,18 @@ public sealed partial class ReconstructedDungeons
             WarnEveryMs = Int(t, "warnEveryMs"),
             Collide = t.TryGetProperty("collide", out var collide) ? Outcome(collide) : null,
             Replay = t.TryGetProperty("replay", out var replay) ? Replay(replay) : null,
+            Charge = t.TryGetProperty("charge", out var charge) ? new TrialCharge(charge.GetProperty("skill").GetInt64(),
+                Int(charge, "warnEffect"), Int(charge, "aimMs"), Int(charge, "atMs"), Int(charge, "gapMs")) : null,
+            Invulnerable = boss.ValueKind == JsonValueKind.Object && Bool(boss, "invulnerable"),
         };
         if (trial.WindowMs <= 0 || trial.FirstMs <= 0 && trial.Hp.Count == 0 || trial.EveryMs is > 0 and < 10000)
             throw new InvalidOperationException($"Raid trial '{trial.Name}' has no window or no start.");
         if (trial.Rule == TrialRule.Compose && trial.Replay is not { Pool.Count: > 0 })
             throw new InvalidOperationException($"Compose trial '{trial.Name}' has no replay pool.");
+        if (trial.Rule == TrialRule.Charge && (trial.Charge is not { AtMs: > 0 } charges || trial.Marks <= 0 || trial.Width <= 0
+            || charges.AimMs is < 0 || charges.AimMs > charges.AtMs || trial.Marks > 1 && charges.GapMs <= charges.AtMs
+            || charges.AtMs + (trial.Marks - 1) * charges.GapMs >= trial.WindowMs))
+            throw new InvalidOperationException($"Charge trial '{trial.Name}' needs marks, a width and charges inside its window.");
         return trial;
     }
 
@@ -272,13 +304,15 @@ public sealed partial class ReconstructedDungeons
             throw new InvalidOperationException($"Raid trial object {npcs[0]} sweeps without a lane.");
         if (collide && !sweep)
             throw new InvalidOperationException($"Raid trial object {npcs[0]} collides without sweeping.");
+        if (Int(o, "approachMs") > 0 && (!Bool(o, "monster") || Bool(o, "still")))
+            throw new InvalidOperationException($"Raid trial object {npcs[0]} walks to the boss but is no moving monster.");
         return new TrialObject(npcs, place, Ints(o, "buffs"), Bool(o, "monster"), Int(o, "hits"), Bool(o, "match"),
             o.TryGetProperty("use", out var use) ? Enum.Parse<TrialUse>(use.GetString()!, ignoreCase: true) : TrialUse.None,
             Bool(o, "chosen"), Int(o, "markBuff"), Int(o, "markMs"),
             o.TryGetProperty("lane", out var lane) ? (lane[0].GetSingle(), lane[1].GetSingle()) : null)
         {
             Still = Bool(o, "still"), Sweep = sweep, Linked = Bool(o, "linked"),
-            Collide = collide, CancelSameColor = Bool(o, "cancelSameColor"),
+            Collide = collide, CancelSameColor = Bool(o, "cancelSameColor"), ApproachMs = Int(o, "approachMs"), Tether = Int(o, "tether"),
         };
     }
 

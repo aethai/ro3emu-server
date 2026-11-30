@@ -398,10 +398,10 @@ public sealed partial class CombatEffectsService
         var s = ctx.Caster;
         var (amount, result) = MonsterHitDamage(s, attacker, target, ctx.Row, ctx.Script);
         long beforeShield = amount;
-        amount = await _buffs.AbsorbAsync(target, amount);
+        if (!target.Invulnerable) amount = await _buffs.AbsorbAsync(target, amount); // a protected unit keeps its shield too
         long shieldDamage = beforeShield - amount;
         long beforeHp = target.Hp;
-        target.Hp = Math.Max(0, beforeHp - amount);
+        amount = target.Wound(amount);
         long effective = beforeHp - target.Hp;
         PetCombatService.RecordGuardianDamage(ctx.Action, target.Uid, amount);
         ctx.Dealt[target] = amount;

@@ -47,7 +47,7 @@ public sealed partial class CombatEffectsService
         var (damage, result) = skill is { } row ? Damage(MonsterFighter(source), MonsterFighter(target), row.Row)
             : (Math.Max(1, source.Template.Atk), DamageHitResult.Normal);
         damage = Math.Max(0, adjust(MonsterBuffDamage(source, skill?.Row, ScaleMonsterDamage(damage, source.DamageRatio))));
-        target.Hp = Math.Max(0, target.Hp - damage);
+        damage = target.Wound(damage);
         bool lethal = target.Hp == 0;
         var hit = new SkillHitInfo
         {
