@@ -94,10 +94,14 @@ public sealed class AuctionStore(AccountStore accounts)
     {
         long generation = _accounts.Caches.Current(WrittenCache.Auction);
         lock (_cacheLock)
+        {
+            // A write drops every type's list (and the self index built on it), not only the type asked again.
+            if (_ofTypeGeneration != generation) { _ofType.Clear(); _ofTypeGeneration = generation; }
             if (_ofType.TryGetValue(type, out var hit) && hit.Generation == generation) return hit.Items;
+        }
         var items = _accounts.ReadSync<List<Item>>(new AuctionReadPlan(AuctionReadKind.OfType, (long)type));
         lock (_cacheLock)
-            if (_accounts.Caches.Current(WrittenCache.Auction) == generation) _ofType[type] = (generation, items);
+            if (Enum.IsDefined(type) && _accounts.Caches.Current(WrittenCache.Auction) == generation) _ofType[type] = (generation, items);
         return items;
     }
 
@@ -107,6 +111,7 @@ public sealed class AuctionStore(AccountStore accounts)
     private readonly object _cacheLock = new();
     private (long Generation, IReadOnlyList<Item> Items)? _open;
     private readonly Dictionary<AuctionType, (long Generation, IReadOnlyList<Item> Items)> _ofType = [];
+    private long _ofTypeGeneration = -1;
 
     /// <summary>
     /// The lots of one type a role's self list (QuerySelfAuction) can show, in <see cref="ItemsOfType"/> order: for the
@@ -116,6 +121,7 @@ public sealed class AuctionStore(AccountStore accounts)
     /// </summary>
     public IReadOnlyList<Item> SelfCandidates(AuctionType type, long role)
     {
+        if (!Enum.IsDefined(type) || role <= 0) return []; // a client may send any number as the type
         var index = _selfIndex.GetValue(ItemsOfType(type), items => new SelfIndex(type, items));
         return type == AuctionType.Dungeon ? index.Unsettled : index.ByRole.GetValueOrDefault(role) ?? [];
     }
@@ -132,8 +138,8 @@ public sealed class AuctionStore(AccountStore accounts)
             foreach (var item in items)
             {
                 if (type == AuctionType.Dungeon) { if (item.State != AuctionState.Settled) Unsettled.Add(item); continue; }
-                Add(item.Owner, item);
-                foreach (long role in item.Joined) if (role != item.Owner) Add(role, item);
+                if (item.Owner > 0) Add(item.Owner, item); // a lot nobody bid on or bought has no owner
+                foreach (long role in item.Joined) if (role > 0 && role != item.Owner) Add(role, item);
             }
         }
 
