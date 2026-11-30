@@ -155,6 +155,20 @@ public sealed partial class ChatService
             await session.SendGameRawAsync(GmCommands.ClientDiagnosticsMsg, System.Text.Encoding.UTF8.GetBytes(_cooldownCommand));
     }
 
+    /// <summary>Seven-day private chat lines (<see cref="PrivateChatStore"/>); set at startup, null in bare test hosts.</summary>
+    public PrivateChatStore? PrivateChats { get; set; }
+
+    private async Task HandOverMissedAsync(GameSession session, long friendId)
+    {
+        if (PrivateChats == null || session.Role is not { } role) return;
+        foreach (var message in PrivateChats.Undelivered(role.Id, friendId))
+        {
+            // Marked before the push: a second history request while this one awaits must not hand it over again.
+            PrivateChats.MarkDelivered(role.Id, message.MessageId);
+            await DownAsync(session, Cmd.NotifyNewText, new NotifyNewTextChatMessage { Msg = message });
+        }
+    }
+
     public void OnRoleLeft(GameSession session)
     {
         lock (_sync)
@@ -343,9 +357,14 @@ public sealed partial class ChatService
                 break;
 
             case Cmd.GetHistory:
-                // No history kept: answer with both lists absent (one present and one absent makes the Lua index nil).
+                // Answered with both lists absent: NW_GameServerHandler decodes with no_decode_default_array, so a reply
+                // with text lines and no audio list makes LC_DAL_Chat.OnGetHistoryMessageResponse index pairs(nil).
                 var history = GetHistoryMessageRequest.Parser.ParseFrom(body.Span);
                 await DownAsync(session, cmd, new GetHistoryMessageResponse { ChatResult = true, TargetId = history.TargetId, ChatType = history.ChatType });
+                // LC_FriendHelper.GetAllFriendChatHistory asks this for every friend once the friends load: whispers that
+                // friend sent while this role was offline (a gift card included) arrive now as new private lines, once.
+                if (history.ChatType == ChatTypePrivate && long.TryParse(history.TargetId, NumberStyles.Integer, CultureInfo.InvariantCulture, out long friendId))
+                    await HandOverMissedAsync(session, friendId);
                 break;
 
             case Cmd.DeleteHistory:
@@ -456,6 +475,8 @@ public sealed partial class ChatService
             return;
         }
         if (req.ChatType != ChatTypePrivate) Remember(message, sender);
+        else if (long.TryParse(req.ReceiveId, NumberStyles.Integer, CultureInfo.InvariantCulture, out long whisperTarget) && whisperTarget != sender.Role.Id)
+            PrivateChats?.Add(message, sender.Role.Id, whisperTarget, delivered: recipients.Count > 1);
         _log.LogInformation("Chat {Name} -> {Target} ({Count} recipient(s)): {Text}", sender.Role.Name, req.ReceiveId, recipients.Count, req.Content);
 
         await DownAsync(sender, Cmd.SendText, new SendTextChatMessageResponse { ChatResult = true, Msg = message });

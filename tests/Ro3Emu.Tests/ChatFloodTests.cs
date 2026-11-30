@@ -1,3 +1,5 @@
+using System.Globalization;
+using Google.Protobuf;
 using Microsoft.Extensions.Options;
 using Romsg;
 using Ro3Emu.Bot;
@@ -114,13 +116,45 @@ public sealed class ChatFloodTests
         var notice = SystemBoardCastMsgNtf.Parser.ParseFrom((await spammer.Inbox.WaitAsync(
             e => e.IsGame(1022) && SystemBoardCastMsgNtf.Parser.ParseFrom(e.Body).ChatId == ChatService.MutedChat, Wait)).Body);
         Assert.Equal(ChatParamType.ChatParamTimestamp, notice.ParamList[1].Type);
-        Assert.True(long.Parse(notice.ParamList[1].Params[0], System.Globalization.CultureInfo.InvariantCulture) > DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        Assert.True(long.Parse(notice.ParamList[1].Params[0], CultureInfo.InvariantCulture) > DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         Assert.Contains(spammer.Inbox.Snapshot(), e => SendResult(e) == false);
 
         // The GM's lines all go out; by the time the last arrives the spammer's refused line would have too.
         for (int i = 0; i < 5; i++) await gm.SendChatAsync(world, 2, "gm " + i);
         await reader.Inbox.WaitAsync(e => Line(e, "gm 4"), Wait);
         Assert.DoesNotContain(reader.Inbox.Snapshot(), e => Line(e, "three"));
+    }
+
+    [Fact] // #746: a whisper (a gift card) sent while the friend was offline arrives once, on its history request for that friend
+    public async Task AMissedWhisperArrivesOnceWithTheFriendsHistoryRequest()
+    {
+        await using var host = await SyntheticHost.StartAsync();
+        long readerId;
+        await using (var away = await host.InWorldAsync("Reader")) readerId = (long)away.Self!.Uuid;
+        await using var sender = await host.InWorldAsync("Sender");
+        await sender.SendChatAsync(readerId.ToString(CultureInfo.InvariantCulture), 1, "gift card");
+        await sender.Inbox.WaitAsync(e => SendResult(e) == true, Wait);
+
+        await using var reader = await host.InWorldAsync("Reader", create: false);
+        async Task AskHistoryAsync()
+        {
+            var body = new Tencent.IM.GetHistoryMessageRequest
+            { TargetId = ((long)sender.Self!.Uuid).ToString(CultureInfo.InvariantCulture), ChatType = 1, Count = 10 }.ToByteArray();
+            var frame = new byte[8 + body.Length];
+            BitConverter.TryWriteBytes(frame, 11u); // GET_HISTORY_MESSAGE
+            body.CopyTo(frame, 8);
+            await reader.SendGameBytesAsync(ChatService.TunnelUp, frame);
+        }
+        await AskHistoryAsync();
+        await reader.Inbox.WaitAsync(e => Line(e, "gift card"), Wait);
+        // The reply carries no lists: text lines without an audio list break the client's history handler.
+        var reply = await reader.Inbox.WaitAsync(e => e.IsGame(ChatService.TunnelDown) && e.Body.Length >= 8 && BitConverter.ToUInt32(e.Body, 0) == 11, Wait);
+        Assert.Empty(Tencent.IM.GetHistoryMessageResponse.Parser.ParseFrom(reply.Body.AsSpan(8)).MsgList);
+
+        await AskHistoryAsync(); // once only
+        await reader.Inbox.WaitAsync(e => e.IsGame(ChatService.TunnelDown) && e.Body.Length >= 8 && BitConverter.ToUInt32(e.Body, 0) == 11
+            && !ReferenceEquals(e, reply), Wait);
+        Assert.Single(reader.Inbox.Snapshot(), e => Line(e, "gift card"));
     }
 
     private static bool Line(BotEvent e, string text) => e.IsGame(ChatService.TunnelDown) && e.Body.Length >= 8
