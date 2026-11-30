@@ -322,6 +322,15 @@ public sealed partial class CombatEffectsService
         return session;
     }
 
+    /// <summary>Sends a WarningRange effect (31119) at <paramref name="at"/> turned to <paramref name="angle"/> (Mirko's
+    /// replay decals 14780108-14780608 and Isti's per-player 5 m red circle 14722402).</summary>
+    internal Task PlayWarningRangeAsync(MonsterUnit boss, Vec3 at, float angle, int effectId, int skillId, long targetId = 0) =>
+        _world.ToUnitViewersAsync(boss, SkillEffect, new SkillEffectDisplayNotify
+        {
+            SourceId = boss.Uid, MasterId = boss.Uid, TargetId = targetId, EffectId = effectId,
+            EffectType = DisplayWarningRange, TargetPos = at.Clone(), Angle = ((angle % 360) + 360) % 360, SkillId = skillId,
+        });
+
     /// <summary>Ends a performance early (31103 Interrupted, its warnings cleared): the trial was solved.</summary>
     internal Task InterruptBossShowAsync(MonsterUnit boss, long session) => session <= 0 || boss.Dead ? Task.CompletedTask
         : _world.ToUnitViewersAsync(boss, SkillEnd, new SkillEndNotify

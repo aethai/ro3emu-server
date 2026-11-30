@@ -20,9 +20,10 @@ public sealed partial class ReconstructedDungeons
     /// player with a carrier beside), <see cref="Spread"/> (a marked player with nobody else beside). For the party:
     /// <see cref="Occupy"/> every object at once, <see cref="Collect"/> every object by walking into it, <see cref="Kill"/>
     /// every object (or the chosen one), <see cref="Carry"/> an object to the boss (touch it, then hit the boss),
-    /// <see cref="Lure"/> the boss into an object's area (it stands there when the window closes).
+    /// <see cref="Lure"/> the boss into an object's area (it stands there when the window closes), <see cref="Compose"/>
+    /// activates every circle in the order the party chooses so the boss replays their recorded skills in that order.
     /// </summary>
-    public enum TrialRule { Stand, Avoid, Shelter, Guard, Spread, Occupy, Collect, Kill, Carry, Lure }
+    public enum TrialRule { Stand, Avoid, Shelter, Guard, Spread, Occupy, Collect, Kill, Carry, Lure, Compose }
 
     /// <summary>Who an outcome reaches: the players who failed (or passed), everyone present, the marked players, or the
     /// players inside an object left at the end (a ghost ship's lane).</summary>
@@ -68,6 +69,14 @@ public sealed partial class ReconstructedDungeons
         /// <summary>A judged object whose NPC interaction still takes the player to the other object of its kind (Golden
         /// Thief Bug's two connected burrows, guide 1050101), unlike a <see cref="TrialUse.Warp"/> pickup.</summary>
         public bool Linked { get; init; }
+
+        /// <summary>A sweeping coloured object that collides with other colliding objects along their lanes: different
+        /// colours explode with the trial's <see cref="RaidTrial.Collide"/> outcome (Isti's bubbles, guide 1100102).</summary>
+        public bool Collide { get; init; }
+
+        /// <summary>When <see cref="Collide"/> is set, two objects of the same colour touching along their lanes vanish
+        /// harmlessly (guide 1100102 "When bubbles of the same color touch, they disappear").</summary>
+        public bool CancelSameColor { get; init; }
     }
 
     /// <summary>
@@ -78,6 +87,19 @@ public sealed partial class ReconstructedDungeons
     /// </summary>
     public sealed record TrialOutcome(TrialWho Who, int HpPercent, bool PerObject, int CapPercent, long Skill, int Buff, int BuffMs,
         int Say, long Stagger, int StaggerMs);
+
+    /// <summary>One recorded skill replayed by the boss after a <see cref="TrialRule.Compose"/> trial (Mirko's
+    /// DungeonLua_3020104 skills 14780101-14780601): <paramref name="Shape"/> is "rect" (length <paramref name="Radius"/>,
+    /// width <paramref name="Width"/>, turned <paramref name="YawDeg"/> from the boss), "circle" (<paramref name="Radius"/>),
+    /// or "ring" (<paramref name="InnerRadius"/> to <paramref name="Radius"/>), with optional server-started ground warning
+    /// <paramref name="WarnEffect"/> (14780108-14780608).</summary>
+    public sealed record TrialReplayStep(long Skill, int WarnEffect, int DelayMs, string Shape, float Radius, float Width,
+        float InnerRadius, float YawDeg, int HpPercent, int Buff, int BuffMs);
+
+    /// <summary>The replay phase after a <see cref="TrialRule.Compose"/> trial: announces <paramref name="Tip"/>, plays
+    /// <paramref name="Show"/>, and executes each recorded step every <paramref name="StepMs"/> in the order the party
+    /// activated the circles. <paramref name="StepTip"/> notifies a player when a circle registers.</summary>
+    public sealed record TrialReplay(int Tip, int StepTip, long Show, int StepMs, IReadOnlyList<TrialReplayStep> Pool);
 
     /// <summary>
     /// One trial: it starts <paramref name="FirstMs"/> after the boss engages and then every <paramref name="EveryMs"/>, and
@@ -95,7 +117,22 @@ public sealed partial class ReconstructedDungeons
         IReadOnlyDictionary<int, int> TipByCount, string TipParam, int WindowMs, bool Hold, long Show, IReadOnlyList<int> Colors, bool Assign,
         int Marks, int MarkBuff, (int Buff, int Ms, int Say) Carry, TrialRule Rule, float Radius, float Width, float Depth,
         IReadOnlyList<TrialObject> Objects, TrialOutcome Fail, TrialOutcome? Success, IReadOnlyList<long> Breakers,
-        IReadOnlyList<TrialCast> Casts);
+        IReadOnlyList<TrialCast> Casts)
+    {
+        /// <summary>An EffectData warning drawn at each marked player's position (or every fighter's) when the trial starts
+        /// (Isti's 5 m per-player red circle 14722402).</summary>
+        public int WarnEffect { get; init; }
+
+        /// <summary>Optional interval (ms) to redraw <see cref="WarnEffect"/> at live player positions during the window
+        /// when the warning effect's own duration is shorter than the window (14722402 lasts 2 s).</summary>
+        public int WarnEveryMs { get; init; }
+
+        /// <summary>Outcome when two <see cref="TrialObject.Collide"/> objects of different colours meet along their lanes.</summary>
+        public TrialOutcome? Collide { get; init; }
+
+        /// <summary>Skills replayed in activation order after a <see cref="TrialRule.Compose"/> trial.</summary>
+        public TrialReplay? Replay { get; init; }
+    }
 
     /// <summary>
     /// A boss skill during a trial's window, every <paramref name="EveryMs"/> at a random player: cast from the boss's set,
@@ -132,12 +169,13 @@ public sealed partial class ReconstructedDungeons
         foreach (var trial in trials)
         {
             if (trial.Show > 0) own.Add(trial.Show);
-            if (trial.Fail.Skill > 0) own.Add(trial.Fail.Skill);
-            if (trial.Fail.Stagger > 0) own.Add(trial.Fail.Stagger);
-            if (trial.Success is { } success)
+            AddOutcomeSkills(own, trial.Fail);
+            AddOutcomeSkills(own, trial.Success);
+            AddOutcomeSkills(own, trial.Collide);
+            if (trial.Replay is { } replay)
             {
-                if (success.Skill > 0) own.Add(success.Skill);
-                if (success.Stagger > 0) own.Add(success.Stagger);
+                if (replay.Show > 0) own.Add(replay.Show);
+                foreach (var step in replay.Pool) if (step.Skill > 0) own.Add(step.Skill);
             }
         }
         foreach (var trial in trials)
@@ -146,6 +184,13 @@ public sealed partial class ReconstructedDungeons
             foreach (long breaker in trial.Breakers) own.Remove(breaker);
         }
         return own.Count > 0 ? own.ToFrozenSet() : [];
+    }
+
+    private static void AddOutcomeSkills(HashSet<long> own, TrialOutcome? outcome)
+    {
+        if (outcome == null) return;
+        if (outcome.Skill > 0) own.Add(outcome.Skill);
+        if (outcome.Stagger > 0) own.Add(outcome.Stagger);
     }
 
     private void LoadRaidTrials()
@@ -193,11 +238,26 @@ public sealed partial class ReconstructedDungeons
             boss.ValueKind == JsonValueKind.Object && boss.TryGetProperty("breakers", out var breakers)
                 ? [.. breakers.EnumerateArray().Select(v => v.GetInt64())] : [],
             boss.ValueKind == JsonValueKind.Object && boss.TryGetProperty("casts", out var casts)
-                ? [.. casts.EnumerateArray().Select(Cast)] : []);
+                ? [.. casts.EnumerateArray().Select(Cast)] : [])
+        {
+            WarnEffect = Int(t, "warnEffect"),
+            WarnEveryMs = Int(t, "warnEveryMs"),
+            Collide = t.TryGetProperty("collide", out var collide) ? Outcome(collide) : null,
+            Replay = t.TryGetProperty("replay", out var replay) ? Replay(replay) : null,
+        };
         if (trial.WindowMs <= 0 || trial.FirstMs <= 0 && trial.Hp.Count == 0 || trial.EveryMs is > 0 and < 10000)
             throw new InvalidOperationException($"Raid trial '{trial.Name}' has no window or no start.");
+        if (trial.Rule == TrialRule.Compose && trial.Replay is not { Pool.Count: > 0 })
+            throw new InvalidOperationException($"Compose trial '{trial.Name}' has no replay pool.");
         return trial;
     }
+
+    private static TrialReplay Replay(JsonElement r) => new(Int(r, "tip"), Int(r, "stepTip"), Int(r, "show"),
+        Math.Max(500, Int(r, "stepMs")), [.. r.GetProperty("pool").EnumerateArray().Select(ReplayStep)]);
+
+    private static TrialReplayStep ReplayStep(JsonElement s) => new(s.GetProperty("skill").GetInt64(), Int(s, "warnEffect"),
+        Int(s, "delayMs"), s.GetProperty("shape").GetString() ?? "circle", Float(s, "radius"), Float(s, "width"),
+        Float(s, "innerRadius"), Float(s, "yawDeg"), Int(s, "hpPercent"), Int(s, "buff"), Int(s, "buffMs"));
 
     private static TrialObject Object(JsonElement o)
     {
@@ -207,14 +267,18 @@ public sealed partial class ReconstructedDungeons
         var place = new TrialPlace(Longs(at, "points"), Longs(at, "regions"), Int(at, "group"), Bool(at, "onMarked"), Bool(at, "onPlayers"),
             Bool(at, "atBoss"), Int(at, "count"), Int(at, "perPlayer"), Int(at, "min"), at.TryGetProperty("max", out var max) ? max.GetInt32() : int.MaxValue,
             Float(at, "inward"));
-        if (Bool(o, "sweep") && !o.TryGetProperty("lane", out _))
+        bool sweep = Bool(o, "sweep"), collide = Bool(o, "collide");
+        if (sweep && !o.TryGetProperty("lane", out _))
             throw new InvalidOperationException($"Raid trial object {npcs[0]} sweeps without a lane.");
+        if (collide && !sweep)
+            throw new InvalidOperationException($"Raid trial object {npcs[0]} collides without sweeping.");
         return new TrialObject(npcs, place, Ints(o, "buffs"), Bool(o, "monster"), Int(o, "hits"), Bool(o, "match"),
             o.TryGetProperty("use", out var use) ? Enum.Parse<TrialUse>(use.GetString()!, ignoreCase: true) : TrialUse.None,
             Bool(o, "chosen"), Int(o, "markBuff"), Int(o, "markMs"),
             o.TryGetProperty("lane", out var lane) ? (lane[0].GetSingle(), lane[1].GetSingle()) : null)
         {
-            Still = Bool(o, "still"), Sweep = Bool(o, "sweep"), Linked = Bool(o, "linked"),
+            Still = Bool(o, "still"), Sweep = sweep, Linked = Bool(o, "linked"),
+            Collide = collide, CancelSameColor = Bool(o, "cancelSameColor"),
         };
     }
 
