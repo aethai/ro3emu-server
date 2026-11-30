@@ -389,7 +389,7 @@ public sealed partial class MountService : IGameTicker
         _lastTick = time.Now;
         // Combat/death can invalidate riding without a MountService event. Preserve that small gate for
         // riders only; expiry itself is handled by the removable deadline above.
-        foreach (var s in _sessions.All().Where(s => s.Role != null && s.Mounts != null && Rider(s) != 0))
+        foreach (var s in _sessions.All().Where(s => s.Role != null && s.Mounts != null && Rider(s) != 0 && !Bots.BotBrain.Sleeps(s)))
         {
             var lease = _deadlines.Capture(s);
             _loop.PostOwned(s, () => ReconcileCoreAsync(s, lease));

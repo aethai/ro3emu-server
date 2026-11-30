@@ -587,6 +587,7 @@ public sealed partial class BuffService : IGameTicker
         SweepDecay(now);
         foreach (var s in _sessions.All())
         {
+            if (Bots.BotBrain.Sleeps(s)) continue; // A sleeping solo-world bot (Game/Bots) is frozen with its map: its timers wait for it to wake.
             // Every session, every tick: copy the list only when something in it has expired.
             if (AnyExpired(s.Buffs, now))
                 foreach (var b in s.Buffs.Where(b => b.ExpireMs <= now).ToList()) ExpireOnce(b, "buff expiration", () => RemoveAsync(s, b), owner: s);
