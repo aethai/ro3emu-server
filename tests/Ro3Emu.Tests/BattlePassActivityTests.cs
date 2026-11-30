@@ -172,6 +172,36 @@ public sealed class BattlePassActivityTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task Pass200FreeLevel27GrantsARolledBlueCardInsteadOfPlaceholder()
+    {
+        var data = Service<GameData>();
+        var regularBlueCards = Ro3Emu.Server.Data.Config.DropGroupConfig.Get(data, AwardService.BlueCardDropGroupId)
+            .Where(r => r.Weights > 0)
+            .Select(r => (int)r.DropItem)
+            .ToHashSet();
+
+        await using var alice = await InWorld("PassCardAlice");
+        await Gm(alice, "!lvl 99");
+        await Reconcile(alice);
+        Assert.Equal(0, (await Common(alice, new CommonActivityReq
+        {
+            ActivityId = 200, BattlePassBuyLevel = new BattlePassBuyLevelReq { Count = 27 },
+        })).Result);
+        var claim = await Common(alice, new CommonActivityReq
+        {
+            ActivityId = 200, BattlePassClaimReward = new BattlePassClaimRewardReq { RewardType = 0, Levels = { 27 } },
+        });
+        Assert.Equal(0, claim.Result);
+        Assert.Equal(27, Assert.Single(claim.BattlePassClaimReward.ClaimedLevels));
+
+        var items = Service<ItemStore>().Load(Session(alice).Role!.Id);
+        Assert.DoesNotContain(items, i => i.Entry == AwardService.BlueCardPlaceholderItemId);
+        var card = Assert.Single(items, i => regularBlueCards.Contains(i.Entry));
+        Assert.Equal(3, card.Pack);
+        Assert.Equal(0, card.BindType);
+    }
+
+    [ClientDataFact]
     public async Task MonthCardClaimsEachOwnedCardOncePerLocalDayAndExpires()
     {
         var alice = await InWorld("Alice");

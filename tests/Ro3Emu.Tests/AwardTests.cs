@@ -522,6 +522,43 @@ public sealed class AwardTests : IAsyncLifetime
         Assert.Equal(state.Granted, CatchUpState("TopAlice").Granted);
     }
 
+    [ClientDataFact]
+    public async Task BlueCardPlaceholderAwardRollsRegularBlueCardAndMigratesLegacyBagCopies()
+    {
+        var data = _app.Services.GetRequiredService<GameData>();
+        var regularBlueCards = Ro3Emu.Server.Data.Config.DropGroupConfig.Get(data, AwardService.BlueCardDropGroupId)
+            .Where(r => r.Weights > 0)
+            .Select(r => (int)r.DropItem)
+            .ToHashSet();
+        Assert.Equal(77, regularBlueCards.Count);
+
+        await using var bot = await InWorld("BlueCardAlice");
+        var session = _app.Services.GetRequiredService<SessionRegistry>().All().Single(s => s.Role?.Name == "BlueCardAlice");
+        var awards = new AwardService(data);
+        for (int i = 0; i < 20; i++)
+        {
+            var plan = awards.Resolve(session, 100087);
+            Assert.Equal(AwardService.BlueCardPlaceholderAwardId, plan.AwardId);
+            var grant = Assert.Single(plan.Grants);
+            Assert.Contains(grant.Entry, regularBlueCards);
+            Assert.Equal(1, grant.Count);
+            Assert.Equal(0, grant.BindType);
+        }
+
+        long role = session.Role!.Id;
+        var store = _app.Services.GetRequiredService<ItemStore>();
+        store.Insert(role, new InvItem { Entry = AwardService.BlueCardPlaceholderItemId, Stack = 1, Pack = 1, Sort = 99 });
+        await bot.SwitchRoleAsync();
+        await bot.EnterWorldAsync(role); await WorldSettle.StallsAsync(_app.Services);
+
+        var saved = store.Load(role);
+        Assert.DoesNotContain(saved, i => i.Entry == AwardService.BlueCardPlaceholderItemId);
+        var card = Assert.Single(saved, i => regularBlueCards.Contains(i.Entry));
+        Assert.Equal(3, card.Pack);
+        Assert.Equal(0, card.BindType);
+        Assert.True(session.Profile.Library?.Cards.ContainsKey(card.Entry));
+    }
+
     private RoleProgress Progress(string name) =>
         _app.Services.GetRequiredService<SessionRegistry>().All().Single(s => s.Role?.Name == name).Progress!;
 
