@@ -71,6 +71,9 @@ public sealed partial class BuffService : IGameTicker
         SleepGroup = 9022, SilenceGroup = 9023, RootGroup = 9024, BlindGroup = 9025, SuperArmorGroup = 9031,
         ControlImmunityGroup = 9032, DebuffImmunityGroup = 9033;
 
+    /// <summary>Lua_GameDefine.enum_BuffStackType.NotStackAndCover: a new one covers the old.</summary>
+    private const int NotStackAndCover = 4;
+
     // Inferred: these exact buff groups are named Stun/Sleep/Silence/Frozen/Petrify/Root/Knock-Up/Invincible; matching
     // SpecialStatusConfig rows (_kName 眩晕/睡眠/沉默/冰冻/石化/定身/击飞/无敌) specify forbidden actions, applied as the
     // data gives them. No general category interpreter was recovered. Group 12003 (category 24, applied by no skill)
@@ -137,6 +140,8 @@ public sealed partial class BuffService : IGameTicker
         public double AttributeMultiplier { get; init; } = 1;
         public bool StackShield { get; init; }
         public bool UntilSpent { get; init; }
+        /// <summary>A skill cast again while its "cover" buff lives reaches the client as a new buff (new GUID), so its effect plays again.</summary>
+        public bool Renew { get; init; }
     }
 
     /// <summary>Place or refresh a validated buff. Zero-time source rows retain the previous 60s fallback (inferred).</summary>
@@ -157,7 +162,12 @@ public sealed partial class BuffService : IGameTicker
     /// <paramref name="shieldPerPile"/> to the live shield, up to one per pile (inferred).</summary>
     internal Task AddSkillShieldAsync(GameSession p, int configId, int durationMs, long sourceId, long shieldPerPile) =>
         AddCoreAsync(p, configId, durationMs, sourceId, null,
-            new BuffAddOptions { ShieldAmount = shieldPerPile, StackShield = true });
+            new BuffAddOptions { ShieldAmount = shieldPerPile, StackShield = true, Renew = true });
+
+    /// <summary>Apply a player skill's buff. Cast again while it is live, it reaches the client as a new buff (see
+    /// <see cref="BuffAddOptions.Renew"/> in <see cref="AddCoreAsync"/>), so its sound and effect play again.</summary>
+    internal Task AddSkillBuffAsync(GameSession p, int configId, int durationMs, long sourceId) =>
+        AddCoreAsync(p, configId, durationMs, sourceId, null, new BuffAddOptions { Renew = true });
 
     internal Task AddGuardianAsync(GameSession p, int configId, int durationMs, long sourceId, long shieldAmount = 0,
         bool shieldDebuffImmunity = false, int hpFloorBasisPoints = 0, double attributeMultiplier = 1) =>
@@ -191,10 +201,26 @@ public sealed partial class BuffService : IGameTicker
             ? Math.Min(maxStack, existing.PileCount + 1) : 1);
         // LC_Buff_System.UpdateBuffData copies a known GUID's times, stack and source, never its config: a new level under the old GUID would keep the old row on the client.
         if (existing != null && existing.ConfigId != configId) { await RemoveAsync(p, existing); existing = null; }
+        long guid = existing?.Guid ?? Interlocked.Increment(ref _guids);
+        // LC_Buff_Component._onAddBuff replays a known GUID's start effect and sound only for _iStackType 5 ResetTime; for 4
+        // NotStackAndCover (most skill buffs) it only updates the timer. (inferred) A skill cast again while its cover buff lives is
+        // told as the old buff ending (its finish effect plays, as a cover replaces it) and a new GUID starting. ResetTime and the
+        // other types keep their GUID, and ticking and halo buffs too (their timers are keyed by it).
+        if (options.Renew && existing != null && stackType == NotStackAndCover && pile == 1 && Visible(existing)
+            && !Rules.Periodic.ContainsKey(configId) && !Rules.Halos.ContainsKey(configId))
+        {
+            _immunityCharges.Remove((ulong)existing.Guid); // the new GUID starts with its full charges
+            await ToPlayerAndViewersAsync(p, BuffRemove, new BuffRemoveNotify { UnitId = p.Role.Id, BuffGuids = { existing.Guid } });
+            await ToPlayerAndViewersAsync(p, AoiAttrChange, new AOIAttrChange
+            {
+                EntityUuid = (ulong)p.Role.Id, BuffInfo = new AoIBuffInfo { RemoveBuffs = { existing.Guid } },
+            });
+            guid = Interlocked.Increment(ref _guids);
+        }
         IEnumerable<(long Id, double Value)> pairs = GameData.Pairs(row, "_kChangeAttri");
         if (SourceAttributes != null) pairs = SourceAttributes(sourceId, row, [.. pairs]);
         var changes = pairs.Select(c => (c.Id, c.Value * pile * options.AttributeMultiplier)).ToList();
-        var buff = new ActiveBuff(existing?.Guid ?? Interlocked.Increment(ref _guids), configId,
+        var buff = new ActiveBuff(guid, configId,
             now + durationMs, durationMs, changes, sourceId, pile, StateOrdinal: StateFor(configId, group, options.GuardianOwned),
             ShieldRemaining: options.StackShield ? SkillShieldRules.Stacked(LiveShield(existing), options.ShieldAmount, pile) : Math.Max(0, options.ShieldAmount),
             IsGuardianOwned: options.GuardianOwned, ShieldDebuffImmunity: options.ShieldDebuffImmunity, HpFloorBasisPoints: options.HpFloorBasisPoints,
@@ -341,6 +367,7 @@ public sealed partial class BuffService : IGameTicker
     public async Task RemoveAsync(GameSession p, ActiveBuff buff)
     {
         if (p.Role == null || !p.Buffs.Remove(buff)) return;
+        _immunityCharges.Remove((ulong)buff.Guid);
         // Totem reconciliation during role loading rebuilds the snapshot before the new unit exists.
         if (buff.IsTotemOwned && p.SceneLoading)
         {
