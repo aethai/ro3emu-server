@@ -238,7 +238,7 @@ public sealed class TotemEffects : IGameTicker
         long now = _loop.NowMs;
         if (now < _nextShieldSweepMs) return;
         _nextShieldSweepMs = now + 500;
-        foreach (var s in _sessions.All().Where(s => s.Role != null))
+        foreach (var s in _sessions.All().Where(s => s.Role != null && !Bots.BotBrain.Sleeps(s)))
         {
             var state = _runtime.GetOrCreateValue(s);
             bool expired;

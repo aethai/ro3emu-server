@@ -188,7 +188,7 @@ public sealed class StealthEffects : IGameTicker
         long now = _loop.NowMs;
         foreach (var s in _sessions.All())
         {
-            if (s.Role == null || s.Dead || s.SceneLoading
+            if (s.Role == null || s.Dead || s.SceneLoading || Bots.BotBrain.Sleeps(s)
                 || s.Buffs.FirstOrDefault(b => b.ExpireMs > now && b.ConfigId / 100 == RuwachGroup) is not { } ruwach
                 || BuffConfig.Get(_data, ruwach.ConfigId) is not { LogicData: [var hitId, ..] }
                 || SkillConfig.Get(_data, hitId) is not { } hit

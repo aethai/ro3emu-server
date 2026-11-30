@@ -17,7 +17,15 @@ public sealed partial class SkillService
     /// (inferred) Without that row the nearest one below it; the plan's other skills go back to their free level as a
     /// reset would, and a skill outside the career's tree is left out.
     /// </summary>
-    internal async Task<string> GmProfessionSkillsAsync(GameSession session, long profession)
+    internal Task<string> GmProfessionSkillsAsync(GameSession session, long profession) =>
+        ProfessionSkillsAsync(session, profession, fitPoints: false);
+
+    /// <summary>A solo world's bot takes its school's build as the client's recommend button gives it (<see cref="AllocateBuild"/>
+    /// fits a row that costs more points than the job level earned), so no recommended row leaves it without skills.</summary>
+    internal Task<string> SeedProfessionSkillsAsync(GameSession session, long profession) =>
+        ProfessionSkillsAsync(session, profession, fitPoints: true);
+
+    private async Task<string> ProfessionSkillsAsync(GameSession session, long profession, bool fitPoints)
     {
         string reply;
         bool learned = false;
@@ -25,7 +33,7 @@ public sealed partial class SkillService
         {
             var plans = Build(session);
             var candidate = CharacterService.GenreCloneProgress(session.Progress!);
-            var staged = StageProfessionBuild(session, plans, candidate, profession, fitPoints: false);
+            var staged = StageProfessionBuild(session, plans, candidate, profession, fitPoints);
             if (staged.Row is not { } row) return $"Profession {profession} has no skill build up to job rank {Rank(session.Progress!.Career)}.";
             if (staged.Code != 0) reply = $"Skill build {row.Id} refused (error {staged.Code}).";
             else

@@ -18,7 +18,7 @@ internal sealed partial class BotRoster(AccountStore accounts, RoleStore roles, 
     internal const int NameAttempts = 20;
 
     /// <summary>A bot that can log in, and the hair it wears (<see cref="BotLooks"/>; 0: whatever the server gave it).</summary>
-    internal sealed record Member(string Account, long RoleId, int Hair);
+    internal sealed record Member(string Account, long RoleId, int Hair, BotProfiles.Profile Profile);
 
     internal static string Account(int index) => $"{AccountStore.BotAccountPrefix}{index + 1:D4}";
 
@@ -73,18 +73,22 @@ internal sealed partial class BotRoster(AccountStore accounts, RoleStore roles, 
             // A farmer stands at its own spawn point at every start (its fights moved it; bots save no position).
             if (role.SceneEntry != home || farms && MathF.Abs(role.X - spot.X) + MathF.Abs(role.Z - spot.Z) > 1)
                 roles.SavePosition(role.Id, home, spot.X, spot.Y, spot.Z, spot.Face);
-            return new Member(account, role.Id, BotLooks.Hair(data, index, role.Sex));
+            return new Member(account, role.Id, BotLooks.Hair(data, index, role.Sex), ProfileOf(index, farms));
         }
         int sex = new Random(index).Next(1, 3), hair = BotLooks.Hair(data, index, sex);
         for (int attempt = 0; attempt < NameAttempts; attempt++)
         {
             var role = await roles.CreateAsync(account, Area, BotNames.For(index, attempt), sex, NoviceCareer, hair,
                 home, spot.X, spot.Y, spot.Z, spot.Face);
-            if (role != null) return new Member(account, role.Id, hair);
+            if (role != null) return new Member(account, role.Id, hair, ProfileOf(index, farms));
         }
         LogNoName(log, account, NameAttempts);
         return null;
     }
+
+    /// <summary>A farmer of the early fields is a newcomer (a level-1 Novice); every other bot has the history of its profile.</summary>
+    private BotProfiles.Profile ProfileOf(int index, bool farms) =>
+        farms ? new(1, 1000, 1, 0) : BotProfiles.For(data, index);
 
     /// <summary>Where bot <paramref name="index"/> stands on <paramref name="home"/>: near its born point, always the same.</summary>
     private MapPoint? Spot(int index, long home)

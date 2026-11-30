@@ -1231,7 +1231,7 @@ public sealed partial class CombatService : IGameTicker
             long first = _regenSlot < 0 ? slot : Math.Max(_regenSlot + 1, slot - slots + 1);
             _regenSlot = slot;
             foreach (var s in _sessions.All())
-                if (s.Role != null)
+                if (s.Role != null && !Bots.BotBrain.Sleeps(s))
                 {
                     long phase = (s.Role.Id % slots + slots) % slots;
                     for (long k = first; k <= slot; k++)

@@ -188,7 +188,7 @@ public sealed class PassiveSkills : IGameTicker
         long now = _loop.NowMs;
         foreach (var s in _sessions.All())
         {
-            if (s.Role is not { } role || s.Dead || s.SceneLoading || AstralBodies(s) is not { EveryMs: > 0 } bodies) continue;
+            if (s.Role is not { } role || s.Dead || s.SceneLoading || Bots.BotBrain.Sleeps(s) || AstralBodies(s) is not { EveryMs: > 0 } bodies) continue;
             var state = _states.GetOrCreateValue(s);
             if (state.NextAstralMs == 0) state.NextAstralMs = now + bodies.EveryMs;
             if (now < state.NextAstralMs) continue;

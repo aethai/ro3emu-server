@@ -109,6 +109,7 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     private async Task<bool> EnterAsync(GameSession session, BotRoster.Member member, CancellationToken stop)
     {
         var select = new AccountLoginSelectRoleReq { Account = member.Account, AreaId = 1, Id = member.RoleId };
+        session.SetSlot(BotSeeder.Request, new BotSeeder.SeedRequest { Profile = member.Profile });
         await loop.InvokeAsync(async () =>
         {
             await sessions.SignInAsync(session, member.Account, register: true);

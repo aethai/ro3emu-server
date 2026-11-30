@@ -177,7 +177,12 @@ public sealed partial class TaskService
         var saved = _roles.LoadTasks(role.Id);
         session.Tasks = saved != null ? DBTaskInfo.Parser.ParseFrom(saved) : new DBTaskInfo();
         session.Activities.TaskRuntime = _roles.LoadTaskRuntime(role.Id) is { } runtime ? JsonSerializer.Deserialize<TaskRuntimeState>(runtime) ?? new() : new();
-        if (saved == null) Start(session);
+        if (session.GetSlot(ResumeSlot) != null)
+        {
+            session.SetSlot(ResumeSlot, null);
+            ResumeForLevel(session);
+        }
+        else if (saved == null) Start(session);
         // Drop ids the client cannot decode (an unknown id breaks the update it is in).
         foreach (var id in session.Tasks.Infos.Keys.Where(id => !_defs!.ContainsKey(id)).ToList()) session.Tasks.Infos.Remove(id);
         foreach (var id in session.Tasks.CompleteTaskNum.Keys.Where(id => !_defs!.ContainsKey(id)).ToList()) session.Tasks.CompleteTaskNum.Remove(id);
@@ -222,6 +227,61 @@ public sealed partial class TaskService
         }
         _log.LogInformation("{Name} predates quests: main story resumes at {Task}", session.Role!.Name, stop);
     }
+
+    /// <summary>Marks a bot given a history at this login (BotSeeder, before <see cref="LoginAsync"/>): its quests resume there.</summary>
+    private static readonly SessionSlot<object> ResumeSlot = new(clearOnRoleReset: true);
+
+    internal static void ResumeAtLogin(GameSession session) => session.SetSlot(ResumeSlot, new object());
+
+    /// <summary>
+    /// A solo world's bot given a history (Game/Bots/BotSeeder): the main story (the type 1 tasks and the type 18 NPC
+    /// deliveries between them, 10101010 to 10108262) delivered as far as its level, job and rank reach, without rewards as
+    /// <see cref="Start"/>'s resume; the first task it cannot have done is accepted. A task's gate is its _iCondition and
+    /// its base level, job change, skill point and job rank targets (101002, 104005, 104012, 101019). (inferred) Dungeon
+    /// and dialogue targets count as done: a player at that level has passed them. Tasks that follow, are done and give
+    /// nothing are settled in memory (no award transaction, no delivery hook feeding the pass), with one save.
+    /// </summary>
+    private void ResumeForLevel(GameSession session)
+    {
+        if (session.Tasks == null || session.Progress is not { } p || !Defs().ContainsKey(FirstTask)) return;
+        int rank = Data.Config.JobConfig.Get(_data, p.Career) is { } job ? (int)Math.Max(1, job.JobRank) : 1;
+        int delivered = 0;
+        for (long id = FirstTask; id != 0 && Reached(session, Defs()[id], p.Level, rank);)
+        {
+            session.Tasks.Infos[id] = NewInfo(id, Delivered);
+            session.Tasks.CompleteTaskNum[id] = 1;
+            delivered++;
+            id = _children!.GetValueOrDefault(id)?.FirstOrDefault(c => _defs![c].Type is 1 or 18) ?? 0;
+        }
+        for (int round = 0, settled; round < 64 && (settled = SettleSilently(session)) > 0; round++) delivered += settled;
+        TaskResumeLog.Resumed(_log, session.Role?.Name ?? "", p.Level, rank, delivered);
+    }
+
+    /// <summary>One pass: tasks that follow, are done and give nothing are delivered in memory; how many.</summary>
+    private int SettleSilently(GameSession session)
+    {
+        AcceptReady(session);
+        EvaluatePassive(session);
+        int settled = 0;
+        foreach (var info in session.Tasks!.Infos.Values.Where(i => i.Status is Running or Finished).ToList())
+        {
+            var def = Defs()[info.TaskId];
+            if (def.Exp != 0 || def.Award != 0 || !(def.Deliver == ReceiveAuto || DeliversItself(def)) || !Complete(session, def, info)) continue;
+            info.Status = Delivered;
+            session.Tasks.CompleteTaskNum[def.Id] = session.Tasks.CompleteTaskNum.GetValueOrDefault(def.Id) + 1;
+            settled++;
+        }
+        return settled;
+    }
+
+    private bool Reached(GameSession session, TaskDef def, int level, int rank) =>
+        (def.Condition == 0 || _functions.ConditionMet(session, def.Condition)) && def.Targets.All(t => t.Length < 2 || t[0] switch
+        {
+            TBaseLevel => level >= t[1],
+            TJobChange or TSkillPoints => rank >= 2,
+            TJobRank => rank >= t[1],
+            _ => true,
+        });
 
     // ---- client events ----
 
