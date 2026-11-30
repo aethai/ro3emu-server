@@ -58,8 +58,8 @@ public sealed class FriendGiftTests
         await using var alice = await host.InWorldAsync("MessageAlice");
         await using var bob = await host.InWorldAsync("MessageBob");
         long a = (long)alice.Self!.Uuid, b = (long)bob.Self!.Uuid;
-        await alice.MicroAsync("FriendService", "apply", new() { ["Uid"] = a.ToString(), ["Target"] = b.ToString() });
-        await bob.MicroAsync("FriendService", "accept", new() { ["Uid"] = b.ToString(), ["Applicant"] = a.ToString() });
+        await alice.MicroAsync("FriendService", "apply", new() { ["Uid"] = a.ToString(System.Globalization.CultureInfo.InvariantCulture), ["Target"] = b.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+        await bob.MicroAsync("FriendService", "accept", new() { ["Uid"] = b.ToString(System.Globalization.CultureInfo.InvariantCulture), ["Applicant"] = a.ToString(System.Globalization.CultureInfo.InvariantCulture) });
 
         // About 56 characters, longer than the 20 a player can type: it gets past the message check and only fails on the missing item.
         Assert.Equal(ErrorCodes.ItemsShort, await GiveAsync(alice, b, Gift, new string('x', 56)));
