@@ -35,7 +35,7 @@ public sealed partial class SkillCastingService
         var stats = _character.Stats(s);
         // An HP cost of half the max or more (Energy Release) is never paid; a smaller one only while half the HP stays.
         return !costs.Attrs.TryGetValue(AttributeId.Hp, out long hp)
-            || hp * 2 < stats[AttributeId.MaxHp] && stats[AttributeId.Hp] - hp >= stats[AttributeId.MaxHp] / 2;
+            || hp < stats[AttributeId.MaxHp] / 2 && stats[AttributeId.Hp] - hp >= stats[AttributeId.MaxHp] / 2;
     }
 
     /// <summary>

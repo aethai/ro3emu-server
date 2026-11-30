@@ -97,8 +97,10 @@ public sealed class SoloWorldFarmingTests
         var hunters = await server.OnLoopAsync(() => Task.FromResult(director.Online.Where(b => b.SceneEntry == 10111
             && b.Combat.SkillPlans?.SkillWheel?.WhellSkills.Any(w => w.Key is >= 1 and <= 6 && w.Value.SkillConfigId > 0) == true).ToArray()));
         Assert.NotEmpty(hunters);
+        var data = server.Service<Ro3Emu.Server.Data.GameData>();
         var wheel = await server.OnLoopAsync(() => Task.FromResult(hunters.ToDictionary(b => b,
-            b => b.Combat.SkillPlans!.SkillWheel.WhellSkills.Where(w => w.Key is >= 1 and <= 6).Select(w => w.Value.SkillConfigId).ToHashSet())));
+            b => b.Combat.SkillPlans!.SkillWheel.WhellSkills.Where(w => w.Key is >= 1 and <= 6).Select(w => w.Value.SkillConfigId)
+                .Where(id => Ro3Emu.Server.Data.Config.SkillConfig.Get(data, id) is { } row && !row.IsNormalAttack(data)).ToHashSet())));
         var character = server.Service<CharacterService>();
         character.DynamicProperties.Subscribe(_ => [(101, 1_000_000L), (2000, 1_000_000L)]); // no deaths: this test watches casts
         await server.OnLoopAsync(async () => { foreach (var b in hunters) await character.RefreshStatsAsync(b); });
