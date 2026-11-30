@@ -309,7 +309,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
     public async Task IstisConcertoRewardsTheMatchingBubbleAndPunishesTheOnesLeft()
     {
         int[] notes = [14720201, 14720501, 14720601, 14720701];
-        int[] bubbles = [14720013, 14720014, 14720015, 14720016];
+        int[] bubbles = [9000004, 9000005, 9000007, 9000006];
         await using var alice = await InWorld("Alice");
         var (instance, _) = await RaidFight(alice, 100101, 1, 3020101, 14720026);
         Pace(25); // 6.25 s concerto window: bubbles visibly move inward along their lanes
@@ -320,7 +320,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
         int mine = bubbles[Array.IndexOf(notes, note)];
         var shown = await UntilInRoom<SceneActorUnit>(instance, u => bubbles.Contains(u.NpcId), 4);
         Assert.Equal(4, shown.Length); // two per player, at least four
-        Assert.All(shown, b => Assert.Equal(mine, b.NpcId)); // alone, every bubble is of the note she holds
+        Assert.All(shown, b => { Assert.Equal(mine, b.NpcId); Assert.Equal(10, b.EntityType); }); // UT_Bullet matching her note
         var first = shown[0];
         // The bubble walks inward along its lane (31081).
         await Next(alice, 31081, MovementChangeNtf.Parser, m => m.Uid == first.Uid && m.MovementInfo?.MovementWalk?.Speed > 0);
@@ -388,9 +388,12 @@ public sealed class RaidTrialTests : IAsyncLifetime
             });
 
             // Trial 2: Bubble Burst crossing lanes. Party stays out of the way -> both pairs (152/163 and 62/53) collide -> 2 x 25% = 50%.
+            int[] unstableBubbles = [9000010, 9000011, 9000013, 9000012];
             Pace(35);
             await Gm(alice, "!raidtrial 2");
             await Tip(alice, 4609);
+            var burst = await UntilInRoom<SceneActorUnit>(instance, u => unstableBubbles.Contains(u.NpcId), 4);
+            Assert.All(burst, b => Assert.Equal(10, b.EntityType)); // UT_Bullet unstable bubble prefabs
             int aliceNote = await BuffOf(alice, notes);
             int bobNote = await BuffOf(bob, notes);
             Assert.NotEqual(0, aliceNote);
