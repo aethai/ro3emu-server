@@ -251,7 +251,7 @@ public sealed partial class SkillCastingService
         for (; index < step.Members.Count; index++, waited = false)
         {
             if (!ReferenceEquals(s.LineupRun, step.Run) || s.Dead || s.SceneLoading || s.Role == null || s.Progress == null
-                || s.SceneGeneration != step.Generation || s.WorldScene != step.WorldScene)
+                || s.SceneGeneration != step.Generation || s.WorldScene != step.WorldScene || Bots.BotBrain.Sleeps(s))
                 return;
             // Another cast still in its action (the player's own, pressed meanwhile) would refuse the member as busy:
             // the member waits for it once, then is skipped if a cast is still running (inferred).

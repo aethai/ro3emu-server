@@ -82,4 +82,50 @@ public sealed class SoloWorldFarmingTests
             "three farmers gained exp", TimeSpan.FromSeconds(90));
         Assert.Equal(0, server.Service<AccountStore>().BotWrites);
     }
+    [ClientDataFact]
+    public async Task HuntersCastTheirWheelSkillsAsTheClientsAutoBattle()
+    {
+        await using var server = await TestServer.StartClientAsync(o =>
+        {
+            o.SoloWorld.Bots = 12;
+            o.SoloWorld.Towns = [10100];
+            o.SoloWorld.Fields = [10111];
+            o.SoloWorld.FieldShare = 1;
+        });
+        var director = server.Service<BotDirector>();
+        await director.Started.WaitAsync(TimeSpan.FromSeconds(120));
+        var hunters = await server.OnLoopAsync(() => Task.FromResult(director.Online.Where(b => b.SceneEntry == 10111
+            && b.Combat.SkillPlans?.SkillWheel?.WhellSkills.Any(w => w.Key is >= 1 and <= 6 && w.Value.SkillConfigId > 0) == true).ToArray()));
+        Assert.NotEmpty(hunters);
+        var data = server.Service<Ro3Emu.Server.Data.GameData>();
+        var wheel = await server.OnLoopAsync(() => Task.FromResult(hunters.ToDictionary(b => b,
+            b => b.Combat.SkillPlans!.SkillWheel.WhellSkills.Where(w => w.Key is >= 1 and <= 6).Select(w => w.Value.SkillConfigId)
+                .Where(id => Ro3Emu.Server.Data.Config.SkillConfig.Get(data, id) is { } row && !row.IsNormalAttack(data)).ToHashSet())));
+        var character = server.Service<CharacterService>();
+        character.DynamicProperties.Subscribe(_ => [(101, 1_000_000L), (2000, 1_000_000L)]); // no deaths: this test watches casts
+        await server.OnLoopAsync(async () => { foreach (var b in hunters) await character.RefreshStatsAsync(b); });
+        // Beside each hunter a monster of its level that outlasts many casts (South Gate's own fall to one hit).
+        var monsters = server.Service<MonsterService>();
+        int npc = server.Service<WorldData>().Map(10111)!.SpawnGroups.SelectMany(g => g.Limits).Select(l => l.NpcId)
+            .First(id => monsters.Template(id) != null);
+        var template = monsters.Template(npc)!;
+        await server.OnLoopAsync(async () =>
+        {
+            foreach (var b in hunters)
+                await monsters.SpawnSingleAsync(10111, npc, new MapPoint(b.Position.X + 0.5f, b.Position.Y, b.Position.Z, 0), hpRatio: 1_000_000,
+                    customTemplate: template with { SpeedCm = 0, RoamDistance = 0, Level = b.Progress!.Level });
+        });
+        var cast = new Dictionary<GameSession, HashSet<int>>();
+
+        await using var player = await server.InWorldAsync("Watcher"); // the field wakes
+        await server.UntilAsync(() =>
+        {
+            foreach (var b in hunters)
+                if (b.SkillCast?.Request.SkillId is int id && wheel[b].Contains(id))
+                    (cast.TryGetValue(b, out var ids) ? ids : cast[b] = []).Add(id);
+            // The turn goes on through the fight: two of its skills, not only the one that opens it.
+            return cast.Count(c => c.Value.Count >= 2) >= Math.Min(3, hunters.Length);
+        }, "hunters cast two skills of their wheel", TimeSpan.FromSeconds(90));
+        Assert.Equal(0, server.Service<AccountStore>().BotWrites);
+    }
 }

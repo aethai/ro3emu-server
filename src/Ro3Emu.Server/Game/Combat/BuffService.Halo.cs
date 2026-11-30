@@ -75,6 +75,8 @@ public sealed partial class BuffService
             var halo = _halos[i];
             if (halo.Busy || now < halo.NextMs) continue;
             halo.NextMs = now + halo.Rule.TickMs;
+            // A sleeping solo-world bot's aura reaches nobody new until its map wakes.
+            if (Bots.BotBrain.Sleeps(halo.Carrier)) continue;
             var carried = CarrierBuff(halo, now);
             if (carried == null)
             {

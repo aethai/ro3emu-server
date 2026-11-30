@@ -1073,7 +1073,8 @@ public sealed partial class CombatEffectsService
             var owner = unit.OwnerSession;
             if (Now >= unit.ExpiresMs || owner.Role?.Id != unit.OwnerId || owner.SceneLoading || owner.Dead
                 || owner.WorldScene != unit.WorldScene || owner.SceneGeneration != unit.Cast.SceneGeneration
-                || !ReferenceEquals(owner.Attachment, unit.Cast.Attachment) || unit.Cast.Attachment?.Cancelled == true)
+                || !ReferenceEquals(owner.Attachment, unit.Cast.Attachment) || unit.Cast.Attachment?.Cancelled == true
+                || Bots.BotBrain.Sleeps(owner)) // a sleeping solo-world bot's field or trap ends with its map's sleep
             {
                 await RemoveSkillObjectAsync(unit);
                 return;

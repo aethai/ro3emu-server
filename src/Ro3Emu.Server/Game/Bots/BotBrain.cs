@@ -65,6 +65,7 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
         _now = time.Now;
         _awakeThisTick.Clear();
         if (director.Stopping) return;
+        if (_phase % FightPhases == 0) FightPass(time.Now);
         var bots = director.Online;
         int phase = _phase++ % Phases;
         int slice = (bots.Count - phase + Phases - 1) / Phases; // bots phase, phase + Phases, ...
@@ -265,6 +266,10 @@ internal sealed class BotMind
     /// <summary>Staged sitting at a wake; a staged farmer's first cast waits for this time.</summary>
     internal bool Sit { get; set; }
     internal TimeSpan CastAt { get; set; }
+    /// <summary>The wheel slot the auto battle's turn resumes at (BotSkills.Next).</summary>
+    internal int SkillSlot { get; set; }
+    /// <summary>The target's HP when the fight last made progress (<see cref="FightSince"/>); 0: not read yet.</summary>
+    internal long TargetHp { get; set; }
 
     /// <summary>Takes a plan made on a scratch mind (a wake's staging): everything but its own generation, which moves on.</summary>
     internal void Adopt(BotMind plan)
@@ -272,6 +277,7 @@ internal sealed class BotMind
         Generation++;
         (State, Until, Anchor, Path, Next, Cursor, LastStep) = (plan.State, plan.Until, plan.Anchor, plan.Path, plan.Next, plan.Cursor, plan.LastStep);
         (Target, Locked, FightSince, NextBreak, Reanchor) = (plan.Target, plan.Locked, plan.FightSince, plan.NextBreak, plan.Reanchor);
+        TargetHp = plan.TargetHp;
         (Place, Previous, Sit, CastAt) = (plan.Place, plan.Previous, plan.Sit, plan.CastAt);
     }
     internal TimeSpan Until { get; set; }
