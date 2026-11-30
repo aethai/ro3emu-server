@@ -10,6 +10,7 @@ internal static class BotComposition
     {
         if (options.SoloWorld.Bots <= 0) return;
         services.AddSingleton<BotServices>();
+        services.AddSingleton<BotSeeder>();
         services.AddSingleton<BotDirector>();
         services.AddHostedService(sp => sp.GetRequiredService<BotDirector>());
     }

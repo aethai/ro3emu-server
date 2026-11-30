@@ -14,7 +14,7 @@ namespace Ro3Emu.Server.Game.Bots;
 /// </summary>
 public sealed partial class BotDirector(IOptions<ServerOptions> options, AccountStore accounts, RoleStore roles, WorldData world,
     PublicLineManager lines, SessionRegistry sessions, GameMessageHandler messages, RoleSessionService roleSessions, GameLoop loop,
-    BotServices services, SceneService scenes, ILogger<BotDirector> log) : IHostedService, IDisposable
+    BotServices services, SceneService scenes, BotSeeder seeder, ILogger<BotDirector> log) : IHostedService, IDisposable
 {
     private BotBrain? _brain;
 
@@ -123,7 +123,9 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
         });
         // Handoff clears last, after the Loaded hooks (the wardrobe among them): the login has written all it writes.
         if (!await WaitAsync(() => session.Role != null && !session.SceneLoading && session.Handoff == null, stop)) return false;
+        bool seeded = await loop.InvokeAsync(() => SeedAsync(session, member));
         await loop.InvokeAsync(() => WearAsync(session, member.Hair));
+        if (seeded) await SettleAsync(member.RoleId, stop);
         await loop.InvokeAsync(() =>
         {
             _online.Add(session);
@@ -149,6 +151,32 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
         wear.AppearanceIds.Add(wardrobe.CurUseAppearances.Where(slot => slot.Key != RoleProto.HairSlot && slot.Value != 0).Select(slot => slot.Value));
         wear.AppearanceIds.Add(hair);
         return messages.HandleAsync(session, WardrobeService.Use, wear.ToByteArray());
+    }
+
+    /// <summary>
+    /// A new bot becomes the player its profile says (<see cref="BotSeeder"/>), once, during its login and under its own
+    /// role's reservation: the writes are a login's, not a sleeping bot's, and no other role or the realm is held.
+    /// </summary>
+    private async Task<bool> SeedAsync(GameSession session, BotRoster.Member member)
+    {
+        if (session.Progress is not { } progress || !BotSeeder.Needs(member.Profile, progress.Level, progress.Career)) return false;
+        accounts.MarkBotSettling(member.RoleId);
+        if (loop.Owners is not { } owners) { await seeder.SeedAsync(session, member.Profile); return true; }
+        using var scope = await owners.EnterAsync("bot/seed", Ownership.ReservationKey.Role(member.RoleId));
+        if (session.Owner is { } owner) scope.Context.Pin(owner);
+        await seeder.SeedAsync(session, member.Profile);
+        return true;
+    }
+
+    /// <summary>A seeded bot's login waits for the writes its history set off to go quiet (inferred: no write for this long).</summary>
+    private static readonly TimeSpan SettleQuiet = TimeSpan.FromSeconds(1.5), SettleLimit = TimeSpan.FromSeconds(30);
+
+    private async Task SettleAsync(long role, CancellationToken stop)
+    {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (accounts.SinceBotWrite(role) is { } quiet && quiet < SettleQuiet && !stop.IsCancellationRequested
+            && System.Diagnostics.Stopwatch.GetElapsedTime(started) < SettleLimit)
+            await Task.Delay(Poll, stop);
     }
 
     private async Task DiscardAsync(GameSession session)

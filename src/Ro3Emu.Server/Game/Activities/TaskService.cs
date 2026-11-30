@@ -223,6 +223,41 @@ public sealed partial class TaskService
         _log.LogInformation("{Name} predates quests: main story resumes at {Task}", session.Role!.Name, stop);
     }
 
+    /// <summary>
+    /// A solo world's bot given a history (Game/Bots/BotSeeder): the main story (the type 1 tasks and the type 18 NPC
+    /// deliveries between them, 10101010 to 10108262) delivered as far as its level, job and rank reach, without rewards as
+    /// <see cref="Start"/>'s resume; the first task it cannot have done is accepted. A task's gate is its _iCondition and
+    /// its base level, job change, skill point and job rank targets (101002, 104005, 104012, 101019). (inferred) Dungeon
+    /// and dialogue targets count as done: a player at that level has passed them.
+    /// </summary>
+    internal async Task ResumeForLevelAsync(GameSession session)
+    {
+        using var gate = await LockTasksAsync(session);
+        if (session.Tasks == null || session.Progress is not { } p || !Defs().ContainsKey(FirstTask)) return;
+        int rank = _data.Row("JobConfig", p.Career) is { } job ? (int)Math.Max(1, GameData.Int(job, "_iJobRank")) : 1;
+        int delivered = 0;
+        for (long id = FirstTask; id != 0 && Reached(session, Defs()[id], p.Level, rank);)
+        {
+            session.Tasks.Infos[id] = NewInfo(id, Delivered);
+            session.Tasks.CompleteTaskNum[id] = 1;
+            delivered++;
+            id = _children!.GetValueOrDefault(id)?.FirstOrDefault(c => _defs![c].Type is 1 or 18) ?? 0;
+        }
+        AcceptReady(session);
+        EvaluatePassive(session);
+        Save(session);
+        _log.LogInformation("{Name} (level {Level}, rank {Rank}) resumes the main story after {Count} tasks", session.Role!.Name, p.Level, rank, delivered);
+    }
+
+    private bool Reached(GameSession session, TaskDef def, int level, int rank) =>
+        (def.Condition == 0 || _functions.ConditionMet(session, def.Condition)) && def.Targets.All(t => t.Length < 2 || t[0] switch
+        {
+            TBaseLevel => level >= t[1],
+            TJobChange or TSkillPoints => rank >= 2,
+            TJobRank => rank >= t[1],
+            _ => true,
+        });
+
     // ---- client events ----
 
     /// <summary>31208 CLIENT_NPCINTERACT: a task dialog ended (target 104001 [npcOrPoint, map, dialog]).</summary>
