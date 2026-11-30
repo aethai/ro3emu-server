@@ -45,8 +45,10 @@ public sealed class PrivateChatStoreTests : IDisposable
         store.Add(Message("1", "gift card"), 10, 20, delivered: false);
         store.Add(Message("2", "seen live"), 10, 20, delivered: true);
 
-        Assert.Equal(["gift card"], store.TakeUndelivered(20).Select(m => m.Content));
-        Assert.Empty(store.TakeUndelivered(20));
+        Assert.Equal(["gift card"], store.Undelivered(20, 10).Select(m => m.Content));
+        Assert.Empty(store.Undelivered(20, 30)); // only that friend's
+        store.MarkDelivered(20, "1");
+        Assert.Empty(store.Undelivered(20, 10));
         Assert.Equal(2, store.History(10, 20, 50).Count);
     }
 
@@ -56,11 +58,12 @@ public sealed class PrivateChatStoreTests : IDisposable
         var first = Store();
         first.Add(Message("1", "kept"), 10, 20, delivered: false);
         first.Add(Message("2", "also kept"), 10, 20, delivered: false);
-        first.TakeUndelivered(20);
+        first.MarkDelivered(20, "1");
+        first.Flush(); // the file is written off the game loop
 
         var second = Store();
         Assert.Equal(["kept", "also kept"], second.History(10, 20, 50).Select(m => m.Content));
-        Assert.Empty(second.TakeUndelivered(20));
+        Assert.Equal(["also kept"], second.Undelivered(20, 10).Select(m => m.Content));
     }
 
     [Fact]
@@ -75,6 +78,7 @@ public sealed class PrivateChatStoreTests : IDisposable
         _clock.Advance(TimeSpan.FromDays(2));
         Assert.Equal(["recent"], store.History(10, 20, 50).Select(m => m.Content));
         Assert.Equal(1, store.Prune());
+        store.Flush();
         Assert.Equal(["recent"], Store().History(10, 20, 50).Select(m => m.Content));
     }
 
@@ -83,8 +87,11 @@ public sealed class PrivateChatStoreTests : IDisposable
     {
         var store = Store();
         store.Add(Message("1", "before"), 10, 20, delivered: true);
-        File.AppendAllText(Path.Combine(_dir, "private-chat.jsonl"), "{not json\n");
         store.Add(Message("2", "after"), 10, 20, delivered: true);
+        store.Flush();
+        string path = Path.Combine(_dir, "private-chat.jsonl");
+        var lines = File.ReadAllLines(path);
+        File.WriteAllLines(path, [lines[0], "{not json", lines[1]]);
 
         Assert.Equal(["before", "after"], Store().History(10, 20, 50).Select(m => m.Content));
     }

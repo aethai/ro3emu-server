@@ -150,21 +150,23 @@ public sealed partial class ChatService
     public async Task OnRoleEnteredAsync(GameSession session)
     {
         lock (_sync) _online[session.Role!.Id] = session;
-        // Whispers (gift cards included) sent while this role was offline: pushed once now; the history request
-        // below returns them as well, so the chat window shows them whichever the client uses.
-        if (PrivateChats?.TakeUndelivered(session.Role.Id) is { Count: > 0 } missed)
-            foreach (var message in missed)
-            {
-                try { await DownAsync(session, Cmd.NotifyNewText, new NotifyNewTextChatMessage { Msg = message }); }
-                catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or ObjectDisposedException) { }
-            }
         // Functions (chat channels included) are opened by FunctionService; the server's channel cooldowns, if any, go here.
         if (_cooldownCommand != null)
             await session.SendGameRawAsync(GmCommands.ClientDiagnosticsMsg, System.Text.Encoding.UTF8.GetBytes(_cooldownCommand));
     }
 
-    /// <summary>Seven-day private chat history (<see cref="PrivateChatStore"/>); set at startup, null in bare test hosts.</summary>
+    /// <summary>Seven-day private chat lines (<see cref="PrivateChatStore"/>); set at startup, null in bare test hosts.</summary>
     public PrivateChatStore? PrivateChats { get; set; }
+
+    private async Task HandOverMissedAsync(GameSession session, long friendId)
+    {
+        if (PrivateChats == null || session.Role is not { } role) return;
+        foreach (var message in PrivateChats.Undelivered(role.Id, friendId))
+        {
+            await DownAsync(session, Cmd.NotifyNewText, new NotifyNewTextChatMessage { Msg = message });
+            PrivateChats.MarkDelivered(role.Id, message.MessageId); // after the push: a lost connection hands it over next time
+        }
+    }
 
     public void OnRoleLeft(GameSession session)
     {
@@ -354,16 +356,14 @@ public sealed partial class ChatService
                 break;
 
             case Cmd.GetHistory:
-                // Group channels keep no history here: answer with both lists absent (one present and one absent makes the
-                // Lua index nil). Private chats answer from the seven-day store.
+                // Answered with both lists absent: NW_GameServerHandler decodes with no_decode_default_array, so a reply
+                // with text lines and no audio list makes LC_DAL_Chat.OnGetHistoryMessageResponse index pairs(nil).
                 var history = GetHistoryMessageRequest.Parser.ParseFrom(body.Span);
-                var reply = new GetHistoryMessageResponse { ChatResult = true, TargetId = history.TargetId, ChatType = history.ChatType };
-                if (history.ChatType == ChatTypePrivate && PrivateChats != null && long.TryParse(history.TargetId, out long friendId))
-                {
-                    var stored = PrivateChats.History(session.Role.Id, friendId, history.Count == 0 ? 50 : (int)Math.Min(history.Count, 100u));
-                    if (stored.Count > 0) reply.MsgList.AddRange(stored);
-                }
-                await DownAsync(session, cmd, reply);
+                await DownAsync(session, cmd, new GetHistoryMessageResponse { ChatResult = true, TargetId = history.TargetId, ChatType = history.ChatType });
+                // LC_FriendHelper.GetAllFriendChatHistory asks this for every friend once the friends load: whispers that
+                // friend sent while this role was offline (a gift card included) arrive now as new private lines, once.
+                if (history.ChatType == ChatTypePrivate && long.TryParse(history.TargetId, NumberStyles.Integer, CultureInfo.InvariantCulture, out long friendId))
+                    await HandOverMissedAsync(session, friendId);
                 break;
 
             case Cmd.DeleteHistory:
@@ -474,7 +474,7 @@ public sealed partial class ChatService
             return;
         }
         if (req.ChatType != ChatTypePrivate) Remember(message, sender);
-        else if (long.TryParse(req.ReceiveId, out long whisperTarget) && whisperTarget != sender.Role.Id)
+        else if (long.TryParse(req.ReceiveId, NumberStyles.Integer, CultureInfo.InvariantCulture, out long whisperTarget) && whisperTarget != sender.Role.Id)
             PrivateChats?.Add(message, sender.Role.Id, whisperTarget, delivered: recipients.Count > 1);
         _log.LogInformation("Chat {Name} -> {Target} ({Count} recipient(s)): {Text}", sender.Role.Name, req.ReceiveId, recipients.Count, req.Content);
 

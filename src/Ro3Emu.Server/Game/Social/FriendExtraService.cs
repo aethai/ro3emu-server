@@ -196,8 +196,9 @@ public sealed partial class FriendExtraService(FriendStore friends, RoleStore ro
     }
 
     /// <summary>
-    /// The client sends a preset message with every gift (about 56 characters: "Like is only the beginning..."), so
-    /// FriendsGiftTextMaxNum (20, the limit for typed text) cannot be applied to it; this only stops absurd payloads.
+    /// The client fills the message box with a preset (FriendDefaultGiftWord 23669, 59 characters in English) and caps
+    /// only typed text at FriendsGiftTextMaxNum 20, so 20 cannot be applied here. The presets of other client languages
+    /// are not in the exported data, so a bound stands in for matching them (inferred): it only stops absurd payloads.
     /// </summary>
     private const int GiftMessageMaxLength = 200;
 
@@ -237,8 +238,9 @@ public sealed partial class FriendExtraService(FriendStore friends, RoleStore ro
         int item = (int)req.ItemId;
         var sender = await friends.LoadMetadataAsync(self);
         var receiver = await friends.LoadMetadataAsync(req.RoleId);
+        // _iUseEffect 107 per unit, 0 when the item has none: UI_Sys_Friend_GiftToFriendsPanelCtrl._refreshValueBox previews +0 then.
         long gained = personal.GiftIntimacy(req.ItemId, req.Count);
-        int intimacy = (int)Math.Min(MaxIntimacy, (long)await friends.IntimacyAsync(self, req.RoleId) + (gained > 0 ? gained : req.Count));
+        int intimacy = (int)Math.Min(MaxIntimacy, (long)await friends.IntimacyAsync(self, req.RoleId) + gained);
         var record = new FriendGiftRecord
         {
             Sender = self, Receiver = req.RoleId, ItemId = req.ItemId, Count = req.Count, Message = req.Message,

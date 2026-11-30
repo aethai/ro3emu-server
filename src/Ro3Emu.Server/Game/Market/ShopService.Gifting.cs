@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -73,8 +75,10 @@ public sealed partial class ShopService
     }
 
     private const int WaitTake = 1, AlreadyTake = 2, OutTime = 3;
-    // PublicParamConfig.FriendsGiftTextMaxNum (20) only limits text the player types. The client also sends its
-    // longer preset messages (~56 characters), which a cap of 20 rejected with "Invalid gift message length".
+    // PublicParamConfig.AppearanceMessage (20) only limits text the player types. The client also sends its preset
+    // messages (ShopGiftDefaultContent 23280, FriendDefaultGiftWord 23669: 59 characters in English), which a cap of 20
+    // rejected with "Invalid gift message length". Other languages' presets are not in the exported data: a bound
+    // stands in for matching them (inferred).
     private const int GiftMessageMaxLength = 200;
     private const int GiftRefundMailTemplate = 1115; // PublicParamConfig.PresentRefundMailId
     private static readonly TimeSpan GiftOrderLifetime = TimeSpan.FromSeconds(86400); // PublicParamConfig.OrderExpireTime
@@ -176,6 +180,8 @@ public sealed partial class ShopService
         if (paid == null) return (_character.ShortageOf(session, cost), 0);
 
         LogGifted(_log, session.Role.Name, appearance, buy.CommodityId, recipient.Name, order.OrderId);
+        NoteNextExpiry(session);
+        if (_sessions.ByRole(recipientId) is { } online) NoteNextExpiry(online);
         await PushSentAsync(session);
         PushReceivedIfOnline(recipientId);
         return (0, order.OrderId);
@@ -338,19 +344,51 @@ public sealed partial class ShopService
         CurrencyId = o.CurrencyId, CurrencyCount = o.CurrencyCount,
     };
 
-    /// <summary>Login: push both lists so a reconnect sees pending gifts without waiting for a mutation. Expired-order
-    /// settlement is not run here: ShopService.LoginAsync is not under CharacterService.Lock, and the next present or
-    /// pick settles it anyway.</summary>
+    /// <summary>Login: push both lists so a reconnect sees pending gifts without waiting for a mutation, then settle the
+    /// expired ones (<see cref="SettleExpired"/>) and note when the next one expires.</summary>
     private async Task LoginGiftsAsync(GameSession session)
     {
         await PushReceivedAsync(session);
         await PushSentAsync(session);
-        // Then, outside the login call and under the usual lock: any gift past its lifetime that was never picked
-        // vanishes from the recipient and its price (only the currency, never the fashion) is mailed back to the sender.
-        _loop.PostOwned(session, () => SettleOnLoginAsync(session));
+        NoteNextExpiry(session);
+        SettleExpired(session);
     }
 
-    private async Task SettleOnLoginAsync(GameSession session)
+    /// <summary>When this online role's next unclaimed order (received or sent) expires; <see cref="SweepGifts"/> reads only this.</summary>
+    private readonly ConditionalWeakTable<GameSession, StrongBox<long>> _nextGiftExpiry = [];
+
+    private void NoteNextExpiry(GameSession session)
+    {
+        if (session.Role is not { } role) return;
+        var gifts = LoadGifts(role.Id);
+        long next = gifts.Received.Values.Concat(gifts.Sent.Values).Where(o => o.State == WaitTake)
+            .Select(o => o.CreatedUtc + (long)GiftOrderLifetime.TotalSeconds).DefaultIfEmpty(long.MaxValue).Min();
+        _nextGiftExpiry.GetOrCreateValue(session).Value = next;
+    }
+
+    /// <summary>The client shows an unclaimed gift as "Gift cost refunded by mail" once OrderExpireTime has passed: the
+    /// refund is settled then for an online sender or recipient (inferred), not only at that role's next present or pick.</summary>
+    private void SweepGifts()
+    {
+        long now = Now;
+        foreach (var session in _sessions.All())
+            if (session.Role != null && _nextGiftExpiry.TryGetValue(session, out var next) && next.Value <= now)
+            {
+                next.Value = long.MaxValue; // noted again once settled
+                SettleExpired(session);
+            }
+    }
+
+    /// <summary>Settles this role's expired orders in its own work, the other roles they touch reserved before it runs.</summary>
+    private void SettleExpired(GameSession session)
+    {
+        if (session.Role is not { } role) return;
+        var gifts = LoadGifts(role.Id);
+        if (!gifts.Received.Values.Concat(gifts.Sent.Values).Any(o => o.State == WaitTake && Expired(o))) return;
+        _loop.PostOwned(session, SettlementKeys(role.Id), () => SettleOwnedAsync(session), "gift settlement");
+    }
+
+    private async Task SettleOwnedAsync(GameSession session)
     {
         if (session.Role == null) return;
         try
@@ -359,13 +397,14 @@ public sealed partial class ShopService
                 await SettleMineLockedAsync(session);
             await PushReceivedAsync(session);
             await PushSentAsync(session);
+            NoteNextExpiry(session);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            LogLoginSettleFailed(_log, e);
+            LogSettleFailed(_log, e);
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Settling expired gift orders at login failed; the next gift or pick settles them")]
-    private static partial void LogLoginSettleFailed(ILogger logger, Exception exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Settling expired gift orders failed; the next gift, pick or login settles them")]
+    private static partial void LogSettleFailed(ILogger logger, Exception exception);
 }

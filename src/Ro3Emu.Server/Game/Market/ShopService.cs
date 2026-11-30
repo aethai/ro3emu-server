@@ -52,6 +52,7 @@ public sealed partial class ShopService(GameData data, CharacterService characte
     {
         if (time.Now - _lastTick < TimeSpan.FromSeconds(1)) return;
         _lastTick = time.Now;
+        SweepGifts();
         var day = DailyActivityService.GameDay(_clock.GetLocalNow().DateTime);
         if (day == _gameDay) return;
         _gameDay = day;
