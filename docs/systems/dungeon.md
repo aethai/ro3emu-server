@@ -84,12 +84,18 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   their 32700 interaction or take the player to the next object of their kind; a `linked` object is judged and its
   interaction still takes the player to the other one. A `sweep` lane object walks its lane's length over the window
   (a 31081 walk; a bullet unit follows the movement sync, `LC_Movement_BulletPathAgent`), and a player its body (a
-  square of the lane's width, inferred) reaches on the way takes the failure hit at once, once a trial.
+  square of the lane's width, inferred) reaches on the way takes the failure hit at once, once a trial. A monster with
+  `approachMs` walks to the boss in that time and never fights; one within the trial's radius of the boss is gone and
+  costs the players the failure share at once. A boss marked `invulnerable` takes no damage while the trial runs.
 - Rules judged when the window closes: per player `stand` (inside an object, of your colour), `avoid` (outside every
   object's circle or lane), `shelter` (behind an object as seen from the boss), `guard` (a marked player with a carrier
   beside), `spread` (a marked player with nobody beside); for the party `occupy` (every object at once), `collect`
   (walk into every object; each one taken can reward its taker), `kill` (every object, or the chosen one), `carry`
-  (touch the object, then hit the boss with it), `lure` (the boss stands in an object's area when the window closes).
+  (touch the object, then hit the boss with it), `lure` (the boss stands in an object's area when the window closes),
+  `charge` (the boss runs each marked player down a lane of the trial's width, `charge.atMs` after the first warning and
+  then every `charge.gapMs`; its warning rectangle and its displacement effect are sent by the server, 31119 and 31112;
+  an object across the lane stops him 1.5 m in front of it, else he stops 1.5 m short of the player, and whoever is in
+  the lane up to there takes the failure hit at once).
   Boss `breakers` are skills whose landing area destroys the objects in it; `casts` are skills the boss casts at a
   random player during the window; a cast with a `beam` (length, width) is only the skill's show aimed at that player,
   and the objects on its line from the boss are destroyed (no hit, the boss keeps fighting).
@@ -225,12 +231,17 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   six stone pillars 4390004 stand at the hexagon 29-34, 20 m out (the editor's six air walls are their bodies); a player
   outside every pillar's shadow (2 m either side, 6 m deep) takes 50%. **Pillar blast** (tip 4314475 'The stone pillar is
   about to explode! Move Away!'): 44 s in and every 70 s the pillars stand again; within 5 m of one after 5 s: 30% as
-  4392501. **Summon Evil** (tip 4314474 'Stop the illusions from approaching Baphomet!'; guide 1050903): 60 s in and every
-  70 s one illusion 4390003 per player (two to six) appears on the outer hexagon 36-41; 6 hits per player kill one; each
-  left after 20 s costs everyone 15% (at most 45%) as 4392801. **Scythe Dance** (tip 4314476; guide 1050901): at 60% and
-  30% HP he holds sweeping (4391601) while a hell ring 4390002 lands under every player; still within 3 m after 5 s: 35%.
-  Inferred: timing, sizes and damage; the illusions stand where they appear and never strike (an object's `still`),
-  and the charge at a player (4314473) is not reproduced.
+  4392501. **Charge** (tip 4314473 'Baphomet will Charge toward a player! Quickly, hide behind a Stone Pillar!'): 55 s
+  in and every 70 s, with the pillars standing, the lane of Baphomet_Rush1 4391901 (EffectData 4391921, 100 x 6 m) is
+  drawn to a random player and he runs it 4 s later on its displacement 4391920; a pillar on the lane stops him, anyone
+  in it up to there takes 60%. At 30% HP the **Triple Charge** runs three players down, 2 s apart. **Summon Evil** (tip
+  4314474 'Stop the illusions from approaching Baphomet!'; guide 1050903): once, at 20% HP, he takes no damage while one
+  illusion 4390003 per player (two to six) walks from the outer hexagon 36-41 to him over 25 s; 6 hits per player kill
+  one; each that gets within 3 m of him costs everyone 15% as 4392801, and he can be hurt again once none is left (after
+  40 s, 15% for each still walking, at most 45%). **Scythe Dance** (tip 4314476; guide 1050901): at 60% and 30% HP he
+  holds sweeping (4391601) while a hell ring 4390002 lands under every player; still within 3 m after 5 s: 35%.
+  Inferred: timing, sizes and damage (the live footage shows the lanes, the 20% hold of his HP and the copies walking
+  to him); the illusions never strike.
 
 Policies below remain **(inferred)** except for explicitly identified client contracts; they do not establish
 original-server encounter parity:

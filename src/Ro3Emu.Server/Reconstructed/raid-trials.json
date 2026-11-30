@@ -894,14 +894,16 @@
         "ChatConfig 4314472 'Baphomet is about to unleash a Full-screen attack! Quick, get behind a stone pillar!', 4314475 'The stone pillar is about to explode! Move Away!', 4314474 'Stop the illusions from approaching Baphomet!', 4314476 'Baphomet will continuously unleash scythes. Keep moving to dodge them!', 4314473 'Baphomet will Charge toward a player! Quickly, hide behind a Stone Pillar!'.",
         "TenChallengeHandbookIDConfig 1050901 Scythe Dance (back to the centre, scythe slashes around him; keep evading), 1050902 Demonic Pillar (stone pillars, then a targeted skill; hide behind the pillars), 1050903 Summon Evil (illusions around the field move toward the centre; kill them before they reach it).",
         "NPCConfig 4390004/4390005 and 4390012-4390017 the stone pillars (units 33132-33136 'pillar', sandpillar models), 4390003 the illusion (unit 33131, Baphomet's model, born buff 4390401 for 9 s), 4390002 'Baphomet AoE Magic Circle' (unit 33024 'Baphomet hell ring'); skills 4393301 Baphomet_Allground (6 s, 15x ATK), 4392501 Baphomet_Zhuzibaozha (the pillar blast), 4392801 Baphomet_Xiaoguai (the illusions), 4391601 Baphomet_Shanxing_270 (8.2 s scythe sweep).",
-        "Scene editor sc_pm_pve5maze_001_dg01: group 28 (points 29-34, a hexagon 20 m around the boss point 26 facing in) with group 27 (six air walls 17.5 m out: the pillars' bodies), group 35 (points 36-41, a hexagon 30 m out facing in)."
+        "Scene editor sc_pm_pve5maze_001_dg01: group 28 (points 29-34, a hexagon 20 m around the boss point 26 facing in) with group 27 (six air walls 17.5 m out: the pillars' bodies), group 35 (points 36-41, a hexagon 30 m out facing in).",
+        "Skill 4391901 Baphomet_Rush1 (show 43919, attack point at 4 s): EffectData 4391921 a WarningRange rectangle 100 m long and 6 m wide for 3.5 s, 4391920 its displacement (150 ms); neither is on the show's timeline, the server sends them.",
+        "Live footage (the issue's gameplay video): the charge lane is drawn from Baphomet to one player while the stone pillars stand, and the player left in it dies; lower down three lanes at once. At 20% HP his bar holds (975601 / 4889930) for about 38 s after 4314474 while Baphomet's copies, each joined to him by a red line, walk to him and are killed one by one; his scythes go on meanwhile."
       ],
       "guessed": [
         "Demonic Pillar 30 s in and every 70 s: Baphomet holds (4393301) for 8 s while the six pillars stand at 29-34; a player outside every pillar's shadow (2 m either side, 6 m deep, as seen from him) takes 50%.",
         "Pillar blast 44 s in and every 70 s (right after it): the pillars stand again and explode after 5 s; within 5 m of one: 30%.",
-        "Summon Evil 60 s in and every 70 s: one illusion per player (two to six) at the outer hexagon 36-41; they stand where they appear (inferred: they do not walk to the centre) and never strike; 6 hits per player kill one; each left after 20 s costs everyone 15% (at most 45%).",
-        "Scythe Dance at 60% and 30% HP: he holds sweeping (4391601) while a hell ring lands under every player; still within 3 m after 5 s: 35%.",
-        "The charge at a player (4314473, Baphomet_Rush1) stays out: the pillar rule already asks for cover, and a marked-only shelter has no evidence."
+        "Charge 55 s in and every 70 s, and at 30% HP at three players: the six pillars stand at 29-34, the lane is drawn to a random player and Baphomet runs it 4 s later (the skill's attack point), the next one 2 s after; a pillar within 1.5 m of the lane stops him in front of it, else he stops 1.5 m short of the player. Anyone in the 6 m lane up to there takes 60% (the footage shows a kill; never a wipe by itself).",
+        "Summon Evil once, at 20% HP: Baphomet takes no damage while one illusion per player (two to six) walks from the outer hexagon 36-41 to him over 25 s; they never strike; 6 hits per player kill one; each that gets within 3 m of him costs everyone 15%, and the phase ends when none is left (after 40 s, 15% for each still walking, at most 45%).",
+        "Scythe Dance at 60% and 30% HP: he holds sweeping (4391601) while a hell ring lands under every player; still within 3 m after 5 s: 35%."
       ],
       "trials": [
         {
@@ -929,12 +931,27 @@
           "fail": { "who": "failing", "hpPercent": 30, "skill": 4392501 }
         },
         {
+          "name": "Charge",
+          "why": "tip 4314473: Baphomet charges a player; hide behind a stone pillar",
+          "start": { "firstMs": 55000, "everyMs": 70000 },
+          "tips": [4314473],
+          "windowMs": 5000,
+          "boss": { "hold": true, "show": 4391901 },
+          "marks": { "count": 1 },
+          "charge": { "skill": 4391901, "warnEffect": 4391921, "atMs": 4000, "gapMs": 2000 },
+          "objects": [ { "npc": 4390004, "at": { "points": [29, 30, 31, 32, 33, 34] }, "why": "the stone pillars" } ],
+          "rule": "charge",
+          "width": 6,
+          "fail": { "who": "failing", "hpPercent": 60, "skill": 4391901, "why": "run down by the charge" }
+        },
+        {
           "name": "Summon Evil",
           "why": "tip 4314474 and the guide's Summon Evil",
-          "start": { "firstMs": 60000, "everyMs": 70000 },
+          "start": { "hp": [20] },
           "tips": [4314474],
-          "windowMs": 20000,
-          "objects": [ { "npc": 4390003, "monster": true, "still": true, "hits": 6, "at": { "points": [36, 37, 38, 39, 40, 41], "perPlayer": 1, "min": 2, "max": 6 }, "why": "the illusions on the outer hexagon" } ],
+          "windowMs": 40000,
+          "boss": { "invulnerable": true },
+          "objects": [ { "npc": 4390003, "monster": true, "approachMs": 25000, "hits": 6, "at": { "points": [36, 37, 38, 39, 40, 41], "perPlayer": 1, "min": 2, "max": 6 }, "why": "the illusions walking in from the outer hexagon" } ],
           "rule": "kill",
           "radius": 3,
           "fail": { "who": "all", "hpPercent": 15, "perObject": true, "capPercent": 45, "skill": 4392801, "why": "each illusion reaching him" }
@@ -950,6 +967,20 @@
           "rule": "avoid",
           "radius": 3,
           "fail": { "who": "failing", "hpPercent": 35, "skill": 4391601 }
+        },
+        {
+          "name": "Triple Charge",
+          "why": "tip 4314473 again lower down: three lanes at once in the footage",
+          "start": { "hp": [30] },
+          "tips": [4314473],
+          "windowMs": 9000,
+          "boss": { "hold": true, "show": 4391901 },
+          "marks": { "count": 3 },
+          "charge": { "skill": 4391901, "warnEffect": 4391921, "atMs": 4000, "gapMs": 2000 },
+          "objects": [ { "npc": 4390004, "at": { "points": [29, 30, 31, 32, 33, 34] }, "why": "the stone pillars" } ],
+          "rule": "charge",
+          "width": 6,
+          "fail": { "who": "failing", "hpPercent": 60, "skill": 4391901, "why": "run down by the charge" }
         }
       ]
     }

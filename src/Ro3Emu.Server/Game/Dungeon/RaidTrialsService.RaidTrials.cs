@@ -69,17 +69,13 @@ public sealed partial class RaidTrialsService
                 raid.EngagedAtMs = 0;
                 return;
             }
-            if (raid.EngagedAtMs == 0)
-            {
-                raid.EngagedAtMs = now;
-                for (int i = 0; i < raid.Script.Trials.Count; i++)
-                    raid.NextDueMs[i] = raid.Script.Trials[i].FirstMs > 0 ? now + PacedMs(raid.Script.Trials[i].FirstMs) : long.MaxValue;
-            }
+            if (raid.EngagedAtMs == 0) Engaged(raid, now);
             if (raid.Active is { } run)
             {
                 AdvanceSweeps(run);
                 await TrialTouchesAsync(a, run);
                 await TrialSweepOutcomesAsync(a, run);
+                await TrialApproachesAsync(a, run);
                 return;
             }
             if (now < raid.QuietUntilMs) return;
@@ -102,6 +98,14 @@ public sealed partial class RaidTrialsService
     }
 
     private long PacedMs(int ms) => (long)Paced(ms).TotalMilliseconds;
+
+    /// <summary>The fight's clock starts: each timed trial is first due its time after now, the others only at their HP.</summary>
+    private void Engaged(RaidRun raid, long now)
+    {
+        raid.EngagedAtMs = now;
+        for (int i = 0; i < raid.Script.Trials.Count; i++)
+            raid.NextDueMs[i] = raid.Script.Trials[i].FirstMs > 0 ? now + PacedMs(raid.Script.Trials[i].FirstMs) : long.MaxValue;
+    }
 
     private async Task StartTrialAsync(Attempt a, RaidRun raid, int index, MonsterUnit boss)
     {
@@ -153,14 +157,24 @@ public sealed partial class RaidTrialsService
             await BroadcastAsync(a, SystemBroadcast, notice);
         }
         if (trial.Hold) boss.BusyUntilMs = Math.Max(boss.BusyUntilMs, now + window);
-        if (trial.Show > 0) run.ShowSession = await _combat.PlayBossShowAsync(boss, (int)trial.Show, (int)window);
+        if (trial.Show > 0) run.ShowSession = await PlayTrialShowAsync(a, run, boss, (int)window);
         if (trial.WarnEffect > 0)
         {
             await SendTrialWarningsAsync(a, run, fighters);
             if (trial.WarnEveryMs > 0) ScheduleTrialWarnings(a, run, trial.WarnEveryMs);
         }
         foreach (var cast in trial.Casts) TrialCastLater(a, run, cast);
+        if (trial.Rule == Rule.Charge && trial.Charge is { } charge) await StartChargesAsync(a, run, charge);
         TrialLater(a, trial.WindowMs, () => EndTrialAsync(a, run, judge: true));
+    }
+
+    /// <summary>The trial's show, aimed at the first marked player for a charge (its warning lane points there too).</summary>
+    private Task<long> PlayTrialShowAsync(Attempt a, TrialRun run, MonsterUnit boss, int ms)
+    {
+        if (run.Trial.Rule != Rule.Charge || ChargeTargets(a, run) is not [var target, ..])
+            return _combat.PlayBossShowAsync(boss, (int)run.Trial.Show, ms);
+        float face = MonsterService.Angle(boss.X, boss.Z, target.Position.X, target.Position.Z);
+        return _combat.PlayBossShowAsync(boss, (int)run.Trial.Show, ms, target.Position.Clone(), face);
     }
 
     private async Task SendTrialWarningsAsync(Attempt a, TrialRun run, GameSession[] fighters)
@@ -310,11 +324,19 @@ public sealed partial class RaidTrialsService
         ReconstructedDungeons.TrialObject spec, int windowMs)
     {
         if (_monsters.Template(npc) is not { } template || NPCConfig.Get(_data, npc) is not { } row) return null;
-        bool still = row.Ai == 0 || spec.Still;
-        if (still) template = template with { SpeedCm = 0, RoamDistance = 0, AttackRange = 0, NormalSkill = 0, Aggressive = false };
+        bool still = spec.ApproachMs == 0 && (row.Ai == 0 || spec.Still);
+        if (spec.ApproachMs > 0) template = ApproachTemplate(template, at, boss, (int)PacedMs(spec.ApproachMs));
+        else if (still) template = template with { SpeedCm = 0, RoamDistance = 0, AttackRange = 0, NormalSkill = 0, Aggressive = false };
         if (await _monsters.SpawnSingleAsync(boss.RuntimeMap, npc, at, customTemplate: template) is not { } monster) return null;
         if (!await _instances.TrackPropAsync(a.Room, monster)) return null;
         foreach (int buff in spec.Buffs) await _buffs.AddSupportAsync(monster, buff, (int)PacedMs(windowMs) + 1000, boss.Uid);
+        if (spec.ApproachMs > 0)
+        {
+            // It walks to the boss and nothing turns it to a fight (inferred).
+            monster.StaysOutOfBattle = true;
+            SendToBoss(monster, boss, 1);
+            return monster;
+        }
         if (!still && Fighters(a) is { Length: > 0 } fighters) _monsters.Engage(monster, fighters[Random.Shared.Next(fighters.Length)]);
         return monster;
     }
@@ -389,6 +411,7 @@ public sealed partial class RaidTrialsService
 
     private long TrialDamage(GameSession s, MonsterUnit m, System.Text.Json.JsonElement row, DamageHitResult result, long damage)
     {
+        if (Active(s) is { Raid.Active: { Trial.Invulnerable: true, Over: false } running } && ReferenceEquals(m, running.Boss)) return 0;
         if (!_trialMonsters.TryGetValue(m.Uid, out var entry)) return damage;
         var (a, o) = entry;
         if (a.Raid?.Active is not { } run || !run.Objects.Contains(o)) return damage;
@@ -486,7 +509,7 @@ public sealed partial class RaidTrialsService
     [LoggerMessage(Level = LogLevel.Information, Message = "Raid {Raid} trial '{Trial}': {Verdict} ({Failing} failing)")]
     private static partial void LogTrialVerdict(ILogger logger, string raid, string trial, string verdict, int failing);
 
-    private static bool IsPerPlayer(Rule rule) => rule is Rule.Stand or Rule.Avoid or Rule.Shelter or Rule.Guard or Rule.Spread;
+    private static bool IsPerPlayer(Rule rule) => rule is Rule.Stand or Rule.Avoid or Rule.Shelter or Rule.Guard or Rule.Spread or Rule.Charge;
 
     /// <summary>The verdict: the players who passed, those who failed, and whether the party as a whole failed.</summary>
     internal static (List<GameSession> Passed, List<GameSession> Failing, bool PartyFailed) Judge(ReconstructedDungeons.RaidTrial trial,
@@ -537,6 +560,10 @@ public sealed partial class RaidTrialsService
                 break;
             case Rule.Carry:
                 party = !run.Objects.All(o => o.Gone) || run.Objects.Count == 0;
+                break;
+            case Rule.Charge:
+                // Each charge judged its lane as it ran (RaidTrialsService.Charge): those it caught are in run.Swept.
+                failing.AddRange(fighters.Where(run.Swept.Contains));
                 break;
             case Rule.Lure:
                 party = objects.Length > 0 && !objects.Any(o => InTrialArea(o, trial.Radius, boss.X, boss.Z));
@@ -610,7 +637,7 @@ public sealed partial class RaidTrialsService
             throw new ArgumentException($"list | 1-{raid.Script.Trials.Count} | stop");
         if (raid.Active is { } previous) await EndTrialAsync(a, previous, judge: false);
         if (boss.Target == null) _monsters.Engage(boss, s);
-        if (raid.EngagedAtMs == 0) raid.EngagedAtMs = _loop.NowMs;
+        if (raid.EngagedAtMs == 0) Engaged(raid, _loop.NowMs);
         await StartTrialAsync(a, raid, n - 1, boss);
         await GmCommands.ReplyAsync(s, $"Trial {n} '{raid.Script.Trials[n - 1].Name}' started (test aid).");
     }

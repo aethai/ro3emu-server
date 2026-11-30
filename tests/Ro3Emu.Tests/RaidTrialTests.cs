@@ -201,6 +201,35 @@ public sealed class RaidTrialTests : IAsyncLifetime
 
     private static readonly int[] SyntheticNpc = [1];
 
+    // A charge runs the lane toward its target and stops short of it, or in front of the first object across the lane.
+    [Fact]
+    public void AChargeStopsInFrontOfTheFirstObjectAcrossItsLane()
+    {
+        var spec = new ReconstructedDungeons.TrialObject(SyntheticNpc, new ReconstructedDungeons.TrialPlace([], [], 0, false, false, false, 0, 0, 0, 0, 0),
+            [], false, 0, false, ReconstructedDungeons.TrialUse.None, false, 0, 0, null);
+        TrialUnit Pillar(float x, float z) => new()
+        {
+            Unit = new SceneActorUnit { Uid = 1, SceneEntry = 1, X = x, Z = z, Face = 0, NpcId = 1, Point = 0, EntityType = 4, Camp = 0, Name = "" },
+            Spec = spec,
+        };
+        // Open lane: 20 m to the player, the boss stops 1.5 m short.
+        var (ux, uz, stop) = RaidTrialsService.ChargeLane([Pillar(10, 30)], 6, 0, 0, 0, 20)!.Value;
+        Assert.Equal((0f, 1f), (ux, uz));
+        Assert.Equal(18.5f, stop, 3);
+        Assert.True(RaidTrialsService.InChargeLane(0, 0, ux, uz, stop + 1.5f, 6, 2.9f, 20)); // the player, and beside her
+        Assert.False(RaidTrialsService.InChargeLane(0, 0, ux, uz, stop + 1.5f, 6, 3.1f, 20));
+        Assert.False(RaidTrialsService.InChargeLane(0, 0, ux, uz, stop + 1.5f, 6, 0, -1)); // behind the boss
+        // A pillar 12 m out on the lane (or 4 m off its line, within its body and half the lane): he stops 3 m in front.
+        Assert.Equal(9f, RaidTrialsService.ChargeLane([Pillar(0, 12)], 6, 0, 0, 0, 20)!.Value.Stop, 3);
+        Assert.Equal(9f, RaidTrialsService.ChargeLane([Pillar(4, 12), Pillar(-1, 16)], 6, 0, 0, 0, 20)!.Value.Stop, 3);
+        // Beyond the player, behind the boss or well off the lane: no cover.
+        Assert.Equal(18.5f, RaidTrialsService.ChargeLane([Pillar(0, 25), Pillar(0, -5), Pillar(5, 10)], 6, 0, 0, 0, 20)!.Value.Stop, 3);
+        // A player hiding 3 m behind the pillar is past where he stops.
+        var (_, _, blocked) = RaidTrialsService.ChargeLane([Pillar(0, 12)], 6, 0, 0, 0, 15)!.Value;
+        Assert.False(RaidTrialsService.InChargeLane(0, 0, 0, 1, blocked + 1.5f, 6, 0, 15));
+        Assert.Null(RaidTrialsService.ChargeLane([], 6, 0, 0, 0.1f, 0.1f));
+    }
+
     [Fact]
     public void SweepingObjectPositionAndComposeReplayShapesMatchBossGeometry()
     {
@@ -906,10 +935,11 @@ public sealed class RaidTrialTests : IAsyncLifetime
         NoHitOf(alice, 4372101, 4371101, 4370401);
     }
 
-    // Baphomet: a stone pillar's shadow keeps his full-screen attack off, then the pillar blasts those beside it; the
-    // illusions stand still and are cut down in time; at 60% his scythes punish whoever stands still.
+    // Baphomet: a stone pillar's shadow keeps his full-screen attack off, then the pillar blasts those beside it; his
+    // charge stops at the pillar she hides behind and runs her down in the open; at 60% his scythes punish whoever
+    // stands still.
     [ClientDataFact]
-    public async Task BaphometsPillarsShelterThenBlastAndHisIllusionsAreCutDown()
+    public async Task BaphometsPillarsShelterThenBlastAndHisChargeStopsAtAPillar()
     {
         await using var alice = await InWorld("Alice");
         var (instance, baphomet) = await RaidFight(alice, 50103, 3, 3120901, 4390000);
@@ -920,6 +950,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.Equal(6, pillars.Length);
         await WalkBehind(alice, pillars[0], baphomet, 3);
         await UntilGone(instance, 4390004);
+        NoHitOf(alice, 4393301); // the timed trials go on later in this fight: the shelter is judged here
 
         await Gm(alice, "!raidtrial 2");
         await Tip(alice, 4314475);
@@ -928,14 +959,23 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.Equal(max * 30 / 100, (await MechanicHit(alice, 4392501)).Dsts.Single().Damage);
 
         await Gm(alice, "!hp 999999999");
+        await UntilNoTrial(alice);
         await Gm(alice, "!raidtrial 3");
-        await Tip(alice, 4314474);
-        var illusions = await UntilInRoom<MonsterUnit>(instance, m => m.Template.NpcId == 4390003 && !m.Dead, 2);
-        Assert.Equal(2, illusions.Length); // at least two
-        Assert.All(illusions, m => Assert.Equal(0, m.Template.SpeedCm)); // they stand
-        foreach (var illusion in illusions) await Break(alice, illusion);
-        for (int i = 0; i < 100 && await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Session(alice).DungeonAttempt!.Raid!.Active != null)); i++)
-            await Task.Delay(20);
+        await Tip(alice, 4314473);
+        var cover = (await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4390004, 6))[0];
+        await WalkBehind(alice, cover, baphomet, 3);
+        var stopped = await ChargeOf(alice);
+        Assert.InRange(MathF.Sqrt(Square(stopped.EndPos.X - cover.X) + Square(stopped.EndPos.Z - cover.Z)), 2.5f, 3.5f); // in front of it
+        await UntilNoTrial(alice);
+        NoHitOf(alice, 4391901);
+
+        await Gm(alice, "!raidtrial 3");
+        await Tip(alice, 4314473);
+        await Gm(alice, FormattableString.Invariant($"!actors walk {baphomet.Home.X} {baphomet.Home.Z}")); // the open centre
+        var run = await ChargeOf(alice);
+        Assert.Equal(max * 60 / 100, (await MechanicHit(alice, 4391901)).Dsts.Single().Damage);
+        Assert.InRange(MathF.Sqrt(Square(run.EndPos.X - baphomet.Home.X) + Square(run.EndPos.Z - baphomet.Home.Z)), 0f, 2.5f);
+        await UntilNoTrial(alice);
 
         await Gm(alice, "!hp 999999999");
         await OnLoop(() => { baphomet.Hp = baphomet.Template.MaxHp * 59 / 100; return Task.CompletedTask; });
@@ -944,7 +984,53 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.Equal(max * 35 / 100, (await MechanicHit(alice, 4391601)).Dsts.Single().Damage);
         Assert.DoesNotContain(alice.Inbox.Snapshot(), e => e.IsGame(CombatService.SkillHit)
             && SkillHitInfo.Parser.ParseFrom(e.Body) is var hit
-            && (hit.SkillId is 4393301 or 4392801 || illusions.Any(m => m.Uid == hit.SrcID)));
+            && hit.SkillId is 4392801);
+    }
+
+    // Baphomet at 20% HP: he takes no damage while his illusions walk to him; one that gets there costs everyone 15%, and
+    // once none is left he can be hurt again.
+    [ClientDataFact]
+    public async Task BaphometsIllusionsWalkToHimWhileHeCannotBeHurt()
+    {
+        await using var alice = await InWorld("Alice");
+        var (instance, baphomet) = await RaidFight(alice, 50103, 3, 3120901, 4390000);
+        long max = MaxHp(alice);
+        await Gm(alice, "!hp 999999999");
+        await OnLoop(() => { baphomet.Hp = baphomet.Template.MaxHp * 19 / 100; return Task.CompletedTask; });
+        await Tip(alice, 4314474);
+        var illusions = await UntilInRoom<MonsterUnit>(instance, m => m.Template.NpcId == 4390003 && !m.Dead, 2);
+        Assert.Equal(2, illusions.Length); // at least two
+        Assert.All(illusions, m => Assert.True(m.Template.SpeedCm > 0 && m.March != null && m.StaysOutOfBattle)); // they walk to him
+        long hp = await Service<GameLoop>().InvokeAsync(() => Task.FromResult(baphomet.Hp));
+        await Strike(alice, baphomet);
+        await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, h => h.Dsts.Any(d => d.DstID == baphomet.Uid));
+        Assert.Equal(hp, await Service<GameLoop>().InvokeAsync(() => Task.FromResult(baphomet.Hp)));
+
+        // One reaches him; the other is cut down.
+        await OnLoop(() =>
+        {
+            illusions[0].Moving = false;
+            illusions[0].X = baphomet.X + 1;
+            illusions[0].Z = baphomet.Z;
+            return Task.CompletedTask;
+        });
+        Assert.Equal(max * 15 / 100, (await MechanicHit(alice, 4392801)).Dsts.Single().Damage);
+        await Break(alice, illusions[1]);
+        await UntilNoTrial(alice);
+        await Strike(alice, baphomet);
+        await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, h => h.Dsts.Any(d => d.DstID == baphomet.Uid && d.Damage > 0));
+        Assert.True(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(baphomet.Hp)) < hp);
+    }
+
+    private static float Square(float v) => v * v;
+
+    private static Task<SkillStartMoveNotify> ChargeOf(BotClient bot) =>
+        Next(bot, CombatService.SkillMove, SkillStartMoveNotify.Parser, m => m.SkillConfigId == 4391901);
+
+    private async Task UntilNoTrial(BotClient bot)
+    {
+        for (int i = 0; i < 150 && await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Session(bot).DungeonAttempt!.Raid!.Active != null)); i++)
+            await Task.Delay(20);
     }
 
     private async Task UntilGone(long instance, int npc)
