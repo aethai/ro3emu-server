@@ -838,14 +838,15 @@
       "evidence": [
         "ChatConfig 4370001 'Your teammate ${1} is trapped in a coffin! Break it open and rescue them!', 4370004 'Kill the Pharaoh's Coffin as soon as possible!', 4370002 'Pharaoh is unleashing Cleansing Light! Quickly, hide behind the Pyramid!', 4314408 'Pharaoh is about to unleash powerful Damage Skills. Get behind an obstacle!', 4370005 'Move Away from the marked player!'.",
         "TenChallengeHandbookIDConfig 1050701 Death Ray (the Eye of the Pyramid emits a ray; players hit take heavy damage), 1050702 Coffin Trap (the coffin pulls a selected player inside; break it before it sinks), 1050703 Divine Light Purification (a brief charge, then an enormous area; hide behind the Pyramid).",
-        "NPCConfig 4370002 Pharaoh's Coffin (unit 33123), 4370003/4370004 Pyramid (unit 33124, AI RaidFive_Boss07_Jzt1); BuffConfig 4370501 Shroud ('entangled in the Pharaoh's burial shroud'), 4374901 'AOE Marker', 4375101 Pyramid Laser; skills 4372101 Coffin Bandage Restraint, 4371101 Divine Light Purification (8 s), 4370401 Grasp of the Dead, 4375101 Death Ray.",
-        "Scene editor sc_pm_pve5sphinx_001_dg01: group 52 (points 53, 66-69; 66-69 are the four corners with an air wall each, the pyramids' bodies), points 22-25 one step inside each corner facing the centre."
+        "NPCConfig 4370002 Pharaoh's Coffin (unit 33123), 4370003/4370004 Pyramid (unit 33124, AI RaidFive_Boss07_Jzt1); BuffConfig 4370501 Shroud ('entangled in the Pharaoh's burial shroud', fx_pharaoh_skill_bengdai_01), 4374901 'AOE Marker', 4375201 Pyramid Laser glow (fx_pharaoh_skill_round_01); skills 4372101 Coffin Bandage Restraint (10 s atk point), 4377501 (show 43722: 10 s Perf3 coffin sink + fx_boss_pharaoh_skill_gc_chusheng), 4371101 Divine Light Purification (8 s), 4370401 Grasp of the Dead, 4375101 Death Ray (EffectData 4375108/4375109 70 x 3 and 3 x 70 cross warnings for 2.5 s, 4375102 two fx_pharaoh_skill_laser beams at 0 and 180 deg for 7 s and 4375103 four of them at 0/90/180/270 for 11 s, both bound to DRoot; no skill or buff names them, so a server script played them (inferred: the pyramid's AI RaidFive_Boss07_Jzt1)).",
+        "Live footage (the gameplay video of issues #773-#777, Pharaoh Normal): the pyramid with the eye stands at the arena centre; a single red lane is drawn from it, then one straight beam through it (two arms) turns about half a circle in 6-7 s.",
+        "Scene editor sc_pm_pve5sphinx_001_dg01: group 52 (points 53, 66-69; 66-69 are the four corners with an air wall each, the pyramids' bodies), point 30 at the arena centre (57.3, 25.0, 53.3), points 22-25 one step inside each corner facing the centre."
       ],
       "guessed": [
-        "Coffin Trap 25 s in and every 60 s: a random player is wrapped in the Shroud and a coffin stands on them; 4 hits per player break it within 12 s, else the trapped player takes 60%.",
+        "Coffin Trap 25 s in and every 60 s: a random player is wrapped in the Shroud (immobilized) and a coffin spawns on them playing show 43722 (10 s Perf3 sink animation + fx_boss_pharaoh_skill_gc_chusheng); 4 hits per player break it within 10 s, else the trapped player takes 60%.",
         "Divine Light Purification 45 s in and every 60 s: Pharaoh holds charging (4371101) for 8 s while the pyramids stand at the four corners; a player outside every pyramid's shadow (2 m either side, 6 m deep, as seen from him) takes 55%.",
         "Marked 65 s in and every 60 s: two random players get the AOE Marker; after 6 s a marked player with anyone else within 6 m, and those beside them, take 40% as Grasp of the Dead.",
-        "Death Ray 85 s in and every 60 s: two pyramids at random inner corner points fire across the arena, each a 45 x 6 m lane toward the centre; in a lane after 6 s: 50%."
+        "Death Ray 85 s in and every 60 s: the Eye of the Pyramid stands at the centre (point 30), shows the 70 x 3 m lane warning along its line (4375109) for 2.5 s, then fires its two-armed laser (4375102, 7 s) and turns 180 deg over those 7 s via 31085 ContinueTurningChangeNtf, as in the footage; a player a beam sweeps across takes 50%, once a trial. The four-armed 4375103 (11 s) is left out: the footage (Normal) shows two arms, it may belong to another difficulty."
       ],
       "trials": [
         {
@@ -854,9 +855,9 @@
           "start": { "firstMs": 25000, "everyMs": 60000 },
           "tips": [4370001, 4370004],
           "tipParam": "marked",
-          "windowMs": 12000,
+          "windowMs": 10000,
           "marks": { "count": 1, "buff": 4370501 },
-          "objects": [ { "npc": 4370002, "monster": true, "hits": 4, "at": { "onMarked": true }, "why": "the coffin around the trapped player" } ],
+          "objects": [ { "npc": 4370002, "monster": true, "show": 4377501, "hits": 4, "at": { "onMarked": true }, "why": "the sinking coffin around the trapped player (show 43722: 10 s Perf3)" } ],
           "rule": "kill",
           "radius": 3,
           "fail": { "who": "marked", "hpPercent": 60, "skill": 4372101, "why": "the coffin sinks with the player" }
@@ -887,10 +888,18 @@
         },
         {
           "name": "Death Ray",
-          "why": "the guide's Death Ray: the Eye of the Pyramid",
+          "why": "the guide's Death Ray: the Eye of the Pyramid sweeps its laser line across the arena",
           "start": { "firstMs": 85000, "everyMs": 60000 },
-          "windowMs": 6000,
-          "objects": [ { "npc": 4370004, "lane": [45, 6], "buffs": [4375101], "at": { "points": [22, 23, 24, 25], "count": 2 }, "why": "two pyramids firing toward the centre" } ],
+          "windowMs": 9500,
+          "objects": [
+            {
+              "npc": 4370004,
+              "buffs": [4375201],
+              "at": { "points": [30] },
+              "spin": { "warnMs": 2500, "warnEffects": [4375109], "beamEffect": 4375102, "beams": 2, "degrees": 180, "length": 35, "width": 3 },
+              "why": "Eye of the Pyramid at the centre sweeping its two-armed laser line"
+            }
+          ],
           "rule": "avoid",
           "radius": 3,
           "fail": { "who": "failing", "hpPercent": 50, "skill": 4375101 }

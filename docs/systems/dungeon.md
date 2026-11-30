@@ -97,6 +97,10 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   of the objects a buff, the `glow` and the `early` circle and sets them
   off at `atMs`, the others carrying the `late` circle go off when the window closes; each blast judges the trial's
   radius around it.
+  A `spin` object (a prop) draws its `warnEffects`, after `warnMs` plays its `beamEffect` and turns `degrees` over the
+  rest of the window (31085 ContinueTurningChangeNtf, also in its entity for late viewers); a player one of its `beams`
+  (`length` x `width`) sweeps across is caught at once, once a trial. A monster object's `show` is played on it when it
+  appears.
 - Rules judged when the window closes: per player `stand` (inside an object, of your colour), `avoid` (outside every
   object's circle or lane), `shelter` (behind an object as seen from the boss), `guard` (a marked player with a carrier
   beside), `spread` (a marked player with nobody beside); for the party `occupy` (every object at once), `collect`
@@ -231,16 +235,18 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   4361701. Inferred: the beam's size, that it neither hurts nor bounces, timing and damage; the walls do not rotate.
 - Pharaoh (five-player raid, Sphinx 3120701; easy 4370000, normal 4370001): **Coffin Trap** (tips 4370001 'Your teammate
   ${1} is trapped in a coffin!' with the player's name, and 4370004; guide 1050702): 25 s in and every 60 s a random
-  player is wrapped in the Shroud 4370501 and Pharaoh's Coffin 4370002 stands on them; 4 hits per player break it within
-  12 s, else the trapped player takes 60% as 4372101. **Divine Light Purification** (tips 4370002 'hide behind the
+  player is wrapped in the Shroud 4370501 (immobilized) and Pharaoh's Coffin 4370002 stands on them playing its sinking
+  show (4377501, show 43722: 10 s Perf3); 4 hits per player break it within 10 s, else the trapped player takes 60% as
+  4372101. **Divine Light Purification** (tips 4370002 'hide behind the
   Pyramid!' and 4314408; guide 1050703): 45 s in and every 60 s he holds charging (4371101) for 8 s while the pyramids
   4370003 stand at the four corner points 66-69 (each with an air wall in the editor); a player outside every pyramid's
   shadow (2 m either side, 6 m deep) takes 55%. **Marked** (tip 4370005 'Move Away from the marked player!'): 65 s in and
   every 60 s two random players get the AOE Marker 4374901; after 6 s a marked player with anyone within 6 m, and those
-  beside them, take 40% as Grasp of the Dead 4370401. **Death Ray** (guide 1050701): 85 s in and every 60 s two pyramids
-  4370004 (with Pyramid Laser 4375101) stand at random inner corner points 22-25 facing the centre, each firing a 45 x
-  6 m lane; in a lane after 6 s: 50% as 4375101. Inferred: all timing, sizes and damage; the coffin does not sink and the
-  ray does not sweep.
+  beside them, take 40% as Grasp of the Dead 4370401. **Death Ray** (guide 1050701): 85 s in and every 60 s the Eye of
+  the Pyramid 4370004 stands at the centre (point 30), draws its 70 x 3 m lane warning 4375109 for 2.5 s, then fires its
+  two-armed laser 4375102 (7 s) and turns half a circle over those 7 s (31085, a `spin` object); a player a beam sweeps
+  across takes 50% as 4375101, once a trial. Inferred: all timing, sizes and damage (the footage, Normal, shows one
+  two-armed line turning about 180 degrees in 6-7 s; the four-armed 4375103 is left out).
 - Baphomet (five-player raid, Labyrinth 3120901; easy 4390000, normal 4390001): **Demonic Pillar** (tip 4314472 'Full-screen
   attack! Quick, get behind a stone pillar!'; guide 1050902): 30 s in and every 70 s he holds (4393301) for 8 s while the
   six stone pillars 4390004 stand at the hexagon 29-34, 20 m out (the editor's six air walls are their bodies); a player

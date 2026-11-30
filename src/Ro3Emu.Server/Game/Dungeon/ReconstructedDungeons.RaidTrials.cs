@@ -102,7 +102,22 @@ public sealed partial class ReconstructedDungeons
 
         /// <summary>Some of the objects go off early (Moonlight Flower's charged bells, tip 5008 "They'll explode sooner").</summary>
         public TrialFuse? Fuse { get; init; }
+
+        /// <summary>A skill show played on a destructible monster object when it spawns (Pharaoh's Coffin 4377501 -> show 43722,
+        /// 10 s sinking animation Perf3 and fx_boss_pharaoh_skill_gc_chusheng). 0: none.</summary>
+        public long Show { get; init; }
+
+        /// <summary>A rotating beam emitter: shows ground warning rectangles, then fires radial beams and spins via 31085
+        /// ContinueTurningChangeNtf (Pharaoh's Eye of the Pyramid Death Ray, guide 1050701).</summary>
+        public TrialSpin? Spin { get; init; }
     }
+
+    /// <summary>A rotating beam emitter: draws <paramref name="WarnEffects"/> for <paramref name="WarnMs"/>, then plays
+    /// <paramref name="BeamEffect"/> and smoothly rotates <paramref name="Degrees"/> over the rest of the trial window
+    /// (randomly CW or CCW). <paramref name="Beams"/> evenly spaced rays of <paramref name="Length"/> x <paramref name="Width"/>
+    /// metres catch fighters they sweep across.</summary>
+    public sealed record TrialSpin(int WarnMs, IReadOnlyList<int> WarnEffects, int BeamEffect, int Beams, float Degrees,
+        float Length, float Width);
 
     /// <summary>A hunting object: every <paramref name="EveryMs"/> it walks toward its player (players dealt out in turn;
     /// a player who is down or gone hands it to another) at <paramref name="Speed"/> metres a second, aiming at a random
@@ -226,7 +241,11 @@ public sealed partial class ReconstructedDungeons
             AddOutcomeSkills(own, trial.Fail);
             AddOutcomeSkills(own, trial.Success);
             AddOutcomeSkills(own, trial.Collide);
-            foreach (var spec in trial.Objects) if (spec.Shuffle is { Skill: > 0 } shuffle) own.Add(shuffle.Skill);
+            foreach (var spec in trial.Objects)
+            {
+                if (spec.Shuffle is { Skill: > 0 } shuffle) own.Add(shuffle.Skill);
+                if (spec.Show > 0) own.Add(spec.Show);
+            }
             if (trial.Replay is { } replay)
             {
                 if (replay.Show > 0) own.Add(replay.Show);
@@ -306,8 +325,9 @@ public sealed partial class ReconstructedDungeons
         if (trial.WindowMs <= 0 || trial.FirstMs <= 0 && trial.Hp.Count == 0 || trial.EveryMs is > 0 and < 10000)
             throw new InvalidOperationException($"Raid trial '{trial.Name}' has no window or no start.");
         if (trial.Objects.Any(o => o.Shuffle is { } s && s.StartMs + (s.Swaps - 1) * s.EveryMs + s.MoveMs >= trial.WindowMs
-            || o.Fuse is { } f && f.AtMs >= trial.WindowMs))
-            throw new InvalidOperationException($"Raid trial '{trial.Name}' shuffles or sets off objects after its window.");
+            || o.Fuse is { } f && f.AtMs >= trial.WindowMs
+            || o.Spin is { } sp && sp.WarnMs >= trial.WindowMs))
+            throw new InvalidOperationException($"Raid trial '{trial.Name}' shuffles, spins, or sets off objects after its window.");
         if (trial.Rule == TrialRule.Compose && trial.Replay is not { Pool.Count: > 0 })
             throw new InvalidOperationException($"Compose trial '{trial.Name}' has no replay pool.");
         if (trial.Rule == TrialRule.Charge && (trial.Charge is not { AtMs: > 0 } charges || trial.Marks <= 0 || trial.Width <= 0
@@ -352,18 +372,23 @@ public sealed partial class ReconstructedDungeons
             Fuse = o.TryGetProperty("fuse", out var fuse) ? new TrialFuse(Int(fuse, "count"), Int(fuse, "buff"), Int(fuse, "atMs"),
                 Int(fuse, "early"), Int(fuse, "late"), Int(fuse, "glow")) : null,
             ChosenGfx = Int(o, "chosenGfx"),
+            Show = o.TryGetProperty("show", out var show) ? show.GetInt64() : 0,
+            Spin = o.TryGetProperty("spin", out var spin) ? new TrialSpin(Int(spin, "warnMs"), Ints(spin, "warnEffects"),
+                Int(spin, "beamEffect"), Int(spin, "beams"), Float(spin, "degrees"), Float(spin, "length"), Float(spin, "width")) : null,
         };
         CheckMoves(made);
         return made;
     }
 
     /// <summary>The object's own moves must be able to run: a hunter needs a pace and a speed, a shuffle monsters and a
-    /// pace, a fuse at least one early object.</summary>
+    /// pace, a fuse at least one early object, a show a monster, and a spin beams with positive geometry.</summary>
     private static void CheckMoves(TrialObject o)
     {
         string? wrong = o.Chase is { EveryMs: <= 0 } or { Speed: <= 0 } ? "hunts without a pace or a speed"
             : o.Shuffle is { } s && (!o.Monster || s.Swaps <= 0 || s.EveryMs <= 0 || s.MoveMs <= 0) ? "shuffles without monsters or a pace"
             : o.Fuse is { Count: <= 0 } or { AtMs: <= 0 } ? "has a fuse without early objects or a time"
+            : o.Show > 0 && !o.Monster ? "plays a show without being a monster"
+            : o.Spin is { } sp && (o.Monster || sp.WarnMs < 0 || sp.Beams <= 0 || sp.Degrees <= 0 || sp.Length <= 0 || sp.Width <= 0) ? "spins without a prop or valid beams and sweep geometry"
             : null;
         if (wrong != null) throw new InvalidOperationException($"Raid trial object {o.Npcs[0]} {wrong}.");
     }

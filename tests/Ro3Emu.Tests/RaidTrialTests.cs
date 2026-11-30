@@ -164,6 +164,13 @@ public sealed class RaidTrialTests : IAsyncLifetime
                                     Assert.NotEmpty(Service<DungeonCatalog>().Interactions(npc));
                             }
                             Assert.All(o.Buffs.Append(o.MarkBuff).Where(b => b != 0), b => Assert.True(data.Row("BuffConfig", b) != null, $"{where}: buff {b}"));
+                            if (o.Show > 0) Assert.True(data.Row("SkillConfig", o.Show) != null, $"{where}: object show {o.Show}");
+                            if (o.Spin is { } spin)
+                            {
+                                var effects = data.SkillTemplateTable("Lua_Config_EffectData");
+                                Assert.All(spin.WarnEffects.Where(e => e > 0), e => Assert.True(effects.ContainsKey(e.ToString(CultureInfo.InvariantCulture)), $"{where}: spin warnEffect {e}"));
+                                Assert.True(spin.BeamEffect == 0 || effects.ContainsKey(spin.BeamEffect.ToString(CultureInfo.InvariantCulture)), $"{where}: spin beamEffect {spin.BeamEffect}");
+                            }
                             Assert.All(o.Place.Points, p => Assert.True(map.Points.ContainsKey(p), $"{where}: point {p}"));
                             Assert.All(o.Place.Regions, r => Assert.True(map.Regions.ContainsKey(r), $"{where}: region {r}"));
                             Assert.True(o.Place.Group == 0 || map.DungeonGroups.ContainsKey(o.Place.Group), $"{where}: group {o.Place.Group}");
@@ -303,6 +310,71 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.False(RaidTrialsService.InReplayShape(100, 100, 0, outerRing, 100, 110)); // inside inner 15 m
         Assert.True(RaidTrialsService.InReplayShape(100, 100, 0, outerRing, 100, 125));  // between 15 and 35 m
         Assert.False(RaidTrialsService.InReplayShape(100, 100, 0, outerRing, 100, 140)); // outside 35 m
+
+        // Rotating Death Ray beams: static hit/miss, swept arc without tunneling, CCW sweep, +-180 wrap, 4-beam symmetry, range, core.
+        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 4, 35, 3, 50, 70));       // straight ahead (+Z, 0 deg)
+        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 4, 35, 3, 70, 50));       // right arm (+X, 90 deg)
+        Assert.False(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 4, 35, 3, 60, 60));      // 45 deg between arms
+        Assert.False(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 4, 35, 3, 50, 90));      // outside 35 m length
+        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 4, 35, 3, 50.5f, 50.5f)); // inside emitter core (r <= width/2)
+        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 20, 60, 4, 35, 3, 60, 60));     // CW sweep crosses 45 deg between ticks
+        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, -20, -60, 4, 35, 3, 40, 60));   // CCW sweep crosses -45 deg
+        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 170, 0, 25, 1, 35, 3, 48, 30));    // single beam crosses +-180 wrap
+        Assert.False(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 15, 4, 35, 3, 60, 60));     // sweep stopped before 45 deg
+        // Pharaoh's two-armed line (0 and 180 deg): both arms hit, the side stays safe until the line turns across it.
+        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 2, 35, 3, 50, 70));
+        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 2, 35, 3, 50, 30));
+        Assert.False(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 2, 35, 3, 70, 50));
+        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 60, 100, 2, 35, 3, 70, 50));
+
+        // A player who keeps 10 degrees behind a turning beam (10 m out, 3 m wide: 8.6 degrees of half width) is never in
+        // it: the turn and the walk are judged together, not the whole arc against where the walk ended.
+        var spin = new ReconstructedDungeons.TrialObject(SyntheticNpc, new ReconstructedDungeons.TrialPlace([], [], 0, false, false, false, 0, 0, 0, 0, 0),
+            [], false, 0, false, ReconstructedDungeons.TrialUse.None, false, 0, 0, null)
+        { Spin = new(0, [], 0, 1, 180, 35, 3) };
+        var eye = new TrialUnit
+        {
+            Unit = new SceneActorUnit { Uid = 1, SceneEntry = 1, X = 0, Z = 0, Face = 0, NpcId = 1, Point = 0, EntityType = 4, Camp = 0, Name = "" },
+            Spec = spin,
+        };
+        var runner = new GameSession(null!, null!);
+        (float X, float Z) At(float deg) => (10 * MathF.Sin(deg * MathF.PI / 180), 10 * MathF.Cos(deg * MathF.PI / 180));
+        eye.SpinSeen[runner] = At(-10);
+        runner.Position.X = At(2.9f).X;
+        runner.Position.Z = At(2.9f).Z;
+        Assert.False(RaidTrialsService.SweptAlongTheWay(eye, runner, 0, 12.9f));
+        Assert.True(RaidTrialsService.SpinBeamHit(0, 0, 0, 0, 12.9f, 1, 35, 3, At(2.9f).X, At(2.9f).Z)); // the old whole-arc check would
+        eye.SpinSeen[runner] = At(-9.2f); // closer behind, still at least 1.58 m from its line all the way
+        runner.Position.X = At(3.7f).X;
+        runner.Position.Z = At(3.7f).Z;
+        Assert.False(RaidTrialsService.SweptAlongTheWay(eye, runner, 0, 12.9f));
+        eye.SpinSeen[runner] = At(20); // standing ahead of the beam as it turns onto her
+        runner.Position.X = At(20).X;
+        runner.Position.Z = At(20).Z;
+        Assert.True(RaidTrialsService.SweptAlongTheWay(eye, runner, 12.9f, 25.8f));
+        Assert.False(RaidTrialsService.SweptAlongTheWay(eye, new GameSession(null!, null!), 0, 180)); // never saw it fire
+        var still = new GameSession(null!, null!); // standing 34 m out, 2 degrees off the line when it fires: hit at once
+        eye.SpinSeen[still] = (34 * MathF.Sin(-2 * MathF.PI / 180), 34 * MathF.Cos(-2 * MathF.PI / 180));
+        (still.Position.X, still.Position.Z) = eye.SpinSeen[still];
+        Assert.True(RaidTrialsService.SweptAlongTheWay(eye, still, 0, 12.9f));
+        var revived = new GameSession(null!, null!); // down while the beam crossed +6 degrees, up after: not hit for it
+        eye.SpinSeen[revived] = (34 * MathF.Sin(6 * MathF.PI / 180), 34 * MathF.Cos(6 * MathF.PI / 180));
+        (revived.Position.X, revived.Position.Z) = eye.SpinSeen[revived];
+        eye.SpinResume.Add(revived); // fell (CombatService.PlayerDied) and is up again by this check: not for the +6 contact
+        Assert.False(RaidTrialsService.SweptAlongTheWay(eye, revived, 0, 12.9f));
+        eye.SpinSeen[revived] = (34 * MathF.Sin(20 * MathF.PI / 180), 34 * MathF.Cos(20 * MathF.PI / 180));
+        (revived.Position.X, revived.Position.Z) = eye.SpinSeen[revived];
+        Assert.True(RaidTrialsService.SweptAlongTheWay(eye, revived, 12.9f, 25.8f)); // judged again from then on: hit at 20
+        eye.SpinResume.Add(revived); // up again only after the beam ended, standing on its last line: not hit
+        (revived.Position.X, revived.Position.Z) = (0, -10); // on the line the beam ends on (180 degrees: -Z)
+        Assert.False(RaidTrialsService.SweptAlongTheWay(eye, revived, 180, 180, over: true));
+        Assert.False(RaidTrialsService.SweptAlongTheWay(eye, revived, 180, 180, over: true)); // nor at the verdict's last look
+        var late = new GameSession(null!, null!); // alive all along, steps onto the last line only after the beam ended
+        eye.SpinSeen[late] = (10, 0);
+        (late.Position.X, late.Position.Z) = (0, -10);
+        Assert.False(RaidTrialsService.SweptAlongTheWay(eye, late, 180, 180, over: true, walkShare: 0));
+        eye.SpinSeen[late] = (0, -10); // already on it when the beam ended: hit
+        Assert.True(RaidTrialsService.SweptAlongTheWay(eye, late, 180, 180, over: true, walkShare: 0));
     }
 
     /// <summary>A raid entered alone (test aid), its battle started and its boss fighting the player beside it.</summary>
@@ -979,21 +1051,35 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.Equal(max * 35 / 100, (await MechanicHit(alice, 4361701)).Dsts.Single().Damage);
     }
 
-    // Pharaoh: the coffin around the trapped player is broken in time; the pyramid's shadow keeps the Divine Light off;
-    // a lone marked player has nobody to hurt; the pyramid's Death Ray burns its lane.
+    // Pharaoh: the coffin around the trapped player plays its sinking show (4377501 -> show 43722) and holds her in
+    // Shroud until broken; the pyramid's shadow keeps the Divine Light off; a lone marked player has nobody to hurt;
+    // the centre Eye of the Pyramid warns along its line (4375109), fires its two-armed laser (4375102), spins (31085), and burns.
     [ClientDataFact]
     public async Task PharaohsCoffinIsBrokenHisLightShelteredAndHisRayBurnsItsLane()
     {
         await using var alice = await InWorld("Alice");
         var (instance, pharaoh) = await RaidFight(alice, 50103, 1, 3120701, 4370000);
         long max = MaxHp(alice);
+        Pace(50); // a 5 s window: time for four real hits
         await Gm(alice, "!raidtrial 1");
         Assert.Equal("Alice", (await Tip(alice, 4370001)).ParamList[1].Params[0]); // "Your teammate Alice is trapped"
-        await UntilBuff(alice, 4370501); // the Shroud
+        await UntilBuff(alice, 4370501); // the Shroud (immobilized)
+        Assert.True(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Session(alice).Buffs.Any(b => b.ConfigId == 4370501 && b.StateOrdinal == 21))));
         var coffin = Assert.Single(await UntilInRoom<MonsterUnit>(instance, m => m.Template.NpcId == 4370002 && !m.Dead));
-        await Break(alice, coffin);
+        // Four hits per player break it, whatever the damage: four real hits from full health, a quarter each.
+        for (int hit = 1; hit <= 4; hit++)
+        {
+            await OnLoop(() => { var me = Session(alice); (me.SwingLockUntilMs, me.SkillCast, me.Attack) = (0, null, null); return Task.CompletedTask; }); // the swing has passed
+            await Strike(alice, coffin);
+            var landed = (await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, h => h.Dsts.Any(d => d.DstID == coffin.Uid)))
+                .Dsts.Single(d => d.DstID == coffin.Uid);
+            Assert.Equal((coffin.Template.MaxHp + 3) / 4, landed.Damage);
+            Assert.Equal(hit == 4, landed.IsDead);
+        }
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SrcID == coffin.Uid && u.SkillID == 4377501); // coffin sinks (show 43722)
         await UntilBuffGone(alice, 4370501);
 
+        Pace(10);
         await Gm(alice, "!raidtrial 2");
         await Tip(alice, 4370002);
         var pyramids = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4370003, 4);
@@ -1007,8 +1093,19 @@ public sealed class RaidTrialTests : IAsyncLifetime
         await UntilBuffGone(alice, 4374901); // alone: nobody beside her
 
         await Gm(alice, "!raidtrial 4");
-        var eyes = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4370004, 2);
-        await WalkAhead(alice, eyes[0], 15);
+        var eye = Assert.Single(await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4370004));
+        Assert.Contains(eye.Buffs, b => b.ConfigId == 4375201); // visible pyramid glow
+        await Next(alice, CombatService.SkillEffect, SkillEffectDisplayNotify.Parser,
+            n => n.SourceId == eye.Uid && n.MasterId == eye.Uid && n.EffectId == 4375109 && n.EffectType == SkillCastingService.DisplayWarningRange);
+        // Off the line at first (45 degrees from it): only the turning line can reach her, whichever way it turns.
+        double side = (eye.Face + 45) * Math.PI / 180;
+        await Gm(alice, FormattableString.Invariant($"!actors walk {eye.X + 10 * (float)Math.Sin(side)} {eye.Z + 10 * (float)Math.Cos(side)}"));
+        await Next(alice, CombatService.SkillEffect, SkillEffectDisplayNotify.Parser,
+            n => n.SourceId == eye.Uid && n.EffectId == 4375102 && n.EffectType == CombatService.DisplayGfx);
+        var turn = await Next(alice, WorldEffectsService.Turning, ContinueTurningChangeNtf.Parser, t => t.Uid == eye.Uid);
+        Assert.NotEqual(0f, turn.TurningInfo.AngleSpeed);
+        Assert.True(turn.TurningInfo.TurnDuration > 0);
+        Assert.NotNull(eye.Entity().ContinueTurningInfo);
         Assert.Equal(max * 50 / 100, (await MechanicHit(alice, 4375101)).Dsts.Single().Damage);
         NoHitOf(alice, 4372101, 4371101, 4370401);
     }

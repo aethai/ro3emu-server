@@ -56,6 +56,7 @@ public sealed partial class RaidTrialsService(DungeonService dungeons, MonsterSe
         _combat.Killed.Subscribe(TrialObjectKilledAsync);
         _combat.DealtAsync.Subscribe(TrialBossHitAsync);
         _combat.BossAreaLanded.Subscribe(TrialBreakersAsync);
+        _combat.PlayerDied.Subscribe(SpinFellAsync);
         _teams.MultiDungeonInfo = TeamDungeonInfo;
         _combat.DamageAdjusters.Subscribe((s, m, _, _, damage) => BondDamage(s, m, damage, incoming: false));
         _combat.IncomingDamageAdjusters.Subscribe((m, s, _, damage) => Task.FromResult(BondDamage(s, m, damage, incoming: true)));
