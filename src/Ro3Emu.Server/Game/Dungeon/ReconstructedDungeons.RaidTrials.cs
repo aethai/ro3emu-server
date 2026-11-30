@@ -109,6 +109,7 @@ public sealed partial class ReconstructedDungeons
     public sealed record RaidScript(string Key, string Name, IReadOnlyList<int> Bosses, IReadOnlyList<RaidTrial> Trials);
 
     private readonly Dictionary<int, RaidScript> _raids = [];
+    private readonly Dictionary<int, FrozenSet<long>> _trialSkills = [];
     private readonly List<RaidScript> _raidList = [];
 
     public IReadOnlyList<RaidScript> AllRaids => _raidList;
@@ -122,11 +123,13 @@ public sealed partial class ReconstructedDungeons
     /// script, so BossSkillSets leaves them out of the boss's rotation, switch on or off. A skill a trial casts from the
     /// boss's set or uses to break its objects stays there.
     /// </summary>
-    public IReadOnlySet<long> TrialSkills(int bossNpc)
+    public IReadOnlySet<long> TrialSkills(int bossNpc) =>
+        _trialSkills.TryGetValue(bossNpc, out var skills) ? skills : [];
+
+    internal static FrozenSet<long> CollectTrialSkills(RaidTrial[] trials)
     {
-        if (!_raids.TryGetValue(bossNpc, out var raid)) return FrozenSet<long>.Empty;
         var own = new HashSet<long>();
-        foreach (var trial in raid.Trials)
+        foreach (var trial in trials)
         {
             if (trial.Show > 0) own.Add(trial.Show);
             if (trial.Fail.Skill > 0) own.Add(trial.Fail.Skill);
@@ -137,12 +140,12 @@ public sealed partial class ReconstructedDungeons
                 if (success.Stagger > 0) own.Add(success.Stagger);
             }
         }
-        foreach (var trial in raid.Trials)
+        foreach (var trial in trials)
         {
             foreach (var cast in trial.Casts) own.Remove(cast.Skill);
             foreach (long breaker in trial.Breakers) own.Remove(breaker);
         }
-        return own;
+        return own.Count > 0 ? own.ToFrozenSet() : [];
     }
 
     private void LoadRaidTrials()
@@ -156,9 +159,13 @@ public sealed partial class ReconstructedDungeons
             var trials = entry.Value.GetProperty("trials").EnumerateArray().Select(Trial).ToArray();
             if (bosses.Count == 0 || trials.Length == 0) throw new InvalidOperationException($"Raid {entry.Name} has no boss or trial.");
             var raid = new RaidScript(entry.Name, entry.Value.GetProperty("name").GetString() ?? "", bosses, trials);
+            var trialSkills = CollectTrialSkills(trials);
             _raidList.Add(raid);
             foreach (int boss in bosses)
+            {
                 if (!_raids.TryAdd(boss, raid)) throw new InvalidOperationException($"Boss {boss} has two raid scripts.");
+                _trialSkills[boss] = trialSkills;
+            }
         }
     }
 
