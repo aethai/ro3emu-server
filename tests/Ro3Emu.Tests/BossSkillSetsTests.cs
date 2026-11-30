@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Ro3Emu.Server;
 using Ro3Emu.Server.Data;
+using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Game;
 using Xunit.Abstractions;
 
@@ -223,5 +224,183 @@ public sealed class BossSkillSetsTests(ITestOutputHelper output)
         Assert.Equal([4314671, 4314672, 4314673], [.. phantom.GroundWarnings.Select(w => w.Effect)]);
         Assert.All(Skill(5020008, 5215101).GroundWarnings, w => Assert.Equal(0f, w.YawDeg));
         output.WriteLine(string.Join(" ", strike.GroundWarnings.Select(w => $"{w.Effect}@{w.StartMs}/{w.YawDeg}")));
+    }
+
+    private static readonly int[] MirkoBosses = [14780005, 14780007, 14780008];
+    private static readonly int[] MirkoWipes = [14782101, 14783601, 14784001];
+    private static readonly int[] IstiBosses = [14720026, 14720010, 14720027];
+    private static readonly int[] IstiTrialOwned = [14724101, 14721101];
+    private static readonly long[] DrakeKept = [4320101, 4321701, 4322501, 4323101];
+    private static readonly long[] OverlapBreakers = [102];
+
+    /// <summary>#770: raid trial skills (show, outcome hit/stagger, minus casts/breakers) and 9,999,999-damage wipes leave
+    /// a boss's random rotation whether ReconstructedDungeons is on or off, without disturbing difficulty replacement,
+    /// placeholder cooldown detection, or phase tiering.</summary>
+    [Fact]
+    public void WipeDamageAndTrialSkillsAreExcludedFromSyntheticBossRotation()
+    {
+        var on = new ReconstructedDungeons(Options.Create(new ServerOptions { ReconstructedDungeons = true }));
+        var off = new ReconstructedDungeons(Options.Create(new ServerOptions { ReconstructedDungeons = false }));
+        ReconstructedDungeons[] switches = [on, off];
+        foreach (var reconstructed in switches)
+        {
+            Assert.Empty(reconstructed.TrialSkills(9999999));
+            Assert.Contains(14783601, reconstructed.TrialSkills(14780005));
+            Assert.Contains(14782101, reconstructed.TrialSkills(14780008));
+            Assert.Contains(14724101, reconstructed.TrialSkills(14720010));
+            Assert.Contains(14721101, reconstructed.TrialSkills(14720026));
+            Assert.Contains(4311701, reconstructed.TrialSkills(43100000)); // Orc Hero success stagger
+            var drake = reconstructed.TrialSkills(43200000);
+            Assert.Contains(4320501, drake);
+            Assert.Contains(4321501, drake);
+            foreach (long kept in DrakeKept) Assert.DoesNotContain(kept, drake);
+        }
+
+        // Overlap precedence: a skill in Casts or Breakers stays out of TrialSkills even if another trial uses it as Show/Outcome.
+        var emptyOutcome = new ReconstructedDungeons.TrialOutcome(ReconstructedDungeons.TrialWho.All, 0, false, 100, 0, 0, 0, 0, 0, 0);
+        IReadOnlySet<long> overlapped = ReconstructedDungeons.CollectTrialSkills([
+            new ReconstructedDungeons.RaidTrial("A", 10000, 0, [], [], new Dictionary<int, int>(), "", 10000, true, 101, [], false, 0, 0, (0, 0, 0),
+                ReconstructedDungeons.TrialRule.Avoid, 2, 0, 0, [], emptyOutcome with { Skill = 102, Stagger = 103 },
+                emptyOutcome with { Skill = 104, Stagger = 105 }, [], []),
+            new ReconstructedDungeons.RaidTrial("B", 20000, 0, [], [], new Dictionary<int, int>(), "", 10000, false, 0, [], false, 0, 0, (0, 0, 0),
+                ReconstructedDungeons.TrialRule.Kill, 2, 0, 0, [], emptyOutcome, null, OverlapBreakers, [new ReconstructedDungeons.TrialCast(104, 5000, 0, 0)]),
+        ]);
+        Assert.Contains(101, overlapped);
+        Assert.Contains(103, overlapped);
+        Assert.Contains(105, overlapped);
+        Assert.DoesNotContain(102, overlapped); // kept by Breakers
+        Assert.DoesNotContain(104, overlapped); // kept by Casts
+
+        string tempDir = Path.Combine(Path.GetTempPath(), "ro3emu-boss-skills-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string configDir = Path.Combine(tempDir, "config");
+            Directory.CreateDirectory(configDir);
+            File.WriteAllText(Path.Combine(configDir, "NPCConfig.json"), """
+                {
+                  "14720010": { "_iID": 14720010, "_iNPCType": 1, "_iNPCSubType": 6, "_kSkills": [9000001, 9000002, 9000003, 9000004, 14724101, 14721101] },
+                  "43200006": { "_iID": 43200006, "_iNPCType": 1, "_iNPCSubType": 6, "_iAISpecial": "RaidFive_Boss02_Eazy" },
+                  "4330000": { "_iID": 4330000, "_iNPCType": 1, "_iNPCSubType": 6, "_kSkills": [4331301, 4331401] },
+                  "9990001": { "_iID": 9990001, "_iNPCType": 1, "_iNPCSubType": 6, "_kSkills": [9000002, 9000005] }
+                }
+                """);
+            File.WriteAllText(Path.Combine(configDir, "SkillConfig.json"), """
+                {
+                  "9000001": { "_iID": 9000001, "_iCD": 10000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [100000], "_kDamageParam2": [] },
+                  "9000002": { "_iID": 9000002, "_iCD": 10000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [9999999], "_kDamageParam2": [] },
+                  "9000003": { "_iID": 9000003, "_iCD": 10000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [1000], "_kDamageParam2": [9999999] },
+                  "9000004": { "_iID": 9000004, "_iCD": 10000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [9999998], "_kDamageParam2": [] },
+                  "9000005": { "_iID": 9000005, "_iCD": 1000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [50000], "_kDamageParam2": [] },
+                  "14724101": { "_iID": 14724101, "_iCD": 10000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [100000], "_kDamageParam2": [] },
+                  "14721101": { "_iID": 14721101, "_iCD": 10000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [100000], "_kDamageParam2": [] },
+                  "4320101": { "_iID": 4320101, "_kScriptLogic": "Test_Breaker", "_iCD": 10000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [50000], "_kDamageParam2": [] },
+                  "4322201": { "_iID": 4322201, "_kScriptLogic": "Test_Wave", "_iCD": 5000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [50000], "_kDamageParam2": [] },
+                  "4323201": { "_iID": 4323201, "_kScriptLogic": "Test_Wave_eazy", "_iCD": 5000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [50000], "_kDamageParam2": [] },
+                  "4331301": { "_iID": 4331301, "_kScriptLogic": "Test_Aoe1", "_iCD": 10000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [50000], "_kDamageParam2": [] },
+                  "4331401": { "_iID": 4331401, "_kScriptLogic": "Test_Aoe2", "_iCD": 10000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [50000], "_kDamageParam2": [] }
+                }
+                """);
+            var synthetic = new GameData(Options.Create(new ServerOptions { GameDataDir = tempDir }), NullLogger<GameData>.Instance);
+            var withoutTrials = new BossSkillSets(synthetic, new BossSkillOptions()).For(14720010, 0)!;
+            int[] withoutIds = [.. withoutTrials.Skills.Select(k => k.Id)];
+            Assert.DoesNotContain(9000002, withoutIds);
+            Assert.DoesNotContain(9000003, withoutIds);
+            Assert.Contains(9000001, withoutIds);
+            Assert.Contains(9000004, withoutIds);
+            Assert.Contains(14724101, withoutIds);
+            Assert.Contains(14721101, withoutIds);
+            // Removing a >= 3 s wipe must not flip placeholder cooldowns and promote a < 3 s sub-step into the rotation.
+            Assert.Null(new BossSkillSets(synthetic, new BossSkillOptions()).For(9990001, 0));
+
+            foreach (var reconstructed in switches)
+            {
+                var sets = new BossSkillSets(synthetic, new BossSkillOptions(), reconstructed);
+                var book = sets.For(14720010, 0)!;
+                int[] ids = [.. book.Skills.Select(k => k.Id)];
+                Assert.Contains(9000001, ids);
+                Assert.Contains(9000004, ids);
+                Assert.DoesNotContain(9000002, ids);
+                Assert.DoesNotContain(9000003, ids);
+                Assert.DoesNotContain(14724101, ids);
+                Assert.DoesNotContain(14721101, ids);
+                // Easy trial skill 4323201 still suppresses its untagged counterpart 4322201, while Cast/Breaker 4320101 stays.
+                var easyDrake = sets.For(43200006, 0)!;
+                Assert.Equal(4320101, Assert.Single(easyDrake.Skills).Id);
+                // Removing tier 0 trial skill 4331301 keeps tier 1 skill 4331401 at phase 1 instead of pulling it into phase 0.
+                var mistress = sets.For(4330000, 0)!;
+                Assert.Equal(2, mistress.Phases);
+                var aoe2 = Assert.Single(mistress.Skills);
+                Assert.Equal((4331401, 1, int.MaxValue), (aoe2.Id, aoe2.FromPhase, aoe2.ToPhase));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    /// <summary>#770: Mirko leaves out his 9,999,999-damage wipes, Isti leaves out her Ocean Concerto show and fail hit,
+    /// and every raid boss keeps its trial casts, breakers, difficulty replacements, and phase bounds.</summary>
+    [ClientDataFact]
+    public void RaidBossesLeaveOutWipesAndTrialOwnedSkills()
+    {
+        var attacks = new BossNormalAttacks(Data);
+        // Even without ReconstructedDungeons, Mirko's 9,999,999-damage wipes are excluded.
+        foreach (int mirko in MirkoBosses)
+            foreach (int wipe in MirkoWipes) Assert.DoesNotContain(wipe, Ids(mirko));
+
+        ReconstructedDungeons[] switches =
+        [
+            new ReconstructedDungeons(Options.Create(new ServerOptions { ReconstructedDungeons = true })),
+            new ReconstructedDungeons(Options.Create(new ServerOptions { ReconstructedDungeons = false })),
+        ];
+        foreach (var reconstructed in switches)
+        {
+            var sets = new BossSkillSets(Data, new BossSkillOptions(), reconstructed);
+            foreach (int mirko in MirkoBosses)
+            {
+                var book = sets.For(mirko, (int)attacks.For(mirko));
+                Assert.NotNull(book);
+                int[] ids = [.. book.Skills.Select(k => k.Id)];
+                Assert.NotEmpty(ids);
+                foreach (int wipe in MirkoWipes) Assert.DoesNotContain(wipe, ids);
+            }
+            foreach (int isti in IstiBosses)
+            {
+                var book = sets.For(isti, (int)attacks.For(isti));
+                Assert.NotNull(book);
+                int[] ids = [.. book.Skills.Select(k => k.Id)];
+                Assert.NotEmpty(ids);
+                foreach (int trialSkill in IstiTrialOwned) Assert.DoesNotContain(trialSkill, ids);
+            }
+            // Easy Drake: excluded easy trial skill 4323201 must still suppress normal 4322201.
+            var easyDrake = sets.For(43200006, (int)attacks.For(43200006))!;
+            int[] easyDrakeIds = [.. easyDrake.Skills.Select(k => k.Id)];
+            Assert.DoesNotContain(4323201, easyDrakeIds);
+            Assert.DoesNotContain(4322201, easyDrakeIds);
+            // Mistress and Moonlight Flower keep their phase-1 variants at phase 1 when tier 0 is owned by a trial.
+            Assert.Equal(1, sets.For(4330000, (int)attacks.For(4330000))!.Skills.Single(k => k.Id == 4331401).FromPhase);
+            Assert.Equal(1, sets.For(4380001, (int)attacks.For(4380001))!.Skills.Single(k => k.Id == 4382101).FromPhase);
+
+            foreach (var raid in reconstructed.AllRaids)
+                foreach (int boss in raid.Bosses)
+                {
+                    var book = sets.For(boss, (int)attacks.For(boss));
+                    Assert.NotNull(book);
+                    int[] ids = [.. book.Skills.Select(k => k.Id)];
+                    Assert.NotEmpty(ids);
+                    var scripted = reconstructed.TrialSkills(boss);
+                    Assert.All(ids, id => Assert.DoesNotContain((long)id, scripted));
+                    foreach (var trial in raid.Trials)
+                        foreach (long kept in trial.Casts.Select(c => c.Skill).Concat(trial.Breakers))
+                            Assert.Contains((int)kept, ids);
+                    Assert.All(book.Skills, k =>
+                    {
+                        var cfg = new SkillConfig(k.Row);
+                        Assert.DoesNotContain(cfg.DamageParam1, v => v >= 9_999_999);
+                        Assert.DoesNotContain(cfg.DamageParam2, v => v >= 9_999_999);
+                    });
+                }
+        }
     }
 }

@@ -135,7 +135,7 @@ public sealed class BossSkillRuntime(BossSkillBook book)
 /// successive phases, and a 9999999 ms cooldown row is cast once when the second phase begins; the HP thresholds are
 /// BossSkillOptions.PhaseHpPercents.
 /// </summary>
-public sealed partial class BossSkillSets(GameData data, BossSkillOptions options)
+public sealed partial class BossSkillSets(GameData data, BossSkillOptions options, ReconstructedDungeons? reconstructed = null)
 {
     /// <summary>Field-MVP AI script → its special rows (by skill name; inferred).
     /// Sub-steps (selectors, damage parts, placeholders) are listed where the atlas lists them and drop out in the filter.</summary>
@@ -193,6 +193,9 @@ public sealed partial class BossSkillSets(GameData data, BossSkillOptions option
 
     private const int RealCooldownMs = 3000;   // a shorter one is a sub-step or a swing variant (inferred)
     private const int OnceCooldownMs = 1_000_000;
+    /// <summary>A hit this large kills anyone: the wipe a boss casts when the party fails a mechanic (Mirko's 14782101,
+    /// 14783601 and Final Movement 14784001), never part of its rotation (inferred).</summary>
+    private const long WipeDamage = 9_999_999;
     private const int SelfDestructBuff = 5002801; // BuffConfig "Summoned Unit Self-Destruct": its time is the life
 
     private readonly Dictionary<int, BossSkillBook?> _books = [];
@@ -284,19 +287,26 @@ public sealed partial class BossSkillSets(GameData data, BossSkillOptions option
         if (rows.Count == 0) return null;
 
         // Phase variants: 2-4 rows named base + one digit (the bare base counts as tier 0).
-        var tiers = new Dictionary<long, (int Tier, int Count)>();
+        // Grouped before dropping trial-owned and wipe rows so an excluded difficulty variant still suppresses its
+        // untagged counterpart, placeholder-cooldown detection is unaffected, and a later-phase variant stays in its phase.
+        var scripted = reconstructed?.TrialSkills(npcId);
+        var tiers = new Dictionary<long, (int Tier, bool Last)>();
         foreach (var group in rows.GroupBy(r => BaseName(Untag(r.Logic)), StringComparer.OrdinalIgnoreCase))
         {
             // "Skill1".."Skill5" number different skills, not versions of one (MainStory_EvilBossSkill1-4).
             if (group.Key.Length == 0 || group.Key.EndsWith("skill", StringComparison.OrdinalIgnoreCase)) continue;
-            var members = group.Select(r => (r.Id, N: Numbered.Match(Untag(r.Logic)) is { Success: true } m ? int.Parse(m.Groups["n"].Value) : 0))
+            var members = group.Select(r => (r.Id, r.Skill, N: Numbered.Match(Untag(r.Logic)) is { Success: true } m ? int.Parse(m.Groups["n"].Value) : 0))
                 .GroupBy(m => m.N).Select(g => g.First()).OrderBy(m => m.N).ToArray();
             if (members.Length is < 2 or > 4) continue;
-            for (int i = 0; i < members.Length; i++) tiers[members[i].Id] = (i, members.Length);
+            int lastKept = Array.FindLastIndex(members, m => scripted?.Contains(m.Id) != true && !IsWipe(m.Skill));
+            for (int i = 0; i <= lastKept; i++) tiers[members[i].Id] = (i, i == lastKept);
         }
+        rows.RemoveAll(r => scripted?.Contains(r.Id) == true || IsWipe(r.Skill));
+        if (rows.Count == 0) return null;
         int maxPhases = options.PhaseHpPercents.Length + 1;
         bool once = rows.Any(r => r.Skill.Cd >= OnceCooldownMs);
-        int phases = Math.Min(maxPhases, Math.Max(once ? 2 : 1, tiers.Count == 0 ? 1 : tiers.Values.Max(t => t.Count)));
+        int maxTier = rows.Select(r => tiers.TryGetValue(r.Id, out var t) ? t.Tier + 1 : 1).Max();
+        int phases = Math.Min(maxPhases, Math.Max(once ? 2 : 1, maxTier));
         var skills = new List<BossSkill>();
         foreach (var (id, skill, logic, _) in rows.OrderBy(r => r.Id))
         {
@@ -304,7 +314,7 @@ public sealed partial class BossSkillSets(GameData data, BossSkillOptions option
             if (tiers.TryGetValue(id, out var tier) && phases > 1)
             {
                 from = Math.Min(tier.Tier, phases - 1);
-                to = tier.Tier == tier.Count - 1 || tier.Tier >= phases - 1 ? int.MaxValue : tier.Tier;
+                to = tier.Last || tier.Tier >= phases - 1 ? int.MaxValue : tier.Tier;
             }
             bool isOnce = skill.Cd >= OnceCooldownMs;
             if (isOnce) from = Math.Min(1, phases - 1);
@@ -313,6 +323,9 @@ public sealed partial class BossSkillSets(GameData data, BossSkillOptions option
         var thresholds = options.PhaseHpPercents.Select(p => Math.Clamp(p, 1, 99) * 100).OrderDescending().Take(phases - 1).ToArray();
         return new BossSkillBook { Family = family, Skills = [.. skills], Phases = phases, PhaseHpBp = thresholds };
     }
+
+    private static bool IsWipe(SkillConfig skill) =>
+        skill.DamageParam1.Any(v => v >= WipeDamage) || skill.DamageParam2.Any(v => v >= WipeDamage);
 
     /// <summary>A row the client can play and the generic resolution can carry out.</summary>
     private bool Castable(SkillConfig skill)

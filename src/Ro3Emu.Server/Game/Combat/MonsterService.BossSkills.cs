@@ -24,7 +24,7 @@ namespace Ro3Emu.Server.Game;
 public sealed partial class MonsterService
 {
     private BossSkillSets? _bossSkillSets;
-    internal BossSkillSets BossSkillSets => _bossSkillSets ??= new BossSkillSets(_data, _bossOptions);
+    internal BossSkillSets BossSkillSets => _bossSkillSets ??= new BossSkillSets(_data, _bossOptions, _reconstructed);
     internal BossSkillOptions BossOptions => _bossOptions;
 
     /// <summary>Set by CombatService: carry out a chosen special (boss, its player or tower-pet target, skill, cast serial).</summary>
