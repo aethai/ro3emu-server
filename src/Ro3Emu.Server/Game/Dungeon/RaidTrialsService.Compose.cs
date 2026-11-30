@@ -29,6 +29,7 @@ public sealed partial class RaidTrialsService
         long now = _loop.NowMs;
         long busyMs = PacedMs(totalMs);
         boss.BusyUntilMs = Math.Max(boss.BusyUntilMs, now + busyMs);
+        raid.ReplayBusyUntilMs = Math.Max(raid.ReplayBusyUntilMs, now + busyMs);
         raid.QuietUntilMs = Math.Max(raid.QuietUntilMs, now + busyMs + PacedMs(TrialGapMs));
         if (replay.Tip > 0)
             await BroadcastAsync(a, SystemBroadcast, new SystemBoardCastMsgNtf { Source = MsgSource.System, ChatId = replay.Tip });
@@ -47,21 +48,21 @@ public sealed partial class RaidTrialsService
         if (!ReplayCurrent(a, raid, boss, generation)) return;
         var origin = boss.Pos;
         float face = boss.Face;
-        await _combat.PlayBossShowAsync(boss, (int)step.Skill, (int)PacedMs(Math.Max(1000, replay.StepMs)), origin, face);
+        long session = await _combat.PlayBossShowAsync(boss, (int)step.Skill, (int)PacedMs(Math.Max(1000, replay.StepMs)), origin, face);
         if (step.WarnEffect > 0)
             await _combat.Effects.PlayWarningRangeAsync(boss, origin, face + step.YawDeg, step.WarnEffect, (int)step.Skill);
         int delay = step.DelayMs > 0 ? step.DelayMs : replay.StepMs / 2;
-        TrialLater(a, delay, () => HitReplayStepAsync(a, raid, boss, step, origin.X, origin.Z, face, generation));
+        TrialLater(a, delay, () => HitReplayStepAsync(a, raid, boss, step, origin.X, origin.Z, face, session, generation));
     }
 
     private async Task HitReplayStepAsync(Attempt a, RaidRun raid, MonsterUnit boss, ReconstructedDungeons.TrialReplayStep step,
-        float originX, float originZ, float face, int generation)
+        float originX, float originZ, float face, long session, int generation)
     {
         if (!ReplayCurrent(a, raid, boss, generation) || step.HpPercent <= 0) return;
         if (_data.Row("SkillConfig", step.Skill) is not { } row) return;
         GameSession[] caught = [.. Fighters(a).Where(p => InReplayShape(originX, originZ, face, step, p.Position.X, p.Position.Z))];
         if (caught.Length == 0) return;
-        await _combat.MonsterSkillHitAsync(boss, row, caught, boss.Uid, bossDebuffsOnly: true, maxHpBasisPoints: step.HpPercent * 100);
+        await _combat.MonsterSkillHitAsync(boss, row, caught, boss.Uid, session: session, bossDebuffsOnly: true, maxHpBasisPoints: step.HpPercent * 100);
         if (step.Buff > 0)
             foreach (var p in caught.Where(p => !p.Dead))
                 await _buffs.AddAsync(p, step.Buff, (int)PacedMs(Math.Max(1000, step.BuffMs)), boss.Uid);

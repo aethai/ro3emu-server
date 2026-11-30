@@ -13,6 +13,8 @@ internal sealed class RaidRun(ReconstructedDungeons.RaidScript script)
     public long QuietUntilMs { get; set; }
     /// <summary>Bumped when a replay starts, a trial starts/stops, or the boss resets; stale scheduled replay steps do nothing.</summary>
     public int ReplayGeneration { get; set; }
+    /// <summary>Server timestamp until which an active replay holds the boss busy (so !raidtrial stop only releases replay holds).</summary>
+    public long ReplayBusyUntilMs { get; set; }
     /// <summary>Rolling index into a Compose trial's replay pool so every skill in the pool appears across phases.</summary>
     public int ReplayOffset { get; set; }
 }
@@ -72,6 +74,9 @@ internal sealed class SceneActorUnit : WorldUnit
     /// <summary>Attribute 113 of an actor that can carry a rider: its own walking speed in cm/s, which the client moves it at.</summary>
     public long CarrySpeed { get; set; }
 
+    /// <summary>Active server-driven movement (e.g. a sweeping trial lane) so players entering the scene mid-sweep see it move.</summary>
+    public MovementInfo? ActiveMove { get; set; }
+
     public override EntityBase Entity()
     {
         var entity = new EntityBase
@@ -82,7 +87,7 @@ internal sealed class SceneActorUnit : WorldUnit
             // keeps it, as MonsterUnit does.
             Face = Face, State = EntityState.Alive, BornTimeMs = EntityType == 2 ? 0 : BornMs,
             NotifyType = EntityBase.Types.NotifyType.All,
-            MovementInfo = new MovementInfo
+            MovementInfo = ActiveMove?.Clone() ?? new MovementInfo
             {
                 Pos = Pos, Face = Face, ServerTime = NowMs,
                 MoveType = MovementType.MoveTypeNone

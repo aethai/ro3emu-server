@@ -224,10 +224,13 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.InRange(wx, 99.9f, 100.1f);
         Assert.InRange(wz, 99.9f, 100.1f);
 
-        // Continuous segment closest approach catches crossing bubbles even across a large tick jump.
-        float crossDist2 = RaidTrialsService.ClosestApproachSq((104.5f, 72f), (104.5f, 128f), (128f, 95.5f), (72f, 95.5f));
-        Assert.InRange(crossDist2, 0f, 0.01f); // 152 and 163 cross exactly at (104.5, 95.5) at t = 23.5/56
-        float missDist2 = RaidTrialsService.ClosestApproachSq((104.5f, 72f), (104.5f, 90f), (128f, 95.5f), (110f, 95.5f));
+        // Continuous segment closest approach catches crossing bubbles in chronological order even across a large tick jump.
+        var (crossDist2, earlyTime) = RaidTrialsService.ClosestApproach((104.5f, 72f), (104.5f, 128f), (128f, 95.5f), (72f, 95.5f));
+        Assert.InRange(crossDist2, 0f, 0.01f); // 152 and 163 cross at (104.5, 95.5) at t = 23.5/56
+        var (lateDist2, lateTime) = RaidTrialsService.ClosestApproach((104.5f, 72f), (104.5f, 128f), (72f, 104.5f), (128f, 104.5f));
+        Assert.InRange(lateDist2, 0f, 0.01f); // 152 and 62 cross later at (104.5, 104.5) at t = 32.5/56
+        Assert.True(earlyTime < lateTime);
+        var (missDist2, _) = RaidTrialsService.ClosestApproach((104.5f, 72f), (104.5f, 90f), (128f, 95.5f), (110f, 95.5f));
         Assert.True(missDist2 > 4f); // stopped before reaching the crossing
 
         var frontRect = new ReconstructedDungeons.TrialReplayStep(14780101, 14780108, 600, "rect", 30, 60, 0, 0, 40, 0, 0);
@@ -322,8 +325,9 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.Equal(4, shown.Length); // two per player, at least four
         Assert.All(shown, b => { Assert.Equal(mine, b.NpcId); Assert.Equal(10, b.EntityType); }); // UT_Bullet matching her note
         var first = shown[0];
-        // The bubble walks inward along its lane (31081).
+        // The bubble walks inward along its lane (31081) and keeps the walk on its entity snapshot for late joiners.
         await Next(alice, 31081, MovementChangeNtf.Parser, m => m.Uid == first.Uid && m.MovementInfo?.MovementWalk?.Speed > 0);
+        Assert.Equal(MovementType.MoveTypeWalk, first.Entity().MovementInfo?.MoveType);
         // Step ahead along the bubble's inward lane so it meets Alice on its path.
         await WalkAhead(alice, first, 10);
         await UntilBuff(alice, 14720301); // Bubble Movement

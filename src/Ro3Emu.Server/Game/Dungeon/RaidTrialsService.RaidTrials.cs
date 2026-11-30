@@ -62,6 +62,7 @@ public sealed partial class RaidTrialsService
             {
                 // Out of combat (not engaged yet, or reset): the trial in play ends without a verdict, the clock restarts.
                 raid.ReplayGeneration++;
+                raid.ReplayBusyUntilMs = 0;
                 raid.ReplayOffset = 0;
                 raid.HpFired.Clear();
                 if (raid.Active is { } stale) await EndTrialAsync(a, stale, judge: false);
@@ -110,6 +111,7 @@ public sealed partial class RaidTrialsService
         long now = _loop.NowMs, window = PacedMs(trial.WindowMs);
         var run = new TrialRun { Trial = trial, Index = index, Boss = boss, StartedAtMs = now, EndsAtMs = now + window, Players = fighters.Length };
         raid.ReplayGeneration++;
+        raid.ReplayBusyUntilMs = 0;
         raid.Active = run;
         raid.NextDueMs[index] = trial.EveryMs > 0 ? now + window + PacedMs(trial.EveryMs) : long.MaxValue;
         LogTrialStart(_log, raid.Script.Key, trial.Name, fighters.Length, boss.Hp, boss.Template.MaxHp);
@@ -597,7 +599,9 @@ public sealed partial class RaidTrialsService
         if (args[0].Equals("stop", StringComparison.OrdinalIgnoreCase))
         {
             raid.ReplayGeneration++;
-            boss.BusyUntilMs = Math.Min(boss.BusyUntilMs, _loop.NowMs);
+            if (raid.ReplayBusyUntilMs > _loop.NowMs && boss.BusyUntilMs <= raid.ReplayBusyUntilMs)
+                boss.BusyUntilMs = Math.Min(boss.BusyUntilMs, _loop.NowMs);
+            raid.ReplayBusyUntilMs = 0;
             if (raid.Active is { } running) await EndTrialAsync(a, running, judge: false);
             await GmCommands.ReplyAsync(s, "Trial ended without a verdict (test aid).");
             return;

@@ -24,16 +24,17 @@ public sealed partial class RaidTrialsService
     private async Task StartSweepAsync(TrialRun run, WorldUnit unit, float length)
     {
         long window = Math.Max(1, run.EndsAtMs - run.StartedAtMs);
+        var move = new MovementInfo
+        {
+            Pos = new Vec3 { X = unit.X, Y = unit.Y, Z = unit.Z }, ServerTime = run.StartedAtMs,
+            MoveDuration = (int)window, Face = unit.Face, MoveType = MovementType.MoveTypeWalk,
+            MovementWalk = new MovementWalk { Dir = unit.Face, Speed = length * 1000 / window, Acc = 0, EndHeight = unit.Y },
+        };
+        if (unit is SceneActorUnit actor) actor.ActiveMove = move;
         await _world.ShowFromAfarAsync(unit);
         await _world.MoveUnitAsync(unit, new MovementChangeNtf
         {
-            Uid = unit.Uid, TransType = MovementTransitionType.MoveTransNormal,
-            MovementInfo = new MovementInfo
-            {
-                Pos = new Vec3 { X = unit.X, Y = unit.Y, Z = unit.Z }, ServerTime = run.StartedAtMs,
-                MoveDuration = (int)window, Face = unit.Face, MoveType = MovementType.MoveTypeWalk,
-                MovementWalk = new MovementWalk { Dir = unit.Face, Speed = length * 1000 / window, Acc = 0, EndHeight = unit.Y },
-            },
+            Uid = unit.Uid, TransType = MovementTransitionType.MoveTransNormal, MovementInfo = move,
         });
     }
 
@@ -90,27 +91,31 @@ public sealed partial class RaidTrialsService
         }
         float hitRadius = Math.Max(1.5f, run.Trial.Radius);
         float hitRadius2 = hitRadius * hitRadius;
-        int explosions = 0;
+        var contacts = new List<(int I, int J, float Time, bool Different)>();
         for (int i = 0; i < movers.Length; i++)
         {
-            if (movers[i].Gone) continue;
             var a0 = ObjectPosition(movers[i], movers[i].CheckedTravelled);
             var a1 = ObjectPosition(movers[i], movers[i].Travelled);
             for (int j = i + 1; j < movers.Length; j++)
             {
-                if (movers[j].Gone) continue;
-                var b0 = ObjectPosition(movers[j], movers[j].CheckedTravelled);
-                var b1 = ObjectPosition(movers[j], movers[j].Travelled);
-                if (ClosestApproachSq(a0, a1, b0, b1) > hitRadius2) continue;
                 bool different = movers[i].Color >= 0 && movers[j].Color >= 0 && movers[i].Color != movers[j].Color;
                 if (!different && !movers[i].Spec.CancelSameColor && !movers[j].Spec.CancelSameColor) continue;
-                movers[i].Gone = true;
-                movers[j].Gone = true;
-                await _instances.RemovePropAsync(a.Room, movers[i].Unit);
-                await _instances.RemovePropAsync(a.Room, movers[j].Unit);
-                if (different) explosions++;
-                break;
+                var b0 = ObjectPosition(movers[j], movers[j].CheckedTravelled);
+                var b1 = ObjectPosition(movers[j], movers[j].Travelled);
+                var (distSq, time) = ClosestApproach(a0, a1, b0, b1);
+                if (distSq <= hitRadius2) contacts.Add((i, j, time, different));
             }
+        }
+        contacts.Sort((x, y) => x.Time.CompareTo(y.Time));
+        int explosions = 0;
+        foreach (var (i, j, _, different) in contacts)
+        {
+            if (movers[i].Gone || movers[j].Gone) continue;
+            movers[i].Gone = true;
+            movers[j].Gone = true;
+            await _instances.RemovePropAsync(a.Room, movers[i].Unit);
+            await _instances.RemovePropAsync(a.Room, movers[j].Unit);
+            if (different) explosions++;
         }
         foreach (var o in movers) o.CheckedTravelled = o.Travelled;
         if (explosions > 0 && run.Trial.Collide is { } collide)
@@ -123,14 +128,14 @@ public sealed partial class RaidTrialsService
             await EndTrialAsync(a, run, judge: true);
     }
 
-    /// <summary>Squared minimum distance between two points moving linearly from a0->a1 and b0->b1 over the same interval.</summary>
-    internal static float ClosestApproachSq((float X, float Z) a0, (float X, float Z) a1, (float X, float Z) b0, (float X, float Z) b1)
+    /// <summary>Squared minimum distance and normalised time [0, 1] between two points moving linearly from a0->a1 and b0->b1.</summary>
+    internal static (float DistSq, float Time) ClosestApproach((float X, float Z) a0, (float X, float Z) a1, (float X, float Z) b0, (float X, float Z) b1)
     {
         float px = a0.X - b0.X, pz = a0.Z - b0.Z;
         float vx = (a1.X - a0.X) - (b1.X - b0.X), vz = (a1.Z - a0.Z) - (b1.Z - b0.Z);
         float vv = vx * vx + vz * vz;
         float t = vv > 1e-6f ? Math.Clamp(-(px * vx + pz * vz) / vv, 0f, 1f) : 0f;
         float dx = px + vx * t, dz = pz + vz * t;
-        return dx * dx + dz * dz;
+        return (dx * dx + dz * dz, t);
     }
 }
