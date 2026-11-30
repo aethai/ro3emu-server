@@ -530,6 +530,7 @@ public sealed partial class RaidTrialsService
             boss.Invulnerable = false;
             if (bossFights) ArmGuard(raid, boss);
         }
+        if (trial.Objects.Any(o => o.Tether > 0)) await SyncTethersAsync(run, clear: true);
         foreach (var o in run.Objects)
         {
             if (o.Unit is MonsterUnit m) _trialMonsters.TryRemove(m.Uid, out _);

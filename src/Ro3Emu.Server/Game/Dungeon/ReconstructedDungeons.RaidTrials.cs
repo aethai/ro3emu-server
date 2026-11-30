@@ -84,6 +84,10 @@ public sealed partial class ReconstructedDungeons
         /// appears; one that gets within the trial's radius of the boss is gone, and the trial's fail outcome reaches the
         /// players once for it (Baphomet's illusions, guide 1050903 "move toward the centre"). 0: it does not walk.</summary>
         public int ApproachMs { get; init; }
+
+        /// <summary>A line effect from the boss to the object while it lives (custom data 64 Battle_TwoTargetLine; Baphomet's
+        /// 4399902 to his illusions). 0: none.</summary>
+        public int Tether { get; init; }
     }
 
     /// <summary>
@@ -308,7 +312,7 @@ public sealed partial class ReconstructedDungeons
             o.TryGetProperty("lane", out var lane) ? (lane[0].GetSingle(), lane[1].GetSingle()) : null)
         {
             Still = Bool(o, "still"), Sweep = sweep, Linked = Bool(o, "linked"),
-            Collide = collide, CancelSameColor = Bool(o, "cancelSameColor"), ApproachMs = Int(o, "approachMs"),
+            Collide = collide, CancelSameColor = Bool(o, "cancelSameColor"), ApproachMs = Int(o, "approachMs"), Tether = Int(o, "tether"),
         };
     }
 

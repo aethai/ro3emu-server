@@ -246,8 +246,8 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   none is left (after 45 s, 15% for each still walking; arrivals and those left together at most 45%). **Scythe Dance** (tip 4314476; guide 1050901): at 60% and 30% HP he
   holds sweeping (4391601) while a hell ring 4390002 lands under every player; still within 3 m after 5 s: 35%.
   Inferred: timing, sizes and damage (the live footage shows the lanes, the 20% hold of his HP and the copies walking
-  to him); the illusions never strike. The footage's red line from him to each copy is not drawn: its gfx 4399902 binds
-  SelfLinkTarget, which the client takes only from a buff link, and no buff in the data carries it.
+  to him); the illusions never strike. Each illusion is joined to him by 4399902 while it lives, sent as his custom
+  data 64 Battle_TwoTargetLine (an object's `tether`), the client's way to draw a line between two units.
 
 Policies below remain **(inferred)** except for explicitly identified client contracts; they do not establish
 original-server encounter parity:

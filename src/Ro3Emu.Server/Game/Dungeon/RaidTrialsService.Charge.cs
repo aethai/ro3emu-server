@@ -1,3 +1,4 @@
+using Romsg;
 using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Maps;
 using Who = Ro3Emu.Server.Game.ReconstructedDungeons.TrialWho;
@@ -14,9 +15,11 @@ namespace Ro3Emu.Server.Game;
 /// facing its target, 3.5 s) and 4391920 its displacement (m_bMovement, 150 ms), neither on the show's own timeline
 /// (skill_43919 m_kShows), so the server sends both. A trial object on the lane stops the run short of it; whoever is in
 /// the lane up to there is caught. Walking objects: destructible monsters that make for the boss and never fight (tip
-/// 4314474 "Stop the illusions from approaching Baphomet!", guide 1050903). The footage's red line from the boss to each
-/// is not drawn: EffectData 4399902 fx_boss_baphomet_skill7_1_line binds SelfLinkTarget, which the client refuses from
-/// a 31119 (LC_PerformEffect_Mgr.LinkTargetGfx: "use a Buff link"), and no buff in the data carries it.
+/// 4314474 "Stop the illusions from approaching Baphomet!", guide 1050903), each joined to the boss by a line: the
+/// boss's custom data 64 Battle_TwoTargetLine (DirtyDataConfig "(LineGuid, ObjectGuid, LineEffect, ...)"), which
+/// LC_CustomDataHandler_Dungeon.TwoTargetLine reads four values at a time (line key, target, effect, source) and
+/// LC_PerformEffect_Agent.ProcessLineData draws, dropping the lines no longer listed. A SelfLinkTarget gfx such as
+/// 4399902 is refused from a 31119 (LC_PerformEffect_Mgr.LinkTargetGfx), so this is its only way.
 /// </summary>
 public sealed partial class RaidTrialsService
 {
@@ -29,6 +32,8 @@ public sealed partial class RaidTrialsService
     private const float ChargeMaxLength = 100;
     /// <summary>Slack at the lane's far end, so the marked player at its end is in it whatever the rounding.</summary>
     private const float ChargeReachSlack = 0.25f;
+    /// <summary>Custom data Battle_TwoTargetLine (Lua_CustomDataDefine): the lines a unit draws to others.</summary>
+    internal const long TwoTargetLine = 64;
 
     /// <summary>The charges' order: the marked players as dealt.</summary>
     private static GameSession[] ChargeTargets(Attempt a, TrialRun run) =>
@@ -175,8 +180,9 @@ public sealed partial class RaidTrialsService
                 || MonsterService.Distance(march.GoalX, march.GoalZ, boss.X, boss.Z) > radius)
                 SendToBoss(walker, boss, radius);
         }
-        if (arrived.Count == 0) return;
         foreach (var o in arrived) o.Gone = true;
+        await SyncTethersAsync(run);
+        if (arrived.Count == 0) return;
         int shares = ArrivalShares(run, arrived.Count);
         foreach (var o in arrived)
         {
@@ -200,6 +206,26 @@ public sealed partial class RaidTrialsService
         int shares = Math.Clamp(most - run.Arrived, 0, count);
         run.Arrived += count;
         return shares;
+    }
+
+    /// <summary>The boss's lines to its living walking objects (their <c>tether</c> effect), sent when they change; an
+    /// empty list (the trial over) takes them all away.</summary>
+    private async Task SyncTethersAsync(TrialRun run, bool clear = false)
+    {
+        var boss = run.Boss;
+        var lines = new List<long>();
+        if (!clear)
+            foreach (var o in run.Objects.Where(o => !o.Gone && o.Spec.Tether > 0 && o.Unit is MonsterUnit { Dead: false, Hp: > 0 }))
+                lines.AddRange([o.Unit.Uid, o.Unit.Uid, o.Spec.Tether, boss.Uid]);
+        var held = boss.CustomData.FirstOrDefault(c => c.Id == TwoTargetLine);
+        if (held == null && lines.Count == 0 || held != null && held.CustomParam.ListLongParam.SequenceEqual(lines)) return;
+        var value = new CustomData
+        {
+            Id = TwoTargetLine, CustomParam = new CustomParam { Tp = CustomParam.Types.ParamType.ListLong, ListLongParam = { lines } },
+        };
+        boss.CustomData.RemoveAll(c => c.Id == TwoTargetLine);
+        if (lines.Count > 0) boss.CustomData.Add(value);
+        await _world.ToUnitViewersAsync(boss, WorldCoreService.CustomChange, new CustomDataChange { EntityId = boss.Uid, CustomDatas = { value } });
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Raid {Raid} trial '{Trial}': the charge catches {Caught}")]

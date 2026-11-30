@@ -1033,6 +1033,11 @@ public sealed class RaidTrialTests : IAsyncLifetime
         var illusions = await UntilInRoom<MonsterUnit>(instance, m => m.Template.NpcId == 4390003 && !m.Dead, 2);
         Assert.Equal(2, illusions.Length); // at least two
         Assert.All(illusions, m => Assert.True(m.Template.SpeedCm > 0 && m.March != null && m.StaysOutOfBattle)); // they walk to him
+        // Joined to him: his custom data 64 Battle_TwoTargetLine lists a 4399902 line (key, target, effect, source) to each.
+        var lines = await Next(alice, WorldCoreService.CustomChange, CustomDataChange.Parser, c => c.EntityId == baphomet.Uid
+            && c.CustomDatas.Any(d => d.Id == RaidTrialsService.TwoTargetLine && d.CustomParam.ListLongParam.Count >= 8));
+        var line = lines.CustomDatas.Single(d => d.Id == RaidTrialsService.TwoTargetLine).CustomParam.ListLongParam;
+        Assert.Equal([illusions[0].Uid, illusions[0].Uid, 4399902, baphomet.Uid], line.Where((_, i) => i / 4 == line.IndexOf(illusions[0].Uid) / 4));
         float Gap(MonsterUnit m) => MathF.Sqrt(Square(m.X - baphomet.X) + Square(m.Z - baphomet.Z));
         float before = await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Gap(illusions[1])));
         await UntilInRoom<MonsterUnit>(instance, m => m.Uid == illusions[1].Uid && Gap(m) < before - 1); // walking in
