@@ -39,9 +39,13 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     /// <summary>Completes when every bot of this start tried its login.</summary>
     internal Task Started => _run;
 
-    /// <summary>The farming fields of this realm (Ro3Emu:SoloWorld:Fields).</summary>
-    internal IReadOnlySet<long> Fields => _fields ??= [.. options.Value.SoloWorld.Fields ?? SoloWorldOptions.DefaultFields];
-    private HashSet<long>? _fields;
+    /// <summary>The farming fields of this realm (Ro3Emu:SoloWorld:Fields, else every hunting map of <see cref="BotFields"/>),
+    /// known once the start has read them (on the loop, before the first bot logs in).</summary>
+    internal IReadOnlySet<long> Fields => _fields;
+    private readonly HashSet<long> _fields = [];
+
+    /// <summary>The highest level that hunts and the highest monster level hunted (Ro3Emu:SoloWorld:FarmMaxLevel).</summary>
+    internal int FarmMaxLevel => options.Value.SoloWorld.FarmMaxLevel;
 
     /// <summary>The idle brain while bots run (tests read its states).</summary>
     internal BotBrain? Brain => _brain;
@@ -60,26 +64,33 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     private async Task RunAsync(CancellationToken stop)
     {
         var solo = options.Value.SoloWorld;
-        var roster = new BotRoster(accounts, roles, world, lines, services.Data, log);
-        var homes = roster.Homes(solo.Bots, solo.Towns ?? SoloWorldOptions.DefaultTowns, [.. Fields], solo.FieldShare);
-        if (homes.Length == 0) { LogNoTowns(log); return; }
-        // The towns' places and walks are searched once, before the bots that walk them log in (off the loop).
-        foreach (long town in homes.Distinct().Where(home => !Fields.Contains(home))) _towns.Build(town);
+        var roster = new BotRoster(accounts, roles, world, services.Data, log);
+        // The hunting maps, the towns' places and their walks are read once, off the loop, before the bots log in.
+        var catalogue = new BotFields(world, lines, services.Data);
+        var fields = (solo.Fields is { } chosen ? catalogue.Of(chosen) : catalogue.All()).ToDictionary(f => f.Scene);
+        await loop.InvokeAsync(() => { _fields.UnionWith(fields.Keys); return Task.CompletedTask; });
+        var profiles = Enumerable.Range(0, solo.Bots).Select(index => BotProfiles.For(services.Data, index))
+            .Select(p => (p.Level, Line: p.Career / BotPopulation.LineDivisor)).ToArray();
+        var homes = new BotPopulation(world, lines).Homes(profiles, solo.Towns ?? SoloWorldOptions.DefaultTowns, [.. fields.Values],
+            anyLevel: solo.Fields != null, solo.FieldShare, solo.FarmMaxLevel);
+        int[] placed = [.. Enumerable.Range(0, homes.Length).Where(index => homes[index] != BotPopulation.Offline)];
+        if (placed.Length == 0) { LogNoTowns(log); return; }
+        foreach (long town in placed.Select(index => homes[index]).Distinct().Where(home => !fields.ContainsKey(home))) _towns.Build(town);
         int ready = 0;
-        for (int first = 0; first < solo.Bots && !stop.IsCancellationRequested; first += LoginBatch)
+        for (int first = 0; first < placed.Length && !stop.IsCancellationRequested; first += LoginBatch)
         {
-            var batch = Enumerable.Range(first, Math.Min(LoginBatch, solo.Bots - first))
-                .Select(index => JoinAsync(roster, index, homes[index], stop));
+            var batch = placed.Skip(first).Take(LoginBatch)
+                .Select(index => JoinAsync(roster, index, homes[index], fields.GetValueOrDefault(homes[index]), stop));
             ready += (await Task.WhenAll(batch)).Count(joined => joined);
         }
-        LogStarted(log, ready, solo.Bots);
+        LogStarted(log, ready, placed.Length, solo.Bots - placed.Length);
     }
 
-    private async Task<bool> JoinAsync(BotRoster roster, int index, long home, CancellationToken stop)
+    private async Task<bool> JoinAsync(BotRoster roster, int index, long home, BotFields.Field? field, CancellationToken stop)
     {
         try
         {
-            if (await roster.EnsureAsync(index, home, Fields.Contains(home)) is not { } member) return false;
+            if (await roster.EnsureAsync(index, home, field) is not { } member) return false;
             return await LoginAsync(member, stop);
         }
         catch (Exception e) when (e is not OperationCanceledException)
@@ -207,8 +218,9 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
         }
     });
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Solo world: {Ready} of {Wanted} bots in the world")]
-    private static partial void LogStarted(ILogger logger, int ready, int wanted);
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "Solo world: {Ready} of {Placed} placed bots in the world ({Offline} offline: every map that suits them is full)")]
+    private static partial void LogStarted(ILogger logger, int ready, int placed, int offline);
     [LoggerMessage(Level = LogLevel.Information, Message = "Solo world: {Count} bots logged out")]
     private static partial void LogStopped(ILogger logger, int count);
     [LoggerMessage(Level = LogLevel.Warning, Message = "Solo world: none of Ro3Emu:SoloWorld:Towns has a born point; no bots")]

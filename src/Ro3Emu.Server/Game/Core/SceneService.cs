@@ -186,7 +186,9 @@ public sealed partial class SceneService(
             if (instanceId == 0)
             {
                 PublicLineOpened.Invoke(destination);
-                await monsters.EnsureSpawnedAsync(destination);
+                // A solo-world bot (Game/Bots) spawns nothing: a map's monsters come with its first real player, before its
+                // bots wake beside them (PlayerEntering below), so a field nobody visits holds no live units.
+                if (!s.IsBot) await monsters.EnsureSpawnedAsync(destination);
                 if (!CurrentTransfer())
                 {
                     if (s.Handoff == handoff && !s.WorldState.SceneRecoveryRequired) RequireReconnect(s, handoff);

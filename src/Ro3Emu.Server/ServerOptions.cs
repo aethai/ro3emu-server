@@ -427,16 +427,18 @@ public sealed class SoloWorldOptions
     /// and public lines (MapConfig _iRoleAlert 200 or 75).</summary>
     public static readonly long[] DefaultTowns = [10100, 10101, 10200, 10201, 10300, 10500, 10600];
 
-    /// <summary>The field maps farming bots fight on (scene ids). Unset: <see cref="DefaultFields"/>.</summary>
+    /// <summary>The field maps farming bots fight on (scene ids), whatever their monsters' levels. Unset: every hunting map
+    /// of the client data, each bot on one that suits its level (Game/Bots/BotFields.cs).</summary>
     public long[]? Fields { get; set; }
 
-    /// <summary>The share of bots that farm (0 to 1, inferred default 0.4), each field filled to half its public line's soft
-    /// limit at most; the rest stand in the towns.</summary>
-    public double FieldShare { get; set; } = 0.4;
+    /// <summary>The share of bots that hunt (0 to 1, inferred default 0.65), each field filled to its room at most; the rest
+    /// stand in the towns.</summary>
+    public double FieldShare { get; set; } = 0.65;
 
-    /// <summary>Prontera South Gate (a new role's first map) and East Gate: Lunatic, Pupa, Poring and Fabre, levels 3 to 8
-    /// (NPCConfig _iLevel), monsters a Novice can beat.</summary>
-    public static readonly long[] DefaultFields = [10111, 10110];
+    /// <summary>The highest level that hunts on a field, and the highest monster level a bot attacks (inferred default 35): bots
+    /// fight with the normal attack only, which stops holding its own against the monsters above it (from level 39-40 ordinary
+    /// monsters hit far harder, AttriMonsterConfig). A higher hunter stays offline.</summary>
+    public int FarmMaxLevel { get; set; } = 35;
 }
 
 /// <summary>

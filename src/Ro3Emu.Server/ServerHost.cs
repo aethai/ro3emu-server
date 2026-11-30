@@ -113,6 +113,8 @@ public static class ServerHost
             throw new ArgumentOutOfRangeException(nameof(configuration), options.SoloWorld.Bots, "Ro3Emu:SoloWorld:Bots must be from 0 to 5000.");
         if (options.SoloWorld.FieldShare is not (>= 0 and <= 1))
             throw new ArgumentOutOfRangeException(nameof(configuration), options.SoloWorld.FieldShare, "Ro3Emu:SoloWorld:FieldShare must be from 0 to 1.");
+        if (options.SoloWorld.FarmMaxLevel is < 0 or > 999)
+            throw new ArgumentOutOfRangeException(nameof(configuration), options.SoloWorld.FarmMaxLevel, "Ro3Emu:SoloWorld:FarmMaxLevel must be from 0 to 999.");
         if (options.ChatCooldowns.Any(c => c.Value is < 0 or > 3600))
             throw new ArgumentOutOfRangeException(nameof(configuration), "Ro3Emu:ChatCooldowns takes 0 to 3600 seconds per channel.");
         // An empty GM list means everyone only on a server that only this machine reaches, and not on a host started
