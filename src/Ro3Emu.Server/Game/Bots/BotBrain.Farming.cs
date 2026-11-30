@@ -101,7 +101,8 @@ internal sealed partial class BotBrain
 
     /// <summary>
     /// LC_AutoAttackHelper.PickBestTarget: the nearest monster fighting this bot, else the nearest at full HP, else the
-    /// nearest damaged one, within the search radius and the chase area round the anchor.
+    /// nearest damaged one, within the search radius and the chase area round the anchor; one below the bot's hunting band
+    /// counts as farther (<see cref="Remoteness"/>).
     /// </summary>
     private MonsterUnit? PickTarget(GameSession bot, BotMind mind)
     {
@@ -111,8 +112,8 @@ internal sealed partial class BotBrain
         float hunt = float.MaxValue, full = float.MaxValue, hurt = float.MaxValue;
         foreach (var unit in _near)
         {
-            if (unit is not MonsterUnit m || !Alive(bot, m) || !InChaseArea(mind, m) || !services.Combat.CanHitMonster(bot, m)) continue;
-            float d = Distance(m.X, m.Z, bot.Position.X, bot.Position.Z);
+            if (unit is not MonsterUnit m || !Huntable(bot, m) || !Alive(bot, m) || !InChaseArea(mind, m) || !services.Combat.CanHitMonster(bot, m)) continue;
+            float d = Distance(m.X, m.Z, bot.Position.X, bot.Position.Z) + Remoteness(bot, m);
             if (m.Target == bot) { if (d < hunt) (hunting, hunt) = (m, d); }
             else if (m.Hp >= m.Template.MaxHp) { if (d < full) (fresh, full) = (m, d); }
             else if (d < hurt) (damaged, hurt) = (m, d);
@@ -120,6 +121,19 @@ internal sealed partial class BotBrain
         _near.Clear();
         return hunting ?? fresh ?? damaged;
     }
+
+    /// <summary>
+    /// A monster a farmer picks: an ordinary one (never a field boss or MVP, MonsterTemplate.IsBoss) at most
+    /// <see cref="BotPopulation.HuntAbove"/> levels above its own, as a player sets the auto battle's targets on a map of mixed
+    /// levels (inferred). One already fighting it is always fought back.
+    /// </summary>
+    private static bool Huntable(GameSession bot, MonsterUnit m) => m.Target == bot
+        || !m.Template.IsBoss && bot.Progress is { } p && m.Template.Level <= p.Level + BotPopulation.HuntAbove;
+
+    /// <summary>A monster more than <see cref="BotPopulation.HuntBelow"/> levels below the bot weighs as one this much farther,
+    /// so it hunts its own band first and the weaker ones only when none is near (inferred).</summary>
+    private static float Remoteness(GameSession bot, MonsterUnit m) =>
+        bot.Progress is { } p && m.Template.Level < p.Level - BotPopulation.HuntBelow ? FarmRadius : 0;
 
     /// <summary>Every decision while fighting: a new search once the target is gone or out of the chase area, a chase when it
     /// moved off.</summary>

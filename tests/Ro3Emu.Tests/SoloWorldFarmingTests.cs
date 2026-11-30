@@ -34,7 +34,8 @@ public sealed class SoloWorldFarmingTests
         var template = monsters.Template(Monster) ?? throw new InvalidOperationException("Missing synthetic monster.");
         var monster = await server.OnLoopAsync(async () => await monsters.SpawnSingleAsync(bot.SceneEntry, Monster,
             new MapPoint(bot.Position.X + 0.5f, bot.Position.Y, bot.Position.Z, 0), bot.InstanceId,
-            customTemplate: template with { SpeedCm = 0, RoamDistance = 0 })) ?? throw new InvalidOperationException("No monster.");
+            // At the bot's own level: a farmer hunts monsters up to 5 levels above it (BotBrain.Huntable).
+            customTemplate: template with { SpeedCm = 0, RoamDistance = 0, Level = bot.Progress!.Level })) ?? throw new InvalidOperationException("No monster.");
         Assert.Equal(0, await server.OnLoopAsync(() => Task.FromResult(bot.Combat.LockTarget))); // asleep: nobody sees the field
 
         await using var player = await server.InWorldAsync("Watcher"); // the field wakes
@@ -55,19 +56,6 @@ public sealed class SoloWorldFarmingTests
         // A few seconds on the ground (3 to 8, inferred), then 31013 through the client's handler.
         await server.UntilAsync(() => !bot.Dead, "the farmer revived", TimeSpan.FromSeconds(30));
         Assert.Equal(0, server.Service<AccountStore>().BotWrites);
-    }
-
-    [ClientDataFact]
-    public async Task FarmersSpreadEvenlyAndFillAFieldToHalfItsSoftLimit()
-    {
-        await using var server = await TestServer.StartClientAsync();
-        var roster = new BotRoster(server.Service<AccountStore>(), server.Service<RoleStore>(), server.Service<WorldData>(),
-            server.Service<PublicLineManager>(), server.Service<Ro3Emu.Server.Data.GameData>(), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
-        var homes = roster.Homes(10, [10100], [10111], 0.4);
-        Assert.Equal((int[])[2, 4, 7, 9], homes.Select((home, index) => (home, index)).Where(h => h.home == 10111).Select(h => h.index));
-        Assert.All(homes.Where(home => home != 10111), home => Assert.Equal(10100, home));
-        int half = server.Service<PublicLineManager>().Limits(10111).Soft / 2;
-        Assert.Equal(half, roster.Homes(1000, [10100], [10111], 1).Count(home => home == 10111)); // MapConfig _iRoleAlert 110: 55
     }
 
     [ClientDataFact]

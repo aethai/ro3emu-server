@@ -49,7 +49,8 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
         this._character = character;
         this._functions = functions;
         this._log = log;
-        scene.Loaded.Subscribe(s => s.InstanceId == 0 ? EnsureSpawnedAsync(s.RuntimeMap) : Task.CompletedTask);
+        // A solo-world bot (Game/Bots) spawns no gathering nodes; the map's first real player does.
+        scene.Loaded.Subscribe(s => s.InstanceId == 0 && !s.IsBot ? EnsureSpawnedAsync(s.RuntimeMap) : Task.CompletedTask);
         scene.Leaving.Subscribe(s => InterruptAsync(s));
         lines.HasPendingWork.Subscribe(HasPendingWork);
         lines.Retiring.Subscribe(RetireRuntimeAsync, order: PublicLineManager.RetireOrderGathering);

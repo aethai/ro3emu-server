@@ -207,8 +207,9 @@ internal sealed partial class BotBrain
         float least = float.MaxValue;
         foreach (var unit in _near)
         {
-            if (unit is not MonsterUnit m || claimed.Contains(m) || !Alive(bot, m) || !InChaseArea(mind, m) || !services.Combat.CanHitMonster(bot, m)) continue;
-            float d = Distance(m.X, m.Z, mind.Anchor.X, mind.Anchor.Z) + (float)_random.NextDouble() * 10f;
+            if (unit is not MonsterUnit m || claimed.Contains(m) || !Huntable(bot, m) || !Alive(bot, m) || !InChaseArea(mind, m)
+                || !services.Combat.CanHitMonster(bot, m)) continue;
+            float d = Distance(m.X, m.Z, mind.Anchor.X, mind.Anchor.Z) + Remoteness(bot, m) + (float)_random.NextDouble() * 10f;
             if (d < least) (best, least) = (m, d);
         }
         _near.Clear();

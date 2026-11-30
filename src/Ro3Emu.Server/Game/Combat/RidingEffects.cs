@@ -131,7 +131,7 @@ public sealed class RidingEffects : IGameTicker
         long now = _loop.NowMs;
         foreach (var s in _sessions.All())
         {
-            if (s.Role is not { } role || s.Dead || s.SceneLoading || !CareerSpecialService.IsLeasedMount(s, WolfMount)
+            if (s.Role is not { } role || s.Dead || s.SceneLoading || Bots.BotBrain.Sleeps(s) || !CareerSpecialService.IsLeasedMount(s, WolfMount)
                 || MountService.Rider(s) == WolfMount
                 || _combat.LearnedPassive(s, WolfTaming) is not { DescData: [_, var every, _, var lasts, ..] }) continue;
             var next = _nextHowl.GetOrCreateValue(s);
