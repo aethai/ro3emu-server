@@ -8,7 +8,8 @@ namespace Ro3Emu.Server.Game;
 /// Compose-and-replay raid trials (raid-trials.json rule "compose"; Mirko's Compose Movement 14783101 and Perform
 /// Movement 14783701, guide 1100401/1100402, DungeonLua_3020104 skills 14780101-14780601). Stepping into each circle
 /// records its assigned skill in the order chosen; once every circle is activated or the window closes, the boss plays
-/// each recorded skill back in that exact order. Generic: nothing here knows a boss.
+/// each recorded skill back in that exact order, sending its ground warning and resolving the hit from its cast pose.
+/// Generic: nothing here knows a boss.
 /// </summary>
 public sealed partial class RaidTrialsService
 {
@@ -44,17 +45,21 @@ public sealed partial class RaidTrialsService
         ReconstructedDungeons.TrialReplayStep step, int generation)
     {
         if (!ReplayCurrent(a, raid, boss, generation)) return;
-        await _combat.PlayBossShowAsync(boss, (int)step.Skill, (int)PacedMs(Math.Max(1000, replay.StepMs)), boss.Pos, boss.Face);
+        var origin = boss.Pos;
+        float face = boss.Face;
+        await _combat.PlayBossShowAsync(boss, (int)step.Skill, (int)PacedMs(Math.Max(1000, replay.StepMs)), origin, face);
+        if (step.WarnEffect > 0)
+            await _combat.Effects.PlayWarningRangeAsync(boss, origin, face + step.YawDeg, step.WarnEffect, (int)step.Skill);
         int delay = step.DelayMs > 0 ? step.DelayMs : replay.StepMs / 2;
-        TrialLater(a, delay, () => HitReplayStepAsync(a, raid, boss, step, generation));
+        TrialLater(a, delay, () => HitReplayStepAsync(a, raid, boss, step, origin.X, origin.Z, face, generation));
     }
 
     private async Task HitReplayStepAsync(Attempt a, RaidRun raid, MonsterUnit boss, ReconstructedDungeons.TrialReplayStep step,
-        int generation)
+        float originX, float originZ, float face, int generation)
     {
         if (!ReplayCurrent(a, raid, boss, generation) || step.HpPercent <= 0) return;
         if (_data.Row("SkillConfig", step.Skill) is not { } row) return;
-        GameSession[] caught = [.. Fighters(a).Where(p => InReplayShape(boss.X, boss.Z, boss.Face, step, p.Position.X, p.Position.Z))];
+        GameSession[] caught = [.. Fighters(a).Where(p => InReplayShape(originX, originZ, face, step, p.Position.X, p.Position.Z))];
         if (caught.Length == 0) return;
         await _combat.MonsterSkillHitAsync(boss, row, caught, boss.Uid, bossDebuffsOnly: true, maxHpBasisPoints: step.HpPercent * 100);
         if (step.Buff > 0)

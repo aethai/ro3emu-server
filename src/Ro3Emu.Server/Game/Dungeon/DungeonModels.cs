@@ -11,8 +11,10 @@ internal sealed class RaidRun(ReconstructedDungeons.RaidScript script)
     public HashSet<(int Trial, int Hp)> HpFired { get; } = [];
     public TrialRun? Active { get; set; }
     public long QuietUntilMs { get; set; }
-    /// <summary>Bumped when a replay starts or the boss resets; stale scheduled replay steps do nothing.</summary>
+    /// <summary>Bumped when a replay starts, a trial starts/stops, or the boss resets; stale scheduled replay steps do nothing.</summary>
     public int ReplayGeneration { get; set; }
+    /// <summary>Rolling index into a Compose trial's replay pool so every skill in the pool appears across phases.</summary>
+    public int ReplayOffset { get; set; }
 }
 
 internal sealed class TrialRun
@@ -46,6 +48,8 @@ internal sealed class TrialUnit
     public bool Pickup => Spec.Use != ReconstructedDungeons.TrialUse.None;
     /// <summary>How far along its lane a sweeping object has got (metres); its unit stays at the lane's start.</summary>
     public float Travelled { get; set; }
+    /// <summary>How far along its lane collision checks have already scanned (metres), so movement ticks never skip a crossing.</summary>
+    public float CheckedTravelled { get; set; }
 }
 
 /// <summary>

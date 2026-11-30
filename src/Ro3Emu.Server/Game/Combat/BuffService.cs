@@ -87,7 +87,7 @@ public sealed partial class BuffService : IGameTicker
         PetrifyGroup => 12, // Petrify
         RootGroup => 21, // Root (Immobilize)
         KnockUpGroup => 3, // Knock-Up -> FlyHit
-        SuffocationGroup => 19, // Isti Suffocation (14721601, "Cannot move or use skills", KeepEffect fx_common_statussleep)
+        SuffocationGroup => 18, // Isti Suffocation (14721601, "Cannot move or use skills", _iDisperse 0: must not break on hit)
         9034 => 25,
         49090 => 66, // Blessing of Light (4909001): SpecialStatusConfig 66 光明庇护, _kForbidden [10] (inferred pairing)
         _ => guardianOwned ? GuardianStateFor(buffGroup) : 0,

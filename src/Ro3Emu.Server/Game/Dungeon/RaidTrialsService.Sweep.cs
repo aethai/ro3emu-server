@@ -37,24 +37,35 @@ public sealed partial class RaidTrialsService
         });
     }
 
-    /// <summary>Live world position of a trial object (moved <see cref="TrialUnit.Travelled"/> metres along its facing when sweeping).</summary>
-    internal static (float X, float Z) ObjectPosition(TrialUnit o)
+    /// <summary>World position of a sweeping trial object at <paramref name="travelled"/> metres along its facing.</summary>
+    internal static (float X, float Z) ObjectPosition(TrialUnit o, float travelled)
     {
-        if (!o.Spec.Sweep || o.Spec.Lane == null || o.Travelled <= 0) return (o.Unit.X, o.Unit.Z);
+        if (!o.Spec.Sweep || o.Spec.Lane == null || travelled <= 0) return (o.Unit.X, o.Unit.Z);
         float radians = o.Unit.Face * MathF.PI / 180;
-        return (o.Unit.X + MathF.Sin(radians) * o.Travelled, o.Unit.Z + MathF.Cos(radians) * o.Travelled);
+        return (o.Unit.X + MathF.Sin(radians) * travelled, o.Unit.Z + MathF.Cos(radians) * travelled);
     }
 
-    /// <summary>On each trial tick sweeping objects advance along their lanes. Avoid trials punish players they reach;
-    /// colliding objects that meet along their lanes explode when of different colours or cancel when of the same colour
-    /// (Isti's bubbles, guide 1100102/1100105).</summary>
-    private async Task TrialSweepsAsync(Attempt a, TrialRun run)
+    /// <summary>Live world position of a trial object (moved <see cref="TrialUnit.Travelled"/> metres along its facing when sweeping).</summary>
+    internal static (float X, float Z) ObjectPosition(TrialUnit o) => ObjectPosition(o, o.Travelled);
+
+    /// <summary>Updates <see cref="TrialUnit.Travelled"/> for every active sweeping object at the current server time so
+    /// both trial ticks and player-movement touch checks see live lane positions.</summary>
+    private void AdvanceSweeps(TrialRun run)
+    {
+        if (run.Over) return;
+        float share = Math.Clamp((float)(_loop.NowMs - run.StartedAtMs) / Math.Max(1, run.EndsAtMs - run.StartedAtMs), 0, 1);
+        foreach (var o in run.Objects)
+            if (o.Spec.Sweep && !o.Gone && o.Spec.Lane is { } lane) o.Travelled = lane.Length * share;
+    }
+
+    /// <summary>After touches have been processed at live positions, Avoid trials punish players reached by a sweeping
+    /// object and colliding lane objects that crossed between <see cref="TrialUnit.CheckedTravelled"/> and
+    /// <see cref="TrialUnit.Travelled"/> explode (different colours) or cancel (same colour).</summary>
+    private async Task TrialSweepOutcomesAsync(Attempt a, TrialRun run)
     {
         if (run.Over) return;
         var sweeping = run.Objects.Where(o => o.Spec.Sweep && !o.Gone).ToArray();
         if (sweeping.Length == 0) return;
-        float share = Math.Clamp((float)(_loop.NowMs - run.StartedAtMs) / Math.Max(1, run.EndsAtMs - run.StartedAtMs), 0, 1);
-        foreach (var o in sweeping) o.Travelled = o.Spec.Lane is { } lane ? lane.Length * share : 0;
         if (run.Trial.Rule == Rule.Avoid)
         {
             var fighters = Fighters(a);
@@ -72,37 +83,54 @@ public sealed partial class RaidTrialsService
     private async Task CheckTrialCollisionsAsync(Attempt a, TrialRun run, TrialUnit[] sweeping)
     {
         var movers = sweeping.Where(o => o.Spec.Collide && !o.Gone && !o.Pickup).ToArray();
-        if (movers.Length < 2) return;
+        if (movers.Length < 2)
+        {
+            foreach (var o in movers) o.CheckedTravelled = o.Travelled;
+            return;
+        }
         float hitRadius = Math.Max(1.5f, run.Trial.Radius);
         float hitRadius2 = hitRadius * hitRadius;
-        bool exploded = false;
+        int explosions = 0;
         for (int i = 0; i < movers.Length; i++)
         {
             if (movers[i].Gone) continue;
-            var (ax, az) = ObjectPosition(movers[i]);
+            var a0 = ObjectPosition(movers[i], movers[i].CheckedTravelled);
+            var a1 = ObjectPosition(movers[i], movers[i].Travelled);
             for (int j = i + 1; j < movers.Length; j++)
             {
                 if (movers[j].Gone) continue;
-                var (bx, bz) = ObjectPosition(movers[j]);
-                float dx = ax - bx, dz = az - bz;
-                if (dx * dx + dz * dz > hitRadius2) continue;
+                var b0 = ObjectPosition(movers[j], movers[j].CheckedTravelled);
+                var b1 = ObjectPosition(movers[j], movers[j].Travelled);
+                if (ClosestApproachSq(a0, a1, b0, b1) > hitRadius2) continue;
                 bool different = movers[i].Color >= 0 && movers[j].Color >= 0 && movers[i].Color != movers[j].Color;
                 if (!different && !movers[i].Spec.CancelSameColor && !movers[j].Spec.CancelSameColor) continue;
                 movers[i].Gone = true;
                 movers[j].Gone = true;
                 await _instances.RemovePropAsync(a.Room, movers[i].Unit);
                 await _instances.RemovePropAsync(a.Room, movers[j].Unit);
-                if (different) exploded = true;
+                if (different) explosions++;
                 break;
             }
         }
-        if (exploded && run.Trial.Collide is { } collide)
+        foreach (var o in movers) o.CheckedTravelled = o.Travelled;
+        if (explosions > 0 && run.Trial.Collide is { } collide)
         {
             run.Collided = true;
             var fighters = Fighters(a);
-            await TrialOutcomeAsync(a, run, collide, fighters, fighters, 1);
+            await TrialOutcomeAsync(a, run, collide, fighters, fighters, explosions);
         }
         if (!run.Over && run.Trial.Rule == Rule.Collect && run.Objects.All(x => x.Gone || x.Pickup))
             await EndTrialAsync(a, run, judge: true);
+    }
+
+    /// <summary>Squared minimum distance between two points moving linearly from a0->a1 and b0->b1 over the same interval.</summary>
+    internal static float ClosestApproachSq((float X, float Z) a0, (float X, float Z) a1, (float X, float Z) b0, (float X, float Z) b1)
+    {
+        float px = a0.X - b0.X, pz = a0.Z - b0.Z;
+        float vx = (a1.X - a0.X) - (b1.X - b0.X), vz = (a1.Z - a0.Z) - (b1.Z - b0.Z);
+        float vv = vx * vx + vz * vz;
+        float t = vv > 1e-6f ? Math.Clamp(-(px * vx + pz * vz) / vv, 0f, 1f) : 0f;
+        float dx = px + vx * t, dz = pz + vz * t;
+        return dx * dx + dz * dz;
     }
 }

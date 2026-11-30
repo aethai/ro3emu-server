@@ -91,9 +91,10 @@ public sealed partial class ReconstructedDungeons
     /// <summary>One recorded skill replayed by the boss after a <see cref="TrialRule.Compose"/> trial (Mirko's
     /// DungeonLua_3020104 skills 14780101-14780601): <paramref name="Shape"/> is "rect" (length <paramref name="Radius"/>,
     /// width <paramref name="Width"/>, turned <paramref name="YawDeg"/> from the boss), "circle" (<paramref name="Radius"/>),
-    /// or "ring" (<paramref name="InnerRadius"/> to <paramref name="Radius"/>).</summary>
-    public sealed record TrialReplayStep(long Skill, int DelayMs, string Shape, float Radius, float Width, float InnerRadius,
-        float YawDeg, int HpPercent, int Buff, int BuffMs);
+    /// or "ring" (<paramref name="InnerRadius"/> to <paramref name="Radius"/>), with optional server-started ground warning
+    /// <paramref name="WarnEffect"/> (14780108-14780608).</summary>
+    public sealed record TrialReplayStep(long Skill, int WarnEffect, int DelayMs, string Shape, float Radius, float Width,
+        float InnerRadius, float YawDeg, int HpPercent, int Buff, int BuffMs);
 
     /// <summary>The replay phase after a <see cref="TrialRule.Compose"/> trial: announces <paramref name="Tip"/>, plays
     /// <paramref name="Show"/>, and executes each recorded step every <paramref name="StepMs"/> in the order the party
@@ -118,9 +119,13 @@ public sealed partial class ReconstructedDungeons
         IReadOnlyList<TrialObject> Objects, TrialOutcome Fail, TrialOutcome? Success, IReadOnlyList<long> Breakers,
         IReadOnlyList<TrialCast> Casts)
     {
-        /// <summary>An EffectData warning drawn on each marked player (or every fighter) when the trial starts
+        /// <summary>An EffectData warning drawn at each marked player's position (or every fighter's) when the trial starts
         /// (Isti's 5 m per-player red circle 14722402).</summary>
         public int WarnEffect { get; init; }
+
+        /// <summary>Optional interval (ms) to redraw <see cref="WarnEffect"/> at live player positions during the window
+        /// when the warning effect's own duration is shorter than the window (14722402 lasts 2 s).</summary>
+        public int WarnEveryMs { get; init; }
 
         /// <summary>Outcome when two <see cref="TrialObject.Collide"/> objects of different colours meet along their lanes.</summary>
         public TrialOutcome? Collide { get; init; }
@@ -236,6 +241,7 @@ public sealed partial class ReconstructedDungeons
                 ? [.. casts.EnumerateArray().Select(Cast)] : [])
         {
             WarnEffect = Int(t, "warnEffect"),
+            WarnEveryMs = Int(t, "warnEveryMs"),
             Collide = t.TryGetProperty("collide", out var collide) ? Outcome(collide) : null,
             Replay = t.TryGetProperty("replay", out var replay) ? Replay(replay) : null,
         };
@@ -249,9 +255,9 @@ public sealed partial class ReconstructedDungeons
     private static TrialReplay Replay(JsonElement r) => new(Int(r, "tip"), Int(r, "stepTip"), Int(r, "show"),
         Math.Max(500, Int(r, "stepMs")), [.. r.GetProperty("pool").EnumerateArray().Select(ReplayStep)]);
 
-    private static TrialReplayStep ReplayStep(JsonElement s) => new(s.GetProperty("skill").GetInt64(), Int(s, "delayMs"),
-        s.GetProperty("shape").GetString() ?? "circle", Float(s, "radius"), Float(s, "width"), Float(s, "innerRadius"),
-        Float(s, "yawDeg"), Int(s, "hpPercent"), Int(s, "buff"), Int(s, "buffMs"));
+    private static TrialReplayStep ReplayStep(JsonElement s) => new(s.GetProperty("skill").GetInt64(), Int(s, "warnEffect"),
+        Int(s, "delayMs"), s.GetProperty("shape").GetString() ?? "circle", Float(s, "radius"), Float(s, "width"),
+        Float(s, "innerRadius"), Float(s, "yawDeg"), Int(s, "hpPercent"), Int(s, "buff"), Int(s, "buffMs"));
 
     private static TrialObject Object(JsonElement o)
     {
