@@ -46,13 +46,16 @@ public sealed partial class RaidTrialsService
         var targets = ChargeTargets(a, run);
         foreach (var target in targets) await WarnChargeAsync(run, charge, target);
         var aims = new (float X, float Z)?[targets.Length];
+        var warned = new bool[targets.Length];
+        warned[0] = targets.Length > 0;
         for (int i = 0; i < targets.Length; i++)
         {
             var (target, index, start) = (targets[i], i, i * charge.GapMs);
-            if (i > 0) TrialLater(a, start, () => RewarnChargeAsync(a, run, charge, target));
+            if (i > 0) TrialLater(a, start, async () => warned[index] = await RewarnChargeAsync(a, run, charge, target));
             TrialLater(a, start + charge.AimMs, () =>
             {
-                if (Aimable(run, target)) aims[index] = (target.Position.X, target.Position.Z);
+                // A charge whose lane was not played (its player was down then) is not run.
+                if (warned[index] && Aimable(run, target)) aims[index] = (target.Position.X, target.Position.Z);
                 return Task.CompletedTask;
             });
             TrialLater(a, start + charge.AtMs, () => ChargeAsync(a, run, charge, aims[index]));
@@ -71,9 +74,9 @@ public sealed partial class RaidTrialsService
             : Task.CompletedTask;
     }
 
-    private async Task RewarnChargeAsync(Attempt a, TrialRun run, ReconstructedDungeons.TrialCharge charge, GameSession target)
+    private async Task<bool> RewarnChargeAsync(Attempt a, TrialRun run, ReconstructedDungeons.TrialCharge charge, GameSession target)
     {
-        if (!TrialLive(a, run) || !Aimable(run, target)) return;
+        if (!TrialLive(a, run) || !Aimable(run, target)) return false;
         var boss = run.Boss;
         float face = MonsterService.Angle(boss.X, boss.Z, target.Position.X, target.Position.Z);
         if (run.Trial.Show > 0)
@@ -83,6 +86,7 @@ public sealed partial class RaidTrialsService
                 target.Position.Clone(), face);
         }
         await WarnChargeAsync(run, charge, target);
+        return true;
     }
 
     /// <summary>One charge: down the lane toward where its target stood when the warning ended, as far as the first trial

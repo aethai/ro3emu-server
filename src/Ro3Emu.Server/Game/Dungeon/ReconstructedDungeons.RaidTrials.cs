@@ -274,7 +274,8 @@ public sealed partial class ReconstructedDungeons
         if (trial.Rule == TrialRule.Compose && trial.Replay is not { Pool.Count: > 0 })
             throw new InvalidOperationException($"Compose trial '{trial.Name}' has no replay pool.");
         if (trial.Rule == TrialRule.Charge && (trial.Charge is not { AtMs: > 0 } charges || trial.Marks <= 0 || trial.Width <= 0
-            || charges.AimMs > charges.AtMs || charges.AtMs + (trial.Marks - 1) * charges.GapMs >= trial.WindowMs))
+            || charges.AimMs is < 0 || charges.AimMs > charges.AtMs || trial.Marks > 1 && charges.GapMs <= charges.AtMs
+            || charges.AtMs + (trial.Marks - 1) * charges.GapMs >= trial.WindowMs))
             throw new InvalidOperationException($"Charge trial '{trial.Name}' needs marks, a width and charges inside its window.");
         return trial;
     }

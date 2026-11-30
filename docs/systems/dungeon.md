@@ -239,11 +239,11 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   in and every 70 s, with the pillars standing, the lane of Baphomet_Rush1 4391901 (EffectData 4391921, a 100 x 6 m
   rectangle that keeps facing its target for 3.5 s) is drawn to a random player and he runs it at 4 s on its
   displacement 4391920; a pillar on the lane stops him, anyone in it up to there takes 60%. At 30% HP the **Triple
-  Charge** draws three lanes at once and runs them 4 s apart. **Summon Evil** (tip 4314474 'Stop the illusions from
+  Charge** draws three lanes at once and runs them 5 s apart. **Summon Evil** (tip 4314474 'Stop the illusions from
   approaching Baphomet!'; guide 1050903): once, at 20% HP (the crossing hit leaves him invulnerable at once), he takes no
   damage while one illusion 4390003 per player (two to six) walks from the outer hexagon 36-41 to him over 35 s; 6 hits
-  per player kill one; each that gets within 3 m of him costs everyone 15% as 4392801 (at most 45%), and he can be hurt
-  again once none is left (after 45 s, 15% for each still walking, at most 45%). **Scythe Dance** (tip 4314476; guide 1050901): at 60% and 30% HP he
+  per player kill one; each that gets within 3 m of him costs everyone 15% as 4392801, and he can be hurt again once
+  none is left (after 45 s, 15% for each still walking; arrivals and those left together at most 45%). **Scythe Dance** (tip 4314476; guide 1050901): at 60% and 30% HP he
   holds sweeping (4391601) while a hell ring 4390002 lands under every player; still within 3 m after 5 s: 35%.
   Inferred: timing, sizes and damage (the live footage shows the lanes, the 20% hold of his HP and the copies walking
   to him); the illusions never strike. The footage's red line from him to each copy is not drawn: its gfx 4399902 binds
