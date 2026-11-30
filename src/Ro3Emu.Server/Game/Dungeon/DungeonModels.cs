@@ -65,6 +65,14 @@ internal sealed class TrialUnit
     public long EndMs { get; set; }
     /// <summary>One of the objects that go off early (a charged bell).</summary>
     public bool Early { get; set; }
+    /// <summary>A spinning beam object's active turn: from <see cref="SpinStartFace"/> at <see cref="SpinSpeed"/> deg/s
+    /// between <see cref="SpinStartMs"/> and <see cref="SpinEndMs"/>, judged up to <see cref="SpinCheckedAngle"/>.</summary>
+    public bool SpinActive { get; set; }
+    public float SpinStartFace { get; set; }
+    public float SpinSpeed { get; set; }
+    public long SpinStartMs { get; set; }
+    public long SpinEndMs { get; set; }
+    public float SpinCheckedAngle { get; set; }
 }
 
 /// <summary>
@@ -90,6 +98,9 @@ internal sealed class SceneActorUnit : WorldUnit
     /// <summary>Active server-driven movement (e.g. a sweeping trial lane) so players entering the scene mid-sweep see it move.</summary>
     public MovementInfo? ActiveMove { get; set; }
 
+    /// <summary>Active server-driven rotation (e.g. a sweeping Death Ray pyramid) so players entering mid-spin see it turn.</summary>
+    public ContinueTurningInfo? ActiveTurning { get; set; }
+
     public override EntityBase Entity()
     {
         var entity = new EntityBase
@@ -105,6 +116,7 @@ internal sealed class SceneActorUnit : WorldUnit
                 Pos = Pos, Face = Face, ServerTime = NowMs,
                 MoveType = MovementType.MoveTypeNone
             },
+            ContinueTurningInfo = ActiveTurning?.Clone(),
         };
         if (Template is { } t)
             foreach (var (idx, value) in new (long, long)[] { (AttributeId.MaxHp, t.MaxHp), (AttributeId.Hp, t.MaxHp), (2002, t.Level), (AttributeId.Speed, t.SpeedCm),

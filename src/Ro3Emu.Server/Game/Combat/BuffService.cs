@@ -69,7 +69,7 @@ public sealed partial class BuffService : IGameTicker
     // BuffConfig._iBuffID of the control groups; StateFor names the SpecialStatusConfig row each one shows.
     internal const int StunGroup = 9016, KnockBackGroup = 9017, KnockUpGroup = 9018, FreezeGroup = 9020, PetrifyGroup = 9021,
         SleepGroup = 9022, SilenceGroup = 9023, RootGroup = 9024, BlindGroup = 9025, SuperArmorGroup = 9031,
-        ControlImmunityGroup = 9032, DebuffImmunityGroup = 9033, SuffocationGroup = 147216;
+        ControlImmunityGroup = 9032, DebuffImmunityGroup = 9033, SuffocationGroup = 147216, ShroudGroup = 43705;
 
     /// <summary>Lua_GameDefine.enum_BuffStackType.NotStackAndCover: a new one covers the old.</summary>
     private const int NotStackAndCover = 4;
@@ -88,6 +88,7 @@ public sealed partial class BuffService : IGameTicker
         RootGroup => 21, // Root (Immobilize)
         KnockUpGroup => 3, // Knock-Up -> FlyHit
         SuffocationGroup => 18, // Isti Suffocation (14721601, "Cannot move or use skills", _iDisperse 0: must not break on hit)
+        ShroudGroup => 21, // Pharaoh Shroud (4370501, "entangled in the Pharaoh's burial shroud", _iDisperse 0): 定身 (inferred pairing)
         9034 => 25,
         49090 => 66, // Blessing of Light (4909001): SpecialStatusConfig 66 光明庇护, _kForbidden [10] (inferred pairing)
         _ => guardianOwned ? GuardianStateFor(buffGroup) : 0,

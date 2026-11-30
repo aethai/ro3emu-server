@@ -83,6 +83,7 @@ public sealed partial class RaidTrialsService
                 await TrialSweepOutcomesAsync(a, run);
                 await TrialApproachesAsync(a, run);
                 await TrialHuntsAsync(a, run);
+                await TrialSpinsAsync(a, run);
                 return;
             }
             await NextTrialAsync(a, raid, boss, now);
@@ -226,6 +227,8 @@ public sealed partial class RaidTrialsService
             if (spec.Shuffle is { } shuffle) StartShuffle(a, run, spec, shuffle);
             if (spec.Fuse is { } fuse) await StartFuseAsync(a, run, spec, fuse);
         }
+        foreach (var o in run.Objects)
+            if (!o.Gone && o.Spec.Spin != null) await StartSpinAsync(a, run, o);
     }
 
     private async Task SendTrialWarningsAsync(Attempt a, TrialRun run, GameSession[] fighters)
@@ -319,6 +322,8 @@ public sealed partial class RaidTrialsService
                 var obj = new TrialUnit { Unit = unit, Spec = spec, Color = color, Chosen = i == chosen, ReplayStep = replayStep };
                 run.Objects.Add(obj);
                 if (unit is MonsterUnit m) _trialMonsters[m.Uid] = (a, obj);
+                if (spec.Show > 0 && unit is MonsterUnit showMonster)
+                    await _combat.PlayBossShowAsync(showMonster, (int)spec.Show, (int)PacedMs(run.Trial.WindowMs));
                 if (spec.Sweep && spec.Lane is { } lane) await StartSweepAsync(run, unit, lane.Length);
                 if (obj.Chosen && spec.ChosenGfx > 0) await ObjectGfxAsync(run, obj, spec.ChosenGfx);
                 if (obj.Chosen && spec.MarkBuff > 0)
@@ -520,7 +525,12 @@ public sealed partial class RaidTrialsService
     private async Task EndTrialAsync(Attempt a, TrialRun run, bool judge)
     {
         if (run.Over || a.Raid is not { } raid) return;
-        if (judge) await TrialHuntsAsync(a, run, newWalks: false); // the last stretch of their walks is judged too
+        if (judge)
+        {
+            await TrialHuntsAsync(a, run, newWalks: false); // the last stretch of their walks is judged too
+            if (run.Over) return;
+            await TrialSpinsAsync(a, run); // the last stretch of spinning beams is judged too
+        }
         if (run.Over) return;
         run.Over = true;
         if (ReferenceEquals(raid.Active, run)) raid.Active = null;
@@ -590,8 +600,8 @@ public sealed partial class RaidTrialsService
                 failing.AddRange(fighters.Where(p => !objects.Any(o => Inside(p, o) && Matches(p, o))));
                 break;
             case Rule.Avoid:
-                // A sweeping object has judged as it went (TrialSweepsAsync): those it caught fail, wherever they stand now.
-                failing.AddRange(fighters.Where(p => run.Swept.Contains(p) || objects.Any(o => !o.Spec.Sweep && o.Spec.Chase == null && Inside(p, o))));
+                // A sweeping, hunting, or spinning object has judged as it went: those it caught fail, wherever they stand now.
+                failing.AddRange(fighters.Where(p => run.Swept.Contains(p) || objects.Any(o => !o.Spec.Sweep && o.Spec.Chase == null && o.Spec.Spin == null && Inside(p, o))));
                 break;
             case Rule.Shelter:
                 failing.AddRange(fighters.Where(p => !objects.Any(o => Sheltered(boss.X, boss.Z, o.Unit.X, o.Unit.Z, p.Position.X, p.Position.Z,
