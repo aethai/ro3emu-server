@@ -657,15 +657,26 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     /// </summary>
     internal async Task<int> RebalanceAsync(Func<GameSession, bool> include)
     {
-        long[] scenes;
-        lock (_sync) scenes = [.. _grids.Keys.Order()];
+        // One pass over the players finds the viewers with a full view, by map; only those maps are held. Holding every
+        // map and walking every player for each one cost maps x players per tick (13x the time for 5x the players).
+        var candidates = new SortedDictionary<long, List<GameSession>>();
+        lock (_sync)
+            foreach (var (viewer, cell) in _cells)
+                if (Overfull(viewer, include))
+                {
+                    if (!candidates.TryGetValue(cell.Scene, out var viewers)) candidates[cell.Scene] = viewers = [];
+                    viewers.Add(viewer);
+                }
         int total = 0;
-        foreach (long scene in scenes) total += await RebalanceSceneAsync(scene, include);
+        foreach (var (scene, viewers) in candidates) total += await RebalanceSceneAsync(scene, viewers, include);
         return total;
     }
 
+    private static bool Overfull(GameSession viewer, Func<GameSession, bool> include) =>
+        viewer.ReceivesMessages && viewer.Visible.Count >= viewer.ViewLimit && include(viewer);
+
     /// <summary>One map's pass, under that map's dispatch only.</summary>
-    private async Task<int> RebalanceSceneAsync(long scene, Func<GameSession, bool> include)
+    private async Task<int> RebalanceSceneAsync(long scene, List<GameSession> viewers, Func<GameSession, bool> include)
     {
         var hold = await HoldSceneAsync(scene);
         try
@@ -673,11 +684,10 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
             List<(GameSession Viewer, GameSession Out, GameSession In)> swaps = [];
             lock (_sync)
             {
-                foreach (var (viewer, cell) in _cells)
-                {
-                    if (cell.Scene != scene || !viewer.ReceivesMessages || viewer.Visible.Count < viewer.ViewLimit || !include(viewer)) continue;
-                    RebalanceLocked(viewer, scene, swaps);
-                }
+                // Checked again under the hold: a viewer may have moved or seen others change while it was taken.
+                foreach (var viewer in viewers)
+                    if (_cells.TryGetValue(viewer, out var cell) && cell.Scene == scene && Overfull(viewer, include))
+                        RebalanceLocked(viewer, scene, swaps);
             }
             foreach (var (viewer, gone, came) in swaps)
             {
