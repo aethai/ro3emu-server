@@ -86,6 +86,33 @@ public sealed partial class AuctionContentTests
         Assert.Empty((await Count(bob, AuctionType.World)).AuctionSrcTypeCount[(long)AuctionType.World].ItemTypeCount);
     }
 
+    private static async Task<QuerySelfAuctionRes> Self(BotClient bot, AuctionType type)
+    {
+        await bot.SendGameAsync(AuctionService.Self, new QuerySelfAuctionReq { AuctionType = type });
+        return await Next(bot, AuctionService.Self, QuerySelfAuctionRes.Parser, r => r.AuctionType == type);
+    }
+
+    /// <summary>A World self list holds the lots the role bid on or owns: the bidder sees its lot, a role that bid on
+    /// nothing sees none, and a new bid shows at once (the store's per-role index is rebuilt with the lot list).</summary>
+    [ClientDataFact]
+    public async Task WorldSelfListShowsOnlyTheLotsTheRoleBidOn()
+    {
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        await Gm(bob, "!zeny 100000000");
+        await Gm(alice, "!zeny 100000000");
+        await Gm(alice, "!worldauction open");
+        var lots = Lots(AuctionType.World).OrderBy(r => r.Id).ToArray();
+        Assert.True(lots.Length >= 2);
+        Assert.Empty((await Self(bob, AuctionType.World)).SelfAuctions);
+        Assert.Equal(0, (await Bid(bob, lots[0].Id, lots[0].Price + Math.Max(1, lots[0].Raise), BiddingType.Manual)).Result);
+        Assert.Equal(lots[0].Id, Assert.Single((await Self(bob, AuctionType.World)).SelfAuctions).AuctionId);
+        Assert.Empty((await Self(alice, AuctionType.World)).SelfAuctions);
+        Assert.Equal(0, (await Bid(alice, lots[1].Id, lots[1].Price + Math.Max(1, lots[1].Raise), BiddingType.Manual)).Result);
+        Assert.Equal(lots[1].Id, Assert.Single((await Self(alice, AuctionType.World)).SelfAuctions).AuctionId);
+        Assert.Equal(lots[0].Id, Assert.Single((await Self(bob, AuctionType.World)).SelfAuctions).AuctionId);
+    }
+
     [ClientDataFact]
     public async Task UnbidGuildLotMovesToWorldOnceAndPaysItsGuildParticipantsTheWholePrice()
     {
