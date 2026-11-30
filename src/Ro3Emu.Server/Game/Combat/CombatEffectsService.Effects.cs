@@ -398,7 +398,7 @@ public sealed partial class CombatEffectsService
         var s = ctx.Caster;
         var (amount, result) = MonsterHitDamage(s, attacker, target, ctx.Row, ctx.Script);
         long beforeShield = amount;
-        amount = target.Invulnerable ? 0 : await _buffs.AbsorbAsync(target, amount); // a protected unit keeps its shield too
+        if (!target.Invulnerable) amount = await _buffs.AbsorbAsync(target, amount); // a protected unit keeps its shield too
         long shieldDamage = beforeShield - amount;
         long beforeHp = target.Hp;
         amount = target.Wound(amount);

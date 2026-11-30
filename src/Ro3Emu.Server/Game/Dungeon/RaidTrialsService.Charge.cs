@@ -49,10 +49,11 @@ public sealed partial class RaidTrialsService
     private async Task StartChargesAsync(Attempt a, TrialRun run, ReconstructedDungeons.TrialCharge charge)
     {
         var targets = ChargeTargets(a, run);
+        if (targets.Length == 0) return; // the marked player is gone already: the window just runs out
         foreach (var target in targets) await WarnChargeAsync(run, charge, target);
         var aims = new (float X, float Z)?[targets.Length];
         var warned = new bool[targets.Length];
-        warned[0] = targets.Length > 0;
+        warned[0] = true;
         for (int i = 0; i < targets.Length; i++)
         {
             var (target, index, start) = (targets[i], i, i * charge.GapMs);
@@ -210,7 +211,7 @@ public sealed partial class RaidTrialsService
 
     /// <summary>The boss's lines to its living walking objects (their <c>tether</c> effect), sent when they change; an
     /// empty list (the trial over) takes them all away.</summary>
-    private async Task SyncTethersAsync(TrialRun run, bool clear = false)
+    internal async Task SyncTethersAsync(TrialRun run, bool clear = false)
     {
         var boss = run.Boss;
         var lines = new List<long>();

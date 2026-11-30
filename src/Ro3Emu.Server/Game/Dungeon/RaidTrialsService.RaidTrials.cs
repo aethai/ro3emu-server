@@ -128,9 +128,10 @@ public sealed partial class RaidTrialsService
             if (protectedPhase && !trial.Invulnerable) continue;
             int threshold = trial.Hp.Where(h => AtOrBelow(boss, h) && !raid.HpFired.Contains((i, h))).DefaultIfEmpty(-1).Max();
             if (threshold < 0 && now < raid.NextDueMs[i]) continue;
-            if (!await StartTrialAsync(a, raid, i, boss)) return; // nobody to face it: tried again next tick
+            if (Fighters(a).Length == 0) return; // nobody to face it: tried again next tick
             // A threshold passes every higher one of the same trial too: one big hit does not queue them up.
             foreach (int h in trial.Hp.Where(h => AtOrBelow(boss, h))) raid.HpFired.Add((i, h));
+            await StartTrialAsync(a, raid, i, boss);
             return;
         }
         if (protectedPhase)
@@ -175,6 +176,7 @@ public sealed partial class RaidTrialsService
             if (trial.MarkBuff > 0) await _buffs.AddAsync(marked, trial.MarkBuff, (int)window + 1000, boss.Uid);
         }
         await PlaceTrialObjectsAsync(a, run, fighters, colorOf);
+        if (trial.Objects.Any(o => o.Tether > 0)) await SyncTethersAsync(run);
 
         int count = run.Objects.Count(o => !o.Pickup);
         var tips = trial.TipByCount.TryGetValue(count, out int byCount) ? [byCount] : trial.Tips;
@@ -460,8 +462,9 @@ public sealed partial class RaidTrialsService
         if (!_trialMonsters.TryRemove(m.Uid, out var entry)) return;
         var (a, o) = entry;
         o.Gone = true;
-        if (a.Raid?.Active is { } run && run.Objects.Contains(o) && !run.Over && run.Trial.Rule == Rule.Kill && KillSolved(run))
-            await EndTrialAsync(a, run, judge: true);
+        if (a.Raid?.Active is not { } run || !run.Objects.Contains(o) || run.Over) return;
+        if (o.Spec.Tether > 0) await SyncTethersAsync(run);
+        if (run.Trial.Rule == Rule.Kill && KillSolved(run)) await EndTrialAsync(a, run, judge: true);
     }
 
     private static bool KillSolved(TrialRun run) => run.Objects.Any(o => o.Chosen)
