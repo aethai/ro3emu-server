@@ -354,7 +354,9 @@ public sealed class AppearanceShopTests : IAsyncLifetime
         var sentList = await Next(bob, ShopService.CommodityPresentListNtf, CommodityPresentListNtf.Parser,
             n => n.Orders.Any(o => o.OrderId == sent.OrderId));
         var order = Assert.Single(sentList.Orders, o => o.OrderId == sent.OrderId);
-        Assert.Equal((Alice.Role!.Id, Alice.Role!.Name, TeaPartySuit, "enjoy!", 1), (order.SenderId, order.SenderName, order.AppranceId, order.GiftContent, order.State));
+        Assert.True(order.CreateTime > 1_000_000_000_000, "the card's create time is in milliseconds");
+        Assert.InRange(order.OrderId, 100_000_000L, int.MaxValue); // fits the 32-bit range the client keeps intact
+        Assert.Equal((Alice.Role!.Id, Alice.Role!.Name, TeaPartySuit, "enjoy!", 0), (order.SenderId, order.SenderName, order.AppranceId, order.GiftContent, order.State)); // wire 0 = waiting to be picked (client enum)
 
         var picked = await Pick(bob, sent.OrderId);
         Assert.Equal(0, picked.Result);
@@ -365,7 +367,7 @@ public sealed class AppearanceShopTests : IAsyncLifetime
         Assert.Equal(1, bobSession.Items.Where(i => i.Entry == TeaPartyBonus).Sum(i => i.Stack)); // same bonus a direct purchase grants
 
         var updated = await Next(alice, ShopService.SentGiftsListNtf, SentGiftsListNtf.Parser,
-            n => n.SentGifts.Any(o => o.OrderId == sent.OrderId && o.State == 2)); // AlreadyTake, not the earlier WaitTake push
+            n => n.SentGifts.Any(o => o.OrderId == sent.OrderId && o.State == 1)); // wire 1 = picked, not the earlier waiting push
         Assert.Single(updated.SentGifts, o => o.OrderId == sent.OrderId);
 
         // Picking again finds nothing left to pick.
@@ -386,7 +388,7 @@ public sealed class AppearanceShopTests : IAsyncLifetime
         Assert.Equal(ErrorCodes.ShopGiftOrderMissing, (await Pick(alice, 123456789)).Result);
 
         await Service<FriendStore>().LinkAsync(Alice.Role!.Id, bobId);
-        Assert.Equal(ErrorCodes.ShopGiftMessageLength, (await Present(alice, bobId, TeaParty, new string('x', 21))).Result);
+        Assert.Equal(ErrorCodes.ShopGiftMessageLength, (await Present(alice, bobId, TeaParty, new string('x', 201))).Result); // 200 characters at most
         var first = await Present(alice, bobId, TeaParty);
         Assert.Equal(0, first.Result);
         // A second, still-unclaimed gift of the same appearance to the same recipient is refused.

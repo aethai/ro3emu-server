@@ -23,6 +23,8 @@ internal static class SocialComposition
         services.AddSingleton<TavernService>();
         services.AddSingleton<FriendExtraService>();
         services.AddSingleton<ChatService>();
+        services.AddSingleton<PrivateChatStore>(); // seven-day private chat history
+        services.AddHostedService(sp => sp.GetRequiredService<PrivateChatStore>());
         services.AddSingleton<ChatFloodGuard>();
         services.AddSingleton<FeedbackService>();
         services.AddSingleton<Voice.VoiceTicketRegistry>();
@@ -54,6 +56,7 @@ internal static class SocialComposition
     {
         // Team chat channels (ChatService cannot take TeamService: TeamService -> ChatService).
         app.Services.GetRequiredService<ChatService>().TeamChannelAllowed = app.Services.GetRequiredService<TeamService>().ChannelAllowed;
+        app.Services.GetRequiredService<ChatService>().PrivateChats = app.Services.GetRequiredService<PrivateChatStore>();
     }
 
     public static void WireTeamService(WebApplication app)

@@ -16,9 +16,9 @@ public sealed class FriendGiftTests
     private const long Gift = 3990201;
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
 
-    private static async Task<int> GiveAsync(BotClient bot, long to, long item)
+    private static async Task<int> GiveAsync(BotClient bot, long to, long item, string message = "")
     {
-        await bot.SendGameAsync(FriendExtraService.GiveGift, new GiveFriendGiftReq { RoleId = to, ItemId = item, Count = 1 });
+        await bot.SendGameAsync(FriendExtraService.GiveGift, new GiveFriendGiftReq { RoleId = to, ItemId = item, Count = 1, Message = message });
         return GiveFriendGiftResp.Parser.ParseFrom((await bot.Inbox.WaitAsync(e => e.IsGame(FriendExtraService.GiveGift), Wait)).Body).Result;
     }
 
@@ -49,5 +49,21 @@ public sealed class FriendGiftTests
         Assert.Empty(friends.LoadMetadata(b).ReceiveGiftRecords);
         Assert.Equal(0, friends.Intimacy(a, b));
         Assert.Equal(0, Scalar(host, "SELECT COUNT(*) FROM operation_receipt WHERE command_kind='friend-gift'"));
+    }
+
+    [Fact]
+    public async Task ThePresetMessageTheClientSendsPassesAndAnAbsurdOneDoesNot()
+    {
+        await using var host = await SyntheticHost.StartAsync();
+        await using var alice = await host.InWorldAsync("MessageAlice");
+        await using var bob = await host.InWorldAsync("MessageBob");
+        long a = (long)alice.Self!.Uuid, b = (long)bob.Self!.Uuid;
+        await alice.MicroAsync("FriendService", "apply", new() { ["Uid"] = a.ToString(), ["Target"] = b.ToString() });
+        await bob.MicroAsync("FriendService", "accept", new() { ["Uid"] = b.ToString(), ["Applicant"] = a.ToString() });
+
+        // About 56 characters, longer than the 20 a player can type: it gets past the message check and only fails on the missing item.
+        Assert.Equal(ErrorCodes.ItemsShort, await GiveAsync(alice, b, Gift, new string('x', 56)));
+        Assert.Equal(ErrorCodes.ItemsShort, await GiveAsync(alice, b, Gift, new string('x', 200)));
+        Assert.Equal(ErrorCodes.Parameter, await GiveAsync(alice, b, Gift, new string('x', 201)));
     }
 }

@@ -195,6 +195,12 @@ public sealed partial class FriendExtraService(FriendStore friends, RoleStore ro
         await s.SendGameAsync(SetMetadata, resp);
     }
 
+    /// <summary>
+    /// The client sends a preset message with every gift (about 56 characters: "Like is only the beginning..."), so
+    /// FriendsGiftTextMaxNum (20, the limit for typed text) cannot be applied to it; this only stops absurd payloads.
+    /// </summary>
+    private const int GiftMessageMaxLength = 200;
+
     /// <summary>82209 pays the inventory cost and saves both gift records in one SQLite transaction; intimacy +1 is inferred.</summary>
     public async Task GiftAsync(GameSession s, GiveFriendGiftReq req)
     {
@@ -211,7 +217,7 @@ public sealed partial class FriendExtraService(FriendStore friends, RoleStore ro
     private async Task GiftCoreAsync(GameSession s, GiveFriendGiftReq req, Action<int> committed)
     {
         long self = s.Role!.Id;
-        int code = !personal.IsFriendGift(req.ItemId) || req.Count <= 0 || req.Message.Length > 20 ? ErrorCodes.Parameter
+        int code = !personal.IsFriendGift(req.ItemId) && !personal.IsGiftItem(req.ItemId) || req.Count <= 0 || req.Message.Length > GiftMessageMaxLength ? ErrorCodes.Parameter
             : req.RoleId == self || await roles.GetAsync(req.RoleId) == null || !await friends.AreFriendsAsync(self, req.RoleId) ? Denied : 0;
         if (code != 0) { await s.SendGameAsync(GiveGift, new GiveFriendGiftResp { Result = code }); return; }
         var owners = loop.Owners!;
@@ -231,7 +237,8 @@ public sealed partial class FriendExtraService(FriendStore friends, RoleStore ro
         int item = (int)req.ItemId;
         var sender = await friends.LoadMetadataAsync(self);
         var receiver = await friends.LoadMetadataAsync(req.RoleId);
-        int intimacy = (int)Math.Min(MaxIntimacy, await friends.IntimacyAsync(self, req.RoleId) + personal.GiftIntimacy(req.ItemId, req.Count));
+        long gained = personal.GiftIntimacy(req.ItemId, req.Count);
+        int intimacy = (int)Math.Min(MaxIntimacy, (long)await friends.IntimacyAsync(self, req.RoleId) + (gained > 0 ? gained : req.Count));
         var record = new FriendGiftRecord
         {
             Sender = self, Receiver = req.RoleId, ItemId = req.ItemId, Count = req.Count, Message = req.Message,
