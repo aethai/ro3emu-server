@@ -48,20 +48,7 @@ public sealed partial class AccountStore
     /// the same plans, receipts and revisions. Asleep they do nothing, so no plan may write them (<see cref="BotWrites"/>
     /// counts any). The login's own writes come before this and are not counted.
     /// </summary>
-    internal void MarkBotSteady(long role)
-    {
-        _settlingBots.TryRemove(role, out _);
-        _steadyBotRoles.TryAdd(role, SteadyAsleep);
-    }
-
-    /// <summary>Bots given a history at this login, with the Stopwatch time of their latest write: the work the history set off
-    /// (quest refreshes, reconciles) runs after it, and the login waits for it to go quiet before the bot is steady.</summary>
-    private readonly ConcurrentDictionary<long, long> _settlingBots = new();
-
-    internal void MarkBotSettling(long role) => _settlingBots[role] = Stopwatch.GetTimestamp();
-
-    /// <summary>How long since the settling bot's latest write; null when it is not settling.</summary>
-    internal TimeSpan? SinceBotWrite(long role) => _settlingBots.TryGetValue(role, out long at) ? Stopwatch.GetElapsedTime(at) : null;
+    internal void MarkBotSteady(long role) => _steadyBotRoles.TryAdd(role, SteadyAsleep);
 
     /// <summary>The bot's map woke (BotBrain): its writes are a player's from now on.</summary>
     internal void MarkBotAwake(long role) => SetBotSleep(role, BotAwake);
@@ -82,10 +69,9 @@ public sealed partial class AccountStore
 
     internal void ObserveBotWrite(DbPlan plan)
     {
-        if (_steadyBotRoles.IsEmpty && _settlingBots.IsEmpty) return;
+        if (_steadyBotRoles.IsEmpty) return;
         foreach (var key in plan.RoleWrites)
         {
-            if (_settlingBots.ContainsKey(key.RoleId)) _settlingBots[key.RoleId] = Stopwatch.GetTimestamp();
             if (!_steadyBotRoles.TryGetValue(key.RoleId, out long asleepSince) || asleepSince == BotAwake ||
                 asleepSince != SteadyAsleep && Stopwatch.GetElapsedTime(asleepSince) < BotSleepGrace) continue;
             Interlocked.Increment(ref _botWrites);

@@ -16,8 +16,30 @@ namespace Ro3Emu.Server.Game.Bots;
 /// A world's starting history is ours (inferred); every rule applied on the way is the client's.
 /// </summary>
 public sealed partial class BotSeeder(GameData data, CharacterService character, SkillService skills, TaskService tasks,
-    CareerSpecialService careers, PowerService power, ILogger<BotSeeder> log)
+    CareerSpecialService careers, ILogger<BotSeeder> log) : IRoleLifecycle
 {
+    /// <summary>After the role, its skills, mounts and class items are loaded and its job EXP catch-up is settled (130),
+    /// before the quests load (140) and every system that reacts to a level, job, skill or item: nothing they would queue
+    /// runs twice, and the bot enters its map as the player it is.</summary>
+    internal const int LoginOrder = RoleLifecycleOrder.LoginCharacterJobExp + 5;
+
+    /// <summary>The profile BotDirector gives a bot before its login (only bots have one).</summary>
+    internal static readonly SessionSlot<SeedRequest> Request = new(clearOnRoleReset: false);
+
+    internal sealed class SeedRequest { internal BotProfiles.Profile Profile { get; init; } }
+
+    void IRoleLifecycle.RegisterLifecycle(RoleLifecycleBuilder builder) =>
+        builder.OnLogin(LoginOrder, "BotSeeder.Seed", LoginAsync);
+
+    private async Task LoginAsync(GameSession session)
+    {
+        if (!session.IsBot || session.GetSlot(Request) is not { } request || session.Progress is not { } p) return;
+        session.SetSlot(Request, null);
+        if (!Needs(request.Profile, p.Level, p.Career)) return;
+        await SeedAsync(session, request.Profile);
+        tasks.ResumeAtLogin(session);
+    }
+
     private const int NoviceCareer = 1000;
     /// <summary>The highest quality a seeded piece gets (inferred): 2-3 below level 20, 3-4 above; quality 5 and 6 pieces
     /// come unappraised (EquipConfig _iIfAppraise) and are a player's later finds.</summary>
@@ -28,17 +50,14 @@ public sealed partial class BotSeeder(GameData data, CharacterService character,
     private static readonly int[] Armour = [4, 5, 6];
 
     /// <summary>Whether a bot with this profile, now at <paramref name="level"/> in <paramref name="career"/>, still needs its history.</summary>
-    internal static bool Needs(BotProfiles.Profile profile, int level, int career) => profile.Level > 1 && level <= 1 && career == NoviceCareer;
+    internal static bool Needs(BotProfiles.Profile profile, int level, int career) =>
+        profile.Level > 1 && career == NoviceCareer && (level <= 1 || profile.Career != NoviceCareer);
 
-    internal async Task SeedAsync(GameSession bot, BotProfiles.Profile profile)
+    private async Task SeedAsync(GameSession bot, BotProfiles.Profile profile)
     {
+        // The job first: the level's job level is then the new career's, and a stop between the two leaves a Novice to redo.
+        if (profile.Career != NoviceCareer) await character.SetJobAsync(bot, profile.Career);
         await character.SetLevelAsync(bot, profile.Level, profile.JobLevel);
-        if (profile.Career != NoviceCareer)
-        {
-            await character.SetJobAsync(bot, profile.Career);
-            await character.SetLevelAsync(bot, profile.Level, profile.JobLevel); // the job level as the new career allows it
-        }
-        await tasks.ResumeForLevelAsync(bot);
         var preset = Preset(profile.Career, profile.School);
         if (JobProfessConfig.Get(data, profile.School) is { } school)
         {
@@ -46,12 +65,22 @@ public sealed partial class BotSeeder(GameData data, CharacterService character,
             await skills.SeedProfessionSkillsAsync(bot, school.ProfessionId);
         }
         if (preset.Bar.Count > 0) await skills.GmSkillBarAsync(bot, preset.Bar);
+        // A preset of another school can share no skill with this one's: the bar then takes the bot's own active skills.
+        if (bot.Progress?.SkillBar.Values.All(v => v == 0) != false && OwnActive(bot) is { Count: > 0 } own) await skills.GmSkillBarAsync(bot, own);
         if (preset.Queue.Count > 0) await skills.GmSkillQueueAsync(bot, preset.Queue);
         await WearGearAsync(bot, profile, preset);
         foreach (var (id, mount) in preset.Companions) await careers.GmLeaseAsync(bot, id, mount, ride: mount);
-        await power.PublishAsync(bot, always: true);
         LogSeeded(log, bot.Role?.Name ?? "", profile.Level, profile.Career, profile.JobLevel);
     }
+
+    /// <summary>Up to six learned active skills, highest level first, as SkillConfig rows (a bar slot names a skill's level).</summary>
+    private List<long> OwnActive(GameSession bot) =>
+    [
+        .. (bot.Progress?.Skills ?? []).Where(s => s.Value > 0)
+            .Select(s => SkillConfig.All(data).Cast<SkillConfig?>().FirstOrDefault(r => r!.Value.SkillId == s.Key && r.Value.Level == s.Value))
+            .Where(r => r is { BasicType: 1, IsNormalAtk: 0 }).Select(r => r!.Value)
+            .OrderByDescending(r => r.Level).ThenBy(r => r.Id).Take(6).Select(r => r.Id),
+    ];
 
     // ---- gear ----
 
@@ -61,8 +90,8 @@ public sealed partial class BotSeeder(GameData data, CharacterService character,
         var wearable = Wearable(profile, sex);
         var weapon = preset.Weapon is { } w && ItemConfig.Get(data, w) is { } shown ? (Part: (int)shown.EquipPart, shown.SubType) : (Part: 0, SubType: 0L);
         // The preset's weapon kind, in the best real piece the bot may wear; without a preset its best weapon of any kind.
-        var hand = Best(wearable.Where(i => weapon.Part == 0 ? i.EquipPart is TwoHanded or MainHand
-            : i.EquipPart == weapon.Part && i.SubType == weapon.SubType), profile.Level);
+        var hand = Best(wearable.Where(i => i.EquipPart == weapon.Part && i.SubType == weapon.SubType), profile.Level)
+            ?? Best(wearable.Where(i => i.EquipPart is TwoHanded or MainHand), profile.Level);
         var pieces = new List<int>();
         if (hand is { } main)
         {
@@ -115,7 +144,8 @@ public sealed partial class BotSeeder(GameData data, CharacterService character,
         string[][]? best = null;
         foreach (var row in GMCombinationConfig.All(data))
         {
-            if (Steps(row) is not { } steps || !steps.Any(s => s is ["GmSetJob", var j, ..] && j == job)) continue;
+            if (Steps(row) is not { } steps || !steps.Any(s => s is ["GmSetJob", var j, ..] && j == job)
+                || !steps.Any(s => s is ["GmsetSkillWheel", ..] or ["GmjobProfessSkill", ..])) continue;
             bool ofSchool = steps.Any(s => s is ["GmjobProfessSkill", var b, ..] && b == build);
             if (ofSchool) { best = steps; break; }
             best ??= steps;

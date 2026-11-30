@@ -178,6 +178,7 @@ public sealed partial class TaskService
         session.Tasks = saved != null ? DBTaskInfo.Parser.ParseFrom(saved) : new DBTaskInfo();
         session.Activities.TaskRuntime = _roles.LoadTaskRuntime(role.Id) is { } runtime ? JsonSerializer.Deserialize<TaskRuntimeState>(runtime) ?? new() : new();
         if (saved == null) Start(session);
+        if (_resumeAtLogin.Remove(session)) ResumeForLevel(session);
         // Drop ids the client cannot decode (an unknown id breaks the update it is in).
         foreach (var id in session.Tasks.Infos.Keys.Where(id => !_defs!.ContainsKey(id)).ToList()) session.Tasks.Infos.Remove(id);
         foreach (var id in session.Tasks.CompleteTaskNum.Keys.Where(id => !_defs!.ContainsKey(id)).ToList()) session.Tasks.CompleteTaskNum.Remove(id);
@@ -230,11 +231,18 @@ public sealed partial class TaskService
     /// its base level, job change, skill point and job rank targets (101002, 104005, 104012, 101019). (inferred) Dungeon
     /// and dialogue targets count as done: a player at that level has passed them.
     /// </summary>
-    internal async Task ResumeForLevelAsync(GameSession session)
+    /// <summary>Bots given a history at this login (BotSeeder, before <see cref="LoginAsync"/>): their quests resume there.</summary>
+    private readonly HashSet<GameSession> _resumeAtLogin = [];
+
+    internal void ResumeAtLogin(GameSession session) => _resumeAtLogin.Add(session);
+
+    /// <summary>The main story marked as far as the role reaches, then every task that follows and is already done without
+    /// a reward (Growth Classroom stages, a class companion's rental: _kEXP 0, _iAward 0) settled in memory: one save, no
+    /// award transaction, no delivery hook (a delivery feeds the pass's quest challenges).</summary>
+    private void ResumeForLevel(GameSession session)
     {
-        using var gate = await LockTasksAsync(session);
         if (session.Tasks == null || session.Progress is not { } p || !Defs().ContainsKey(FirstTask)) return;
-        int rank = _data.Row("JobConfig", p.Career) is { } job ? (int)Math.Max(1, GameData.Int(job, "_iJobRank")) : 1;
+        int rank = Data.Config.JobConfig.Get(_data, p.Career) is { } job ? (int)Math.Max(1, job.JobRank) : 1;
         int delivered = 0;
         for (long id = FirstTask; id != 0 && Reached(session, Defs()[id], p.Level, rank);)
         {
@@ -243,10 +251,25 @@ public sealed partial class TaskService
             delivered++;
             id = _children!.GetValueOrDefault(id)?.FirstOrDefault(c => _defs![c].Type is 1 or 18) ?? 0;
         }
+        for (int round = 0; round < 64 && SettleSilently(session) > 0; round++) delivered++;
+        _log.LogInformation("{Name} (level {Level}, rank {Rank}) resumes its quests after {Count} deliveries", session.Role?.Name ?? "", p.Level, rank, delivered);
+    }
+
+    /// <summary>One pass: tasks that follow, are done and give nothing are delivered in memory; how many.</summary>
+    private int SettleSilently(GameSession session)
+    {
         AcceptReady(session);
         EvaluatePassive(session);
-        Save(session);
-        _log.LogInformation("{Name} (level {Level}, rank {Rank}) resumes the main story after {Count} tasks", session.Role!.Name, p.Level, rank, delivered);
+        int settled = 0;
+        foreach (var info in session.Tasks!.Infos.Values.Where(i => i.Status is Running or Finished).ToList())
+        {
+            var def = Defs()[info.TaskId];
+            if (def.Exp != 0 || def.Award != 0 || !(def.Deliver == ReceiveAuto || DeliversItself(def)) || !Complete(session, def, info)) continue;
+            info.Status = Delivered;
+            session.Tasks.CompleteTaskNum[def.Id] = session.Tasks.CompleteTaskNum.GetValueOrDefault(def.Id) + 1;
+            settled++;
+        }
+        return settled;
     }
 
     private bool Reached(GameSession session, TaskDef def, int level, int rank) =>

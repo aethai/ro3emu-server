@@ -6,7 +6,7 @@ namespace Ro3Emu.Server.Game.Bots;
 /// <summary>
 /// Who bot n is in a world that has been running for a while: its level, its job line and rank, its job level and the
 /// skill school (JobProfessConfig) it follows. The shares are those of a popular server some 45 days old, by our own
-/// estimate (inferred): levels 4% 1-10, 11% 11-29, 22% 30-49, 28% 50-69, 23% 70-89, 12% 90-99; ranged attackers and
+/// estimate (inferred): levels 4% 1-9, 11% 10-29, 22% 30-49, 28% 50-69, 23% 70-89, 12% 90-99; ranged attackers and
 /// knights most common, supports and the Crusader line rarer. Ranks change at the earliest base level the client lets a
 /// player change job (CharacterService.TransformJobLevelLimit: 10, 30, 40, 50).
 /// </summary>
@@ -32,8 +32,9 @@ internal static class BotProfiles
         var random = new Random(unchecked(index * 0x61C88647 ^ 0x2B992DDF));
         int level = LevelOf(random);
         int[] chain = Chain(data, LineOf(data, random));
+        if (chain.Length == 0) return new(1, NoviceCareer, 1, 0);
         int rank = Math.Min(chain.Length, Enumerable.Range(1, RankLevel.Length - 1).Last(r => level >= RankLevel[r]));
-        int career = chain.Length == 0 ? NoviceCareer : chain[rank - 1];
+        int career = chain[rank - 1];
         return new(level, career, JobLevelOf(level, rank, random), SchoolOf(data, career, random));
     }
 

@@ -22,7 +22,7 @@ Load (23)
   210: TavernService.Load
   220: PowerService.Prime
   230: CharacterService.Refresh
-Login (64)
+Login (65)
   10: ChatService.OnRoleEntered [checkpoint]
   20: SeasonService.Login [checkpoint]
   30: CharacterService.SendLoginSync [checkpoint]
@@ -36,6 +36,7 @@ Login (64)
   110: TotemService.Sync [checkpoint]
   120: WildAfkService.Login [checkpoint]
   130: CharacterService.CatchUpJobExp [checkpoint]
+  135: BotSeeder.Seed [checkpoint]
   140: TaskService.Login [checkpoint]
   150: DailyActivityService.Login [checkpoint]
   160: WildAfkService.Reconcile [checkpoint]
