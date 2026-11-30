@@ -1,3 +1,4 @@
+using System.Globalization;
 using Google.Protobuf;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -126,7 +127,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
                         Assert.All(trial.Tips.Concat(trial.TipByCount.Values), tip => Assert.True(data.Row("ChatConfig", tip) != null, $"{where}: tip {tip}"));
                         Assert.All(trial.Colors.Append(trial.MarkBuff).Append(trial.Carry.Buff).Where(b => b != 0),
                             b => Assert.True(data.Row("BuffConfig", b) != null, $"{where}: buff {b}"));
-                        foreach (var outcome in new[] { trial.Fail, trial.Success }.OfType<ReconstructedDungeons.TrialOutcome>())
+                        foreach (var outcome in new[] { trial.Fail, trial.Success, trial.Collide }.OfType<ReconstructedDungeons.TrialOutcome>())
                         {
                             Assert.True(outcome.Skill == 0 || data.Row("SkillConfig", outcome.Skill) != null, $"{where}: skill {outcome.Skill}");
                             Assert.True(outcome.Stagger == 0 || data.Row("SkillConfig", outcome.Stagger) != null, $"{where}: stagger {outcome.Stagger}");
@@ -134,6 +135,20 @@ public sealed class RaidTrialTests : IAsyncLifetime
                             Assert.True(outcome.Say == 0 || data.Row("ChatConfig", outcome.Say) != null, $"{where}: say {outcome.Say}");
                         }
                         Assert.True(trial.Show == 0 || data.Row("SkillConfig", trial.Show) != null, $"{where}: show {trial.Show}");
+                        Assert.True(trial.WarnEffect == 0 || data.SkillTemplateTable("Lua_Config_EffectData").ContainsKey(trial.WarnEffect.ToString(CultureInfo.InvariantCulture)),
+                            $"{where}: warnEffect {trial.WarnEffect}");
+                        if (trial.Replay is { } replay)
+                        {
+                            Assert.True(replay.Tip == 0 || data.Row("ChatConfig", replay.Tip) != null, $"{where}: replay tip {replay.Tip}");
+                            Assert.True(replay.StepTip == 0 || data.Row("ChatConfig", replay.StepTip) != null, $"{where}: replay stepTip {replay.StepTip}");
+                            Assert.True(replay.Show == 0 || data.Row("SkillConfig", replay.Show) != null, $"{where}: replay show {replay.Show}");
+                            Assert.NotEmpty(replay.Pool);
+                            foreach (var step in replay.Pool)
+                            {
+                                Assert.True(data.Row("SkillConfig", step.Skill) != null, $"{where}: replay skill {step.Skill}");
+                                Assert.True(step.Buff == 0 || data.Row("BuffConfig", step.Buff) != null, $"{where}: replay buff {step.Buff}");
+                            }
+                        }
                         foreach (long skill in trial.Breakers.Concat(trial.Casts.Select(c => c.Skill)))
                             Assert.True(book?.Skills.Any(k => k.Id == skill) == true, $"{where}: {skill} is not in the boss's set");
                         foreach (var o in trial.Objects)
@@ -180,6 +195,46 @@ public sealed class RaidTrialTests : IAsyncLifetime
         var circle = new TrialUnit { Unit = unit, Spec = spec with { Lane = null } };
         Assert.True(DungeonService.InTrialArea(circle, 3, 2, 2));
         Assert.False(DungeonService.InTrialArea(circle, 3, 3, 3));
+    }
+
+    private static readonly int[] SyntheticNpc = [1];
+
+    [Fact]
+    public void SweepingObjectPositionAndComposeReplayShapesMatchBossGeometry()
+    {
+        var spec = new ReconstructedDungeons.TrialObject(SyntheticNpc, new ReconstructedDungeons.TrialPlace([], [], 0, false, false, false, 0, 0, 0, 0, 0),
+            [], false, 0, false, ReconstructedDungeons.TrialUse.None, false, 0, 0, (40, 4))
+        { Sweep = true, Collide = true };
+        var north = new TrialUnit
+        {
+            Unit = new SceneActorUnit { Uid = 1, SceneEntry = 1, X = 100, Z = 72, Face = 0, NpcId = 1, Point = 0, EntityType = 1, Camp = 0, Name = "" },
+            Spec = spec, Travelled = 28,
+        };
+        var (nx, nz) = RaidTrialsService.ObjectPosition(north);
+        Assert.InRange(nx, 99.9f, 100.1f);
+        Assert.InRange(nz, 99.9f, 100.1f);
+        var west = new TrialUnit
+        {
+            Unit = new SceneActorUnit { Uid = 2, SceneEntry = 1, X = 72, Z = 100, Face = 90, NpcId = 1, Point = 0, EntityType = 1, Camp = 0, Name = "" },
+            Spec = spec, Travelled = 28,
+        };
+        var (wx, wz) = RaidTrialsService.ObjectPosition(west);
+        Assert.InRange(wx, 99.9f, 100.1f);
+        Assert.InRange(wz, 99.9f, 100.1f);
+
+        var frontRect = new ReconstructedDungeons.TrialReplayStep(14780101, 600, "rect", 30, 60, 0, 0, 40, 0, 0);
+        Assert.True(RaidTrialsService.InReplayShape(100, 100, 0, frontRect, 120, 115)); // 15 m ahead, 20 m right (within 60 m width)
+        Assert.False(RaidTrialsService.InReplayShape(100, 100, 0, frontRect, 100, 90)); // behind boss
+        var rearRect = frontRect with { Skill = 14780201, YawDeg = 180 };
+        Assert.True(RaidTrialsService.InReplayShape(100, 100, 0, rearRect, 100, 80));
+        Assert.False(RaidTrialsService.InReplayShape(100, 100, 0, rearRect, 100, 115));
+        var innerCircle = new ReconstructedDungeons.TrialReplayStep(14780501, 600, "circle", 20, 0, 0, 0, 40, 0, 0);
+        Assert.True(RaidTrialsService.InReplayShape(100, 100, 0, innerCircle, 100, 115));
+        Assert.False(RaidTrialsService.InReplayShape(100, 100, 0, innerCircle, 100, 125));
+        var outerRing = new ReconstructedDungeons.TrialReplayStep(14780601, 600, "ring", 35, 0, 15, 0, 40, 0, 0);
+        Assert.False(RaidTrialsService.InReplayShape(100, 100, 0, outerRing, 100, 110)); // inside inner 15 m
+        Assert.True(RaidTrialsService.InReplayShape(100, 100, 0, outerRing, 100, 125));  // between 15 and 35 m
+        Assert.False(RaidTrialsService.InReplayShape(100, 100, 0, outerRing, 100, 140)); // outside 35 m
     }
 
     /// <summary>A raid entered alone (test aid), its battle started and its boss fighting the player beside it.</summary>
@@ -240,8 +295,8 @@ public sealed class RaidTrialTests : IAsyncLifetime
 
     private long MaxHp(BotClient bot) => Service<CharacterService>().Stats(Session(bot))[101];
 
-    // Isti's Ocean Concerto: a note for the player, bubbles of the notes in play; taking one of your note gives Bubble
-    // Movement, each one left at the end costs everyone 10% of their maximum HP.
+    // Isti's Ocean Concerto: a note for the player, bubbles sweep inward along their lanes; taking one of your note gives
+    // Bubble Movement, each one left at the end reaches the orb for 10% of maximum HP and Suffocation.
     [ClientDataFact]
     public async Task IstisConcertoRewardsTheMatchingBubbleAndPunishesTheOnesLeft()
     {
@@ -249,6 +304,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
         int[] bubbles = [14720013, 14720014, 14720015, 14720016];
         await using var alice = await InWorld("Alice");
         var (instance, _) = await RaidFight(alice, 100101, 1, 3020101, 14720026);
+        Pace(25); // 6.25 s concerto window: bubbles visibly move inward along their lanes
         await Gm(alice, "!raidtrial 1");
         await Tip(alice, 4110011);
         int note = await BuffOf(alice, notes);
@@ -258,14 +314,103 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.Equal(4, shown.Length); // two per player, at least four
         Assert.All(shown, b => Assert.Equal(mine, b.NpcId)); // alone, every bubble is of the note she holds
         var first = shown[0];
-        await Gm(alice, FormattableString.Invariant($"!actors walk {first.X} {first.Z}"));
+        // The bubble walks inward along its lane (31081).
+        await Next(alice, 31081, MovementChangeNtf.Parser, m => m.Uid == first.Uid && m.MovementInfo?.MovementWalk?.Speed > 0);
+        // Step ahead along the bubble's inward lane so it meets Alice on its path.
+        await WalkAhead(alice, first, 6);
         await UntilBuff(alice, 14720301); // Bubble Movement
         Assert.Equal(3, (await InRoom<SceneActorUnit>(instance, u => bubbles.Contains(u.NpcId))).Length);
         long max = MaxHp(alice);
         var hit = await MechanicHit(alice, 14721101); // three bubbles reach the orb: 30%
         Assert.Equal(max * 30 / 100, hit.Dsts.Single().Damage);
+        await UntilBuff(alice, 14721601); // Suffocation
         Assert.Empty(await InRoom<SceneActorUnit>(instance, u => bubbles.Contains(u.NpcId)));
         Assert.Equal(0, await BuffOf(alice, notes)); // the note ends with the concerto
+    }
+
+    private static readonly string[] RaidNames = ["Alice", "Bob", "Cara", "Dan", "Eve", "Fay"];
+
+    // Isti (#772): crossing bubble lanes explode with Suffocation when different colours collide; Underwater Fireworks
+    // draws a 5 m red warning circle (14722402) on every player and splashes + knocks up players who stay stacked.
+    [ClientDataFact]
+    public async Task IstisBubbleLanesExplodeOnCollisionAndFireworksKnocksUpStackedPlayers()
+    {
+        int[] notes = [14720201, 14720501, 14720601, 14720701];
+        var bots = new List<BotClient>(RaidNames.Length);
+        try
+        {
+            foreach (string name in RaidNames)
+            {
+                var bot = await InWorld(name);
+                await Gm(bot, "!lvl 99");
+                bots.Add(bot);
+            }
+            var alice = bots[0];
+            var bob = bots[1];
+            await alice.SendGameAsync(TeamService.TeamCreate, new TeamCreateReq { TeamType = TeamType.Forty });
+            Assert.Equal(0, (await Next(alice, TeamService.TeamCreate, TeamCreateResp.Parser)).Result);
+            foreach (var member in bots.Skip(1))
+            {
+                await alice.SendGameAsync(TeamService.TeamInvite, new InviteIntoTeamReq { Guid = (long)member.Self!.Uuid });
+                Assert.Equal(0, (await Next(alice, TeamService.TeamInvite, InviteIntoTeamResp.Parser)).Result);
+                var invite = await Next(member, TeamService.TeamNotifyInvitee, NotifyInvitee.Parser);
+                await member.SendGameAsync(TeamService.TeamInviteeResp, new InviteeResp
+                { TeamId = invite.TeamTotalSimpleInfo.Info.TeamId, IsAgree = true, InviteGuid = (long)alice.Self!.Uuid });
+                Assert.Equal(0, (await Next(member, TeamService.TeamInviteeResp, InviteeRespResp.Parser)).Result);
+            }
+
+            await alice.SendGameAsync(DungeonService.Enter, Request(100101, 1, 3020101));
+            Assert.Equal(0, (await Next(alice, DungeonService.Enter, EnterDungeonRsp.Parser)).Result);
+            foreach (var member in bots.Skip(1))
+            {
+                await member.SendGameAsync(DungeonService.Confirm, new ConfirmTeamDungeonReq { IsAgree = true });
+                Assert.Equal(0, (await Next(member, DungeonService.Confirm, ConfirmTeamDungeonRsp.Parser)).Result);
+            }
+            long instance = await Load(alice, 3020101);
+            foreach (var member in bots.Skip(1)) await Load(member, 3020101);
+            await alice.SendGameAsync(DungeonService.ModuleButton, new DungeonModuleButtonReq { ButtonId = 1 });
+            Assert.Equal(0, (await Next(alice, DungeonService.ModuleButton, DungeonModuleButtonResp.Parser)).Result);
+            var isti = await BossIn(instance, 14720026);
+            await OnLoop(async () =>
+            {
+                isti.Template = isti.Template with { Atk = 1, Matk = 1 };
+                foreach (var bot in bots)
+                    await Service<SceneService>().TeleportInMapAsync(Session(bot), new MapPoint(isti.X + 20, isti.Y, isti.Z + 20, 0));
+                Service<MonsterService>().Engage(isti, Session(alice));
+            });
+
+            // Trial 2: Bubble Burst crossing lanes. Party stays out of the way -> different-colour bubbles collide.
+            Pace(35);
+            await Gm(alice, "!raidtrial 2");
+            await Tip(alice, 4609);
+            int aliceNote = await BuffOf(alice, notes);
+            int bobNote = await BuffOf(bob, notes);
+            Assert.NotEqual(0, aliceNote);
+            Assert.NotEqual(0, bobNote);
+            long max = MaxHp(alice);
+            var boom = await MechanicHit(alice, 14721101);
+            Assert.Equal(max * 25 / 100, boom.Dsts.Single().Damage);
+            await UntilBuff(alice, 14721601); // Suffocation (forbids walk and skills)
+            Assert.True(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Service<BuffService>().HasForbidden(Session(alice), ForbiddenState.Walk))));
+            await UntilBuffGone(alice, aliceNote);
+
+            foreach (var bot in bots) await Gm(bot, "!hp 999999999");
+            Pace(20);
+            await Gm(alice, "!raidtrial 3");
+            // Every player receives the 5 m red circle warning (EffectData 14722402).
+            await Next(alice, CombatService.SkillEffect, SkillEffectDisplayNotify.Parser,
+                e => e.EffectId == 14722402 && e.TargetId == (long)alice.Self!.Uuid);
+            await Next(alice, CombatService.SkillEffect, SkillEffectDisplayNotify.Parser,
+                e => e.EffectId == 14722402 && e.TargetId == (long)bob.Self!.Uuid);
+            // Stacked together within 5 m -> Wave Splash (35% HP) + Knock-Up (901801).
+            var splash = await MechanicHit(alice, 14721201);
+            Assert.Equal(max * 35 / 100, splash.Dsts.Single().Damage);
+            await UntilBuff(alice, 901801); // Knock-Up
+        }
+        finally
+        {
+            foreach (var bot in bots) await bot.DisposeAsync();
+        }
     }
 
     private Task WalkTo(BotClient bot, WorldUnit at) => Gm(bot, FormattableString.Invariant($"!actors walk {at.X} {at.Z}"));
@@ -296,7 +441,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
         await using var alice = await InWorld("Alice");
         var (instance, _) = await RaidFight(alice, 100101, 3, 3020103, 14761100);
         await Gm(alice, "!raidtrial 1");
-        await Tip(alice, 4606);
+        await Tip(alice, 4603);
         var shown = await UntilInRoom<SceneActorUnit>(instance, u => circles.Contains(u.NpcId), 2);
         var notesShown = await UntilInRoom<SceneActorUnit>(instance, u => pickups.Contains(u.NpcId), 4);
         // Walking into a circle without its note lights nothing.
@@ -344,6 +489,44 @@ public sealed class RaidTrialTests : IAsyncLifetime
         var aoe = await MechanicHit(alice, 14783501);
         Assert.Equal(max * 40 / 100, aoe.Dsts.Single().Damage); // two left: 2 x 20%
         Assert.Empty(await InRoom<MonsterUnit>(instance, m => m.Template.NpcId is 14780014 or 14780015 && !m.Dead));
+    }
+
+    private static readonly long[] MirkoReverseReplay = [14780601, 14780501, 14780201, 14780101];
+
+    // Mirko (#771): Compose Movement opens the four corner circles (tip 4606); entering them in any chosen order records
+    // their skills and Perform Movement (tip 4608, 14783701) replays them in that exact order, hitting anyone inside.
+    [ClientDataFact]
+    public async Task MirkosComposeMovementRecordsCircleOrderAndReplaysSkillsInOrder()
+    {
+        await using var alice = await InWorld("Alice");
+        var (instance, mirko) = await RaidFight(alice, 100102, 4, 3020104, 14780005);
+        long max = MaxHp(alice);
+        Pace(25); // 7.5 s compose window, 625 ms replay steps
+        await Gm(alice, "!raidtrial 3");
+        await Tip(alice, 4606);
+        var circles = (await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 14780006, 4))
+            .OrderBy(u => u.Uid).ToArray();
+        Assert.Equal(4, circles.Length);
+        // Step into the circles in reverse order (3, 2, 1, 0): Outer Ring, Inner Circle, Rear Rect, Front Rect.
+        for (int i = circles.Length - 1; i >= 0; i--)
+        {
+            await WalkTo(alice, circles[i]);
+            await Tip(alice, 4601); // "You collected this note"
+        }
+        await Tip(alice, 4608); // "The Boss will use the recorded skills"
+        // Stand beside Mirko (within 20 m Inner Circle 14780501) so the replay hits.
+        await OnLoop(() => Service<SceneService>().TeleportInMapAsync(Session(alice), new MapPoint(mirko.X + 3, mirko.Y, mirko.Z, 0)));
+        var replayed = new List<long>();
+        foreach (long expected in MirkoReverseReplay)
+        {
+            var cast = await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser,
+                u => u.SrcID == mirko.Uid && MirkoReverseReplay.Contains(u.SkillID) && !replayed.Contains(u.SkillID));
+            replayed.Add(cast.SkillID);
+            Assert.Equal(expected, cast.SkillID);
+        }
+        var hit = await MechanicHit(alice, 14780501);
+        Assert.Equal(max * 40 / 100, hit.Dsts.Single().Damage);
+        NoHitOf(alice, 14782101); // all four circles activated: no unfinished-melody explosion
     }
 
     private async Task Strike(BotClient bot, MonsterUnit target)

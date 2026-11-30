@@ -61,6 +61,7 @@ public sealed partial class RaidTrialsService
             if (boss == null || boss.Target == null)
             {
                 // Out of combat (not engaged yet, or reset): the trial in play ends without a verdict, the clock restarts.
+                raid.ReplayGeneration++;
                 if (raid.Active is { } stale) await EndTrialAsync(a, stale, judge: false);
                 raid.EngagedAtMs = 0;
                 return;
@@ -147,6 +148,10 @@ public sealed partial class RaidTrialsService
         }
         if (trial.Hold) boss.BusyUntilMs = Math.Max(boss.BusyUntilMs, now + window);
         if (trial.Show > 0) run.ShowSession = await _combat.PlayBossShowAsync(boss, (int)trial.Show, (int)window);
+        if (trial.WarnEffect > 0)
+            foreach (var p in fighters)
+                if (trial.Marks == 0 || p.Role is { } role && run.Marked.Contains(role.Id))
+                    await _combat.Effects.PlayWarningRangeAsync(boss, p, trial.WarnEffect, (int)trial.Fail.Skill);
         foreach (var cast in trial.Casts) TrialCastLater(a, run, cast);
         TrialLater(a, trial.WindowMs, () => EndTrialAsync(a, run, judge: true));
     }
@@ -221,7 +226,9 @@ public sealed partial class RaidTrialsService
                 var unit = spec.Monster ? await SpawnTrialMonsterAsync(a, boss, npc, at, spec, run.Trial.WindowMs)
                     : await AddTrialPropAsync(a, npc, at, spec.Buffs);
                 if (unit == null) continue;
-                var obj = new TrialUnit { Unit = unit, Spec = spec, Color = color, Chosen = i == chosen };
+                var replayStep = run.Trial.Rule == Rule.Compose && run.Trial.Replay is { Pool.Count: > 0 } replay
+                    ? replay.Pool[i % replay.Pool.Count] : null;
+                var obj = new TrialUnit { Unit = unit, Spec = spec, Color = color, Chosen = i == chosen, ReplayStep = replayStep };
                 run.Objects.Add(obj);
                 if (unit is MonsterUnit m) _trialMonsters[m.Uid] = (a, obj);
                 if (spec.Sweep && spec.Lane is { } lane) await StartSweepAsync(run, unit, lane.Length);
@@ -300,10 +307,10 @@ public sealed partial class RaidTrialsService
 
     // ---- touches, interactions, kills, the boss hit ----
 
-    /// <summary>Walking into an object: a Collect trial takes it (a matching colour only), a Carry trial hands its buff.</summary>
+    /// <summary>Walking into an object: Collect takes a matching colour, Compose records its skill, Carry hands its buff.</summary>
     internal async Task TrialTouchesAsync(Attempt a, TrialRun run)
     {
-        if (run.Over || run.Trial.Rule is not (Rule.Collect or Rule.Carry or Rule.Guard)) return;
+        if (run.Over || run.Trial.Rule is not (Rule.Collect or Rule.Carry or Rule.Guard or Rule.Compose)) return;
         foreach (var p in Fighters(a))
             foreach (var o in run.Objects.Where(o => !o.Gone && !o.Pickup && o.Unit is SceneActorUnit))
             {
@@ -311,7 +318,12 @@ public sealed partial class RaidTrialsService
                 if (o.Spec.Match && o.Color != ColorOf(p, run.Trial)) continue;
                 o.Gone = true;
                 await _instances.RemovePropAsync(a.Room, o.Unit);
-                if (run.Trial.Rule == Rule.Collect)
+                if (run.Trial.Rule == Rule.Compose)
+                {
+                    await ActivateComposeAsync(a, run, o, p);
+                    if (run.Over) return;
+                }
+                else if (run.Trial.Rule == Rule.Collect)
                 {
                     if (run.Trial.Success is { Buff: > 0 } reward) await _buffs.AddAsync(p, reward.Buff, (int)PacedMs(reward.BuffMs), run.Boss.Uid);
                     if (run.Objects.All(x => x.Gone || x.Pickup)) { await EndTrialAsync(a, run, judge: true); return; }
@@ -420,7 +432,7 @@ public sealed partial class RaidTrialsService
             int left = run.Objects.Count(o => !o.Gone && !o.Pickup);
             if (partyFailed) await TrialOutcomeAsync(a, run, trial.Fail, fighters, fighters, left);
             else if (failing.Count > 0) await TrialOutcomeAsync(a, run, trial.Fail, [.. failing.Where(p => !run.Swept.Contains(p))], fighters, left);
-            if (!partyFailed && trial.Success is { } success && (failing.Count == 0 || IsPerPlayer(trial.Rule)))
+            if (!partyFailed && !run.Collided && trial.Success is { } success && (failing.Count == 0 || IsPerPlayer(trial.Rule)))
                 await TrialOutcomeAsync(a, run, success, passed, fighters, left);
         }
         if (run.ShowSession != 0 && (!judge || trial.Success?.Stagger is not > 0)) await _combat.InterruptBossShowAsync(boss, run.ShowSession);
@@ -435,6 +447,8 @@ public sealed partial class RaidTrialsService
             foreach (var buff in p.Buffs.Where(b => trial.Colors.Contains(b.ConfigId) && trial.Assign || b.ConfigId == trial.MarkBuff
                          || b.ConfigId == trial.Carry.Buff).ToArray())
                 await _buffs.RemoveAsync(p, buff);
+        if (judge && bossFights && trial.Rule == Rule.Compose && trial.Replay is { } replay && run.Recorded.Count > 0)
+            await StartReplayAsync(a, raid, boss, replay, [.. run.Recorded]);
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Raid {Raid} trial '{Trial}' starts ({Players} players, boss at {Hp}/{Max} HP)")]
@@ -486,6 +500,7 @@ public sealed partial class RaidTrialsService
                 party = objects.Any(o => !fighters.Any(p => Inside(p, o) && Matches(p, o)));
                 break;
             case Rule.Collect:
+            case Rule.Compose:
                 party = objects.Length > 0;
                 break;
             case Rule.Kill:

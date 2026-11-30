@@ -228,8 +228,9 @@ public sealed class BossSkillSetsTests(ITestOutputHelper output)
 
     private static readonly int[] MirkoBosses = [14780005, 14780007, 14780008];
     private static readonly int[] MirkoWipes = [14782101, 14783601, 14784001];
+    private static readonly int[] MirkoMelodyOwned = [14783101, 14783701];
     private static readonly int[] IstiBosses = [14720026, 14720010, 14720027];
-    private static readonly int[] IstiTrialOwned = [14724101, 14721101];
+    private static readonly int[] IstiTrialOwned = [14724101, 14721101, 14721201];
     private static readonly long[] DrakeKept = [4320101, 4321701, 4322501, 4323101];
     private static readonly long[] OverlapBreakers = [102];
 
@@ -364,6 +365,7 @@ public sealed class BossSkillSetsTests(ITestOutputHelper output)
                 int[] ids = [.. book.Skills.Select(k => k.Id)];
                 Assert.NotEmpty(ids);
                 foreach (int wipe in MirkoWipes) Assert.DoesNotContain(wipe, ids);
+                foreach (int melody in MirkoMelodyOwned) Assert.DoesNotContain(melody, ids);
             }
             foreach (int isti in IstiBosses)
             {

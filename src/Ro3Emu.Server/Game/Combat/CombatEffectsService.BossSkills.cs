@@ -322,6 +322,14 @@ public sealed partial class CombatEffectsService
         return session;
     }
 
+    /// <summary>Sends a WarningRange effect (31110) anchored on <paramref name="target"/> (Isti's per-player red circle 14722402).</summary>
+    internal Task PlayWarningRangeAsync(MonsterUnit boss, GameSession target, int effectId, int skillId) =>
+        _world.ToUnitViewersAsync(boss, SkillEffect, new SkillEffectDisplayNotify
+        {
+            SourceId = boss.Uid, MasterId = boss.Uid, TargetId = target.Role?.Id ?? 0, EffectId = effectId,
+            EffectType = DisplayWarningRange, TargetPos = target.Position.Clone(), Angle = boss.Face, SkillId = skillId,
+        });
+
     /// <summary>Ends a performance early (31103 Interrupted, its warnings cleared): the trial was solved.</summary>
     internal Task InterruptBossShowAsync(MonsterUnit boss, long session) => session <= 0 || boss.Dead ? Task.CompletedTask
         : _world.ToUnitViewersAsync(boss, SkillEnd, new SkillEndNotify

@@ -11,6 +11,8 @@ internal sealed class RaidRun(ReconstructedDungeons.RaidScript script)
     public HashSet<(int Trial, int Hp)> HpFired { get; } = [];
     public TrialRun? Active { get; set; }
     public long QuietUntilMs { get; set; }
+    /// <summary>Bumped when a replay starts or the boss resets; stale scheduled replay steps do nothing.</summary>
+    public int ReplayGeneration { get; set; }
 }
 
 internal sealed class TrialRun
@@ -23,9 +25,13 @@ internal sealed class TrialRun
     public required int Players { get; init; }
     public long ShowSession { get; set; }
     public List<TrialUnit> Objects { get; } = [];
+    /// <summary>Skills recorded in the exact order players activated Compose circles.</summary>
+    public List<ReconstructedDungeons.TrialReplayStep> Recorded { get; } = [];
     public HashSet<long> Marked { get; } = [];
     /// <summary>The players a sweeping object has caught (and hit) in this trial.</summary>
     public HashSet<GameSession> Swept { get; } = [];
+    /// <summary>True once two colliding objects of different colours have exploded in this trial.</summary>
+    public bool Collided { get; set; }
     public bool Over { get; set; }
 }
 
@@ -35,6 +41,7 @@ internal sealed class TrialUnit
     public required ReconstructedDungeons.TrialObject Spec { get; init; }
     public int Color { get; init; } = -1;
     public bool Chosen { get; init; }
+    public ReconstructedDungeons.TrialReplayStep? ReplayStep { get; init; }
     public bool Gone { get; set; }
     public bool Pickup => Spec.Use != ReconstructedDungeons.TrialUse.None;
     /// <summary>How far along its lane a sweeping object has got (metres); its unit stays at the lane's start.</summary>

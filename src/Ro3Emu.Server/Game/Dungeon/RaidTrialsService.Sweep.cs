@@ -37,21 +37,72 @@ public sealed partial class RaidTrialsService
         });
     }
 
-    /// <summary>On each trial tick the sweeping objects move on, and a player their body reaches is caught: the trial's
-    /// failure hits that player at once, once a trial however many storms pass (inferred, as an avoid trial's verdict
-    /// counts a player once). Only an avoid trial sweeps.</summary>
+    /// <summary>Live world position of a trial object (moved <see cref="TrialUnit.Travelled"/> metres along its facing when sweeping).</summary>
+    internal static (float X, float Z) ObjectPosition(TrialUnit o)
+    {
+        if (!o.Spec.Sweep || o.Spec.Lane == null || o.Travelled <= 0) return (o.Unit.X, o.Unit.Z);
+        float radians = o.Unit.Face * MathF.PI / 180;
+        return (o.Unit.X + MathF.Sin(radians) * o.Travelled, o.Unit.Z + MathF.Cos(radians) * o.Travelled);
+    }
+
+    /// <summary>On each trial tick sweeping objects advance along their lanes. Avoid trials punish players they reach;
+    /// colliding objects that meet along their lanes explode when of different colours or cancel when of the same colour
+    /// (Isti's bubbles, guide 1100102/1100105).</summary>
     private async Task TrialSweepsAsync(Attempt a, TrialRun run)
     {
-        if (run.Over || run.Trial.Rule != Rule.Avoid) return;
+        if (run.Over) return;
         var sweeping = run.Objects.Where(o => o.Spec.Sweep && !o.Gone).ToArray();
         if (sweeping.Length == 0) return;
         float share = Math.Clamp((float)(_loop.NowMs - run.StartedAtMs) / Math.Max(1, run.EndsAtMs - run.StartedAtMs), 0, 1);
         foreach (var o in sweeping) o.Travelled = o.Spec.Lane is { } lane ? lane.Length * share : 0;
-        var fighters = Fighters(a);
-        GameSession[] caught = [.. fighters.Where(p => !run.Swept.Contains(p)
-            && sweeping.Any(o => InTrialArea(o, run.Trial.Radius, p.Position.X, p.Position.Z)))];
-        if (caught.Length == 0) return;
-        run.Swept.UnionWith(caught);
-        await TrialOutcomeAsync(a, run, run.Trial.Fail with { Who = Who.Failing }, caught, fighters, 1);
+        if (run.Trial.Rule == Rule.Avoid)
+        {
+            var fighters = Fighters(a);
+            GameSession[] caught = [.. fighters.Where(p => !run.Swept.Contains(p)
+                && sweeping.Any(o => InTrialArea(o, run.Trial.Radius, p.Position.X, p.Position.Z)))];
+            if (caught.Length > 0)
+            {
+                run.Swept.UnionWith(caught);
+                await TrialOutcomeAsync(a, run, run.Trial.Fail with { Who = Who.Failing }, caught, fighters, 1);
+            }
+        }
+        await CheckTrialCollisionsAsync(a, run, sweeping);
+    }
+
+    private async Task CheckTrialCollisionsAsync(Attempt a, TrialRun run, TrialUnit[] sweeping)
+    {
+        var movers = sweeping.Where(o => o.Spec.Collide && !o.Gone && !o.Pickup).ToArray();
+        if (movers.Length < 2) return;
+        float hitRadius = Math.Max(1.5f, run.Trial.Radius);
+        float hitRadius2 = hitRadius * hitRadius;
+        bool exploded = false;
+        for (int i = 0; i < movers.Length; i++)
+        {
+            if (movers[i].Gone) continue;
+            var (ax, az) = ObjectPosition(movers[i]);
+            for (int j = i + 1; j < movers.Length; j++)
+            {
+                if (movers[j].Gone) continue;
+                var (bx, bz) = ObjectPosition(movers[j]);
+                float dx = ax - bx, dz = az - bz;
+                if (dx * dx + dz * dz > hitRadius2) continue;
+                bool different = movers[i].Color >= 0 && movers[j].Color >= 0 && movers[i].Color != movers[j].Color;
+                if (!different && !movers[i].Spec.CancelSameColor && !movers[j].Spec.CancelSameColor) continue;
+                movers[i].Gone = true;
+                movers[j].Gone = true;
+                await _instances.RemovePropAsync(a.Room, movers[i].Unit);
+                await _instances.RemovePropAsync(a.Room, movers[j].Unit);
+                if (different) exploded = true;
+                break;
+            }
+        }
+        if (exploded && run.Trial.Collide is { } collide)
+        {
+            run.Collided = true;
+            var fighters = Fighters(a);
+            await TrialOutcomeAsync(a, run, collide, fighters, fighters, 1);
+        }
+        if (!run.Over && run.Trial.Rule == Rule.Collect && run.Objects.All(x => x.Gone || x.Pickup))
+            await EndTrialAsync(a, run, judge: true);
     }
 }

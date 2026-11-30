@@ -12,22 +12,21 @@
       "name": "Isti (Realm of the Gods 3020101)",
       "bosses": [14720026, 14720010, 14720027],
       "evidence": [
-        "ChatConfig 4110011 (type 12): 'Isti invites you to perform an Ocean Concerto! Quickly touch the bubble matching your note to gain a buff.'",
-        "TenChallengeHandbookIDConfig 1100105 Ocean Concerto: every player gets a note, many bubbles move toward the centre; a bubble touching a player with the matching note disappears and gives that player a damage buff, one reaching the Crystal Orb explodes.",
-        "BuffConfig 14720201/14720501/14720601/14720701: the Red/Yellow/Blue/Green note (_kUIParams [1,1]/[1,2]/[1,4]/[1,3], the HUD note widget), 14720301 Bubble Movement (+5% damage per stack, 30 stacks, 30 s).",
-        "NPCConfig 14720013-14720016: 'P@{1} Red/Yellow/Blue/Green Bubble NPC' (the second phase's bubbles); boss skill 14724101 'P@{1} Action', a 40 s channel whose show is the ground flow, water balls and note tails.",
-        "Scene editor sc_pm_shirenben_001_dg01: groups 17 'P2 bubble points 45 degrees' and 34 'P2 bubble points 22.5 degrees', 16 points on a ring of about 28 m around the BOSS point 93; BGM BGM_S1Ten_Boss1_P1 and _P2 (two phases)."
+        "ChatConfig 4110011 (type 12): 'Isti invites you to perform an Ocean Concerto! Quickly touch the bubble matching your note to gain a buff.'; 4609/4110013 'Watch the bubbles' paths and keep bubbles of different colors from colliding.'; 4610 'Block the bubbles strategically to prevent bubbles of different colors from colliding'.",
+        "TenChallengeHandbookIDConfig 1100105 Ocean Concerto (every player gets a note, bubbles move toward the centre; matching-note touch disappears and grants damage buff; reaching Crystal Orb explodes), 1100102 Bubble Burst (different colours touching explode; same colour touching disappear), 1100103 Underwater Fireworks (marks players with a warning circle, large area hit), 1100104 Bubble Dream (bubble catches and traps a player).",
+        "BuffConfig 14720201/14720501/14720601/14720701: Red/Yellow/Blue/Green note (_kUIParams [1,1]/[1,2]/[1,4]/[1,3]), 14720301 Bubble Movement (+5% damage per stack, 30 stacks, 30 s), 14721601 Suffocation ('Cannot move or use skills'), 901801 Knock-Up.",
+        "NPCConfig 14720013-14720016: 'P@{1} Red/Yellow/Blue/Green Bubble NPC'; boss skill 14724101 'P@{1} Action' (40 s channel), 14721101 Full-Arena Wave, 14721201 Wave Splash; EffectData 14722402 (5 m per-player red circle warning).",
+        "Scene editor sc_pm_shirenben_001_dg01: groups 17 and 34 (16 outer-ring points ~29 m around boss point 93, each facing straight inward), groups 95/96/97/99 (north/south/east/west lane points at +-28 m, 56 m across; points 152/62 cross at (104.5,104.5) and 53/163 cross at (95.5,95.5) at 32.5 m)."
       ],
       "guessed": [
-        "The concerto is the second phase: it starts when Isti falls to 60% HP and comes back every 70 s.",
-        "The moving bubbles stand still, 45% of the way in from the ring toward Isti, two per player (4 to 16); each takes the colour of a note someone holds.",
-        "The window is 25 s; every bubble left then reaches the orb and costs everyone 10% of their maximum HP (at most 50%), shown as Full-Arena Wave 14721101.",
-        "Other first-phase patterns (Bubble Dream, colliding bubbles, Underwater Fireworks) are left to the boss's own skills."
+        "Ocean Concerto starts at 60% HP and repeats every 70 s: bubbles start on the outer ring and sweep 26 m inward along their lanes over 25 s; touching your matching bubble gives Bubble Movement; unblocked bubbles of different colours colliding explode for 25% HP and 3 s Suffocation; bubbles left at the end reach the orb for 10% each (capped at 50%) and 3 s Suffocation.",
+        "Bubble Burst starts 25 s in and repeats every 65 s: four bubbles sweep 56 m across crossing lanes (152/62 and 53/163) over 16 s; different-colour collisions explode for 25% HP and 3 s Suffocation, while same-colour touches cancel out harmlessly.",
+        "Underwater Fireworks starts 45 s in and repeats every 65 s: every player gets the 5 m red circle warning (14722402) and must spread 5 m apart within 5 s or take 35% HP as Wave Splash (14721201) with 2.5 s Knock-Up (901801)."
       ],
       "trials": [
         {
           "name": "Ocean Concerto",
-          "why": "tip 4110011 and the guide's Ocean Concerto: touch the bubble of your note",
+          "why": "tip 4110011 and the guide's Ocean Concerto: moving bubbles along radial lanes toward the orb",
           "start": { "hp": [60], "everyMs": 70000 },
           "tips": [4110011],
           "windowMs": 25000,
@@ -37,15 +36,56 @@
           "objects": [
             {
               "npc": [14720013, 14720014, 14720015, 14720016],
-              "why": "the second phase's Red/Yellow/Blue/Green bubbles, in the order of the note buffs",
-              "at": { "points": [18, 19, 20, 21, 22, 23, 24, 26, 25, 27, 28, 29, 30, 31, 32, 33], "perPlayer": 2, "min": 4, "max": 16, "inward": 0.45 },
+              "why": "the second phase's Red/Yellow/Blue/Green bubbles sweeping inward along the ring lanes",
+              "at": { "points": [18, 19, 20, 21, 22, 23, 24, 26, 25, 27, 28, 29, 30, 31, 32, 33], "perPlayer": 2, "min": 4, "max": 16 },
+              "lane": [26, 4],
+              "sweep": true,
+              "collide": true,
               "match": true
             }
           ],
           "rule": "collect",
           "radius": 2,
+          "collide": { "who": "all", "hpPercent": 25, "skill": 14721101, "buff": 14721601, "buffMs": 3000, "why": "bubbles of different colours collide" },
           "success": { "buff": 14720301, "buffMs": 30000, "why": "Bubble Movement for the player who took a bubble of their note" },
-          "fail": { "who": "all", "hpPercent": 10, "perObject": true, "capPercent": 50, "skill": 14721101, "why": "each bubble left reaches the orb" }
+          "fail": { "who": "all", "hpPercent": 10, "perObject": true, "capPercent": 50, "skill": 14721101, "buff": 14721601, "buffMs": 3000, "why": "each bubble left reaches the orb" }
+        },
+        {
+          "name": "Bubble Burst",
+          "why": "tips 4609/4610 and guide 1100102: block crossing bubbles so different colours do not collide",
+          "start": { "firstMs": 25000, "everyMs": 65000 },
+          "tips": [4609, 4610],
+          "windowMs": 16000,
+          "colors": [14720201, 14720501, 14720601, 14720701],
+          "assign": true,
+          "objects": [
+            {
+              "npc": [14720013, 14720014, 14720015, 14720016],
+              "why": "crossing edge lanes: 152/62 meet at (104.5,104.5) and 53/163 meet at (95.5,95.5)",
+              "at": { "points": [152, 62, 53, 163] },
+              "lane": [56, 4],
+              "sweep": true,
+              "collide": true,
+              "cancelSameColor": true,
+              "match": true
+            }
+          ],
+          "rule": "collect",
+          "radius": 2,
+          "collide": { "who": "all", "hpPercent": 25, "skill": 14721101, "buff": 14721601, "buffMs": 3000, "why": "bubbles of different colours collided on crossing lanes" },
+          "success": { "buff": 14720301, "buffMs": 30000 },
+          "fail": { "who": "all", "hpPercent": 0, "skill": 14721101 }
+        },
+        {
+          "name": "Underwater Fireworks",
+          "why": "guide 1100103 and EffectData 14722402: per-player 5 m red circles, spread apart",
+          "start": { "firstMs": 45000, "everyMs": 65000 },
+          "windowMs": 5000,
+          "marks": { "count": 10 },
+          "warnEffect": 14722402,
+          "rule": "spread",
+          "radius": 5,
+          "fail": { "who": "failing", "hpPercent": 35, "skill": 14721201, "buff": 901801, "buffMs": 2500, "why": "overlapping circles splash and knock players up" }
         }
       ]
     },
@@ -108,7 +148,7 @@
           "name": "Beat Prison I",
           "why": "the first Lock Life gate: two circles (group 34, numbylevel 1)",
           "start": { "hp": [80] },
-          "tips": [4606],
+          "tips": [4603],
           "tipParam": "countdown",
           "windowMs": 30000,
           "boss": { "hold": true, "show": 14769000 },
@@ -126,7 +166,7 @@
           "name": "Beat Prison II",
           "why": "the second gate: three circles (group 61, numbylevel 2)",
           "start": { "hp": [60] },
-          "tips": [4606],
+          "tips": [4603],
           "tipParam": "countdown",
           "windowMs": 30000,
           "boss": { "hold": true, "show": 14769100 },
@@ -144,7 +184,7 @@
           "name": "Beat Prison III",
           "why": "the third gate: four circles (group 71)",
           "start": { "hp": [40] },
-          "tips": [4606],
+          "tips": [4603],
           "tipParam": "countdown",
           "windowMs": 30000,
           "boss": { "hold": true, "show": 14769200 },
@@ -162,7 +202,7 @@
           "name": "Beat Prison IV",
           "why": "the last gate: six circles (group 48, numbylevel 4)",
           "start": { "hp": [20] },
-          "tips": [4606],
+          "tips": [4603],
           "tipParam": "countdown",
           "windowMs": 30000,
           "boss": { "hold": true, "show": 14769300 },
@@ -182,16 +222,17 @@
       "name": "Mirko, Normal (Realm of the Gods 3020108)",
       "bosses": [14780007],
       "evidence": [
-        "ChatConfig 4620/4621/4622 (CombatCountdownTip, 30 s) 'Activate three/four/two Safe Zones simultaneously. ${1} seconds until the beat explodes'; skill 14783601 'Mechanic Starts' (35 s, 9 999 999 damage) and 14782101 'Party-Wipe Mechanic'.",
-        "NPCConfig 14780006, the zone marker (born buffs 14789001/14789101), placed by NpcLevelPointRespawnConfig at points 118-120 for 3020108 (three zones) and at the corner points 25-28 for 3020104 (four zones).",
-        "ChatConfig 4607 'Players with the corresponding notes must Kill the matching Musical Instrument'; TenChallengeHandbookIDConfig 1100403 Summon Musical Instrument: Harp and Trumpet of different colours, players with the matching colour must destroy them.",
-        "NPCConfig 14780014/14780015 Golden Horn and Blue Harp (level 57, a 20 s timer buff 14789901/14789801); DungeonLua_3020108 buffid {1:147600, 2:147880, 3:147603, 4:147881}: BuffConfig 14788001 (gold note, _kUIParams [1,2]) and 14788101 (blue note, [1,4]); skills 14783501/14783801 Musical Instrument Full-Field AOE.",
+        "ChatConfig 4620/4621/4622 (CombatCountdownTip, 30 s) 'Activate three/four/two Safe Zones simultaneously. ${1} seconds until the beat explodes'; 4606 (30 s) 'Enter the circles in order to compose the melody. ${1} seconds remaining'; 4608 'The Boss will use the recorded skills'; 4601 'You collected this note'.",
+        "TenChallengeHandbookIDConfig 1100401 Compose Movement (activate scores in order), 1100402 Perform Movement (boss plays recorded actions in that order), 1100403 Summon Musical Instrument (Golden Horn and Blue Harp).",
+        "DungeonLua_3020104/3020108 skill table 14780101-14780601 (Front/Rear/Left/Right 60x30 m rect AOEs, Inner 20 m circle, Outer 15-35 m ring; warnings 14780108-14780608); Compose Movement 14783101 and Perform Movement 14783701; BuffConfig 14780101 fx_melkor_3d_skill_quan_loop circle glow.",
+        "NPCConfig 14780006, the zone/circle anchor placed by NpcLevelPointRespawnConfig at points 118-120 for 3020108 (three circles) and at corner points 25-28 for 3020104 (four circles).",
+        "ChatConfig 4607 'Players with the corresponding notes must Kill the matching Musical Instrument'; NPCConfig 14780014/14780015 Golden Horn and Blue Harp (level 57, 20 s timer buffs 14789901/14789801); BuffConfig 14788001 (gold note, _kUIParams [1,2]) and 14788101 (blue note, [1,4]); skills 14783501/14783801 Musical Instrument Full-Field AOE. No numbered-note buffs or widgets exist in this client build (only Yellow 14788001 and Blue 14788101).",
         "Scene editor sc_pm_shirenben_001_dg04 group 18: points 101-104 on the four edges, 16 m from the boss."
       ],
       "guessed": [
-        "Safe zones: 40 s into the fight and every 80 s Mirko holds for 30 s playing Mechanic Starts; every zone needs a player standing in it (3 m) at the end, else the beat costs everyone 50% of their maximum HP. Fewer players than zones: as many zones as players (a lone tester gets one, with the two-zone line).",
+        "Safe zones: 40 s into the fight and every 80 s Mirko holds for 30 s playing Mechanic Starts; every zone needs a player standing in it (3 m) at the end, else the beat costs everyone 50% of their maximum HP.",
         "Instruments: 75 s into the fight and every 80 s, every player gets a gold or blue note and one instrument per player (two to four) stands at the edge points; only a player of its colour damages it, 4 hits per player destroy it; each one left after 20 s costs everyone 20% (at most 60%) as the full-field AOE.",
-        "Compose and Perform Movement (the recorded 4-note scores of DungeonLua music/skill) are not reproduced; the recordable skills stay in the boss's own rotation."
+        "Compose Movement starts at 85%, 60%, and 25% HP: Mirko teleports (14783101) and opens three compose circles (118-120) for 30 s; stepping into each circle records its skill (14780101-14780601) in the order activated, then Perform Movement (14783701) replays the recorded skills in that exact order every 2.5 s (40% HP to anyone inside each shape)."
       ],
       "trials": [
         {
@@ -219,14 +260,41 @@
           "rule": "kill",
           "radius": 3,
           "fail": { "who": "all", "hpPercent": 20, "perObject": true, "capPercent": 60, "skill": 14783501, "why": "each instrument left plays its full-field AOE" }
+        },
+        {
+          "name": "Compose Movement",
+          "why": "tips 4606/4608, guide 1100401/1100402, DungeonLua_3020108 recorded skills",
+          "start": { "hp": [85, 60, 25] },
+          "tips": [4606],
+          "tipParam": "countdown",
+          "windowMs": 30000,
+          "boss": { "hold": true, "show": 14783101 },
+          "objects": [ { "npc": 14780006, "buffs": [14780101], "at": { "points": [118, 119, 120] }, "why": "3020108's three compose circles" } ],
+          "rule": "compose",
+          "radius": 4,
+          "fail": { "who": "all", "hpPercent": 50, "skill": 14782101, "why": "unfinished melody explodes" },
+          "replay": {
+            "tip": 4608,
+            "stepTip": 4601,
+            "show": 14783701,
+            "stepMs": 2500,
+            "pool": [
+              { "skill": 14780101, "delayMs": 600, "shape": "rect", "radius": 30, "width": 60, "yawDeg": 0, "hpPercent": 40 },
+              { "skill": 14780201, "delayMs": 600, "shape": "rect", "radius": 30, "width": 60, "yawDeg": 180, "hpPercent": 40 },
+              { "skill": 14780501, "delayMs": 600, "shape": "circle", "radius": 20, "hpPercent": 40 },
+              { "skill": 14780601, "delayMs": 600, "shape": "ring", "innerRadius": 15, "radius": 35, "hpPercent": 40 },
+              { "skill": 14780301, "delayMs": 600, "shape": "rect", "radius": 30, "width": 60, "yawDeg": -90, "hpPercent": 40 },
+              { "skill": 14780401, "delayMs": 600, "shape": "rect", "radius": 30, "width": 60, "yawDeg": 90, "hpPercent": 40 }
+            ]
+          }
         }
       ]
     },
     "mirko-hard": {
       "name": "Mirko, Hard (Realm of the Gods 3020104)",
       "bosses": [14780005],
-      "evidence": ["As Mirko Normal; 3020104 places the zone marker 14780006 at the corner points 25-28 (four zones), the instruments are the level 59 Golden Horn 14780016 and Blue Harp 14780017."],
-      "guessed": ["As Mirko Normal."],
+      "evidence": ["As Mirko Normal; 3020104 places the zone/circle anchor 14780006 at the corner points 25-28 (four zones/compose circles), the instruments are the level 59 Golden Horn 14780016 and Blue Harp 14780017."],
+      "guessed": ["As Mirko Normal, with four corner compose circles at points 25-28."],
       "trials": [
         {
           "name": "Safe zones",
@@ -253,6 +321,33 @@
           "rule": "kill",
           "radius": 3,
           "fail": { "who": "all", "hpPercent": 20, "perObject": true, "capPercent": 60, "skill": 14783501 }
+        },
+        {
+          "name": "Compose Movement",
+          "why": "tips 4606/4608, guide 1100401/1100402, DungeonLua_3020104 recorded skills",
+          "start": { "hp": [85, 60, 25] },
+          "tips": [4606],
+          "tipParam": "countdown",
+          "windowMs": 30000,
+          "boss": { "hold": true, "show": 14783101 },
+          "objects": [ { "npc": 14780006, "buffs": [14780101], "at": { "points": [25, 26, 27, 28] }, "why": "3020104's four corner compose circles" } ],
+          "rule": "compose",
+          "radius": 4,
+          "fail": { "who": "all", "hpPercent": 50, "skill": 14782101 },
+          "replay": {
+            "tip": 4608,
+            "stepTip": 4601,
+            "show": 14783701,
+            "stepMs": 2500,
+            "pool": [
+              { "skill": 14780101, "delayMs": 600, "shape": "rect", "radius": 30, "width": 60, "yawDeg": 0, "hpPercent": 40 },
+              { "skill": 14780201, "delayMs": 600, "shape": "rect", "radius": 30, "width": 60, "yawDeg": 180, "hpPercent": 40 },
+              { "skill": 14780501, "delayMs": 600, "shape": "circle", "radius": 20, "hpPercent": 40 },
+              { "skill": 14780601, "delayMs": 600, "shape": "ring", "innerRadius": 15, "radius": 35, "hpPercent": 40 },
+              { "skill": 14780301, "delayMs": 600, "shape": "rect", "radius": 30, "width": 60, "yawDeg": -90, "hpPercent": 40 },
+              { "skill": 14780401, "delayMs": 600, "shape": "rect", "radius": 30, "width": 60, "yawDeg": 90, "hpPercent": 40 }
+            ]
+          }
         }
       ]
     },
@@ -287,6 +382,33 @@
           "rule": "kill",
           "radius": 3,
           "fail": { "who": "all", "hpPercent": 20, "perObject": true, "capPercent": 60, "skill": 14783801 }
+        },
+        {
+          "name": "Compose Movement",
+          "why": "tips 4606/4608, guide 1100401/1100402, DungeonLua_3020104 recorded skills",
+          "start": { "hp": [85, 60, 25] },
+          "tips": [4606],
+          "tipParam": "countdown",
+          "windowMs": 30000,
+          "boss": { "hold": true, "show": 14783101 },
+          "objects": [ { "npc": 14780006, "buffs": [14780101], "at": { "points": [25, 26, 27, 28] } } ],
+          "rule": "compose",
+          "radius": 4,
+          "fail": { "who": "all", "hpPercent": 50, "skill": 14782101 },
+          "replay": {
+            "tip": 4608,
+            "stepTip": 4601,
+            "show": 14783701,
+            "stepMs": 2500,
+            "pool": [
+              { "skill": 14780101, "delayMs": 600, "shape": "rect", "radius": 30, "width": 60, "yawDeg": 0, "hpPercent": 40 },
+              { "skill": 14780201, "delayMs": 600, "shape": "rect", "radius": 30, "width": 60, "yawDeg": 180, "hpPercent": 40 },
+              { "skill": 14780501, "delayMs": 600, "shape": "circle", "radius": 20, "hpPercent": 40 },
+              { "skill": 14780601, "delayMs": 600, "shape": "ring", "innerRadius": 15, "radius": 35, "hpPercent": 40 },
+              { "skill": 14780301, "delayMs": 600, "shape": "rect", "radius": 30, "width": 60, "yawDeg": -90, "hpPercent": 40 },
+              { "skill": 14780401, "delayMs": 600, "shape": "rect", "radius": 30, "width": 60, "yawDeg": 90, "hpPercent": 40 }
+            ]
+          }
         }
       ]
     },
