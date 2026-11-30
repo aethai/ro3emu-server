@@ -54,9 +54,16 @@ public sealed partial class RaidTrialsService
         long now = _loop.NowMs;
         var (x, z) = HuntPosition(o, now);
         (o.Unit.X, o.Unit.Z) = (x, z);
-        if (!Huntable(run, o.Hunted) && Fighters(a) is { Length: > 0 } others) o.Hunted = others[Random.Shared.Next(others.Length)];
+        // A player who is down, gone or disconnected (no longer among the fighters) hands the spotlight to another.
+        var fighters = Fighters(a);
+        if ((!Huntable(run, o.Hunted) || !fighters.Contains(o.Hunted)) && fighters.Length > 0)
+            o.Hunted = fighters[Random.Shared.Next(fighters.Length)];
         (o.FromX, o.FromZ, o.StartMs, o.EndMs) = (x, z, now, now); // stands until a walk starts
-        if (!Huntable(run, o.Hunted) || o.Spec.Chase is not { Speed: > 0 } chase) return;
+        if (!Huntable(run, o.Hunted) || !fighters.Contains(o.Hunted) || o.Spec.Chase is not { Speed: > 0 } chase)
+        {
+            HuntMove(o, now); // viewers see it standing
+            return;
+        }
         double angle = Random.Shared.NextDouble() * Math.PI * 2, off = Random.Shared.NextDouble() * chase.Wander;
         float tx = o.Hunted!.Position.X + (float)(Math.Sin(angle) * off), tz = o.Hunted.Position.Z + (float)(Math.Cos(angle) * off);
         float dx = tx - x, dz = tz - z, length = MathF.Sqrt(dx * dx + dz * dz);
@@ -86,9 +93,9 @@ public sealed partial class RaidTrialsService
         return move;
     }
 
-    /// <summary>Each tick: the hunting objects move on (a new walk when their turn comes), and a player one of them reaches
-    /// takes the trial's fail outcome at once, once a trial.</summary>
-    private async Task TrialHuntsAsync(Attempt a, TrialRun run)
+    /// <summary>Each tick: the hunting objects move on (a new walk when their turn comes, unless the window is closing),
+    /// and a player one of them reaches takes the trial's fail outcome at once, once a trial.</summary>
+    private async Task TrialHuntsAsync(Attempt a, TrialRun run, bool newWalks = true)
     {
         if (run.Over) return;
         var hunters = run.Objects.Where(o => !o.Gone && o.Spec.Chase != null).ToArray();
@@ -96,9 +103,12 @@ public sealed partial class RaidTrialsService
         long now = _loop.NowMs;
         foreach (var o in hunters)
         {
-            if (now >= o.StartMs + PacedMs(o.Spec.Chase!.EveryMs)) await HuntAsync(a, run, o);
-            else (o.Unit.X, o.Unit.Z) = HuntPosition(o, now);
-            HuntMove(o, now);
+            if (newWalks && now >= o.StartMs + PacedMs(o.Spec.Chase!.EveryMs)) await HuntAsync(a, run, o);
+            else
+            {
+                (o.Unit.X, o.Unit.Z) = HuntPosition(o, now);
+                HuntMove(o, now);
+            }
         }
         float radius = Math.Max(1, run.Trial.Radius);
         var fighters = Fighters(a);

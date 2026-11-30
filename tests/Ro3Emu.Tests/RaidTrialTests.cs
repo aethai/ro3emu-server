@@ -771,10 +771,8 @@ public sealed class RaidTrialTests : IAsyncLifetime
         });
         Assert.Equal((2, 2), (early.Length, late.Length));
         // The charged ones glow (4380876) under the short circle (4380878), the others under the long one (4380877).
-        var marks = alice.Inbox.Snapshot().Where(e => e.IsGame(CombatService.SkillEffect)).Select(e => SkillEffectDisplayNotify.Parser.ParseFrom(e.Body))
-            .Where(n => n.EffectId is 4380876 or 4380877 or 4380878).Select(n => (n.SourceId, n.EffectId)).ToHashSet();
-        Assert.All(early, u => Assert.Superset(new HashSet<(long, int)> { (u.Uid, 4380876), (u.Uid, 4380878) }, marks));
-        Assert.All(late, u => Assert.Contains((u.Uid, 4380877), marks));
+        foreach (var (unit, effect) in early.SelectMany(u => new[] { (u, 4380876), (u, 4380878) }).Concat(late.Select(u => (u, 4380877))))
+            await Next(alice, CombatService.SkillEffect, SkillEffectDisplayNotify.Parser, n => n.SourceId == unit.Uid && n.EffectId == effect);
         await WalkTo(alice, early[0]);
         Assert.Equal(max * 40 / 100, (await MechanicHit(alice, 4380801)).Dsts.Single().Damage);
         Assert.Empty(await InRoom<SceneActorUnit>(instance, u => early.Any(e => e.Uid == u.Uid))); // gone off

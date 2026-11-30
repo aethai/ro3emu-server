@@ -520,7 +520,7 @@ public sealed partial class RaidTrialsService
     private async Task EndTrialAsync(Attempt a, TrialRun run, bool judge)
     {
         if (run.Over || a.Raid is not { } raid) return;
-        if (judge) await TrialHuntsAsync(a, run); // the last stretch of their walks is judged too
+        if (judge) await TrialHuntsAsync(a, run, newWalks: false); // the last stretch of their walks is judged too
         if (run.Over) return;
         run.Over = true;
         if (ReferenceEquals(raid.Active, run)) raid.Active = null;
