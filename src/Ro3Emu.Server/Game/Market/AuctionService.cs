@@ -343,13 +343,13 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
         using (var scope = await EnterSessionAuctionAsync(s, "auction/self-read", role =>
         {
             long? guildId = req.AuctionType == AuctionType.Guild ? guilds.GuildIdOf(role) : null;
-            return ReadKeys(role, store.ItemsOfType(req.AuctionType).Where(r => Visible(s, r, guildId) && SelfListed(r, role)));
+            return ReadKeys(role, store.SelfCandidates(req.AuctionType, role).Where(r => SelfListed(r, role) && Visible(s, r, guildId)));
         }))
         {
             long roleId = s.Role!.Id;
             long? guildId = req.AuctionType == AuctionType.Guild ? guilds.GuildIdOf(roleId) : null;
             res = new QuerySelfAuctionRes { AuctionType = req.AuctionType };
-            res.SelfAuctions.Add(store.ItemsOfType(req.AuctionType).Where(r => Visible(s, r, guildId) && SelfListed(r, roleId))
+            res.SelfAuctions.Add(store.SelfCandidates(req.AuctionType, roleId).Where(r => SelfListed(r, roleId) && Visible(s, r, guildId))
                 .OrderByDescending(r => r.LastBid).Select(r => View(s, r)));
         }
         // The recovered no_decode_default_array client Lua iterates nil for a truly empty repeated field.
