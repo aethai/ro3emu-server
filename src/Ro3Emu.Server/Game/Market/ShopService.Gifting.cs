@@ -245,14 +245,21 @@ public sealed partial class ShopService
     /// <summary>Settles every one of this role's own stale orders the current lock (<see cref="SettlementKeys"/>)
     /// now covers: a received order it never picked pays its sender back; a sent order the recipient never picked
     /// pays this role back.</summary>
-    private async Task SettleMineLockedAsync(GameSession session)
+    private async Task SettleMineLockedAsync(GameSession session, HashSet<Ownership.ReservationKey>? held = null)
     {
         long myId = session.Role!.Id;
         var mine = LoadGifts(myId);
-        foreach (var order in mine.Received.Values.Where(o => o.State == WaitTake && Expired(o)).ToList())
+        bool Covered(long other) => held == null || held.Contains(Ownership.ReservationKey.Role(other));
+        foreach (var order in mine.Received.Values.Where(o => o.State == WaitTake && Expired(o) && Covered(o.SenderId)).ToList())
+        {
             await RefundExpiredAsync(order, mailTo: order.SenderId, recipientId: myId);
-        foreach (var order in mine.Sent.Values.Where(o => o.State == WaitTake && Expired(o)).ToList())
+            PushSentIfOnline(order.SenderId);
+        }
+        foreach (var order in mine.Sent.Values.Where(o => o.State == WaitTake && Expired(o) && Covered(o.RecipientId)).ToList())
+        {
             await RefundExpiredAsync(order, mailTo: myId, recipientId: order.RecipientId);
+            PushReceivedIfOnline(order.RecipientId);
+        }
     }
 
     /// <summary>One order, atomically: the recipient's copy is removed, the sender's copy marked OutTime, and the
@@ -362,7 +369,7 @@ public sealed partial class ShopService
         if (session.Role is not { } role) return;
         var gifts = LoadGifts(role.Id);
         long next = gifts.Received.Values.Concat(gifts.Sent.Values).Where(o => o.State == WaitTake)
-            .Select(o => o.CreatedUtc + (long)GiftOrderLifetime.TotalSeconds).DefaultIfEmpty(long.MaxValue).Min();
+            .Select(o => o.CreatedUtc + (long)GiftOrderLifetime.TotalSeconds + 1).DefaultIfEmpty(long.MaxValue).Min(); // Expired is strict
         _nextGiftExpiry.GetOrCreateValue(session).Value = next;
     }
 
@@ -384,17 +391,24 @@ public sealed partial class ShopService
     {
         if (session.Role is not { } role) return;
         var gifts = LoadGifts(role.Id);
-        if (!gifts.Received.Values.Concat(gifts.Sent.Values).Any(o => o.State == WaitTake && Expired(o))) return;
-        _loop.PostOwned(session, SettlementKeys(role.Id), () => SettleOwnedAsync(session), "gift settlement");
+        if (!gifts.Received.Values.Concat(gifts.Sent.Values).Any(o => o.State == WaitTake && Expired(o)))
+        {
+            NoteNextExpiry(session); // the other side settled them first
+            return;
+        }
+        var keys = SettlementKeys(role.Id);
+        _loop.PostOwned(session, keys, () => SettleOwnedAsync(session, keys), "gift settlement");
     }
 
-    private async Task SettleOwnedAsync(GameSession session)
+    /// <summary>Takes only the keys reserved when the work was posted: an order that expired meanwhile against another
+    /// role is left for the next sweep, which <see cref="NoteNextExpiry"/> schedules at once.</summary>
+    private async Task SettleOwnedAsync(GameSession session, Ownership.ReservationKey[] keys)
     {
         if (session.Role == null) return;
         try
         {
-            using (await CharacterService.Lock(session, SettlementKeys(session.Role.Id)))
-                await SettleMineLockedAsync(session);
+            using (await CharacterService.Lock(session, keys))
+                await SettleMineLockedAsync(session, [.. keys]);
             await PushReceivedAsync(session);
             await PushSentAsync(session);
             NoteNextExpiry(session);

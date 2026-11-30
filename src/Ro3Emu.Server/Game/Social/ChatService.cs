@@ -163,8 +163,9 @@ public sealed partial class ChatService
         if (PrivateChats == null || session.Role is not { } role) return;
         foreach (var message in PrivateChats.Undelivered(role.Id, friendId))
         {
+            // Marked before the push: a second history request while this one awaits must not hand it over again.
+            PrivateChats.MarkDelivered(role.Id, message.MessageId);
             await DownAsync(session, Cmd.NotifyNewText, new NotifyNewTextChatMessage { Msg = message });
-            PrivateChats.MarkDelivered(role.Id, message.MessageId); // after the push: a lost connection hands it over next time
         }
     }
 
