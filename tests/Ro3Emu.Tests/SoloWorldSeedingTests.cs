@@ -22,7 +22,8 @@ public sealed class SoloWorldSeedingTests
     {
         var knight = new BotProfiles.Profile(60, 1400, 30, 131);
         Assert.True(BotSeeder.Needs(knight, 1, 1000)); // a new Novice
-        Assert.True(BotSeeder.Needs(knight, 60, 1000)); // a seed cut short after its level: done again
+        Assert.True(BotSeeder.Needs(knight, 1, 1400)); // a seed cut short after its job: done again
+        Assert.True(BotSeeder.Needs(knight, 60, 1000)); // an older seed that set the level first
         Assert.False(BotSeeder.Needs(knight, 60, 1400)); // seeded
         Assert.False(BotSeeder.Needs(new BotProfiles.Profile(1, 1000, 1, 0), 1, 1000)); // a newcomer
         Assert.False(BotSeeder.Needs(new BotProfiles.Profile(6, 1000, 6, 0), 6, 1000)); // a Novice that levelled itself

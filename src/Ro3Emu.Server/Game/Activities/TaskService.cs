@@ -177,8 +177,12 @@ public sealed partial class TaskService
         var saved = _roles.LoadTasks(role.Id);
         session.Tasks = saved != null ? DBTaskInfo.Parser.ParseFrom(saved) : new DBTaskInfo();
         session.Activities.TaskRuntime = _roles.LoadTaskRuntime(role.Id) is { } runtime ? JsonSerializer.Deserialize<TaskRuntimeState>(runtime) ?? new() : new();
-        if (saved == null) Start(session);
-        if (_resumeAtLogin.Remove(session)) ResumeForLevel(session);
+        if (session.GetSlot(ResumeSlot) != null)
+        {
+            session.SetSlot(ResumeSlot, null);
+            ResumeForLevel(session);
+        }
+        else if (saved == null) Start(session);
         // Drop ids the client cannot decode (an unknown id breaks the update it is in).
         foreach (var id in session.Tasks.Infos.Keys.Where(id => !_defs!.ContainsKey(id)).ToList()) session.Tasks.Infos.Remove(id);
         foreach (var id in session.Tasks.CompleteTaskNum.Keys.Where(id => !_defs!.ContainsKey(id)).ToList()) session.Tasks.CompleteTaskNum.Remove(id);
@@ -224,21 +228,19 @@ public sealed partial class TaskService
         _log.LogInformation("{Name} predates quests: main story resumes at {Task}", session.Role!.Name, stop);
     }
 
+    /// <summary>Marks a bot given a history at this login (BotSeeder, before <see cref="LoginAsync"/>): its quests resume there.</summary>
+    private static readonly SessionSlot<object> ResumeSlot = new(clearOnRoleReset: true);
+
+    internal static void ResumeAtLogin(GameSession session) => session.SetSlot(ResumeSlot, new object());
+
     /// <summary>
     /// A solo world's bot given a history (Game/Bots/BotSeeder): the main story (the type 1 tasks and the type 18 NPC
     /// deliveries between them, 10101010 to 10108262) delivered as far as its level, job and rank reach, without rewards as
     /// <see cref="Start"/>'s resume; the first task it cannot have done is accepted. A task's gate is its _iCondition and
     /// its base level, job change, skill point and job rank targets (101002, 104005, 104012, 101019). (inferred) Dungeon
-    /// and dialogue targets count as done: a player at that level has passed them.
+    /// and dialogue targets count as done: a player at that level has passed them. Tasks that follow, are done and give
+    /// nothing are settled in memory (no award transaction, no delivery hook feeding the pass), with one save.
     /// </summary>
-    /// <summary>Bots given a history at this login (BotSeeder, before <see cref="LoginAsync"/>): their quests resume there.</summary>
-    private readonly HashSet<GameSession> _resumeAtLogin = [];
-
-    internal void ResumeAtLogin(GameSession session) => _resumeAtLogin.Add(session);
-
-    /// <summary>The main story marked as far as the role reaches, then every task that follows and is already done without
-    /// a reward (Growth Classroom stages, a class companion's rental: _kEXP 0, _iAward 0) settled in memory: one save, no
-    /// award transaction, no delivery hook (a delivery feeds the pass's quest challenges).</summary>
     private void ResumeForLevel(GameSession session)
     {
         if (session.Tasks == null || session.Progress is not { } p || !Defs().ContainsKey(FirstTask)) return;
@@ -251,7 +253,7 @@ public sealed partial class TaskService
             delivered++;
             id = _children!.GetValueOrDefault(id)?.FirstOrDefault(c => _defs![c].Type is 1 or 18) ?? 0;
         }
-        for (int round = 0; round < 64 && SettleSilently(session) > 0; round++) delivered++;
+        for (int round = 0, settled; round < 64 && (settled = SettleSilently(session)) > 0; round++) delivered += settled;
         _log.LogInformation("{Name} (level {Level}, rank {Rank}) resumes its quests after {Count} deliveries", session.Role?.Name ?? "", p.Level, rank, delivered);
     }
 

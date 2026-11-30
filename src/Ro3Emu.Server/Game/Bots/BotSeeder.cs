@@ -9,13 +9,13 @@ namespace Ro3Emu.Server.Game.Bots;
 /// <summary>
 /// A bot's history in a world that has been running for a while: on its first login a level-1 Novice becomes the player
 /// its <see cref="BotProfiles.Profile"/> says, through the server's own services under the bot's role (never the GM wire
-/// command): level and job, the main story as far as they reach (TaskService.ResumeForLevelAsync, so quest-gated functions
+/// command): level and job, the main story as far as they reach (TaskService.ResumeAtLogin, so quest-gated functions
 /// open as for a player), the school's recommended stats and skills, the bar and queue of the client's preset for that
 /// job and school (GMCombinationConfig), level-appropriate gear, the class mount or companion, and its power for the
 /// rankings. It runs during the login, before the bot counts as steady, so nothing here is a sleeping bot's write.
 /// A world's starting history is ours (inferred); every rule applied on the way is the client's.
 /// </summary>
-public sealed partial class BotSeeder(GameData data, CharacterService character, SkillService skills, TaskService tasks,
+public sealed partial class BotSeeder(GameData data, CharacterService character, SkillService skills,
     CareerSpecialService careers, ILogger<BotSeeder> log) : IRoleLifecycle
 {
     /// <summary>After the role, its skills, mounts and class items are loaded and its job EXP catch-up is settled (130),
@@ -37,7 +37,7 @@ public sealed partial class BotSeeder(GameData data, CharacterService character,
         session.SetSlot(Request, null);
         if (!Needs(request.Profile, p.Level, p.Career)) return;
         await SeedAsync(session, request.Profile);
-        tasks.ResumeAtLogin(session);
+        TaskService.ResumeAtLogin(session);
     }
 
     private const int NoviceCareer = 1000;
@@ -51,11 +51,11 @@ public sealed partial class BotSeeder(GameData data, CharacterService character,
 
     /// <summary>Whether a bot with this profile, now at <paramref name="level"/> in <paramref name="career"/>, still needs its history.</summary>
     internal static bool Needs(BotProfiles.Profile profile, int level, int career) =>
-        profile.Level > 1 && career == NoviceCareer && (level <= 1 || profile.Career != NoviceCareer);
+        profile.Level > 1 && (level <= 1 || career == NoviceCareer && profile.Career != NoviceCareer);
 
     private async Task SeedAsync(GameSession bot, BotProfiles.Profile profile)
     {
-        // The job first: the level's job level is then the new career's, and a stop between the two leaves a Novice to redo.
+        // The job first, so the level's job level is the new career's; a stop between the two leaves a level-1 role to redo.
         if (profile.Career != NoviceCareer) await character.SetJobAsync(bot, profile.Career);
         await character.SetLevelAsync(bot, profile.Level, profile.JobLevel);
         var preset = Preset(profile.Career, profile.School);
@@ -77,10 +77,14 @@ public sealed partial class BotSeeder(GameData data, CharacterService character,
     private List<long> OwnActive(GameSession bot) =>
     [
         .. (bot.Progress?.Skills ?? []).Where(s => s.Value > 0)
-            .Select(s => SkillConfig.All(data).Cast<SkillConfig?>().FirstOrDefault(r => r!.Value.SkillId == s.Key && r.Value.Level == s.Value))
-            .Where(r => r is { BasicType: 1, IsNormalAtk: 0 }).Select(r => r!.Value)
+            .Select(s => _activeSkills.Value.GetValueOrDefault((s.Key, s.Value))).Where(r => r.Id > 0)
             .OrderByDescending(r => r.Level).ThenBy(r => r.Id).Take(6).Select(r => r.Id),
     ];
+
+    /// <summary>The active, not normal-attack skill rows by (group, level), read once.</summary>
+    private readonly Lazy<Dictionary<(int Group, int Level), (long Id, long Level)>> _activeSkills = new(() =>
+        SkillConfig.All(data).Where(r => r.BasicType == 1 && r.IsNormalAtk == 0)
+            .GroupBy(r => ((int)r.SkillId, (int)r.Level)).ToDictionary(g => g.Key, g => (g.First().Id, g.First().Level)));
 
     // ---- gear ----
 
@@ -110,12 +114,17 @@ public sealed partial class BotSeeder(GameData data, CharacterService character,
         long quality = profile.Level < 20 ? MaxEarlyQuality : MaxQuality;
         return
         [
-            .. ItemConfig.All(data).Where(i => i.Type == CharacterService.ItemTypeEquip && i.Id < GmItems && i.Id % 10 == 0
-                && i.LevelNeed <= profile.Level && i.LevelNeed != FutureLevel && i.Quality <= quality
-                && (i.SexNeed == 0 || i.SexNeed == sex) && (i.JobNeed.Length == 0 || i.JobNeed.Contains(0) || i.JobNeed.Contains(profile.Career))
-                && EquipConfig.Get(data, i.EquipId) is not { IfAppraise: 1 }),
+            .. _equipment.Value.Where(i => i.LevelNeed <= profile.Level && i.Quality <= quality
+                && (i.SexNeed == 0 || i.SexNeed == sex) && (i.JobNeed.Length == 0 || i.JobNeed.Contains(0) || i.JobNeed.Contains(profile.Career))),
         ];
     }
+
+    /// <summary>The real, already appraised equipment of the client's tables, read once.</summary>
+    private readonly Lazy<ItemConfig[]> _equipment = new(() =>
+    [
+        .. ItemConfig.All(data).Where(i => i.Type == CharacterService.ItemTypeEquip && i.Id < GmItems && i.Id % 10 == 0
+            && i.LevelNeed != FutureLevel && EquipConfig.Get(data, i.EquipId) is not { IfAppraise: 1 }),
+    ]);
 
     /// <summary>The piece of the highest level need, then quality, then id (a fixed choice per bot level).</summary>
     private static ItemConfig? Best(IEnumerable<ItemConfig> items, int level) => items
@@ -142,9 +151,9 @@ public sealed partial class BotSeeder(GameData data, CharacterService character,
     {
         string job = career.ToString(CultureInfo.InvariantCulture), build = school.ToString(CultureInfo.InvariantCulture);
         string[][]? best = null;
-        foreach (var row in GMCombinationConfig.All(data))
+        foreach (var steps in _presets.Value)
         {
-            if (Steps(row) is not { } steps || !steps.Any(s => s is ["GmSetJob", var j, ..] && j == job)
+            if (!steps.Any(s => s is ["GmSetJob", var j, ..] && j == job)
                 || !steps.Any(s => s is ["GmsetSkillWheel", ..] or ["GmjobProfessSkill", ..])) continue;
             bool ofSchool = steps.Any(s => s is ["GmjobProfessSkill", var b, ..] && b == build);
             if (ofSchool) { best = steps; break; }
@@ -152,6 +161,9 @@ public sealed partial class BotSeeder(GameData data, CharacterService character,
         }
         return best == null ? NoPreset : Read(best);
     }
+
+    /// <summary>The presets' scripts in table order, read once.</summary>
+    private readonly Lazy<string[][][]> _presets = new(() => [.. GMCombinationConfig.All(data).Select(Steps).OfType<string[][]>()]);
 
     private static PresetSteps Read(string[][] steps)
     {
