@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Ro3Emu.Server;
 using Ro3Emu.Server.Data;
+using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Game;
 using Xunit.Abstractions;
 
@@ -223,5 +224,135 @@ public sealed class BossSkillSetsTests(ITestOutputHelper output)
         Assert.Equal([4314671, 4314672, 4314673], [.. phantom.GroundWarnings.Select(w => w.Effect)]);
         Assert.All(Skill(5020008, 5215101).GroundWarnings, w => Assert.Equal(0f, w.YawDeg));
         output.WriteLine(string.Join(" ", strike.GroundWarnings.Select(w => $"{w.Effect}@{w.StartMs}/{w.YawDeg}")));
+    }
+
+    private static readonly int[] MirkoBosses = [14780005, 14780007, 14780008];
+    private static readonly int[] MirkoWipes = [14782101, 14783601, 14784001];
+    private static readonly int[] IstiBosses = [14720026, 14720010, 14720027];
+    private static readonly int[] IstiTrialOwned = [14724101, 14721101];
+    private static readonly long[] DrakeKept = [4320101, 4321701, 4322501, 4323101];
+
+    /// <summary>#770: raid trial skills (show, outcome hit/stagger, minus casts/breakers) and 9,999,999-damage wipes leave
+    /// a boss's random rotation whether ReconstructedDungeons is on or off.</summary>
+    [Fact]
+    public void WipeDamageAndTrialSkillsAreExcludedFromSyntheticBossRotation()
+    {
+        var on = new ReconstructedDungeons(Options.Create(new ServerOptions { ReconstructedDungeons = true }));
+        var off = new ReconstructedDungeons(Options.Create(new ServerOptions { ReconstructedDungeons = false }));
+        foreach (var reconstructed in new[] { on, off })
+        {
+            Assert.Empty(reconstructed.TrialSkills(9999999));
+            Assert.Contains(14783601, reconstructed.TrialSkills(14780005));
+            Assert.Contains(14782101, reconstructed.TrialSkills(14780008));
+            Assert.Contains(14724101, reconstructed.TrialSkills(14720010));
+            Assert.Contains(14721101, reconstructed.TrialSkills(14720026));
+            Assert.Contains(4311701, reconstructed.TrialSkills(43100000)); // Orc Hero success stagger
+            var drake = reconstructed.TrialSkills(43200000);
+            Assert.Contains(4320501, drake);
+            Assert.Contains(4321501, drake);
+            foreach (long kept in DrakeKept) Assert.DoesNotContain(kept, drake);
+        }
+
+        string tempDir = Path.Combine(Path.GetTempPath(), "ro3emu-boss-skills-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string configDir = Path.Combine(tempDir, "config");
+            Directory.CreateDirectory(configDir);
+            File.WriteAllText(Path.Combine(configDir, "NPCConfig.json"), """
+                {
+                  "14720010": { "_iID": 14720010, "_iNPCType": 1, "_iNPCSubType": 6, "_kSkills": [9000001, 9000002, 9000003, 9000004, 14724101, 14721101] }
+                }
+                """);
+            File.WriteAllText(Path.Combine(configDir, "SkillConfig.json"), """
+                {
+                  "9000001": { "_iID": 9000001, "_iCD": 10000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [100000], "_kDamageParam2": [] },
+                  "9000002": { "_iID": 9000002, "_iCD": 10000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [9999999], "_kDamageParam2": [] },
+                  "9000003": { "_iID": 9000003, "_iCD": 10000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [1000], "_kDamageParam2": [9999999] },
+                  "9000004": { "_iID": 9000004, "_iCD": 10000, "_iActionTime": 2000, "_iScriptShow": 1, "_kDamageParam1": [9999998], "_kDamageParam2": [] },
+                  "14724101": { "_iID": 14724101, "_iCD": 10000, "_iActionTime": 40000, "_iScriptShow": 1, "_kDamageParam1": [140000], "_kDamageParam2": [] },
+                  "14721101": { "_iID": 14721101, "_iCD": 10000, "_iActionTime": 1000, "_iScriptShow": 1, "_kDamageParam1": [145350], "_kDamageParam2": [] }
+                }
+                """);
+            var synthetic = new GameData(Options.Create(new ServerOptions { GameDataDir = tempDir }), NullLogger<GameData>.Instance);
+            var withoutTrials = new BossSkillSets(synthetic, new BossSkillOptions()).For(14720010, 0)!;
+            int[] withoutIds = [.. withoutTrials.Skills.Select(k => k.Id)];
+            Assert.DoesNotContain(9000002, withoutIds);
+            Assert.DoesNotContain(9000003, withoutIds);
+            Assert.Contains(9000001, withoutIds);
+            Assert.Contains(9000004, withoutIds);
+            Assert.Contains(14724101, withoutIds);
+
+            foreach (var reconstructed in new[] { on, off })
+            {
+                var book = new BossSkillSets(synthetic, new BossSkillOptions(), reconstructed).For(14720010, 0)!;
+                int[] ids = [.. book.Skills.Select(k => k.Id)];
+                Assert.Contains(9000001, ids);
+                Assert.Contains(9000004, ids);
+                Assert.DoesNotContain(9000002, ids);
+                Assert.DoesNotContain(9000003, ids);
+                Assert.DoesNotContain(14724101, ids);
+                Assert.DoesNotContain(14721101, ids);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    /// <summary>#770: Mirko leaves out his 9,999,999-damage wipes, Isti leaves out her Ocean Concerto show and fail hit,
+    /// and every raid boss keeps its trial casts and breakers in its rotation.</summary>
+    [ClientDataFact]
+    public void RaidBossesLeaveOutWipesAndTrialOwnedSkills()
+    {
+        var attacks = new BossNormalAttacks(Data);
+        // Even without ReconstructedDungeons, Mirko's 9,999,999-damage wipes are excluded.
+        foreach (int mirko in MirkoBosses)
+            foreach (int wipe in MirkoWipes) Assert.DoesNotContain(wipe, Ids(mirko));
+
+        var switches = new[]
+        {
+            new ReconstructedDungeons(Options.Create(new ServerOptions { ReconstructedDungeons = true })),
+            new ReconstructedDungeons(Options.Create(new ServerOptions { ReconstructedDungeons = false })),
+        };
+        foreach (var reconstructed in switches)
+        {
+            var sets = new BossSkillSets(Data, new BossSkillOptions(), reconstructed);
+            foreach (int mirko in MirkoBosses)
+            {
+                var book = sets.For(mirko, (int)attacks.For(mirko));
+                Assert.NotNull(book);
+                int[] ids = [.. book.Skills.Select(k => k.Id)];
+                Assert.NotEmpty(ids);
+                foreach (int wipe in MirkoWipes) Assert.DoesNotContain(wipe, ids);
+            }
+            foreach (int isti in IstiBosses)
+            {
+                var book = sets.For(isti, (int)attacks.For(isti));
+                Assert.NotNull(book);
+                int[] ids = [.. book.Skills.Select(k => k.Id)];
+                Assert.NotEmpty(ids);
+                foreach (int trialSkill in IstiTrialOwned) Assert.DoesNotContain(trialSkill, ids);
+            }
+            foreach (var raid in reconstructed.AllRaids)
+                foreach (int boss in raid.Bosses)
+                {
+                    var book = sets.For(boss, (int)attacks.For(boss));
+                    Assert.NotNull(book);
+                    int[] ids = [.. book.Skills.Select(k => k.Id)];
+                    Assert.NotEmpty(ids);
+                    var scripted = reconstructed.TrialSkills(boss);
+                    Assert.All(ids, id => Assert.DoesNotContain((long)id, scripted));
+                    foreach (var trial in raid.Trials)
+                        foreach (long kept in trial.Casts.Select(c => c.Skill).Concat(trial.Breakers))
+                            Assert.Contains((int)kept, ids);
+                    Assert.All(book.Skills, k =>
+                    {
+                        var cfg = new SkillConfig(k.Row);
+                        Assert.DoesNotContain(cfg.DamageParam1, v => v >= 9_999_999);
+                        Assert.DoesNotContain(cfg.DamageParam2, v => v >= 9_999_999);
+                    });
+                }
+        }
     }
 }

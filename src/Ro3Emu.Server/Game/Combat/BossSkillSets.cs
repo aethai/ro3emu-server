@@ -135,7 +135,7 @@ public sealed class BossSkillRuntime(BossSkillBook book)
 /// successive phases, and a 9999999 ms cooldown row is cast once when the second phase begins; the HP thresholds are
 /// BossSkillOptions.PhaseHpPercents.
 /// </summary>
-public sealed partial class BossSkillSets(GameData data, BossSkillOptions options)
+public sealed partial class BossSkillSets(GameData data, BossSkillOptions options, ReconstructedDungeons? reconstructed = null)
 {
     /// <summary>Field-MVP AI script → its special rows (by skill name; inferred).
     /// Sub-steps (selectors, damage parts, placeholders) are listed where the atlas lists them and drop out in the filter.</summary>
@@ -193,6 +193,9 @@ public sealed partial class BossSkillSets(GameData data, BossSkillOptions option
 
     private const int RealCooldownMs = 3000;   // a shorter one is a sub-step or a swing variant (inferred)
     private const int OnceCooldownMs = 1_000_000;
+    /// <summary>A hit this large kills anyone: the wipe a boss casts when the party fails a mechanic (Mirko's 14782101,
+    /// 14783601 and Final Movement 14784001), never part of its rotation (inferred).</summary>
+    private const long WipeDamage = 9_999_999;
     private const int SelfDestructBuff = 5002801; // BuffConfig "Summoned Unit Self-Destruct": its time is the life
 
     private readonly Dictionary<int, BossSkillBook?> _books = [];
@@ -262,11 +265,13 @@ public sealed partial class BossSkillSets(GameData data, BossSkillOptions option
         var difficulty = AiHard.IsMatch(variant) ? Difficulty.Hard : AiEasy.IsMatch(variant) ? Difficulty.Easy : Difficulty.Normal;
         var rows = new List<(long Id, SkillConfig Skill, string Logic, Difficulty Tag)>();
         var summonedOwn = SummonedOwnSkills(candidates);
+        var scripted = reconstructed?.TrialSkills(npcId);
         foreach (long id in candidates.Distinct())
         {
             if (id == normalSkill || summonedOwn.Contains(id) || SkillConfig.Get(data, id) is not { } skill || !Castable(skill)) continue;
             if (listed.Contains(id) && skill.IsNormalAtk == 1) continue; // a listed swing (Poring's 5003301)
             if (MvpService.OwnsSkill(npcId, (int)id)) continue; // MvpService casts these for its field MVPs
+            if (scripted?.Contains(id) == true || IsWipe(skill)) continue; // the encounter's: a trial's show or result, a wipe for failing one
             string logic = skill.ScriptLogic;
             var tag = HardTag.IsMatch(logic) ? Difficulty.Hard : EasyTag.IsMatch(logic) ? Difficulty.Easy : Difficulty.Normal;
             if (tag != Difficulty.Normal && tag != difficulty) continue;
@@ -313,6 +318,9 @@ public sealed partial class BossSkillSets(GameData data, BossSkillOptions option
         var thresholds = options.PhaseHpPercents.Select(p => Math.Clamp(p, 1, 99) * 100).OrderDescending().Take(phases - 1).ToArray();
         return new BossSkillBook { Family = family, Skills = [.. skills], Phases = phases, PhaseHpBp = thresholds };
     }
+
+    private static bool IsWipe(SkillConfig skill) =>
+        skill.DamageParam1.Any(v => v >= WipeDamage) || skill.DamageParam2.Any(v => v >= WipeDamage);
 
     /// <summary>A row the client can play and the generic resolution can carry out.</summary>
     private bool Castable(SkillConfig skill)
