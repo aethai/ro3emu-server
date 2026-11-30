@@ -21,16 +21,21 @@ public sealed partial class SkillCastingService
         if (!Learned(s, row) || !SkillModeAllowed(s, row) || !SkillConditionMet(s, row) || skill.BasicType != 1) return false;
         if (_buffs.HasForbidden(s, skill.IsNormalAttack(_data) ? ForbiddenState.NormalAttack : ForbiddenState.CastSkill)) return false;
         if (CooldownEnd(s, (int)GameData.Int(row, "_iSkillID"), (int)GameData.Int(row, "_iMode")) > Now) return false;
-        if (s.SkillCast is { Cancelled: false } active && Now < active.StartMs + active.ChantMs + active.ActionMs) return false;
-        if (skill.IsNormalAttack(_data) && Now < s.SwingLockUntilMs - SwingJitterMs) return false;
         var probe = request.Clone();
         probe.SkillId = (int)skill.Id;
-        if (ValidateTarget(s, row, probe, s.Position) != 0) return false;
+        // A running cast that yields to this one (a normal attack, _iInterruptedType 1) does not hold it back.
+        if (s.SkillCast is { Cancelled: false } active && Now < active.StartMs + active.ChantMs + active.ActionMs
+            && !CastYields(active, row, probe, Now)) return false;
+        if (skill.IsNormalAttack(_data) && Now < s.SwingLockUntilMs - SwingJitterMs) return false;
+        float asked = _data.Row("SkillConfig", request.SkillId) is { } askedRow ? Range(askedRow) : 0;
+        if (ValidateTarget(s, row, probe, s.Position, askedRange: asked) != 0) return false;
         _character.ReuseStatsInThisWork(s);
         var costs = ResolveCosts(s, row);
         if (costs.Items.Count > 0 || ValidateCosts(s, costs).Error != 0 || !_buffs.CanSpendEnergy(s, row)) return false;
         var stats = _character.Stats(s);
-        return !costs.Attrs.TryGetValue(AttributeId.Hp, out long hp) || stats[AttributeId.Hp] - hp >= stats[AttributeId.MaxHp] / 2;
+        // An HP cost of half the max or more (Energy Release) is never paid; a smaller one only while half the HP stays.
+        return !costs.Attrs.TryGetValue(AttributeId.Hp, out long hp)
+            || hp * 2 < stats[AttributeId.MaxHp] && stats[AttributeId.Hp] - hp >= stats[AttributeId.MaxHp] / 2;
     }
 
     /// <summary>

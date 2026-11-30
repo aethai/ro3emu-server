@@ -103,14 +103,19 @@ public sealed class SoloWorldFarmingTests
         character.DynamicProperties.Subscribe(_ => [(101, 1_000_000L), (2000, 1_000_000L)]); // no deaths: this test watches casts
         await server.OnLoopAsync(async () => { foreach (var b in hunters) await character.RefreshStatsAsync(b); });
         var cast = new HashSet<GameSession>();
+        var swinging = new Dictionary<GameSession, bool>();
 
         await using var player = await server.InWorldAsync("Watcher"); // the field wakes
         await server.UntilAsync(() =>
         {
             foreach (var b in hunters)
-                if (b.SkillCast?.Request.SkillId is int id && wheel[b].Contains(id)) cast.Add(b);
+            {
+                // Counted when the normal attack swung at the previous look: a skill must come between swings, not only open a fight.
+                if (swinging.GetValueOrDefault(b) && b.SkillCast?.Request.SkillId is int id && wheel[b].Contains(id)) cast.Add(b);
+                swinging[b] = b.Attack != null;
+            }
             return cast.Count >= Math.Min(3, hunters.Length);
-        }, "hunters cast a skill of their wheel", TimeSpan.FromSeconds(60));
+        }, "hunters cast a skill of their wheel between swings", TimeSpan.FromSeconds(90));
         Assert.Equal(0, server.Service<AccountStore>().BotWrites);
     }
 }

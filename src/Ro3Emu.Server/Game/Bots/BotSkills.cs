@@ -123,7 +123,9 @@ internal sealed class BotSkills(GameData data, SkillCastingService casting)
     {
         if (_kinds.TryGetValue(id, out var known)) return known;
         string tree = row.AutoAttackAI ?? "";
-        (Kind, int) kind = row.AutoUse != 1 || tree.Length == 0 || row.BasicType != 1 || SoloSkipTrees.Contains(tree) ? (Kind.Skip, 0)
+        // The career's normal attack in a wheel slot is no turn of its own: the brain swings it between skills.
+        (Kind, int) kind = row.AutoUse != 1 || tree.Length == 0 || row.BasicType != 1 || SoloSkipTrees.Contains(tree)
+            || row.IsNormalAttack(data) ? (Kind.Skip, 0)
             : row.SystemType == LineupSystemType ? (Kind.Lineup, 0)
             : EnemyTrees.Contains(tree) ? (Kind.Enemy, 0)
             : InRangeTrees.Contains(tree) ? (Kind.EnemyInRange, 0)

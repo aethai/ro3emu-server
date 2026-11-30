@@ -104,6 +104,7 @@ internal sealed partial class BotBrain
             return;
         }
         mind.Target = target;
+        mind.TargetHp = 0;
         mind.FightSince = now;
         if (InReach(bot, bot.Position.X, bot.Position.Z, target)) Attack(bot, mind, target);
         else StartPathTo(bot, mind, now, target.X, target.Z);
@@ -173,7 +174,7 @@ internal sealed partial class BotBrain
         foreach (var bot in _fightPass)
         {
             if (bot.Role == null || bot.Dead || bot.GetSlot(Mind) is not { State: BotMind.Phase.Fighting, Target: { } target } mind
-                || !Alive(bot, target))
+                || !Alive(bot, target) || !Awake(bot.WorldScene))
             {
                 _fighters.Remove(bot);
                 continue;
@@ -192,6 +193,12 @@ internal sealed partial class BotBrain
     {
         _fighters.Add(bot);
         if (now < mind.CastAt) return;
+        // 31029 on a new target, also for a fight staged at a wake.
+        if (mind.Locked != target.Uid)
+        {
+            mind.Locked = target.Uid;
+            Send(bot, CombatService.LockEnemy, new LockEnemyReq { EnemyId = target.Uid });
+        }
         int slot = mind.SkillSlot;
         if (Skills.Next(bot, target, ref slot) is { } cast)
         {
@@ -226,16 +233,11 @@ internal sealed partial class BotBrain
         }, "bot stop to attack");
     }
 
-    /// <summary>31029 (on a new target), then the auto battle's first cast (<see cref="Engage"/>).</summary>
+    /// <summary>The fight's first cast at once (<see cref="Engage"/>, which locks a new target with 31029).</summary>
     private void Attack(GameSession bot, BotMind mind, MonsterUnit target)
     {
         mind.State = BotMind.Phase.Fighting;
-        if (mind.Locked != target.Uid)
-        {
-            mind.Locked = target.Uid;
-            mind.TargetHp = 0;
-            Send(bot, CombatService.LockEnemy, new LockEnemyReq { EnemyId = target.Uid });
-        }
+        if (mind.Locked != target.Uid) mind.TargetHp = 0;
         mind.CastAt = _now;
         Engage(bot, mind, target, _now);
     }
@@ -264,7 +266,9 @@ internal sealed partial class BotBrain
     {
         mind.Target = null;
         mind.Locked = 0;
+        mind.TargetHp = 0;
         _fighters.Remove(bot);
+        bot.LineupRun = null; // a Lineup step scheduled before the sleep must not cast after a quick wake
         if (bot.Attack == null && bot.SkillCast == null) return;
         try { loop.Post(() => services.Combat.InterruptAsync(bot)); }
         catch (InvalidOperationException) { } // the loop took no more work: a stop
