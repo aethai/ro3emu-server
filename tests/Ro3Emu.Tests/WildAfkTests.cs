@@ -82,6 +82,39 @@ public sealed class WildAfkTests : IAsyncLifetime
         await Gm(bot, "!quest done 10105090");
     }
 
+    /// <summary>An MVP or boss that targets the player suspends Bonus Time (MvpHate). The targets are collected once per map
+    /// per loop tick, so a target taken or dropped counts from the next tick.</summary>
+    [ClientDataFact]
+    public async Task AnMvpTargetingThePlayerCountsFromTheNextTick()
+    {
+        await using var bot = await InWorld();
+        await Eligible(bot);
+        await Warp(bot, 10111);
+        var data = Service<Ro3Emu.Server.Data.GameData>();
+        var boss = Service<MonsterService>().Template((int)Ro3Emu.Server.Data.Config.NPCConfig.All(data).First(n => n.NPCSubType is 3 or 4
+            && Service<MonsterService>().Template((int)n.Id) != null).Id)!;
+        var afk = Service<WildAfkService>();
+        var loop = Service<GameLoop>();
+        MonsterUnit? mvp = null;
+        await OnLoop(async () =>
+        {
+            var player = Session(bot);
+            mvp = new MonsterUnit
+            {
+                Uid = 990001, SceneEntry = player.SceneEntry, InstanceId = player.InstanceId, X = player.Position.X,
+                Y = player.Position.Y, Z = player.Position.Z, Hp = 1000, Template = boss, Target = player,
+                Group = new SpawnGroup(-1, false, 1, 0, [], []), Home = new SpawnPoint(-1, 0, 0, 0, 0, (int)boss.NpcId),
+            };
+            await Service<World>().AddUnitAsync(mvp);
+        });
+        long tick = await loop.InvokeAsync(() => Task.FromResult(loop.TickSerial));
+        Assert.True(SpinWait.SpinUntil(() => loop.InvokeAsync(() => Task.FromResult(loop.TickSerial)).Result > tick, Wait));
+        Assert.True(await State(bot, afk.MvpAggro));
+        tick = await loop.InvokeAsync(() => { mvp!.Target = null; return Task.FromResult(loop.TickSerial); });
+        Assert.True(SpinWait.SpinUntil(() => loop.InvokeAsync(() => Task.FromResult(loop.TickSerial)).Result > tick, Wait));
+        Assert.False(await State(bot, afk.MvpAggro));
+    }
+
     /// <summary>A player who stopped Bonus Time can turn it back on in town: the switch already stays on when they walk from a
     /// field into town. It waits there suspended and consumes nothing.</summary>
     [ClientDataFact]
