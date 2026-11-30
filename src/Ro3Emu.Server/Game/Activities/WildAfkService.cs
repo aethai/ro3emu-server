@@ -132,25 +132,26 @@ public sealed partial class WildAfkService : IGameTicker
     private bool Ordinary(MonsterUnit monster) => _data.Row("NPCConfig", monster.Template.NpcId) is { } npc
         && GameData.Int(npc, "_iWildMonsters") == 1 && GameData.Int(npc, "_iNPCSubType") is 1 or 2;
     // Only the player's own map: this runs every second per auto-battling player and several times per kill, and each call
-    // walked every unit of the map (a fifth of the loop's time at 200 players). The players an MVP or boss targets are
+    // walked every unit of the map (about a quarter of the loop's working time at 200 players). The players an MVP or boss targets are
     // collected once per map per tick instead: a target taken within the same 50 ms tick counts from the next one.
     internal bool MvpAggro(GameSession s) => MvpTargets(s.WorldScene).Contains(s);
 
-    private readonly Dictionary<long, (long Tick, HashSet<GameSession> Targets)> _mvpTargets = [];
+    // Cleared when the tick moves on, so a set never keeps a session (or a map nobody visits) past its tick.
+    private readonly Dictionary<long, HashSet<GameSession>> _mvpTargets = [];
+    private readonly HashSet<GameSession> _noMvpTargets = [];
+    private long _mvpTargetsTick = -1;
 
     private HashSet<GameSession> MvpTargets(long scene)
     {
         long tick = _loop.TickSerial;
-        if (_mvpTargets.TryGetValue(scene, out var known) && known.Tick == tick) return known.Targets;
-        var targets = known.Targets ?? [];
-        targets.Clear();
+        if (tick != _mvpTargetsTick) { _mvpTargets.Clear(); _mvpTargetsTick = tick; }
+        if (_mvpTargets.TryGetValue(scene, out var known)) return known;
+        HashSet<GameSession>? targets = null;
         foreach (var unit in _world.UnitsIn(scene))
             if (unit is MonsterUnit { Dead: false, Returning: false, Target: GameSession target } m && m.WorldScene == scene
                 && Data.Config.NPCConfig.Get(_data, m.Template.NpcId) is { NPCSubType: 3 or 4 })
-                targets.Add(target);
-        if (_mvpTargets.Count > 4096) _mvpTargets.Clear();
-        _mvpTargets[scene] = (tick, targets);
-        return targets;
+                (targets ??= []).Add(target);
+        return _mvpTargets[scene] = targets ?? _noMvpTargets;
     }
 
     private long Epoch(long nowMs)
