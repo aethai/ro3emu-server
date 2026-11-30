@@ -254,7 +254,7 @@ public sealed partial class TaskService
             id = _children!.GetValueOrDefault(id)?.FirstOrDefault(c => _defs![c].Type is 1 or 18) ?? 0;
         }
         for (int round = 0, settled; round < 64 && (settled = SettleSilently(session)) > 0; round++) delivered += settled;
-        _log.LogInformation("{Name} (level {Level}, rank {Rank}) resumes its quests after {Count} deliveries", session.Role?.Name ?? "", p.Level, rank, delivered);
+        TaskResumeLog.Resumed(_log, session.Role?.Name ?? "", p.Level, rank, delivered);
     }
 
     /// <summary>One pass: tasks that follow, are done and give nothing are delivered in memory; how many.</summary>
