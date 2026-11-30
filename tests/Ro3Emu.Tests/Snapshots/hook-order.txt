@@ -220,7 +220,8 @@ CombatService.MonsterDamageApplied (2)
   ResonancePassives.BubblesTakeDamageAsync
 CombatService.PlayerDamageAdjusters (1)
   CardEffects.AdjustDamageTaken
-CombatService.PlayerDied (15)
+CombatService.PlayerDied (16)
+  RaidTrialsService.SpinFellAsync
   DungeonService.PlayerDiedAsync
   AdventureActivityService.InterruptConchAsync
   ChickenBattleService.ChickenDiedAsync

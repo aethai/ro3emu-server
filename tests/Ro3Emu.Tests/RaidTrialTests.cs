@@ -366,7 +366,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
         (revived.Position.X, revived.Position.Z) = eye.SpinSeen[revived];
         Assert.True(RaidTrialsService.SweptAlongTheWay(eye, revived, 12.9f, 25.8f)); // judged again from then on: hit at 20
         eye.SpinResume.Add(revived); // up again only after the beam ended, standing on its last line: not hit
-        (revived.Position.X, revived.Position.Z) = (0, 10);
+        (revived.Position.X, revived.Position.Z) = (0, -10); // on the line the beam ends on (180 degrees: -Z)
         Assert.False(RaidTrialsService.SweptAlongTheWay(eye, revived, 180, 180, over: true));
         Assert.False(RaidTrialsService.SweptAlongTheWay(eye, revived, 180, 180, over: true)); // nor at the verdict's last look
     }
