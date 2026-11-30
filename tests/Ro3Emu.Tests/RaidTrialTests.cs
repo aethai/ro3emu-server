@@ -714,10 +714,10 @@ public sealed class RaidTrialTests : IAsyncLifetime
         await Next(bot, CombatService.SkillHit, SkillHitInfo.Parser, h => h.Dsts.Any(d => d.DstID == target.Uid && d.IsDead));
     }
 
-    // Moonlight Flower: the bell cage on the marked player is broken in time; the charged bell (shown for a moment) is the
-    // one to break; standing in the moonlight costs HP and sight.
+    // Moonlight Flower: the bell cage on the marked player is broken in time; the charged bell (shown for a moment, then
+    // shuffled in view) is the one to break; her spotlights hunt the players; the charged bells go off before the others.
     [ClientDataFact]
-    public async Task MoonlightFlowersBellsAreBrokenAndHerMoonlightPunishesTheStill()
+    public async Task MoonlightFlowersBellsShuffleHerSpotlightsHuntAndChargedBellsBlowFirst()
     {
         await using var alice = await InWorld("Alice");
         var (instance, _) = await RaidFight(alice, 50103, 2, 3120801, 4380000);
@@ -731,9 +731,12 @@ public sealed class RaidTrialTests : IAsyncLifetime
 
         await Gm(alice, "!raidtrial 2");
         await Tip(alice, 5007);
-        await UntilInRoom<MonsterUnit>(instance, m => m.Template.NpcId == 4380004 && !m.Dead, 3);
+        var bells = await UntilInRoom<MonsterUnit>(instance, m => m.Template.NpcId == 4380004 && !m.Dead, 3);
         var charged = await Service<GameLoop>().InvokeAsync(() => Task.FromResult(
             (MonsterUnit)Session(alice).DungeonAttempt!.Raid!.Active!.Objects.Single(o => o.Chosen).Unit));
+        // Two bells trade places in view, on the shuffle's displacement 4380616.
+        var swap = await Next(alice, CombatService.SkillMove, SkillStartMoveNotify.Parser, m => m.SkillConfigId == 4380601 && m.EffectId == 4380616);
+        Assert.Contains(bells, b => (long)swap.EntityID == b.Uid);
         await Break(alice, charged);
         for (int i = 0; i < 100 && await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Session(alice).DungeonAttempt!.Raid!.Active != null)); i++)
             await Task.Delay(20);
@@ -741,10 +744,49 @@ public sealed class RaidTrialTests : IAsyncLifetime
 
         await Gm(alice, "!raidtrial 3");
         await Tip(alice, 5006);
-        Assert.Single(await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4380006)); // under her
+        var spotlights = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4380006, 3);
+        Assert.Equal(3, spotlights.Length); // two per player, at least three
+        // They come for her: a walk toward where she stands.
+        await Next(alice, GameAoiSink.MovementChange, MovementChangeNtf.Parser, m => spotlights.Any(u => u.Uid == m.Uid)
+            && m.MovementInfo.MoveType == MovementType.MoveTypeWalk && m.MovementInfo.MovementWalk.Speed > 0);
         Assert.Equal(max * 35 / 100, (await MechanicHit(alice, 4380701)).Dsts.Single().Damage);
         await UntilBuff(alice, 4381901); // Blind
         NoHitOf(alice, 4380501, 4380601);
+        await UntilNoTrial(alice);
+
+        // The charged bells (two of four) go off first; the others when the window closes. Beside one of each: hit twice.
+        await Gm(alice, "!hp 999999999");
+        await Gm(alice, "!raidtrial 4");
+        await Tip(alice, 5008);
+        await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4380008, 4);
+        var (early, late) = await Service<GameLoop>().InvokeAsync(() =>
+        {
+            var objects = Session(alice).DungeonAttempt!.Raid!.Active!.Objects;
+            return Task.FromResult((objects.Where(o => o.Early).Select(o => o.Unit).ToArray(), objects.Where(o => !o.Early).Select(o => o.Unit).ToArray()));
+        });
+        Assert.Equal((2, 2), (early.Length, late.Length));
+        await WalkTo(alice, early[0]);
+        Assert.Equal(max * 40 / 100, (await MechanicHit(alice, 4380801)).Dsts.Single().Damage);
+        Assert.Empty(await InRoom<SceneActorUnit>(instance, u => early.Any(e => e.Uid == u.Uid))); // gone off
+        await WalkTo(alice, late[0]);
+        Assert.Equal(max * 40 / 100, (await MechanicHit(alice, 4380801)).Dsts.Single().Damage);
+    }
+
+    // A hunting object walks from where it set out along its velocity, and stops at the end of its walk.
+    [Fact]
+    public void AHuntingObjectWalksItsLegAndStops()
+    {
+        var spec = new ReconstructedDungeons.TrialObject(SyntheticNpc, new ReconstructedDungeons.TrialPlace([], [], 0, false, false, false, 0, 0, 0, 0, 0),
+            [], false, 0, false, ReconstructedDungeons.TrialUse.None, false, 0, 0, null)
+        { Chase = new(2000, 4) };
+        var spotlight = new TrialUnit
+        {
+            Unit = new SceneActorUnit { Uid = 1, SceneEntry = 1, X = 0, Z = 0, Face = 0, NpcId = 1, Point = 0, EntityType = 10, Camp = 0, Name = "" },
+            Spec = spec, FromX = 10, FromZ = 20, DirX = 0, DirZ = 4, StartMs = 1000, EndMs = 3000,
+        };
+        Assert.Equal((10f, 20f), RaidTrialsService.HuntPosition(spotlight, 500)); // not set out yet
+        Assert.Equal((10f, 24f), RaidTrialsService.HuntPosition(spotlight, 2000));
+        Assert.Equal((10f, 28f), RaidTrialsService.HuntPosition(spotlight, 9000)); // the walk is over: it waits there
     }
 
     // Golden Thief Bug: a wormhole takes the player to the next one; a storm sweeps its lane and hits whom it reaches on the

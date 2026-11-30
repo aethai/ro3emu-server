@@ -82,6 +82,7 @@ public sealed partial class RaidTrialsService
                 await TrialTouchesAsync(a, run);
                 await TrialSweepOutcomesAsync(a, run);
                 await TrialApproachesAsync(a, run);
+                await TrialHuntsAsync(a, run);
                 return;
             }
             await NextTrialAsync(a, raid, boss, now);
@@ -201,6 +202,7 @@ public sealed partial class RaidTrialsService
             if (trial.WarnEveryMs > 0) ScheduleTrialWarnings(a, run, trial.WarnEveryMs);
         }
         foreach (var cast in trial.Casts) TrialCastLater(a, run, cast);
+        await StartObjectMovesAsync(a, run, fighters);
         if (trial.Rule == Rule.Charge && trial.Charge is { } charge) await StartChargesAsync(a, run, charge);
         TrialLater(a, trial.WindowMs, () => EndTrialAsync(a, run, judge: true));
         return true;
@@ -213,6 +215,17 @@ public sealed partial class RaidTrialsService
             return _combat.PlayBossShowAsync(boss, (int)run.Trial.Show, ms);
         float face = MonsterService.Angle(boss.X, boss.Z, target.Position.X, target.Position.Z);
         return _combat.PlayBossShowAsync(boss, (int)run.Trial.Show, ms, target.Position.Clone(), face);
+    }
+
+    /// <summary>What the trial's objects do on their own: hunt, shuffle, go off early.</summary>
+    private async Task StartObjectMovesAsync(Attempt a, TrialRun run, GameSession[] fighters)
+    {
+        if (run.Trial.Objects.Any(s => s.Chase != null)) await StartHuntsAsync(run, fighters);
+        foreach (var spec in run.Trial.Objects)
+        {
+            if (spec.Shuffle is { } shuffle) StartShuffle(a, run, spec, shuffle);
+            if (spec.Fuse is { } fuse) await StartFuseAsync(a, run, spec, fuse);
+        }
     }
 
     private async Task SendTrialWarningsAsync(Attempt a, TrialRun run, GameSession[] fighters)
@@ -575,7 +588,7 @@ public sealed partial class RaidTrialsService
                 break;
             case Rule.Avoid:
                 // A sweeping object has judged as it went (TrialSweepsAsync): those it caught fail, wherever they stand now.
-                failing.AddRange(fighters.Where(p => run.Swept.Contains(p) || objects.Any(o => !o.Spec.Sweep && Inside(p, o))));
+                failing.AddRange(fighters.Where(p => run.Swept.Contains(p) || objects.Any(o => !o.Spec.Sweep && o.Spec.Chase == null && Inside(p, o))));
                 break;
             case Rule.Shelter:
                 failing.AddRange(fighters.Where(p => !objects.Any(o => Sheltered(boss.X, boss.Z, o.Unit.X, o.Unit.Z, p.Position.X, p.Position.Z,

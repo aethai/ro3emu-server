@@ -88,7 +88,31 @@ public sealed partial class ReconstructedDungeons
         /// <summary>A line effect from the boss to the object while it lives (custom data 64 Battle_TwoTargetLine; Baphomet's
         /// 4399902 to his illusions). 0: none.</summary>
         public int Tether { get; init; }
+
+        /// <summary>The object hunts a player: it walks toward its player's current place again and again (Moonlight
+        /// Flower's spotlights, tip 5006).</summary>
+        public TrialChase? Chase { get; init; }
+
+        /// <summary>The objects trade places in view, two at a time (Moonlight Flower's Hidden Bell, guide 1050801).</summary>
+        public TrialShuffle? Shuffle { get; init; }
+
+        /// <summary>Some of the objects go off early (Moonlight Flower's charged bells, tip 5008 "They'll explode sooner").</summary>
+        public TrialFuse? Fuse { get; init; }
     }
+
+    /// <summary>A hunting object: every <paramref name="EveryMs"/> it walks toward its player (players dealt out in turn)
+    /// at <paramref name="Speed"/> metres a second; a player it reaches is caught at once, once a trial.</summary>
+    public sealed record TrialChase(int EveryMs, float Speed);
+
+    /// <summary>A shuffle: from <paramref name="StartMs"/>, <paramref name="Swaps"/> times every <paramref name="EveryMs"/>
+    /// two of the objects trade places on <paramref name="Skill"/>'s displacement <paramref name="Effect"/>
+    /// (<paramref name="MoveMs"/> long).</summary>
+    public sealed record TrialShuffle(int StartMs, int Swaps, int EveryMs, long Skill, int Effect, int MoveMs);
+
+    /// <summary>Early blasts: <paramref name="Count"/> of the objects carry <paramref name="Buff"/> and the
+    /// <paramref name="EarlyGfx"/> circle and go off at <paramref name="AtMs"/>; the others carry <paramref name="LateGfx"/>
+    /// and go off when the window closes. Both judge the trial's radius around them.</summary>
+    public sealed record TrialFuse(int Count, int Buff, int AtMs, int EarlyGfx, int LateGfx);
 
     /// <summary>
     /// A result: <paramref name="HpPercent"/> of the maximum HP of each player it reaches (with <paramref name="PerObject"/>,
@@ -313,6 +337,11 @@ public sealed partial class ReconstructedDungeons
         {
             Still = Bool(o, "still"), Sweep = sweep, Linked = Bool(o, "linked"),
             Collide = collide, CancelSameColor = Bool(o, "cancelSameColor"), ApproachMs = Int(o, "approachMs"), Tether = Int(o, "tether"),
+            Chase = o.TryGetProperty("chase", out var chase) ? new TrialChase(Int(chase, "everyMs"), Float(chase, "speed")) : null,
+            Shuffle = o.TryGetProperty("shuffle", out var shuffle) ? new TrialShuffle(Int(shuffle, "startMs"), Int(shuffle, "swaps"),
+                Int(shuffle, "everyMs"), shuffle.GetProperty("skill").GetInt64(), Int(shuffle, "effect"), Int(shuffle, "moveMs")) : null,
+            Fuse = o.TryGetProperty("fuse", out var fuse) ? new TrialFuse(Int(fuse, "count"), Int(fuse, "buff"), Int(fuse, "atMs"),
+                Int(fuse, "early"), Int(fuse, "late")) : null,
         };
     }
 
