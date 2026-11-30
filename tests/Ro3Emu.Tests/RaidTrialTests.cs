@@ -208,6 +208,25 @@ public sealed class RaidTrialTests : IAsyncLifetime
 
     private static readonly int[] SyntheticNpc = [1];
 
+    // Between two walk reports a running player is carried on along the last one (31082 dir: 0 = +Z, 90 = +X) at the walk
+    // speed, for at most 1.5 s; a player standing stays where the report put them.
+    [Fact]
+    public void APlayersPlaceIsCarriedOnAlongTheirLastWalk()
+    {
+        var p = new GameSession(null!, null!) { Speed = 700 }; // 7 m/s
+        (p.Position.X, p.Position.Z) = (10, 20);
+        var at = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+        (p.WorldState.Walking, p.WorldState.WalkDir, p.WorldState.LastWalkUtc) = (true, 90, at);
+        var (x, z) = RaidTrialsService.Where(p, at.AddMilliseconds(500));
+        Assert.Equal(13.5f, x, 3);
+        Assert.Equal(20f, z, 3);
+        Assert.Equal(10f + 7 * 1.5f, RaidTrialsService.Where(p, at.AddSeconds(5)).X, 3); // carried on no further than 1.5 s
+        p.WorldState.WalkDir = 180;
+        Assert.Equal(20f - 3.5f, RaidTrialsService.Where(p, at.AddMilliseconds(500)).Z, 3);
+        p.WorldState.Walking = false;
+        Assert.Equal((10f, 20f), RaidTrialsService.Where(p, at.AddSeconds(1)));
+    }
+
     // A charge runs the lane toward its target and stops short of it, or in front of the first object on the lane's line.
     [Fact]
     public void AChargeStopsInFrontOfTheFirstObjectOnItsLane()

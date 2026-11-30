@@ -75,6 +75,9 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   `start.firstMs` after the boss engages and then every `start.everyMs`, and once at each `start.hp` threshold (percent
   of the boss's HP; a big hit fires the passed thresholds once). No trial starts within 6 s of the previous one's end.
   A boss that leaves combat ends its trial without a verdict and restarts its clock.
+  While a moving hazard is out (a sweep, a hunter, a turning beam, a walker, a charge) the tick is 0.1 s. The client
+  reports a running player's place only about every 0.9 s (31082), so every trial judges a walking player where the
+  last report carried on along its direction at the walk speed would put them, for at most 1.5 s (inferred).
 - A trial sends its tips (1022; a CombatCountdownTip's `${1}` is sent as the window's seconds, which the client counts
   down, `UI_Sys_GVE_MarqueeWidgetCtrl`), may hold the boss and play a show skill for its window, deals out colours
   (note buffs, one per player, so every colour in play is someone's), marks random players (a trap or a target), and

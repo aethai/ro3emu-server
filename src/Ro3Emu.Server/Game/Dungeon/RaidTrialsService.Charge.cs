@@ -61,7 +61,7 @@ public sealed partial class RaidTrialsService
             TrialLater(a, start + charge.AimMs, () =>
             {
                 // A charge whose lane was not played (its player was down then) is not run.
-                if (warned[index] && Aimable(run, target)) aims[index] = (target.Position.X, target.Position.Z);
+                if (warned[index] && Aimable(run, target)) aims[index] = Where(target);
                 return Task.CompletedTask;
             });
             TrialLater(a, start + charge.AtMs, () => ChargeAsync(a, run, charge, aims[index]));
@@ -74,7 +74,7 @@ public sealed partial class RaidTrialsService
     {
         var boss = run.Boss;
         boss.Advance(_loop.NowMs);
-        float face = MonsterService.Angle(boss.X, boss.Z, target.Position.X, target.Position.Z);
+        float face = MonsterService.Angle(boss.X, boss.Z, Where(target).X, Where(target).Z);
         return charge.WarnEffect > 0
             ? _combat.Effects.PlayWarningRangeAsync(boss, boss.Pos, face, charge.WarnEffect, (int)charge.Skill, target.Role?.Id ?? 0)
             : Task.CompletedTask;
@@ -84,7 +84,7 @@ public sealed partial class RaidTrialsService
     {
         if (!TrialLive(a, run) || !Aimable(run, target)) return false;
         var boss = run.Boss;
-        float face = MonsterService.Angle(boss.X, boss.Z, target.Position.X, target.Position.Z);
+        float face = MonsterService.Angle(boss.X, boss.Z, Where(target).X, Where(target).Z);
         if (run.Trial.Show > 0)
         {
             await _combat.InterruptBossShowAsync(boss, run.ShowSession);
@@ -109,7 +109,7 @@ public sealed partial class RaidTrialsService
         float ran = MathF.Sqrt((end.X - start.X) * (end.X - start.X) + (end.Z - start.Z) * (end.Z - start.Z));
         var fighters = Fighters(a);
         GameSession[] caught = [.. fighters.Where(p => InChargeLane(start.X, start.Z, ux, uz, ran + ChargeStopShort + ChargeReachSlack,
-            run.Trial.Width, p.Position.X, p.Position.Z))];
+            run.Trial.Width, Where(p).X, Where(p).Z))];
         var (effect, ms, _) = SkillConfig.Get(_data, charge.Skill) is { } row
             ? CombatService.FindMovementEffect(_data, row.ScriptShow) : (0, 0, "");
         if (ran >= 0.5f)
