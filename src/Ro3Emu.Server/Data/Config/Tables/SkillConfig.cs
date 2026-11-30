@@ -13,6 +13,8 @@ public readonly partial record struct SkillConfig(JsonElement Row)
     [ConfigField("_iActivateCondition")] public partial long ActivateCondition { get; }
     [ConfigField("_iAffectByArrow")] public partial long AffectByArrow { get; }
     [ConfigField("_iAutoAssembly")] public partial long AutoAssembly { get; }
+    /// <summary>1: auto battle may cast the skill (Lua_CFG_SkillConfig.CanSkillAutoUse).</summary>
+    [ConfigField("_iAutoUse")] public partial long AutoUse { get; }
     [ConfigField("_iBasicType")] public partial long BasicType { get; }
     [ConfigField("_iCD")] public partial long Cd { get; }
     [ConfigField("_iCdModeGroup")] public partial long CdModeGroup { get; }
@@ -87,6 +89,8 @@ public readonly partial record struct SkillConfig(JsonElement Row)
     [ConfigField("_kMultiverseArray")] public partial long[] MultiverseArray { get; }
     [ConfigField("_kPreSkillRequired")] public partial long[][] PreSkillRequired { get; }
     [ConfigField("_kRange")] public partial long[] Range { get; }
+    /// <summary>The auto battle's behaviour tree (BehaviorTree/trees/&lt;name&gt;.lua); empty: never auto-cast.</summary>
+    [ConfigField("_kAutoAttackAI")] public partial string AutoAttackAI { get; }
     [ConfigField("_kScriptLogic")] public partial string ScriptLogic { get; }
     [ConfigField("_kShowDmg")] public partial long[] ShowDmg { get; }
     [ConfigField("_kSkillHighParam", Optional = true)] public partial JsonElement? SkillHighParam { get; }

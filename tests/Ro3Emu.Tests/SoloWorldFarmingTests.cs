@@ -82,4 +82,35 @@ public sealed class SoloWorldFarmingTests
             "three farmers gained exp", TimeSpan.FromSeconds(90));
         Assert.Equal(0, server.Service<AccountStore>().BotWrites);
     }
+    [ClientDataFact]
+    public async Task HuntersCastTheirWheelSkillsAsTheClientsAutoBattle()
+    {
+        await using var server = await TestServer.StartClientAsync(o =>
+        {
+            o.SoloWorld.Bots = 12;
+            o.SoloWorld.Towns = [10100];
+            o.SoloWorld.Fields = [10111];
+            o.SoloWorld.FieldShare = 1;
+        });
+        var director = server.Service<BotDirector>();
+        await director.Started.WaitAsync(TimeSpan.FromSeconds(120));
+        var hunters = await server.OnLoopAsync(() => Task.FromResult(director.Online.Where(b => b.SceneEntry == 10111
+            && b.Combat.SkillPlans?.SkillWheel?.WhellSkills.Any(w => w.Key is >= 1 and <= 6 && w.Value.SkillConfigId > 0) == true).ToArray()));
+        Assert.NotEmpty(hunters);
+        var wheel = await server.OnLoopAsync(() => Task.FromResult(hunters.ToDictionary(b => b,
+            b => b.Combat.SkillPlans!.SkillWheel.WhellSkills.Where(w => w.Key is >= 1 and <= 6).Select(w => w.Value.SkillConfigId).ToHashSet())));
+        var character = server.Service<CharacterService>();
+        character.DynamicProperties.Subscribe(_ => [(101, 1_000_000L), (2000, 1_000_000L)]); // no deaths: this test watches casts
+        await server.OnLoopAsync(async () => { foreach (var b in hunters) await character.RefreshStatsAsync(b); });
+        var cast = new HashSet<GameSession>();
+
+        await using var player = await server.InWorldAsync("Watcher"); // the field wakes
+        await server.UntilAsync(() =>
+        {
+            foreach (var b in hunters)
+                if (b.SkillCast?.Request.SkillId is int id && wheel[b].Contains(id)) cast.Add(b);
+            return cast.Count >= Math.Min(3, hunters.Length);
+        }, "hunters cast a skill of their wheel", TimeSpan.FromSeconds(60));
+        Assert.Equal(0, server.Service<AccountStore>().BotWrites);
+    }
 }

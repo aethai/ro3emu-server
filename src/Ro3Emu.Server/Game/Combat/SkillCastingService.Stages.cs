@@ -36,7 +36,8 @@ public sealed partial class SkillCastingService
         int fallsIn = Math.Max(1, LandingOffset(skill, action) - (int)Math.Max(0, Now - action.StartMs));
         ScheduleRuntime(action.WorldScene, TimeSpan.FromMilliseconds(fallsIn), async () =>
         {
-            if (s.Dead || s.Role?.Id != action.OwnerId || s.WorldScene != action.WorldScene || !s.Buffs.Any(b => b.ConfigId == FlyingBuff)) return;
+            if (s.Dead || s.Role?.Id != action.OwnerId || s.WorldScene != action.WorldScene || !s.Buffs.Any(b => b.ConfigId == FlyingBuff)
+                || Bots.BotBrain.Sleeps(s)) return;
             var request = action.Request.Clone();
             request.SkillId = (int)landing.Id;
             request.TargetPos = s.Position.Clone();

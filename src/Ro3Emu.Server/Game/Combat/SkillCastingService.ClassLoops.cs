@@ -160,7 +160,7 @@ public sealed partial class SkillCastingService
         if (SkillConfig.Get(_data, EnergyReleaseRow) is not { } blast) return;
         ScheduleRuntime(action.WorldScene, TimeSpan.FromMilliseconds(countdown), async () =>
         {
-            if (s.Dead || s.Role?.Id != action.OwnerId || s.WorldScene != action.WorldScene) return;
+            if (s.Dead || s.Role?.Id != action.OwnerId || s.WorldScene != action.WorldScene || Bots.BotBrain.Sleeps(s)) return;
             var around = MonstersNear(s, s.Position, blast.Range.FirstOrDefault(1000) / 100f).Take((int)Math.Max(1, blast.TargetMax)).ToList();
             if (around.Count > 0) await CastExtraAsync(s, blast.Row, around);
             if (s.Dead || s.Role?.Id != action.OwnerId) return; // the blast can outlive its caster
