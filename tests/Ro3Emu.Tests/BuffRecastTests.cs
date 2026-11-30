@@ -4,12 +4,13 @@ using Ro3Emu.Server.Game;
 
 namespace Ro3Emu.Tests;
 
-/// <summary>Invented content: a player skill cast again while its buff is live reaches the client as the old buff ending and a
-/// new buff (new GUID) starting, so the buff's sound and effect play again; any other add of a live buff stays a refresh.</summary>
+/// <summary>Invented content: a player skill cast again while its cover buff (_iStackType 4) is live reaches the client as the old
+/// buff ending and a new buff (new GUID) starting, so the buff's sound and effect play again; a ResetTime buff (5), which the
+/// client restarts itself under its GUID, and any other add of a live buff stay a refresh.</summary>
 public sealed class BuffRecastTests
 {
     // Every id and value below is invented.
-    private const int BuffId = 89001, TimedMs = 20000;
+    private const int BuffId = 89001, ResetTimeId = 89002, TimedMs = 20000;
 
     private static void PrepareData(string root)
     {
@@ -22,7 +23,8 @@ public sealed class BuffRecastTests
         Directory.CreateDirectory(Path.Combine(root, "config"));
         File.WriteAllText(Path.Combine(root, "config/BuffConfig.json"), JsonSerializer.Serialize(new Dictionary<string, object>
         {
-            [$"{BuffId}"] = new { _iID = BuffId, _iBuffID = 890, _iTime = TimedMs },
+            [$"{BuffId}"] = new { _iID = BuffId, _iBuffID = 890, _iTime = TimedMs, _iStackType = 4 },
+            [$"{ResetTimeId}"] = new { _iID = ResetTimeId, _iBuffID = 891, _iTime = TimedMs, _iStackType = 5 },
         }));
     }
 
@@ -45,11 +47,15 @@ public sealed class BuffRecastTests
                 long recast = a.Buffs.Single(b => b.ConfigId == BuffId).Guid;
                 await buffs.AddAsync(a, BuffId, TimedMs, a.Role.Id);
                 long refreshed = a.Buffs.Single(b => b.ConfigId == BuffId).Guid;
-                return (first, recast, refreshed);
+                await buffs.AddSkillBuffAsync(a, ResetTimeId, TimedMs, a.Role.Id);
+                long reset = a.Buffs.Single(b => b.ConfigId == ResetTimeId).Guid;
+                await buffs.AddSkillBuffAsync(a, ResetTimeId, TimedMs, a.Role.Id);
+                return (first, recast, refreshed, reset, resetAgain: a.Buffs.Single(b => b.ConfigId == ResetTimeId).Guid);
             });
 
             Assert.NotEqual(guids.first, guids.recast); // a recast is a new buff for the client
             Assert.Equal(guids.recast, guids.refreshed); // any other add of a live buff keeps its GUID
+            Assert.Equal(guids.reset, guids.resetAgain); // the client restarts a ResetTime buff under its GUID
             var removed = await alice.Inbox.WaitAsync(e => e.IsGame(BuffService.BuffRemove)
                 && BuffRemoveNotify.Parser.ParseFrom(e.Body).BuffGuids.Contains(guids.first), TimeSpan.FromSeconds(5));
             Assert.NotNull(removed); // the old buff is told as ended before the new one starts

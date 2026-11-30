@@ -71,6 +71,9 @@ public sealed partial class BuffService : IGameTicker
         SleepGroup = 9022, SilenceGroup = 9023, RootGroup = 9024, BlindGroup = 9025, SuperArmorGroup = 9031,
         ControlImmunityGroup = 9032, DebuffImmunityGroup = 9033;
 
+    /// <summary>Lua_GameDefine.enum_BuffStackType.NotStackAndCover: a new one covers the old.</summary>
+    private const int NotStackAndCover = 4;
+
     // Inferred: these exact buff groups are named Stun/Sleep/Silence/Frozen/Petrify/Root/Knock-Up/Invincible; matching
     // SpecialStatusConfig rows (_kName 眩晕/睡眠/沉默/冰冻/石化/定身/击飞/无敌) specify forbidden actions, applied as the
     // data gives them. No general category interpreter was recovered. Group 12003 (category 24, applied by no skill)
@@ -137,7 +140,7 @@ public sealed partial class BuffService : IGameTicker
         public double AttributeMultiplier { get; init; } = 1;
         public bool StackShield { get; init; }
         public bool UntilSpent { get; init; }
-        /// <summary>A skill cast again while its buff lives reaches the client as a new buff (new GUID), so its effect plays again.</summary>
+        /// <summary>A skill cast again while its "cover" buff lives reaches the client as a new buff (new GUID), so its effect plays again.</summary>
         public bool Renew { get; init; }
     }
 
@@ -199,10 +202,14 @@ public sealed partial class BuffService : IGameTicker
         // LC_Buff_System.UpdateBuffData copies a known GUID's times, stack and source, never its config: a new level under the old GUID would keep the old row on the client.
         if (existing != null && existing.ConfigId != configId) { await RemoveAsync(p, existing); existing = null; }
         long guid = existing?.Guid ?? Interlocked.Increment(ref _guids);
-        // (inferred) The client plays a buff's sound and effect when it sees a new GUID; a known one is only a refresh. A skill cast again while its
-        // buff lives is told as the old buff ending and a new one starting. Ticking and halo buffs keep their GUID (their timers are keyed by it).
-        if (options.Renew && existing != null && pile == 1 && Visible(existing) && !Rules.Periodic.ContainsKey(configId) && !Rules.Halos.ContainsKey(configId))
+        // LC_Buff_Component._onAddBuff replays a known GUID's start effect and sound only for _iStackType 5 ResetTime; for 4
+        // NotStackAndCover (most skill buffs) it only updates the timer. (inferred) A skill cast again while its cover buff lives is
+        // told as the old buff ending (its finish effect plays, as a cover replaces it) and a new GUID starting. ResetTime and the
+        // other types keep their GUID, and ticking and halo buffs too (their timers are keyed by it).
+        if (options.Renew && existing != null && stackType == NotStackAndCover && pile == 1 && Visible(existing)
+            && !Rules.Periodic.ContainsKey(configId) && !Rules.Halos.ContainsKey(configId))
         {
+            _immunityCharges.Remove((ulong)existing.Guid); // the new GUID starts with its full charges
             await ToPlayerAndViewersAsync(p, BuffRemove, new BuffRemoveNotify { UnitId = p.Role.Id, BuffGuids = { existing.Guid } });
             await ToPlayerAndViewersAsync(p, AoiAttrChange, new AOIAttrChange
             {
@@ -360,6 +367,7 @@ public sealed partial class BuffService : IGameTicker
     public async Task RemoveAsync(GameSession p, ActiveBuff buff)
     {
         if (p.Role == null || !p.Buffs.Remove(buff)) return;
+        _immunityCharges.Remove((ulong)buff.Guid);
         // Totem reconciliation during role loading rebuilds the snapshot before the new unit exists.
         if (buff.IsTotemOwned && p.SceneLoading)
         {
