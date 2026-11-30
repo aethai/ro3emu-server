@@ -50,7 +50,7 @@ public sealed partial class RaidTrialsService
         foreach (var p in Present(a).Where(m => a.Loaded.Contains(m) && !m.SceneLoading))
         {
             o.SpinSeen[p] = (p.Position.X, p.Position.Z);
-            if (p.Dead) o.SpinResume[p] = 0; // judged from when they are back up (SpinRevivedAsync)
+            if (p.Dead) o.SpinResume.Add(p); // judged from when they are seen up again
         }
         var turning = new ContinueTurningInfo
         {
@@ -88,10 +88,11 @@ public sealed partial class RaidTrialsService
             foreach (var down in o.SpinSeen.Keys.Where(p => !fighters.Contains(p)).ToArray())
             {
                 o.SpinSeen[down] = (down.Position.X, down.Position.Z);
-                o.SpinResume[down] = curDelta;
+                o.SpinResume.Add(down);
             }
+            bool over = now >= o.SpinEndMs;
             foreach (var p in fighters)
-                if (!run.Swept.Contains(p) && !caught.Contains(p) && SweptAlongTheWay(o, p, o.SpinCheckedAngle, curDelta))
+                if (!run.Swept.Contains(p) && !caught.Contains(p) && SweptAlongTheWay(o, p, o.SpinCheckedAngle, curDelta, over))
                     caught.Add(p);
             o.SpinCheckedAngle = curDelta;
         }
@@ -104,17 +105,12 @@ public sealed partial class RaidTrialsService
     private static float SpinDelta(TrialUnit o, long now) =>
         o.SpinSpeed * Math.Clamp(now - o.SpinStartMs, 0, Math.Max(0, o.SpinEndMs - o.SpinStartMs)) / 1000f;
 
-    /// <summary>A player who comes back up during a turning beam is judged from that moment and place on
-    /// (CombatService.PlayerRevived): never for the turn while they were down, whenever they fell.</summary>
-    private Task SpinRevivedAsync(GameSession p)
+    /// <summary>A player who falls during a turning beam (CombatService.PlayerDied) is judged, once up again, only from
+    /// that moment on: whenever and however fast they come back, never for the turn while they were down.</summary>
+    private Task SpinFellAsync(GameSession p)
     {
         if (Active(p)?.Raid?.Active is not { Over: false } run) return Task.CompletedTask;
-        long now = _loop.NowMs;
-        foreach (var o in run.Objects.Where(o => o.SpinActive && o.SpinSeen.ContainsKey(p)))
-        {
-            o.SpinSeen[p] = (p.Position.X, p.Position.Z);
-            o.SpinResume[p] = SpinDelta(o, now);
-        }
+        foreach (var o in run.Objects.Where(o => o.SpinActive && o.SpinSeen.ContainsKey(p))) o.SpinResume.Add(p);
         return Task.CompletedTask;
     }
 
@@ -124,13 +120,17 @@ public sealed partial class RaidTrialsService
 
     /// <summary>Whether a player who saw the beam fire was in it at some moment between two checks: the beam's turn and
     /// the player's walk from where it stood at the last check, both taken at the same moments.</summary>
-    internal static bool SweptAlongTheWay(TrialUnit o, GameSession p, float prevDelta, float curDelta)
+    internal static bool SweptAlongTheWay(TrialUnit o, GameSession p, float prevDelta, float curDelta, bool over = false)
     {
         if (!o.SpinSeen.TryGetValue(p, out var from)) return false;
         var spin = o.Spec.Spin!;
         float x = p.Position.X, z = p.Position.Z;
         o.SpinSeen[p] = (x, z);
-        if (o.SpinResume.Remove(p, out float upAt)) prevDelta = upAt; // back up: from that turn and place (SpinSeen) on
+        if (o.SpinResume.Remove(p))
+        {
+            if (over) return false; // back up only once the beam was gone
+            (prevDelta, from) = (curDelta, (x, z)); // back up: from now on, never for the turn behind them
+        }
         int steps = Math.Max(1, (int)MathF.Ceiling(MathF.Abs(curDelta - prevDelta) / SpinStepDegrees));
         for (int i = 0; i <= steps; i++) // from the moment of the last check (the firing itself, the first time)
         {

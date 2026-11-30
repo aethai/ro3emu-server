@@ -360,12 +360,14 @@ public sealed class RaidTrialTests : IAsyncLifetime
         var revived = new GameSession(null!, null!); // down while the beam crossed +6 degrees, up after: not hit for it
         eye.SpinSeen[revived] = (34 * MathF.Sin(6 * MathF.PI / 180), 34 * MathF.Cos(6 * MathF.PI / 180));
         (revived.Position.X, revived.Position.Z) = eye.SpinSeen[revived];
-        eye.SpinResume[revived] = 10; // up again at 10 degrees (CombatService.PlayerRevived), past the +6 degree contact
+        eye.SpinResume.Add(revived); // fell (CombatService.PlayerDied) and is up again by this check: not for the +6 contact
         Assert.False(RaidTrialsService.SweptAlongTheWay(eye, revived, 0, 12.9f));
         eye.SpinSeen[revived] = (34 * MathF.Sin(20 * MathF.PI / 180), 34 * MathF.Cos(20 * MathF.PI / 180));
         (revived.Position.X, revived.Position.Z) = eye.SpinSeen[revived];
-        eye.SpinResume[revived] = 15; // up at 15 degrees, then the beam reaches her at 20: hit
-        Assert.True(RaidTrialsService.SweptAlongTheWay(eye, revived, 12.9f, 25.8f));
+        Assert.True(RaidTrialsService.SweptAlongTheWay(eye, revived, 12.9f, 25.8f)); // judged again from then on: hit at 20
+        eye.SpinResume.Add(revived); // up again only after the beam ended, standing on its last line: not hit
+        (revived.Position.X, revived.Position.Z) = (0, 10);
+        Assert.False(RaidTrialsService.SweptAlongTheWay(eye, revived, 180, 180, over: true));
     }
 
     /// <summary>A raid entered alone (test aid), its battle started and its boss fighting the player beside it.</summary>
