@@ -73,6 +73,9 @@ internal sealed class TrialUnit
     public long SpinStartMs { get; set; }
     public long SpinEndMs { get; set; }
     public float SpinCheckedAngle { get; set; }
+    /// <summary>The players who saw the beam fire (the effect is played once): only they can be swept, each judged
+    /// along the way it walked since the last check (where it stood then).</summary>
+    public Dictionary<GameSession, (float X, float Z)> SpinSeen { get; } = [];
 }
 
 /// <summary>

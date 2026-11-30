@@ -326,6 +326,29 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 2, 35, 3, 50, 30));
         Assert.False(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 2, 35, 3, 70, 50));
         Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 60, 100, 2, 35, 3, 70, 50));
+
+        // A player who keeps 10 degrees behind a turning beam (10 m out, 3 m wide: 8.6 degrees of half width) is never in
+        // it: the turn and the walk are judged together, not the whole arc against where the walk ended.
+        var spin = new ReconstructedDungeons.TrialObject(SyntheticNpc, new ReconstructedDungeons.TrialPlace([], [], 0, false, false, false, 0, 0, 0, 0, 0),
+            [], false, 0, false, ReconstructedDungeons.TrialUse.None, false, 0, 0, null)
+        { Spin = new(0, [], 0, 1, 180, 35, 3) };
+        var eye = new TrialUnit
+        {
+            Unit = new SceneActorUnit { Uid = 1, SceneEntry = 1, X = 0, Z = 0, Face = 0, NpcId = 1, Point = 0, EntityType = 4, Camp = 0, Name = "" },
+            Spec = spin,
+        };
+        var runner = new GameSession(null!, null!);
+        (float X, float Z) At(float deg) => (10 * MathF.Sin(deg * MathF.PI / 180), 10 * MathF.Cos(deg * MathF.PI / 180));
+        eye.SpinSeen[runner] = At(-10);
+        runner.Position.X = At(2.9f).X;
+        runner.Position.Z = At(2.9f).Z;
+        Assert.False(RaidTrialsService.SweptAlongTheWay(eye, runner, 0, 12.9f));
+        Assert.True(RaidTrialsService.SpinBeamHit(0, 0, 0, 0, 12.9f, 1, 35, 3, At(2.9f).X, At(2.9f).Z)); // the old whole-arc check would
+        eye.SpinSeen[runner] = At(20); // standing ahead of the beam as it turns onto her
+        runner.Position.X = At(20).X;
+        runner.Position.Z = At(20).Z;
+        Assert.True(RaidTrialsService.SweptAlongTheWay(eye, runner, 12.9f, 25.8f));
+        Assert.False(RaidTrialsService.SweptAlongTheWay(eye, new GameSession(null!, null!), 0, 180)); // never saw it fire
     }
 
     /// <summary>A raid entered alone (test aid), its battle started and its boss fighting the player beside it.</summary>
@@ -1011,15 +1034,26 @@ public sealed class RaidTrialTests : IAsyncLifetime
         await using var alice = await InWorld("Alice");
         var (instance, pharaoh) = await RaidFight(alice, 50103, 1, 3120701, 4370000);
         long max = MaxHp(alice);
+        Pace(50); // a 5 s window: time for four real hits
         await Gm(alice, "!raidtrial 1");
         Assert.Equal("Alice", (await Tip(alice, 4370001)).ParamList[1].Params[0]); // "Your teammate Alice is trapped"
         await UntilBuff(alice, 4370501); // the Shroud (immobilized)
         Assert.True(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Session(alice).Buffs.Any(b => b.ConfigId == 4370501 && b.StateOrdinal == 21))));
         var coffin = Assert.Single(await UntilInRoom<MonsterUnit>(instance, m => m.Template.NpcId == 4370002 && !m.Dead));
+        // Four hits per player break it, whatever the damage: four real hits from full health, a quarter each.
+        for (int hit = 1; hit <= 4; hit++)
+        {
+            await OnLoop(() => { var me = Session(alice); (me.SwingLockUntilMs, me.SkillCast, me.Attack) = (0, null, null); return Task.CompletedTask; }); // the swing has passed
+            await Strike(alice, coffin);
+            var landed = (await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, h => h.Dsts.Any(d => d.DstID == coffin.Uid)))
+                .Dsts.Single(d => d.DstID == coffin.Uid);
+            Assert.Equal((coffin.Template.MaxHp + 3) / 4, landed.Damage);
+            Assert.Equal(hit == 4, landed.IsDead);
+        }
         await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SrcID == coffin.Uid && u.SkillID == 4377501); // coffin sinks (show 43722)
-        await Break(alice, coffin);
         await UntilBuffGone(alice, 4370501);
 
+        Pace(10);
         await Gm(alice, "!raidtrial 2");
         await Tip(alice, 4370002);
         var pyramids = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4370003, 4);

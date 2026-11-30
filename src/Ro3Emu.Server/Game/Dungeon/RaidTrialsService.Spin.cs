@@ -43,6 +43,8 @@ public sealed partial class RaidTrialsService
         o.SpinSpeed = angleSpeed;
         o.SpinCheckedAngle = 0f;
         o.SpinActive = true;
+        o.SpinSeen.Clear();
+        foreach (var p in Fighters(a)) o.SpinSeen[p] = (p.Position.X, p.Position.Z); // a player who loads in later never saw it
         var turning = new ContinueTurningInfo
         {
             Face = o.SpinStartFace,
@@ -60,7 +62,9 @@ public sealed partial class RaidTrialsService
     }
 
     /// <summary>Each tick (and once as the window closes): advances every active spinning beam's facing and punishes any
-    /// fighter swept by one of its arms since the previous check, at most once per trial.</summary>
+    /// player who saw it fire and whom one of its arms swept since the previous check, at most once per trial. The turn
+    /// and the player's walk are judged together in steps of at most <see cref="SpinStepDegrees"/>, so a player who keeps
+    /// just behind a beam is not caught by the arc it already cleared.</summary>
     private async Task TrialSpinsAsync(Attempt a, TrialRun run)
     {
         if (run.Over) return;
@@ -71,20 +75,41 @@ public sealed partial class RaidTrialsService
         var caught = new List<GameSession>();
         foreach (var o in spinners)
         {
-            var spin = o.Spec.Spin!;
             float elapsedSec = Math.Clamp(now - o.SpinStartMs, 0, Math.Max(0, o.SpinEndMs - o.SpinStartMs)) / 1000f;
             float curDelta = o.SpinSpeed * elapsedSec;
-            float prevDelta = o.SpinCheckedAngle;
             o.Unit.Face = NormalizeAngle(o.SpinStartFace + curDelta);
             foreach (var p in fighters)
-                if (!run.Swept.Contains(p) && !caught.Contains(p) && SpinBeamHit(o.Unit.X, o.Unit.Z, o.SpinStartFace,
-                    prevDelta, curDelta, spin.Beams, spin.Length, spin.Width, p.Position.X, p.Position.Z))
+                if (!run.Swept.Contains(p) && !caught.Contains(p) && SweptAlongTheWay(o, p, o.SpinCheckedAngle, curDelta))
                     caught.Add(p);
             o.SpinCheckedAngle = curDelta;
         }
         if (caught.Count == 0 || !TrialLive(a, run)) return;
         run.Swept.UnionWith(caught);
         await TrialOutcomeAsync(a, run, run.Trial.Fail with { Who = Who.Failing }, caught, fighters, 1);
+    }
+
+    /// <summary>The largest turn judged against one point of a player's walk (inferred: well under a beam's angular half
+    /// width at the arena's reach).</summary>
+    private const float SpinStepDegrees = 1;
+
+    /// <summary>Whether a player who saw the beam fire was swept between two checks: the beam's turn and the player's walk
+    /// from where it stood at the last check, cut into matching steps.</summary>
+    internal static bool SweptAlongTheWay(TrialUnit o, GameSession p, float prevDelta, float curDelta)
+    {
+        if (!o.SpinSeen.TryGetValue(p, out var from)) return false;
+        var spin = o.Spec.Spin!;
+        float x = p.Position.X, z = p.Position.Z;
+        o.SpinSeen[p] = (x, z);
+        int steps = Math.Max(1, (int)MathF.Ceiling(MathF.Abs(curDelta - prevDelta) / SpinStepDegrees));
+        for (int i = 1; i <= steps; i++)
+        {
+            float t0 = (i - 1f) / steps, t1 = (float)i / steps;
+            float px = from.X + (x - from.X) * t1, pz = from.Z + (z - from.Z) * t1;
+            if (SpinBeamHit(o.Unit.X, o.Unit.Z, o.SpinStartFace, prevDelta + (curDelta - prevDelta) * t0,
+                    prevDelta + (curDelta - prevDelta) * t1, spin.Beams, spin.Length, spin.Width, px, pz))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>Sends a WarningRange effect (31119) centered on a trial object at its current facing.</summary>
