@@ -292,7 +292,7 @@ public sealed partial class TalentProcs
     private readonly SkillService _skills;
     private readonly GameLoop _loop;
     private readonly ConditionalWeakTable<GameSession, Dictionary<long, long>> _readyAt = [];
-    private readonly Dictionary<long, SkillConfig?> _procRows = [];
+    private readonly Dictionary<(long Id, long Level), SkillConfig?> _procRows = [];
     private readonly Dictionary<(long Row, long Buff), JsonElement> _describedHits = [];
 
     // A test can fix each ten-thousandth roll without changing the production probability.
@@ -458,7 +458,7 @@ public sealed partial class TalentProcs
                 continue;
             }
             if (BuffConfig.Get(_data, buff)?.LogicData is not { } logic || rule.Logic >= logic.Length) continue;
-            if (ProcRow(logic[rule.Logic]) is not { } row || target.Hp <= 0) continue;
+            if (ProcRow(logic[rule.Logic], cast) is not { } row || target.Hp <= 0) continue;
             await _combat.CastExtraAsync(s, row.Row, Targets(s, rule, description, row, target, processed));
         }
     }
@@ -481,12 +481,20 @@ public sealed partial class TalentProcs
         DescribedHit(trigger, buff, (long)(Value(description, ratio) * 100), rule.Flat is int flat ? (long)Value(description, flat) : 0,
             rule.Element);
 
-    /// <summary>_kLogicData's first value: a SkillConfig row, or a skill group (Double Counter's 11127) at its level 1.</summary>
-    private SkillConfig? ProcRow(long id)
+    /// <summary>_kLogicData's first value: a SkillConfig row, or a skill group at its level 1; a group that repeats the
+    /// triggering skill (the script of the trigger or of its group's mode-0 row: Bowling Bash's mode 1 is BowlingBashBD01)
+    /// at that skill's level. Double Counter's 11127 "cast it one Extra time" repeats Bowling
+    /// Bash: its text links skill/1110410, Bowling Bash Lv. 10, and 11127 has the same ten levels and numbers (inferred).</summary>
+    private SkillConfig? ProcRow(long id, SkillConfig? trigger = null)
     {
-        if (_procRows.TryGetValue(id, out var cached)) return cached;
-        return _procRows[id] = SkillConfig.Get(_data, id) is { } row ? row
-            : SkillConfig.All(_data).Where(r => r.SkillId == id && r.Mode == 0).OrderBy(r => r.Level).Cast<SkillConfig?>().FirstOrDefault();
+        if (SkillConfig.Get(_data, id) is { } row) return row;
+        var levels = SkillConfig.All(_data).Where(r => r.SkillId == id && r.Mode == 0).OrderBy(r => r.Level).ToArray();
+        string script = levels.Length > 0 ? levels[0].ScriptLogic : "";
+        bool repeats = trigger is { } t && script.Length > 0
+            && (script == t.ScriptLogic || script == SkillConfig.Get(_data, t.SkillId * 100 + 1)?.ScriptLogic);
+        long level = repeats ? trigger!.Value.Level : 1;
+        if (_procRows.TryGetValue((id, level), out var cached)) return cached;
+        return _procRows[(id, level)] = levels.Where(r => r.Level == level).Concat(levels).Cast<SkillConfig?>().FirstOrDefault();
     }
 
     private List<MonsterUnit> Targets(GameSession s, Rule rule, string[] description, SkillConfig row, MonsterUnit target,

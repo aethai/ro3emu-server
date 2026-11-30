@@ -568,8 +568,13 @@ public sealed partial class CombatEffectsService
     /// and + 79 (Silence: 9023 kind 6, 9065 kind 56, 9084 kind 85). (inferred) A cleanse removes the copies too. A buff with
     /// _iDisperse 0 stays, as for a dispel (BuffService.DispelControlsAsync): a boss's Frozen 4115501 is one.</summary>
     internal static bool Cleanses(int[] kinds, BuffConfig buff) =>
-        buff.Type == 2 && buff.Disperse != 0
-        && buff.BuffCategory is [var kind, ..] && kinds.Any(k => kind == k || kind == k + 50 || kind == k + 79);
+        buff.Type == 2 && buff.Disperse != 0 && OfKind(kinds, buff);
+
+    private static bool OfKind(int[] kinds, BuffConfig buff) =>
+        buff.BuffCategory is [var kind, ..] && kinds.Any(k => kind == k || kind == k + 50 || kind == k + 79);
+
+    /// <summary>A Poisoned debuff or one of its copies (903001 kind 1, 907201 kind 51, 909101 kind 80), whether or not it can be dispelled.</summary>
+    internal static bool Poisons(BuffConfig buff) => buff.Type == 2 && OfKind([PoisonedKind], buff);
 
     /// <summary>
     /// An extra cast of a SkillConfig row on monsters the caller chose, through the ordinary effect path (damage, kills,

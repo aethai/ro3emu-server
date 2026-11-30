@@ -47,6 +47,29 @@ public sealed partial class SkillCombatTests
         Assert.Equal(1, strikes());
     }
 
+    /// <summary>Shield Defense (halo buff 1161602): "When an enemy in front of you Deals DMG to you, trigger [Spear Auto Counter]",
+    /// once every 0.5 s, cutting Shield Defense's cooldown by 0.5 s. An enemy behind triggers nothing.</summary>
+    [ClientDataTheory]
+    [InlineData(90f, 1)]
+    [InlineData(270f, 0)]
+    public async Task ShieldDefenseCountersAnEnemyInFront(float face, int expected)
+    {
+        await using var alice = await InWorld("Alice");
+        await Gm("alice", "!job 1400");
+        var (target, p, strikes) = await ReactionSetup("alice", 1161602);
+        long cdEnd = await Loop.InvokeAsync(() =>
+        {
+            p.Face = face; // the target stands at +X: Face 90 looks at it
+            p.Combat.SkillCds[11613] = p.NowMs + 20_000;
+            return Task.FromResult(p.Combat.SkillCds[11613]);
+        });
+        await Hit(p, target);
+        await Hit(p, target);
+        Assert.Equal(expected, strikes());
+        long left = await Loop.InvokeAsync(() => Task.FromResult(p.Combat.SkillCds.GetValueOrDefault(11613)));
+        Assert.Equal(cdEnd - 500 * expected, left);
+    }
+
     [ClientDataFact] // Death Bound names enemy players; a monster's hit does nothing
     public async Task DeathBoundIgnoresAMonster()
     {

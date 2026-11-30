@@ -38,6 +38,10 @@ public sealed partial class BuffService
 
     /// <summary>Praefatio 1430201: "grants them Immunity to up to ${3} [Status Effect] and [Movement Restriction] effects".</summary>
     private const int PraefatioGroup = 14302;
+
+    /// <summary>Detoxify's buff 1501101 (5 s, _kBuffCategory [23], which other buffs carry too): "Immune to [Poisoned]"
+    /// (10220300858). It used to end only a running poison; a new one still landed.</summary>
+    private const int DetoxifyGroup = 15011;
     private const long PraefatioSkill = 1430200;
     private readonly Dictionary<ulong, int> _immunityCharges = [];
 
@@ -86,6 +90,7 @@ public sealed partial class BuffService
         bool displacement = GameData.Int(incoming, "_iBuffID") is KnockBackGroup or KnockUpGroup;
         // Chimera's charge also carries control immunity (category 20), but it is spent per application instead.
         bool slow = categories.Contains(SlowCategory), stun = categories.Contains(StunCategory);
+        bool poison = CombatEffectsService.Poisons(new BuffConfig(incoming));
         return active.Any(b => b.ExpireMs > now
             && _data.Row("BuffConfig", b.ConfigId) is { } row && GameData.Int(row, "_iBuffID") != ControlChargeGroup
             && GuardianPetRules.Numbers(row, "_kBuffCategory") is var held
@@ -93,7 +98,8 @@ public sealed partial class BuffService
                 || control && held.Contains(ControlImmunityCategory)
                 || displacement && (held.Contains(DisplacementImmunityCategory) || b.ConfigId / 100 == EddgaGroup)
                 || slow && b.ConfigId / 100 is BerserkGroup or MoonlightFlowerGroup
-                || stun && b.ConfigId / 100 == OrcHeroGroup));
+                || stun && b.ConfigId / 100 == OrcHeroGroup
+                || poison && b.ConfigId / 100 == DetoxifyGroup));
     }
 
     /// <summary>SpecialStatusConfig 22 Endure "免疫击退、击飞、僵直" and 23 control immunity, whose text lists knockback and launch too: nothing moves a holder.</summary>
