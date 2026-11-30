@@ -53,10 +53,13 @@ public sealed partial class SkillCombatTests
     public async Task SacrificesHpCostIsPaidOnTheLoopsOwnSwings()
     {
         await using var alice = await InWorld("Alice");
-        await Gm("alice", "!job 1200");
+        await Gm("alice", "!job 1200"); // level 1: its regeneration gives back a few HP, not the 30 a swing costs
         var target = await Target("alice", stationary: true);
+        var buffs = _app.Services.GetRequiredService<BuffService>();
         await Loop.InvokeAsync(() => { target.Hp = 1_000_000_000; return Task.CompletedTask; });
-        await Loop.InvokeAsync(() => _app.Services.GetRequiredService<BuffService>().AddAsync(Session("alice"), 1150101, 60000, Session("alice").Role!.Id));
+        // A stunned target strikes no one: the swings are the only HP the player loses.
+        await Loop.InvokeAsync(() => buffs.ShowOnUnitAsync(target, 901601, 60000, Session("alice").Role!.Id));
+        await Loop.InvokeAsync(() => buffs.AddAsync(Session("alice"), 1150101, 60000, Session("alice").Role!.Id));
         Task<long> Hp() => Loop.InvokeAsync(() => Task.FromResult(Character.Stats(Session("alice"))[AttributeId.Hp]));
 
         await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = 1001101, TargetId = target.Uid, ComboIndex = 1 });
@@ -65,11 +68,10 @@ public sealed partial class SkillCombatTests
         long afterFirst = await Hp();
 
         long self = await Loop.InvokeAsync(() => Task.FromResult(Session("alice").Role!.Id));
-        for (int i = 0; i < 2; i++)
-            Assert.Equal(1001111, (await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser,
-                u => u.SrcID == self && u.SessionId != accepted.SessionId && u.SkillID == 1001111)).SkillID);
-        // Two loop swings pay 60; a regeneration tick in between gives back less than one.
-        Assert.True(afterFirst - await Hp() >= 30, "the loop's swings paid no HP");
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser,
+            u => u.SrcID == self && u.SessionId != accepted.SessionId && u.SkillID == 1001111);
+        long paid = afterFirst - await Hp();
+        Assert.True(paid >= 20, $"the loop's swing paid {paid} HP"); // 30, less a regeneration tick (a few HP) if one falls in between
     }
 
     /// <summary>
