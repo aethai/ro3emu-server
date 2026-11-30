@@ -39,6 +39,7 @@ public sealed partial class RaidTrialsService
         if (durationMs <= 0) return;
         float angleSpeed = sign * spin.Degrees * 1000f / durationMs;
         o.SpinStartMs = now;
+        o.SpinCheckedMs = now;
         o.SpinEndMs = run.EndsAtMs;
         o.SpinSpeed = angleSpeed;
         o.SpinCheckedAngle = 0f;
@@ -91,10 +92,13 @@ public sealed partial class RaidTrialsService
                 o.SpinResume.Add(down);
             }
             bool over = now >= o.SpinEndMs;
+            // Of the walks since the last check, only the part before the beam ended counts (a late verdict included).
+            float walkShare = over && now > o.SpinCheckedMs ? Math.Clamp((o.SpinEndMs - o.SpinCheckedMs) / (float)(now - o.SpinCheckedMs), 0, 1) : 1;
             foreach (var p in fighters)
-                if (!run.Swept.Contains(p) && !caught.Contains(p) && SweptAlongTheWay(o, p, o.SpinCheckedAngle, curDelta, over))
+                if (!run.Swept.Contains(p) && !caught.Contains(p) && SweptAlongTheWay(o, p, o.SpinCheckedAngle, curDelta, over, walkShare))
                     caught.Add(p);
-            o.SpinCheckedAngle = curDelta;
+            (o.SpinCheckedAngle, o.SpinCheckedMs) = (curDelta, now);
+            if (over) o.SpinActive = false; // its last stretch is judged: never again
         }
         if (caught.Count == 0 || !TrialLive(a, run)) return;
         run.Swept.UnionWith(caught);
@@ -120,12 +124,14 @@ public sealed partial class RaidTrialsService
 
     /// <summary>Whether a player who saw the beam fire was in it at some moment between two checks: the beam's turn and
     /// the player's walk from where it stood at the last check, both taken at the same moments.</summary>
-    internal static bool SweptAlongTheWay(TrialUnit o, GameSession p, float prevDelta, float curDelta, bool over = false)
+    internal static bool SweptAlongTheWay(TrialUnit o, GameSession p, float prevDelta, float curDelta, bool over = false,
+        float walkShare = 1)
     {
         if (!o.SpinSeen.TryGetValue(p, out var from)) return false;
         var spin = o.Spec.Spin!;
-        float x = p.Position.X, z = p.Position.Z;
-        o.SpinSeen[p] = (x, z);
+        o.SpinSeen[p] = (p.Position.X, p.Position.Z);
+        // Where the walk had got to when the beam ended (all of it while the beam still turns).
+        float x = from.X + (p.Position.X - from.X) * walkShare, z = from.Z + (p.Position.Z - from.Z) * walkShare;
         if (o.SpinResume.Contains(p))
         {
             if (over) return false; // back up only once the beam was gone: it stays flagged for any later look too

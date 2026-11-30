@@ -79,6 +79,8 @@ internal sealed class TrialUnit
     /// <summary>Players who were down since the last check (dead when it fired, seen down, or fallen in between): judged
     /// again only from the moment they are seen up, never for the turn behind them, and not at all once it is over.</summary>
     public HashSet<GameSession> SpinResume { get; } = [];
+    /// <summary>When the beam was last judged (the players' walks since then are taken up to the beam's end at most).</summary>
+    public long SpinCheckedMs { get; set; }
 }
 
 /// <summary>
