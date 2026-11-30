@@ -549,13 +549,16 @@
         "ChatConfig 5005 'A teammate is trapped inside a Bell! Hurry and smash the Bell!', 5007 'Focus on the charged Bell and smash it!', 5006 'Moonlight Flower is preparing to select a target. Stay out of the moonlight!', 5008 'Prioritize avoiding the charged Bells! They'll explode sooner'.",
         "TenChallengeHandbookIDConfig 1050801 Hidden Bell (destroy the Bell that was initially charged), 1050802 Cat and Mouse (moonlight spotlights punish the exposed), 1050803 Nowhere to Hide (charged bells explode first).",
         "NPCConfig 4380002 Moonlight Flower Bell Cage (with an HP bar), 4380004 Riddle Bell, 4380006 Spotlight Projectile (fx_moonlight_skill5), 4380008 Four-Corner Bells; BuffConfig 4380001 Charged Bell, 4382301 a target marker, 4381901 Blind; skills 4380501 Bell Cage ('traps one player inside a Bell, then attacks the Bell'), 4380601 Bell Charge Shuffle, 4380701 Spotlight Game, 4380801 Four-Corner Bell.",
-        "Scene editor sc_pm_pve5paydun_001_dg01: points 21-23 in a row beside the boss point 19 (the shuffle bells), 24-27 a diamond around it (the four-corner bells)."
+        "Scene editor sc_pm_pve5paydun_001_dg01: points 21-23 in a row beside the boss point 19 (the shuffle bells), 24-27 a diamond around it (the four-corner bells).",
+        "Skill shows: Bell Charge Shuffle 43806 has the displacement EffectData 4380616 (m_bMovement, 500 ms) the bells trade places on and the bell glow 4380649 (fx_moonlight_skill_zhong_buff_01, 10.2 s); Spotlight Game 43807 runs 11.6 s (Skill5_1); Four-Corner Bell 43808 has the warning circle fx_moonlight_skill4_yujingquan twice, 4380878 for 6 s and 4380877 for 12 s, and the charged bell's start glow 4380876 (fx_moonlight_skill4_zhong_start, 6 s). NPCConfig 4380006 is a bullet unit (_iNPCType 10, unit 33129, _iSpeed 400), which the client moves by the movement sync. BuffConfig 4380001 Charged Bell shows nothing by itself (_iShowIcon 0, no keep effect).",
+        "Guide 1050802 Cat and Mouse: the spotlights move at random; 1050803 Nowhere to Hide: two random bells are charged.",
+        "Live footage (the gameplay video of issue #774): after 5006 the field goes dark and a dozen golden spotlights wander over it for about 20 s; after 5008 a first set of red circles goes off under some bells and a second set under the rest some seconds later."
       ],
       "guessed": [
         "Bell Cage 25 s in and every 60 s: one random player is marked and a cage stands on them; 4 hits per player break it within 12 s, else the marked player takes 60%.",
-        "Hidden Bell 45 s in and every 60 s: three Riddle Bells at points 21-23, one shows the Charged Bell glow for 4 s (the shuffle is not animated: remember it); 3 hits per player break a bell; the charged one broken within 15 s solves it, else everyone takes 40%.",
-        "Moonlight 65 s in and every 60 s: a spotlight under every player; still within 3 m after 4 s: 35% and Blind for 3 s.",
-        "Charged bells 85 s in and every 60 s: the four-corner bells at 24-27; within 6 m of one after 6 s: 40%."
+        "Hidden Bell 45 s in and every 60 s: three Riddle Bells at points 21-23, the charged one glowing (4380649, 10.2 s, so it can be followed through the shuffle), then five times every 1.5 s from 4 s two of them trade places in view (4380616, 500 ms); 3 hits per player break a bell; the charged one broken within 15 s solves it, else everyone takes 40%.",
+        "Moonlight 65 s in and every 60 s: Moonlight Flower holds her Spotlight Game (4380701) for 20 s (the footage's dozen spotlights wander about that long) while two sets of spotlights (two per player each, three to seven) set out from points 21-27, each hunting its player: every 2 s it walks toward a random spot within 6 m of the player, at 4 m/s (_iSpeed 400); a player one reaches (3 m) takes 35% and Blind for 3 s, once a trial. The darkness is left to the show's own gfx (fx_moonlight_skill5_03); in our client it only dims the field, not the full black of the footage.",
+        "Charged bells 85 s in and every 60 s: the four-corner bells at 24-27, two of them charged (the Charged Bell buff, the start glow 4380876 and the 6 s circle 4380878) and the others with the 12 s circle 4380877; the charged ones go off after 6 s, the others after 12 s; within 6 m of a bell when it goes off: 40%, each time."
       ],
       "trials": [
         {
@@ -576,7 +579,8 @@
           "start": { "firstMs": 45000, "everyMs": 60000 },
           "tips": [5007],
           "windowMs": 15000,
-          "objects": [ { "npc": 4380004, "monster": true, "hits": 3, "chosen": true, "markBuff": 4380001, "markMs": 4000, "at": { "points": [21, 22, 23] } } ],
+          "objects": [ { "npc": 4380004, "monster": true, "hits": 3, "chosen": true, "markBuff": 4380001, "markMs": 4000, "chosenGfx": 4380649, "at": { "points": [21, 22, 23] },
+            "shuffle": { "startMs": 4000, "swaps": 5, "everyMs": 1500, "skill": 4380601, "effect": 4380616, "moveMs": 500 }, "why": "the bells trade places in view" } ],
           "rule": "kill",
           "radius": 3,
           "fail": { "who": "all", "hpPercent": 40, "skill": 4380601, "why": "the charged bell goes off" }
@@ -586,8 +590,13 @@
           "why": "tip 5006 and the guide's Cat and Mouse",
           "start": { "firstMs": 65000, "everyMs": 60000 },
           "tips": [5006],
-          "windowMs": 4000,
-          "objects": [ { "npc": 4380006, "at": { "onPlayers": true }, "why": "a spotlight under every player" } ],
+          "windowMs": 20000,
+          "boss": { "hold": true, "show": 4380701 },
+          "objects": [
+            { "npc": 4380006, "at": { "points": [21, 22, 23, 24, 25, 26, 27], "perPlayer": 2, "min": 3, "max": 7 },
+              "chase": { "everyMs": 2000, "speed": 4, "wander": 6 }, "why": "the spotlights hunting the players" },
+            { "npc": 4380006, "at": { "points": [21, 22, 23, 24, 25, 26, 27], "perPlayer": 2, "min": 3, "max": 7 },
+              "chase": { "everyMs": 2000, "speed": 4, "wander": 6 }, "why": "a second set, so a full party faces a dozen" } ],
           "rule": "avoid",
           "radius": 3,
           "fail": { "who": "failing", "hpPercent": 35, "skill": 4380701, "buff": 4381901, "buffMs": 3000 }
@@ -597,8 +606,9 @@
           "why": "tip 5008 and the guide's Nowhere to Hide",
           "start": { "firstMs": 85000, "everyMs": 60000 },
           "tips": [5008],
-          "windowMs": 6000,
-          "objects": [ { "npc": 4380008, "at": { "points": [24, 25, 26, 27] } } ],
+          "windowMs": 12000,
+          "objects": [ { "npc": 4380008, "at": { "points": [24, 25, 26, 27] },
+            "fuse": { "count": 2, "buff": 4380001, "atMs": 6000, "early": 4380878, "late": 4380877, "glow": 4380876 }, "why": "the charged bells go off first" } ],
           "rule": "avoid",
           "radius": 6,
           "fail": { "who": "failing", "hpPercent": 40, "skill": 4380801 }

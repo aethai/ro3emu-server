@@ -54,6 +54,17 @@ internal sealed class TrialUnit
     public float Travelled { get; set; }
     /// <summary>How far along its lane collision checks have already scanned (metres), so movement ticks never skip a crossing.</summary>
     public float CheckedTravelled { get; set; }
+    /// <summary>A hunting object's player and its walk under way: from (FromX, FromZ) along (DirX, DirZ) at Speed m/s,
+    /// from StartMs until EndMs.</summary>
+    public GameSession? Hunted { get; set; }
+    public float FromX { get; set; }
+    public float FromZ { get; set; }
+    public float DirX { get; set; }
+    public float DirZ { get; set; }
+    public long StartMs { get; set; }
+    public long EndMs { get; set; }
+    /// <summary>One of the objects that go off early (a charged bell).</summary>
+    public bool Early { get; set; }
 }
 
 /// <summary>

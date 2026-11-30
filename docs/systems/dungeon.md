@@ -89,7 +89,14 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   costs the players the failure share at once (all arrivals of a trial together at most the outcome's cap). A boss
   marked `invulnerable` takes no damage while the trial runs; when that trial starts at an HP threshold, the hit that
   crosses it lands and leaves the boss invulnerable and alive at once (`MonsterUnit.Wound`, on every damage path, over
-  time too), and that trial starts before any other, gap or not.
+  time too), and that trial starts before any other, gap or not. A `chase` object (a bullet unit) walks toward its
+  player (dealt out in turn, another when theirs is down or gone) every `everyMs` at `speed` m/s, aiming within `wander`
+  metres of them, and a player one reaches is caught at once, once a trial; viewers are sent the rest of its walk.
+  A `shuffle` makes two of the spec's objects trade places, `swaps` times every `everyMs` from `startMs`, on the
+  skill's displacement effect (31112); `chosenGfx` lights the chosen object so it can be followed. A `fuse` gives `count`
+  of the objects a buff, the `glow` and the `early` circle and sets them
+  off at `atMs`, the others carrying the `late` circle go off when the window closes; each blast judges the trial's
+  radius around it.
 - Rules judged when the window closes: per player `stand` (inside an object, of your colour), `avoid` (outside every
   object's circle or lane), `shelter` (behind an object as seen from the boss), `guard` (a marked player with a carrier
   beside), `spread` (a marked player with nobody beside); for the party `occupy` (every object at once), `collect`
@@ -174,14 +181,18 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   trapped inside a Bell! Hurry and smash the Bell!'; skill 4380501 'Traps one player inside a Bell, then attacks the
   Bell'): 25 s in and every 60 s one random player is marked (4382301) and the Bell Cage 4380002 stands on them; 4 hits
   per player break it within 12 s, else the marked player takes 60% as 4380501. **Hidden Bell** (tip 5007; guide
-  1050801; skill 4380601): 45 s in and every 60 s three Riddle Bells 4380004 stand at points 21-23 beside her, one shows
-  Charged Bell 4380001 for 4 s; breaking that one (3 hits per player) within 15 s solves it, else everyone takes 40%.
-  **Moonlight** (tip 5006; guide 1050802 Cat and Mouse): 65 s in and every 60 s a Spotlight Projectile 4380006 lands
-  under every player; whoever is still within 3 m after 4 s takes 35% as Spotlight Game 4380701 and Blind 4381901 (3 s).
-  **Charged bells** (tip 5008; guide 1050803 Nowhere to Hide): 85 s in and every 60 s the Four-Corner Bells 4380008
-  stand at points 24-27; within 6 m of one after 6 s: 40% as 4380801. Inferred: all timing, hits and damage; the bells
-  do not visibly shuffle (remember the glowing one), the spotlights do not wander, and the second (uncharged) blast of
-  Nowhere to Hide is left out.
+  1050801; skill 4380601): 45 s in and every 60 s three Riddle Bells 4380004 stand at points 21-23 beside her, the
+  charged one glowing (4380649, 10.2 s), then five times every 1.5 s two of them trade places in view on the shuffle's
+  displacement 4380616 (500 ms); breaking the charged one (3 hits per player) within 15 s solves it, else everyone takes
+  40%. **Moonlight** (tip 5006; guide 1050802 Cat and Mouse): 65 s in and every 60 s she holds her Spotlight Game
+  4380701 for 20 s (the darkness is left to its show) while two sets of Spotlight Projectiles 4380006 (two per player
+  each, three to seven) set out from points 21-27 and hunt their players, walking every 2 s toward a random spot within
+  6 m of them at 4 m/s (_iSpeed 400), handed to another player when theirs is down or gone; one that reaches a player (3 m)
+  costs 35% as 4380701 and Blind 4381901 (3 s), once a trial. **Charged bells** (tip 5008; guide 1050803 Nowhere to
+  Hide): 85 s in and every 60 s the Four-Corner Bells 4380008 stand at points 24-27, two of them charged (4380001, the
+  start glow 4380876 and the 6 s circle 4380878), the others with the 12 s circle 4380877; the charged ones go off after 6 s, the others after
+  12 s, and within 6 m of a bell when it goes off costs 40% as 4380801, each time. Inferred: all timing, counts, speeds
+  and damage (the footage shows the darkness with wandering spotlights and the two waves of bells).
 - Golden Thief Bug (five-player raid, sewers 3120401; easy 4300001, normal 4300000): **Sandstorm** (tips 4802 'A
   sandstorm is coming! Use the wormholes to avoid it!' and 4801; guide 1050101 Wormhole, 1050102 Sandstorm): 30 s in and
   every 60 s he burrows (4301801) for 10 s while two storms 4300004 come in from random edge points of the editor's
