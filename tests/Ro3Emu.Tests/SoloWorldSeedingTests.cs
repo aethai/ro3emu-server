@@ -77,8 +77,8 @@ public sealed class SoloWorldSeedingTests
         o.SoloWorld.Fields = [];
     }, dataDir: db);
 
-    /// <summary>Each bot as its profile says: level and job, the skill window open past the first job, a weapon in hand and
-    /// a filled skill bar from level 10, armour on.</summary>
+    /// <summary>Each bot as its profile says: level and job, the skill window open past the first job, its profession's
+    /// recommended stats, a weapon in hand and a filled skill bar from level 10, armour on.</summary>
     private static async Task<(string, int, int)[]> CheckAsync(TestServer server)
     {
         var director = server.Service<BotDirector>();
@@ -87,7 +87,7 @@ public sealed class SoloWorldSeedingTests
         var functions = server.Service<FunctionService>();
         var bots = await server.OnLoopAsync(() => Task.FromResult(director.Online.Select(b => (
             Account: b.Account!, b.Progress!.Level, b.Progress.Career, Skills: functions.IsOpen(b, 10),
-            Weapon: b.Items.Any(i => i.Grid == 1), Worn: b.Items.Count(i => i.Grid > 0), Bar: b.Progress.SkillBar.Count(s => s.Value > 0))).ToArray()));
+            Weapon: b.Items.Any(i => i.Grid == 1), Worn: b.Items.Count(i => i.Grid > 0), Bar: b.Progress.SkillBar.Count(s => s.Value > 0), Stats: b.Progress.Stats.Sum())).ToArray()));
         Assert.Equal(30, bots.Length);
         var index = Enumerable.Range(0, 30).ToDictionary(BotRoster.Account);
         foreach (var bot in bots)
@@ -96,6 +96,7 @@ public sealed class SoloWorldSeedingTests
             Assert.Equal((profile.Level, profile.Career), (bot.Level, bot.Career));
             if (JobConfig.Get(data, bot.Career)!.Value.JobRank < 2) continue;
             Assert.True(bot.Skills, $"{bot.Account} level {bot.Level} has no skill window");
+            Assert.True(bot.Stats > 6, $"{bot.Account} level {bot.Level} job {bot.Career} kept its stats at 1");
             Assert.True(bot.Weapon, $"{bot.Account} level {bot.Level} job {bot.Career} holds no weapon");
             Assert.True(bot.Worn >= 4, $"{bot.Account} level {bot.Level} wears {bot.Worn} pieces");
             Assert.True(bot.Bar > 0, $"{bot.Account} level {bot.Level} job {bot.Career} has an empty skill bar");
