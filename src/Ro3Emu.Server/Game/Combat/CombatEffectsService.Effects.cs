@@ -401,7 +401,7 @@ public sealed partial class CombatEffectsService
         amount = await _buffs.AbsorbAsync(target, amount);
         long shieldDamage = beforeShield - amount;
         long beforeHp = target.Hp;
-        target.Hp = Math.Max(0, beforeHp - amount);
+        amount = target.Wound(amount);
         long effective = beforeHp - target.Hp;
         PetCombatService.RecordGuardianDamage(ctx.Action, target.Uid, amount);
         ctx.Dealt[target] = amount;

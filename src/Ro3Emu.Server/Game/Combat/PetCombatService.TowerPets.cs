@@ -211,7 +211,7 @@ public sealed partial class PetCombatService
                     if (fire is { } extra) damage += Damage(attacker, defender, extra).Damage;
                     foreach (var adjust in MonsterDamageAdjusters.Handlers) damage = adjust(monster, damage, false);
                     long previousHp = monster.Hp;
-                    monster.Hp = Math.Max(0, monster.Hp - damage);
+                    damage = monster.Wound(damage);
                     if (monster.Hp == 0) killed.Add(monster); // reserve before awaited callbacks
                     await SettleMonsterHitAsync(owner, monster, previousHp, damage);
                     hit.Dsts.Add(new DamageInfo

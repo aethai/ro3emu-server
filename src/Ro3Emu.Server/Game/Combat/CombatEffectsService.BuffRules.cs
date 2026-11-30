@@ -160,7 +160,7 @@ public sealed partial class CombatEffectsService
         var defender = MonsterFighter(m);
         long amount = PeriodicAmount(attacker, defender, rule, buff.PileCount);
         long before = m.Hp;
-        m.Hp = Math.Max(0, before - amount);
+        amount = m.Wound(amount);
         bool lethal = m.Hp == 0; // reserved before the awaited settlement, like a skill hit
         try
         {

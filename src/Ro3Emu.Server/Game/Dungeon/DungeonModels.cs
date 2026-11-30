@@ -36,6 +36,8 @@ internal sealed class TrialRun
     public HashSet<GameSession> Swept { get; } = [];
     /// <summary>True once two colliding objects of different colours have exploded in this trial.</summary>
     public bool Collided { get; set; }
+    /// <summary>The walking objects that got to the boss in this trial (their shares are capped together).</summary>
+    public int Arrived { get; set; }
     public bool Over { get; set; }
 }
 

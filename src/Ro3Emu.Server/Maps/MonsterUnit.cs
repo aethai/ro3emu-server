@@ -120,6 +120,27 @@ public class MonsterUnit : WorldUnit
     public bool KeepsDamage { get; set; }
     /// <summary>It never takes a target, so it neither locks nor chases anybody (the siege castle's AIConfig _iCanInBattle 0).</summary>
     public bool StaysOutOfBattle { get; set; }
+    /// <summary>It takes no damage from any source (a raid boss during a protected phase, RaidTrialsService).</summary>
+    public bool Invulnerable { get; set; }
+    /// <summary>HP at or below which a hit leaves it at once <see cref="Invulnerable"/> and alive (a raid boss's protected
+    /// phase about to start, so no burst or damage over time kills it first); 0: none.</summary>
+    public long GuardHp { get; set; }
+
+    /// <summary>Takes <paramref name="damage"/> from its HP, as every damage path does: none while invulnerable, and a hit
+    /// that crosses <see cref="GuardHp"/> lands but leaves it alive and invulnerable. Returns the damage to show.</summary>
+    public long Wound(long damage)
+    {
+        if (Invulnerable || damage <= 0) return 0;
+        long after = Math.Max(0, Hp - damage);
+        if (GuardHp > 0 && after <= GuardHp)
+        {
+            Invulnerable = true;
+            after = Math.Max(1, after);
+            damage = Hp - after;
+        }
+        Hp = after;
+        return damage;
+    }
     public long LastCombatMs { get; set; }
     /// <summary>Boss special-skill scheduler state, created when the boss first engages (MonsterService.BossSkills).</summary>
     public BossSkillRuntime? BossSkills { get; set; }

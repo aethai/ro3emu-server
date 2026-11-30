@@ -66,10 +66,11 @@ public sealed partial class RaidTrialsService
                 raid.ReplayOffset = 0;
                 raid.HpFired.Clear();
                 if (raid.Active is { } stale) await EndTrialAsync(a, stale, judge: false);
+                if (boss != null) (boss.Invulnerable, boss.GuardHp) = (false, 0);
                 raid.EngagedAtMs = 0;
                 return;
             }
-            if (raid.EngagedAtMs == 0) Engaged(raid, now);
+            if (raid.EngagedAtMs == 0) Engaged(raid, boss, now);
             if (raid.Active is { } run)
             {
                 AdvanceSweeps(run);
@@ -78,18 +79,7 @@ public sealed partial class RaidTrialsService
                 await TrialApproachesAsync(a, run);
                 return;
             }
-            if (now < raid.QuietUntilMs) return;
-            int percent = (int)(boss.Hp * 100 / Math.Max(1, boss.Template.MaxHp));
-            for (int i = 0; i < raid.Script.Trials.Count; i++)
-            {
-                var trial = raid.Script.Trials[i];
-                int threshold = trial.Hp.Where(h => percent <= h && !raid.HpFired.Contains((i, h))).DefaultIfEmpty(-1).Max();
-                if (threshold < 0 && now < raid.NextDueMs[i]) continue;
-                // A threshold passes every higher one of the same trial too: one big hit does not queue them up.
-                foreach (int h in trial.Hp.Where(h => percent <= h)) raid.HpFired.Add((i, h));
-                await StartTrialAsync(a, raid, i, boss);
-                return;
-            }
+            await NextTrialAsync(a, raid, boss, now);
         }
         finally
         {
@@ -99,12 +89,45 @@ public sealed partial class RaidTrialsService
 
     private long PacedMs(int ms) => (long)Paced(ms).TotalMilliseconds;
 
-    /// <summary>The fight's clock starts: each timed trial is first due its time after now, the others only at their HP.</summary>
-    private void Engaged(RaidRun raid, long now)
+    /// <summary>The fight's clock starts: each timed trial is first due its time after now, the others only at their HP;
+    /// the boss's next protected phase is armed.</summary>
+    private void Engaged(RaidRun raid, MonsterUnit boss, long now)
     {
         raid.EngagedAtMs = now;
         for (int i = 0; i < raid.Script.Trials.Count; i++)
             raid.NextDueMs[i] = raid.Script.Trials[i].FirstMs > 0 ? now + PacedMs(raid.Script.Trials[i].FirstMs) : long.MaxValue;
+        ArmGuard(raid, boss);
+    }
+
+    /// <summary>The HP of the highest protected phase (an <c>invulnerable</c> trial at an HP threshold) not yet run: a hit
+    /// that crosses it leaves the boss invulnerable and alive until that phase has run (the footage: his bar holds at 20%).</summary>
+    private static void ArmGuard(RaidRun raid, MonsterUnit boss)
+    {
+        int guard = raid.Script.Trials.Select((t, i) => (t, i)).Where(x => x.t.Invulnerable)
+            .SelectMany(x => x.t.Hp.Where(h => !raid.HpFired.Contains((x.i, h)))).DefaultIfEmpty(0).Max();
+        boss.GuardHp = boss.Template.MaxHp * guard / 100;
+    }
+
+    /// <summary>Whether the boss's HP is at or below <paramref name="percent"/> of its maximum (exactly, not rounded down).</summary>
+    private static bool AtOrBelow(MonsterUnit boss, int percent) => boss.Hp * 100 <= (long)percent * boss.Template.MaxHp;
+
+    /// <summary>The next trial due: by its HP threshold or its clock, after the quiet gap; a boss its guard has made
+    /// invulnerable starts its protected phase first, gap or not.</summary>
+    private async Task NextTrialAsync(Attempt a, RaidRun raid, MonsterUnit boss, long now)
+    {
+        bool protectedPhase = boss.Invulnerable;
+        if (now < raid.QuietUntilMs && !protectedPhase) return;
+        for (int i = 0; i < raid.Script.Trials.Count; i++)
+        {
+            var trial = raid.Script.Trials[i];
+            if (protectedPhase && !trial.Invulnerable) continue;
+            int threshold = trial.Hp.Where(h => AtOrBelow(boss, h) && !raid.HpFired.Contains((i, h))).DefaultIfEmpty(-1).Max();
+            if (threshold < 0 && now < raid.NextDueMs[i]) continue;
+            // A threshold passes every higher one of the same trial too: one big hit does not queue them up.
+            foreach (int h in trial.Hp.Where(h => AtOrBelow(boss, h))) raid.HpFired.Add((i, h));
+            await StartTrialAsync(a, raid, i, boss);
+            return;
+        }
     }
 
     private async Task StartTrialAsync(Attempt a, RaidRun raid, int index, MonsterUnit boss)
@@ -119,6 +142,7 @@ public sealed partial class RaidTrialsService
         raid.Active = run;
         raid.NextDueMs[index] = trial.EveryMs > 0 ? now + window + PacedMs(trial.EveryMs) : long.MaxValue;
         LogTrialStart(_log, raid.Script.Key, trial.Name, fighters.Length, boss.Hp, boss.Template.MaxHp);
+        if (trial.Invulnerable) (boss.Invulnerable, boss.GuardHp) = (true, 0);
 
         // Colours: dealt out so that every colour in play is someone's (a shuffled round), or picked up later.
         var colorOf = new Dictionary<GameSession, int>();
@@ -260,7 +284,7 @@ public sealed partial class RaidTrialsService
                     : heldColors.Length > 0 ? heldColors[i % heldColors.Length] : Random.Shared.Next(spec.Npcs.Count);
                 int npc = color >= 0 ? spec.Npcs[color] : spec.Npcs[0];
                 var at = map.Grounded(drawn[i]);
-                var unit = spec.Monster ? await SpawnTrialMonsterAsync(a, boss, npc, at, spec, run.Trial.WindowMs)
+                var unit = spec.Monster ? await SpawnTrialMonsterAsync(a, boss, npc, at, spec, run.Trial)
                     : await AddTrialPropAsync(a, npc, at, spec.Buffs);
                 if (unit == null) continue;
                 var replayStep = run.Trial.Rule == Rule.Compose && run.Trial.Replay is { Pool.Count: > 0 } replay
@@ -321,8 +345,9 @@ public sealed partial class RaidTrialsService
     /// Without an AI of its own (NPCConfig _iAI 0: a bell, a horn, a coffin), or held <c>Still</c>, it stands still and never
     /// strikes back.</summary>
     private async Task<WorldUnit?> SpawnTrialMonsterAsync(Attempt a, MonsterUnit boss, int npc, MapPoint at,
-        ReconstructedDungeons.TrialObject spec, int windowMs)
+        ReconstructedDungeons.TrialObject spec, ReconstructedDungeons.RaidTrial trial)
     {
+        int windowMs = trial.WindowMs;
         if (_monsters.Template(npc) is not { } template || NPCConfig.Get(_data, npc) is not { } row) return null;
         bool still = spec.ApproachMs == 0 && (row.Ai == 0 || spec.Still);
         if (spec.ApproachMs > 0) template = ApproachTemplate(template, at, boss, (int)PacedMs(spec.ApproachMs));
@@ -334,7 +359,7 @@ public sealed partial class RaidTrialsService
         {
             // It walks to the boss and nothing turns it to a fight (inferred).
             monster.StaysOutOfBattle = true;
-            SendToBoss(monster, boss, 1);
+            SendToBoss(monster, boss, trial.Radius);
             return monster;
         }
         if (!still && Fighters(a) is { Length: > 0 } fighters) _monsters.Engage(monster, fighters[Random.Shared.Next(fighters.Length)]);
@@ -411,7 +436,6 @@ public sealed partial class RaidTrialsService
 
     private long TrialDamage(GameSession s, MonsterUnit m, System.Text.Json.JsonElement row, DamageHitResult result, long damage)
     {
-        if (Active(s) is { Raid.Active: { Trial.Invulnerable: true, Over: false } running } && ReferenceEquals(m, running.Boss)) return 0;
         if (!_trialMonsters.TryGetValue(m.Uid, out var entry)) return damage;
         var (a, o) = entry;
         if (a.Raid?.Active is not { } run || !run.Objects.Contains(o)) return damage;
@@ -488,6 +512,11 @@ public sealed partial class RaidTrialsService
         }
         if (run.ShowSession != 0 && (!judge || trial.Success?.Stagger is not > 0)) await _combat.InterruptBossShowAsync(boss, run.ShowSession);
         if (trial.Hold && boss.BusyUntilMs > _loop.NowMs && trial.Success?.StaggerMs is not > 0) boss.BusyUntilMs = _loop.NowMs;
+        if (trial.Invulnerable)
+        {
+            boss.Invulnerable = false;
+            ArmGuard(raid, boss);
+        }
         foreach (var o in run.Objects)
         {
             if (o.Unit is MonsterUnit m) _trialMonsters.TryRemove(m.Uid, out _);
@@ -637,7 +666,7 @@ public sealed partial class RaidTrialsService
             throw new ArgumentException($"list | 1-{raid.Script.Trials.Count} | stop");
         if (raid.Active is { } previous) await EndTrialAsync(a, previous, judge: false);
         if (boss.Target == null) _monsters.Engage(boss, s);
-        if (raid.EngagedAtMs == 0) Engaged(raid, _loop.NowMs);
+        if (raid.EngagedAtMs == 0) Engaged(raid, boss, _loop.NowMs);
         await StartTrialAsync(a, raid, n - 1, boss);
         await GmCommands.ReplyAsync(s, $"Trial {n} '{raid.Script.Trials[n - 1].Name}' started (test aid).");
     }

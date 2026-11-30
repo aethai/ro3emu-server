@@ -53,7 +53,7 @@ public sealed partial class PetCombatService
             && !player.SceneLoading && player.SceneGeneration == generation && player.WorldScene == target.WorldScene;
         var (damage, result) = Damage(CompanionFighter(companion.Template), MonsterFighter(target), row);
         long previousHp = target.Hp;
-        target.Hp = Math.Max(0, target.Hp - damage);
+        damage = target.Wound(damage);
         bool lethal = target.Hp == 0; // reserved before the awaited settlement, as a player's hit does
         await SettleMonsterHitAsync(player, target, previousHp, damage);
         var hit = new SkillHitInfo

@@ -201,9 +201,9 @@ public sealed class RaidTrialTests : IAsyncLifetime
 
     private static readonly int[] SyntheticNpc = [1];
 
-    // A charge runs the lane toward its target and stops short of it, or in front of the first object across the lane.
+    // A charge runs the lane toward its target and stops short of it, or in front of the first object on the lane's line.
     [Fact]
-    public void AChargeStopsInFrontOfTheFirstObjectAcrossItsLane()
+    public void AChargeStopsInFrontOfTheFirstObjectOnItsLane()
     {
         var spec = new ReconstructedDungeons.TrialObject(SyntheticNpc, new ReconstructedDungeons.TrialPlace([], [], 0, false, false, false, 0, 0, 0, 0, 0),
             [], false, 0, false, ReconstructedDungeons.TrialUse.None, false, 0, 0, null);
@@ -213,21 +213,49 @@ public sealed class RaidTrialTests : IAsyncLifetime
             Spec = spec,
         };
         // Open lane: 20 m to the player, the boss stops 1.5 m short.
-        var (ux, uz, stop) = RaidTrialsService.ChargeLane([Pillar(10, 30)], 6, 0, 0, 0, 20)!.Value;
+        var (ux, uz, stop) = RaidTrialsService.ChargeLane([Pillar(10, 30)], 0, 0, 0, 20)!.Value;
         Assert.Equal((0f, 1f), (ux, uz));
         Assert.Equal(18.5f, stop, 3);
         Assert.True(RaidTrialsService.InChargeLane(0, 0, ux, uz, stop + 1.5f, 6, 2.9f, 20)); // the player, and beside her
         Assert.False(RaidTrialsService.InChargeLane(0, 0, ux, uz, stop + 1.5f, 6, 3.1f, 20));
         Assert.False(RaidTrialsService.InChargeLane(0, 0, ux, uz, stop + 1.5f, 6, 0, -1)); // behind the boss
-        // A pillar 12 m out on the lane (or 4 m off its line, within its body and half the lane): he stops 3 m in front.
-        Assert.Equal(9f, RaidTrialsService.ChargeLane([Pillar(0, 12)], 6, 0, 0, 0, 20)!.Value.Stop, 3);
-        Assert.Equal(9f, RaidTrialsService.ChargeLane([Pillar(4, 12), Pillar(-1, 16)], 6, 0, 0, 0, 20)!.Value.Stop, 3);
-        // Beyond the player, behind the boss or well off the lane: no cover.
-        Assert.Equal(18.5f, RaidTrialsService.ChargeLane([Pillar(0, 25), Pillar(0, -5), Pillar(5, 10)], 6, 0, 0, 0, 20)!.Value.Stop, 3);
+        // A pillar 12 m out on the lane's line (its body within 1.5 m of it): he stops 3 m in front of its centre.
+        Assert.Equal(9f, RaidTrialsService.ChargeLane([Pillar(0, 12)], 0, 0, 0, 20)!.Value.Stop, 3);
+        Assert.Equal(9f, RaidTrialsService.ChargeLane([Pillar(1.4f, 12), Pillar(-1, 16)], 0, 0, 0, 20)!.Value.Stop, 3);
+        // Beyond the player, behind the boss, or beside the line (even inside the red lane's 6 m): no cover.
+        Assert.Equal(18.5f, RaidTrialsService.ChargeLane([Pillar(0, 25), Pillar(0, -5), Pillar(2, 10), Pillar(4.4f, 12)], 0, 0, 0, 20)!.Value.Stop, 3);
         // A player hiding 3 m behind the pillar is past where he stops.
-        var (_, _, blocked) = RaidTrialsService.ChargeLane([Pillar(0, 12)], 6, 0, 0, 0, 15)!.Value;
-        Assert.False(RaidTrialsService.InChargeLane(0, 0, 0, 1, blocked + 1.5f, 6, 0, 15));
-        Assert.Null(RaidTrialsService.ChargeLane([], 6, 0, 0, 0.1f, 0.1f));
+        var (_, _, blocked) = RaidTrialsService.ChargeLane([Pillar(0, 12)], 0, 0, 0, 15)!.Value;
+        Assert.False(RaidTrialsService.InChargeLane(0, 0, 0, 1, blocked + 1.5f + 0.25f, 6, 0, 15));
+        Assert.Null(RaidTrialsService.ChargeLane([], 0, 0, 0.1f, 0.1f));
+        // A diagonal lane still takes in the player standing at its end (the reach's rounding slack).
+        var (dx, dz, diagonal) = RaidTrialsService.ChargeLane([], 0, 0, 3, 3)!.Value;
+        Assert.True(RaidTrialsService.InChargeLane(0, 0, dx, dz, diagonal + 1.5f + 0.25f, 6, 3, 3));
+    }
+
+    // Every damage path takes HP through MonsterUnit.Wound: none while invulnerable, and the hit that crosses the guard
+    // lands but leaves the unit alive and invulnerable (a raid boss's protected phase about to start).
+    [Fact]
+    public void AGuardedMonsterTurnsInvulnerableInsteadOfDying()
+    {
+        var boss = new MonsterUnit
+        {
+            Uid = 1,
+            Template = new MonsterTemplate(10001, 1, 10, 0, 1, 1, 0, 0, 1, 0, 0, 100, 1, 1, 1, 1,
+                false, 0, 1000, 5, 10, 0, 1000, 0.1f, 1000, 1, 500),
+            Group = new SpawnGroup(-1, false, 1, 0, [], []),
+            Home = new SpawnPoint(-1, 0, 0, 0, 0, 10001),
+            Hp = 1000, GuardHp = 200,
+        };
+        Assert.Equal(300, boss.Wound(300)); // above the guard: an ordinary hit
+        Assert.Equal((700L, false), (boss.Hp, boss.Invulnerable));
+        Assert.Equal(699, boss.Wound(5000)); // crosses the guard, would kill: lands down to 1 HP, nothing more lands
+        Assert.Equal((1L, true), (boss.Hp, boss.Invulnerable));
+        Assert.Equal(0, boss.Wound(50));
+        Assert.Equal(1, boss.Hp);
+        (boss.Invulnerable, boss.GuardHp) = (false, 0);
+        Assert.Equal(5000, boss.Wound(5000)); // no guard: an overkill shows its whole damage
+        Assert.Equal(0, boss.Hp);
     }
 
     [Fact]
@@ -964,6 +992,8 @@ public sealed class RaidTrialTests : IAsyncLifetime
         await Tip(alice, 4314473);
         var cover = (await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4390004, 6))[0];
         await WalkBehind(alice, cover, baphomet, 3);
+        var lane = await Next(alice, CombatService.SkillEffect, SkillEffectDisplayNotify.Parser, n => n.EffectId == 4391921);
+        Assert.Equal(((long)alice.Self!.Uuid, 4391901L), (lane.TargetId, lane.SkillId)); // her lane, facing her
         var stopped = await ChargeOf(alice);
         Assert.InRange(MathF.Sqrt(Square(stopped.EndPos.X - cover.X) + Square(stopped.EndPos.Z - cover.Z)), 2.5f, 3.5f); // in front of it
         await UntilNoTrial(alice);
@@ -987,8 +1017,8 @@ public sealed class RaidTrialTests : IAsyncLifetime
             && hit.SkillId is 4392801);
     }
 
-    // Baphomet at 20% HP: he takes no damage while his illusions walk to him; one that gets there costs everyone 15%, and
-    // once none is left he can be hurt again.
+    // Baphomet at 20% HP: the hit that takes him there lands, then nothing hurts him while his illusions walk to him; one
+    // that gets there costs everyone 15%, and once none is left he can be hurt again.
     [ClientDataFact]
     public async Task BaphometsIllusionsWalkToHimWhileHeCannotBeHurt()
     {
@@ -996,15 +1026,20 @@ public sealed class RaidTrialTests : IAsyncLifetime
         var (instance, baphomet) = await RaidFight(alice, 50103, 3, 3120901, 4390000);
         long max = MaxHp(alice);
         await Gm(alice, "!hp 999999999");
-        await OnLoop(() => { baphomet.Hp = baphomet.Template.MaxHp * 19 / 100; return Task.CompletedTask; });
+        await OnLoop(() => { baphomet.Hp = baphomet.Template.MaxHp * 20 / 100 + 1; return Task.CompletedTask; });
+        await Strike(alice, baphomet); // crosses 20%: he turns invulnerable and the phase goes first
+        await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, h => h.Dsts.Any(d => d.DstID == baphomet.Uid));
         await Tip(alice, 4314474);
         var illusions = await UntilInRoom<MonsterUnit>(instance, m => m.Template.NpcId == 4390003 && !m.Dead, 2);
         Assert.Equal(2, illusions.Length); // at least two
         Assert.All(illusions, m => Assert.True(m.Template.SpeedCm > 0 && m.March != null && m.StaysOutOfBattle)); // they walk to him
+        float Gap(MonsterUnit m) => MathF.Sqrt(Square(m.X - baphomet.X) + Square(m.Z - baphomet.Z));
+        float before = await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Gap(illusions[1])));
+        await UntilInRoom<MonsterUnit>(instance, m => m.Uid == illusions[1].Uid && Gap(m) < before - 1); // walking in
+        // The hit that crossed 20% landed and left him alive; nothing lands now (MonsterUnit.Wound, every damage path).
         long hp = await Service<GameLoop>().InvokeAsync(() => Task.FromResult(baphomet.Hp));
-        await Strike(alice, baphomet);
-        await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, h => h.Dsts.Any(d => d.DstID == baphomet.Uid));
-        Assert.Equal(hp, await Service<GameLoop>().InvokeAsync(() => Task.FromResult(baphomet.Hp)));
+        Assert.InRange(hp, 1, baphomet.Template.MaxHp * 20 / 100);
+        Assert.True(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(baphomet.Invulnerable)));
 
         // One reaches him; the other is cut down.
         await OnLoop(() =>
@@ -1029,8 +1064,9 @@ public sealed class RaidTrialTests : IAsyncLifetime
 
     private async Task UntilNoTrial(BotClient bot)
     {
-        for (int i = 0; i < 150 && await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Session(bot).DungeonAttempt!.Raid!.Active != null)); i++)
-            await Task.Delay(20);
+        Task<bool> Running() => Service<GameLoop>().InvokeAsync(() => Task.FromResult(Session(bot).DungeonAttempt!.Raid!.Active != null));
+        for (int i = 0; i < 300 && await Running(); i++) await Task.Delay(20);
+        Assert.False(await Running(), "the trial did not end");
     }
 
     private async Task UntilGone(long instance, int npc)

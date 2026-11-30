@@ -108,11 +108,12 @@ public sealed partial class ReconstructedDungeons
     /// activated the circles. <paramref name="StepTip"/> notifies a player when a circle registers.</summary>
     public sealed record TrialReplay(int Tip, int StepTip, long Show, int StepMs, IReadOnlyList<TrialReplayStep> Pool);
 
-    /// <summary>A <see cref="TrialRule.Charge"/> trial's charges: <paramref name="WarnEffect"/> (a rectangle from the boss,
-    /// the trial's width) is drawn toward each marked player in turn, and <paramref name="AtMs"/> after the first warning
-    /// (then every <paramref name="GapMs"/>) the boss dashes down the lane on <paramref name="Skill"/>'s displacement
-    /// effect.</summary>
-    public sealed record TrialCharge(long Skill, int WarnEffect, int AtMs, int GapMs);
+    /// <summary>A <see cref="TrialRule.Charge"/> trial's charges: <paramref name="WarnEffect"/> (a rectangle from the boss
+    /// that keeps facing its target, the trial's width) is drawn toward every marked player at once; charge i starts
+    /// i x <paramref name="GapMs"/> in (its show and lane played again from the second on), takes its aim at
+    /// <paramref name="AimMs"/> (the warning's end) and runs down the lane at <paramref name="AtMs"/> on
+    /// <paramref name="Skill"/>'s displacement effect.</summary>
+    public sealed record TrialCharge(long Skill, int WarnEffect, int AimMs, int AtMs, int GapMs);
 
     /// <summary>
     /// One trial: it starts <paramref name="FirstMs"/> after the boss engages and then every <paramref name="EveryMs"/>, and
@@ -265,7 +266,7 @@ public sealed partial class ReconstructedDungeons
             Collide = t.TryGetProperty("collide", out var collide) ? Outcome(collide) : null,
             Replay = t.TryGetProperty("replay", out var replay) ? Replay(replay) : null,
             Charge = t.TryGetProperty("charge", out var charge) ? new TrialCharge(charge.GetProperty("skill").GetInt64(),
-                Int(charge, "warnEffect"), Int(charge, "atMs"), Int(charge, "gapMs")) : null,
+                Int(charge, "warnEffect"), Int(charge, "aimMs"), Int(charge, "atMs"), Int(charge, "gapMs")) : null,
             Invulnerable = boss.ValueKind == JsonValueKind.Object && Bool(boss, "invulnerable"),
         };
         if (trial.WindowMs <= 0 || trial.FirstMs <= 0 && trial.Hp.Count == 0 || trial.EveryMs is > 0 and < 10000)
@@ -273,7 +274,7 @@ public sealed partial class ReconstructedDungeons
         if (trial.Rule == TrialRule.Compose && trial.Replay is not { Pool.Count: > 0 })
             throw new InvalidOperationException($"Compose trial '{trial.Name}' has no replay pool.");
         if (trial.Rule == TrialRule.Charge && (trial.Charge is not { AtMs: > 0 } charges || trial.Marks <= 0 || trial.Width <= 0
-            || charges.AtMs + (trial.Marks - 1) * charges.GapMs >= trial.WindowMs))
+            || charges.AimMs > charges.AtMs || charges.AtMs + (trial.Marks - 1) * charges.GapMs >= trial.WindowMs))
             throw new InvalidOperationException($"Charge trial '{trial.Name}' needs marks, a width and charges inside its window.");
         return trial;
     }
