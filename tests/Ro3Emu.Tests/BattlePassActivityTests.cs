@@ -192,7 +192,7 @@ public sealed class BattlePassActivityTests : IAsyncLifetime
             ActivityId = 200, BattlePassClaimReward = new BattlePassClaimRewardReq { RewardType = 0, Levels = { 27 } },
         });
         Assert.Equal(0, claim.Result);
-        Assert.Equal(new[] { 27 }, claim.BattlePassClaimReward.ClaimedLevels);
+        Assert.Equal(27, Assert.Single(claim.BattlePassClaimReward.ClaimedLevels));
 
         var items = Service<ItemStore>().Load(Session(alice).Role!.Id);
         Assert.DoesNotContain(items, i => i.Entry == AwardService.BlueCardPlaceholderItemId);

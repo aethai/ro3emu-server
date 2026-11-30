@@ -40,7 +40,7 @@ public sealed class BlueCardPlaceholderTests : IDisposable
             var plan = awards.ResolveForProgress(progress, 100087);
             Assert.Equal(AwardService.BlueCardPlaceholderAwardId, plan.AwardId);
             var grant = Assert.Single(plan.Grants);
-            Assert.Contains(grant.Entry, new[] { CardAlpha, CardBeta });
+            Assert.True(grant.Entry is CardAlpha or CardBeta);
             Assert.NotEqual(AwardService.BlueCardPlaceholderItemId, grant.Entry);
             Assert.NotEqual(ExcludedCard, grant.Entry);
             Assert.Equal(1, grant.Count);
