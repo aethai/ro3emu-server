@@ -1176,7 +1176,7 @@ public sealed partial class CombatService : IGameTicker
         TickEventPvP(now);
         foreach (var s in _sessions.All())
         {
-            if (s.Role == null || s.Progress == null || Bots.BotBrain.Sleeps(s)) continue; // A sleeping solo-world bot (Game/Bots) is frozen with its map: its timers wait for it to wake.
+            if (s.Role == null || s.Progress == null) continue;
             if (s.Combat.SkillObjects.Count > 0)
                 foreach (var unit in s.Combat.SkillObjects.ToArray()) _loop.TrackRuntimeDetached("skill object tick", () => TickSkillObjectAsync(unit));
             if (s.Attack is { } a && !s.Dead && now >= a.NextSwingMs)

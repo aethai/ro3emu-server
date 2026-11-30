@@ -91,7 +91,7 @@ public sealed partial class BuffService
             }
             effect.NextMs += effect.Rule.IntervalMs;
             if (effect.NextMs <= now) effect.NextMs = now + effect.Rule.IntervalMs; // a late loop does not burst
-            if (PeriodicTick is not { } tick) continue;
+            if (PeriodicTick is not { } tick || effect.Player is { } sleeper && Bots.BotBrain.Sleeps(sleeper)) continue;
             effect.Busy = true;
             _loop.TrackRuntimeDetached("periodic buff tick", async () =>
             {
