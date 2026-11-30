@@ -44,6 +44,9 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     internal IReadOnlySet<long> Fields => _fields;
     private readonly HashSet<long> _fields = [];
 
+    /// <summary>The highest level that hunts and the highest monster level hunted (Ro3Emu:SoloWorld:FarmMaxLevel).</summary>
+    internal int FarmMaxLevel => options.Value.SoloWorld.FarmMaxLevel;
+
     /// <summary>The idle brain while bots run (tests read its states).</summary>
     internal BotBrain? Brain => _brain;
 

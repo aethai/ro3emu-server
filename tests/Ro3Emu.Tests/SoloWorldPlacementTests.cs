@@ -13,6 +13,9 @@ public sealed class SoloWorldPlacementTests
     {
         var field = new BotFields.Field(1, 10, [3, 5, 5, 8, 20, 40], []);
         Assert.Equal(4 / 6.0, field.Share(1, 10), 6);
+        Assert.True(BotPopulation.Fits(field, 38)); // its level-40 monster
+        Assert.False(BotPopulation.Fits(field, 38, maxMonster: 35)); // above the farming levels
+        Assert.Equal(35, BotPopulation.TopLevel(33, 35));
         Assert.Equal(2 / 6.0, field.Share(5, 5), 6);
         Assert.Equal(0, field.Share(41, 99));
         Assert.True(BotPopulation.Fits(field, 6)); // 4 of 6 from level -4 to 11
@@ -56,8 +59,11 @@ public sealed class SoloWorldPlacementTests
         {
             if (!byScene.TryGetValue(homes[i], out var field)) continue;
             Assert.True(profiles[i].Level <= 35, $"bot {i} level {profiles[i].Level} hunts above the farming levels");
-            Assert.True(BotPopulation.Fits(field, profiles[i].Level), $"bot {i} level {profiles[i].Level} on {field.Scene}");
+            Assert.True(BotPopulation.Fits(field, profiles[i].Level, 35), $"bot {i} level {profiles[i].Level} on {field.Scene}");
         }
+        // Newcomers (below the first job change) stand only in Prontera and Izlude.
+        Assert.All(Enumerable.Range(0, homes.Length).Where(i => profiles[i].Level < 10 && homes[i] != BotPopulation.Offline && !byScene.ContainsKey(homes[i])),
+            i => Assert.Contains(homes[i], (long[])[10100, 10101]));
         foreach (var group in homes.Where(h => h != BotPopulation.Offline).GroupBy(h => h))
         {
             int room = byScene.TryGetValue(group.Key, out var field) ? field.Room : lines.Limits(group.Key).Soft / 2;
@@ -74,7 +80,7 @@ public sealed class SoloWorldPlacementTests
     public async Task ChosenFieldsTakeTheirShareOfBotsWhateverTheirLevel()
     {
         await using var server = await TestServer.StartClientAsync();
-        var field = Assert.Single(Catalogue(server).Of([10111]));
+        var field = Assert.Single(Catalogue(server).Of([10111, 10111])); // a repeated scene counts once
         var population = new BotPopulation(server.Service<WorldData>(), server.Service<PublicLineManager>());
         var homes = population.Homes([.. Enumerable.Repeat((70, 1), 10)], [10100], [field], anyLevel: true, 0.4, 35);
         Assert.Equal((int[])[2, 4, 7, 9], homes.Select((home, index) => (home, index)).Where(h => h.home == 10111).Select(h => h.index));

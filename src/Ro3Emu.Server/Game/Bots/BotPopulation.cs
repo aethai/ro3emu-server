@@ -35,6 +35,9 @@ internal sealed class BotPopulation(WorldData world, PublicLineManager lines)
     private const long Prontera = 10100;
     private static readonly long[] VeteranTowns = [Prontera, 10300, 10500];
     private const int VeteranLevel = 60;
+    /// <summary>The first job change (CharacterService.TransformJobLevelLimit, base level 10) and the newcomers' towns.</summary>
+    private const int NewcomerLevel = 10;
+    private static readonly long[] NewcomerTowns = [Prontera, 10101];
     /// <summary>How much more a bot's own towns weigh than the others (inferred).</summary>
     private const double Affinity = 4;
     /// <summary>The levels a bot hunts at: most of a field's monsters from 10 below to 5 above it, as LvExpCorrectionConfig
@@ -48,14 +51,15 @@ internal sealed class BotPopulation(WorldData world, PublicLineManager lines)
     /// <param name="fields">The farming fields; with <paramref name="anyLevel"/> (Ro3Emu:SoloWorld:Fields set) a farmer takes
     /// any of them whatever its level.</param>
     /// <param name="share">The share of bots that hunt (Ro3Emu:SoloWorld:FieldShare).</param>
-    /// <param name="maxLevel">The highest level that hunts (Ro3Emu:SoloWorld:FarmMaxLevel); higher bots stand in a town.</param>
+    /// <param name="maxLevel">The highest level that hunts, and the highest monster level hunted (Ro3Emu:SoloWorld:FarmMaxLevel);
+    /// a higher hunter stays offline.</param>
     internal long[] Homes(IReadOnlyList<(int Level, int Line)> levels, IReadOnlyList<long> towns, IReadOnlyList<BotFields.Field> fields,
         bool anyLevel, double share, int maxLevel)
     {
         int bots = levels.Count;
         var homes = new long[bots];
         var fieldRoom = fields.ToDictionary(f => f.Scene, f => f.Room);
-        var usable = towns.Where(town => world.Map(town)?.Born != null).ToArray();
+        var usable = towns.Distinct().Where(town => world.Map(town)?.Born != null).ToArray();
         var townRoom = usable.ToDictionary(town => town, TownRoom);
         // Without a field (none chosen, or client data without hunting maps) every bot stands in a town.
         int farmers = fields.Count == 0 ? 0 : (int)Math.Round(bots * Math.Clamp(share, 0, 1));
@@ -66,7 +70,7 @@ internal sealed class BotPopulation(WorldData world, PublicLineManager lines)
             bool farms = (long)(index + 1) * farmers / bots > (long)index * farmers / bots;
             // A hunter above the farming levels hunts out of sight until bots fight with their skills: offline for now.
             if (farms && !anyLevel && level > maxLevel) continue;
-            long home = farms ? PickField(fields, fieldRoom, level, anyLevel, random) : PickTown(usable, townRoom, level, line, random);
+            long home = farms ? PickField(fields, fieldRoom, level, maxLevel, anyLevel, random) : PickTown(usable, townRoom, level, line, random);
             homes[index] = home;
             if (home == Offline) continue;
             if (farms) fieldRoom[home]--;
@@ -75,8 +79,13 @@ internal sealed class BotPopulation(WorldData world, PublicLineManager lines)
         return homes;
     }
 
-    /// <summary>Whether a field suits a bot of <paramref name="level"/>.</summary>
-    internal static bool Fits(BotFields.Field field, int level) => field.Share(level - HuntBelow, level + HuntAbove) >= FitShare;
+    /// <summary>Whether a field suits a bot of <paramref name="level"/>, counting monsters up to <paramref name="maxMonster"/>.</summary>
+    internal static bool Fits(BotFields.Field field, int level, int maxMonster = int.MaxValue) =>
+        field.Share(level - HuntBelow, TopLevel(level, maxMonster)) >= FitShare;
+
+    /// <summary>The highest monster level a bot of <paramref name="level"/> hunts: <see cref="HuntAbove"/> above it, never above
+    /// the farming levels (Ro3Emu:SoloWorld:FarmMaxLevel), where monsters swing too hard for the normal attack alone (inferred).</summary>
+    internal static int TopLevel(int level, int maxMonster) => (int)Math.Min((long)level + HuntAbove, maxMonster);
 
     private int TownRoom(long town) =>
         (int)Math.Round(Math.Max(1, lines.Limits(town).Soft / 2) * Popularity.GetValueOrDefault(town, 1.0));
@@ -91,17 +100,22 @@ internal sealed class BotPopulation(WorldData world, PublicLineManager lines)
     }
 
     /// <summary>A fitting field with room, weighted by its room left and the share of its monsters close to the bot's level.</summary>
-    private static long PickField(IReadOnlyList<BotFields.Field> fields, Dictionary<long, int> room, int level, bool anyLevel, Random random)
+    private static long PickField(IReadOnlyList<BotFields.Field> fields, Dictionary<long, int> room, int level, int maxLevel, bool anyLevel,
+        Random random)
     {
-        var weights = fields.Where(f => room[f.Scene] > 0 && (anyLevel || Fits(f, level)))
-            .Select(f => (f.Scene, Weight: room[f.Scene] * (anyLevel ? 1 : 0.25 + f.Share(level - PreferBelow, level + HuntAbove)))).ToArray();
+        var weights = fields.Where(f => room[f.Scene] > 0 && (anyLevel || Fits(f, level, maxLevel)))
+            .Select(f => (f.Scene, Weight: room[f.Scene] * (anyLevel ? 1 : 0.25 + f.Share(level - PreferBelow, TopLevel(level, maxLevel))))).ToArray();
         return Draw(weights, random);
     }
 
     private static long PickTown(long[] towns, Dictionary<long, int> room, int level, int line, Random random)
     {
         long[] own = level >= VeteranLevel ? VeteranTowns : [Prontera, .. LineTowns.GetValueOrDefault(line, [])];
-        var weights = towns.Where(t => room[t] > 0).Select(t => (t, Weight: room[t] * (own.Contains(t) ? Affinity : 1.0))).ToArray();
+        // A newcomer (below the first job change) has not left Prontera and Izlude yet where either is in the plan (inferred):
+        // with both full it stays offline.
+        var open = towns.Where(t => room[t] > 0).ToArray();
+        if (level < NewcomerLevel && towns.Any(NewcomerTowns.Contains)) open = [.. open.Where(NewcomerTowns.Contains)];
+        var weights = open.Select(t => (t, Weight: room[t] * (own.Contains(t) ? Affinity : 1.0))).ToArray();
         return Draw(weights, random);
     }
 

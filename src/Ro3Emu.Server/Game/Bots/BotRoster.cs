@@ -76,8 +76,11 @@ internal sealed partial class BotRoster(AccountStore accounts, RoleStore roles, 
         if (map == null || field.Spots.Count == 0) return Spot(index, field.Scene);
         var random = new Random(index);
         var at = field.Spots[random.Next(field.Spots.Count)];
-        return map.Standable(new MapPoint(at.X + (float)(random.NextDouble() * 2 - 1) * FarmScatter, at.Y,
-            at.Z + (float)(random.NextDouble() * 2 - 1) * FarmScatter, (float)(random.NextDouble() * 360)));
+        float face = (float)(random.NextDouble() * 360);
+        var shifted = map.Standable(map.Grounded(new MapPoint(at.X + (float)(random.NextDouble() * 2 - 1) * FarmScatter, at.Y,
+            at.Z + (float)(random.NextDouble() * 2 - 1) * FarmScatter, face)));
+        // The scatter must not cross a wall or a cliff off the spawn point the born point reaches.
+        return map.Nav?.CanWalk(at.X, at.Y, at.Z, shifted.X, shifted.Z) == false ? at with { Face = face } : shifted;
     }
 
     /// <summary>How far from its spawn point a farmer may stand (inferred).</summary>

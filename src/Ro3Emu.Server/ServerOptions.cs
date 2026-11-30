@@ -435,8 +435,9 @@ public sealed class SoloWorldOptions
     /// stand in the towns.</summary>
     public double FieldShare { get; set; } = 0.65;
 
-    /// <summary>The highest level that hunts on a field (inferred default 35): bots fight with the normal attack only, which
-    /// stops holding its own against the monsters above it. A higher hunter stays offline.</summary>
+    /// <summary>The highest level that hunts on a field, and the highest monster level a bot attacks (inferred default 35): bots
+    /// fight with the normal attack only, which stops holding its own against the monsters above it (from level 39-40 ordinary
+    /// monsters hit far harder, AttriMonsterConfig). A higher hunter stays offline.</summary>
     public int FarmMaxLevel { get; set; } = 35;
 }
 

@@ -124,16 +124,18 @@ internal sealed partial class BotBrain
 
     /// <summary>
     /// A monster a farmer picks: an ordinary one (never a field boss or MVP, MonsterTemplate.IsBoss) at most
-    /// <see cref="BotPopulation.HuntAbove"/> levels above its own, as a player sets the auto battle's targets on a map of mixed
-    /// levels (inferred). One already fighting it is always fought back.
+    /// <see cref="BotPopulation.HuntAbove"/> levels above its own and within the farming levels (<see cref="BotPopulation.TopLevel"/>),
+    /// as a player sets the auto battle's targets on a map of mixed levels (inferred). One already fighting it is fought back.
     /// </summary>
-    private static bool Huntable(GameSession bot, MonsterUnit m) => m.Target == bot
-        || !m.Template.IsBoss && bot.Progress is { } p && m.Template.Level <= p.Level + BotPopulation.HuntAbove;
+    private bool Huntable(GameSession bot, MonsterUnit m) => m.Target == bot
+        || !m.Template.IsBoss && bot.Progress is { } p && m.Template.Level <= BotPopulation.TopLevel(p.Level, director.FarmMaxLevel);
 
-    /// <summary>A monster more than <see cref="BotPopulation.HuntBelow"/> levels below the bot weighs as one this much farther,
-    /// so it hunts its own band first and the weaker ones only when none is near (inferred).</summary>
+    /// <summary>A monster more than <see cref="BotPopulation.HuntBelow"/> levels below the bot weighs as one this much farther
+    /// (beyond the chase area and a wake's jitter), so it hunts its own band first and the weaker ones only when none is near
+    /// (inferred).</summary>
     private static float Remoteness(GameSession bot, MonsterUnit m) =>
-        bot.Progress is { } p && m.Template.Level < p.Level - BotPopulation.HuntBelow ? FarmRadius : 0;
+        bot.Progress is { } p && m.Template.Level < p.Level - BotPopulation.HuntBelow ? UnderBand : 0;
+    private const float UnderBand = ChaseArea + 15f;
 
     /// <summary>Every decision while fighting: a new search once the target is gone or out of the chase area, a chase when it
     /// moved off.</summary>

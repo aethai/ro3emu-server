@@ -36,11 +36,12 @@ internal sealed class BotFields(WorldData world, PublicLineManager lines, GameDa
     }
 
     /// <summary>Every hunting map of the realm's client data, in scene order.</summary>
-    internal IReadOnlyList<Field> All() => _all ??= [.. Candidates().Order().Select(Build).OfType<Field>().Where(f => f.Levels.Length > 0)];
+    internal IReadOnlyList<Field> All() =>
+        _all ??= [.. Candidates().Order().Select(Build).OfType<Field>().Where(f => f.Levels.Length > 0 && f.Spots.Count > 0)];
     private IReadOnlyList<Field>? _all;
 
     /// <summary><paramref name="scenes"/> as farming fields whatever their monsters (Ro3Emu:SoloWorld:Fields).</summary>
-    internal IReadOnlyList<Field> Of(IEnumerable<long> scenes) => [.. scenes.Select(Build).OfType<Field>()];
+    internal IReadOnlyList<Field> Of(IEnumerable<long> scenes) => [.. scenes.Distinct().Select(Build).OfType<Field>()];
 
     private IEnumerable<long> Candidates()
     {
@@ -56,7 +57,9 @@ internal sealed class BotFields(WorldData world, PublicLineManager lines, GameDa
         var levels = new List<int>();
         foreach (var group in map.SpawnGroups) Monsters(group, levels);
         levels.Sort();
-        int room = Math.Min(Math.Max(1, lines.Limits(scene).Soft / 2), Math.Max(MinRoom, levels.Count / MonstersPerBot));
+        int half = Math.Max(1, lines.Limits(scene).Soft / 2);
+        // A chosen field without authored monsters (Ro3Emu:SoloWorld:Fields) takes its line's half.
+        int room = levels.Count == 0 ? half : Math.Min(half, Math.Max(MinRoom, levels.Count / MonstersPerBot));
         return new Field(scene, room, [.. levels], Spots(map, born));
     }
 
