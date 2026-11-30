@@ -20,7 +20,7 @@ public sealed partial class SkillCastingService
         var skill = new SkillConfig(row);
         if (!Learned(s, row) || !SkillModeAllowed(s, row) || !SkillConditionMet(s, row) || skill.BasicType != 1) return false;
         if (_buffs.HasForbidden(s, skill.IsNormalAttack(_data) ? ForbiddenState.NormalAttack : ForbiddenState.CastSkill)) return false;
-        if (CooldownEnd(s, (int)GameData.Int(row, "_iSkillID"), (int)GameData.Int(row, "_iMode")) > Now) return false;
+        if (CooldownEnd(s, (int)skill.SkillId, (int)skill.Mode) > Now) return false;
         var probe = request.Clone();
         probe.SkillId = (int)skill.Id;
         // A running cast that yields to this one (a normal attack, _iInterruptedType 1) does not hold it back.
