@@ -122,27 +122,51 @@ public sealed class GuildCampfireTests : IAsyncLifetime
         // 20:00: the member already inside gets the fire, the seeds and stage 1.
         _clock.Advance(20);
         var ao = await Next(alice, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser,
-            r => r.Bases.Any(b => b.EntityTemplateID == 7020004));
-        var fire = ao.Bases.Single(b => b.EntityTemplateID == 7020004);
+            r => r.Bases.Any(b => b.EntityTemplateID == GuildCampfireService.FireNpc));
+        var fire = ao.Bases.Single(b => b.EntityTemplateID == GuildCampfireService.FireNpc);
+        var bowl = ao.Bases.Single(b => b.EntityTemplateID == GuildCampfireService.FireBowlNpc);
+        var host = ao.Bases.Single(b => b.EntityTemplateID == GuildCampfireService.HostNpc);
+        Assert.NotEqual(fire.Uuid, bowl.Uuid);
+        Assert.NotEqual(fire.Uuid, host.Uuid);
+        Assert.Equal(fire.MovementInfo.Pos.X, bowl.MovementInfo.Pos.X);
+        Assert.Equal(fire.MovementInfo.Pos.Z, bowl.MovementInfo.Pos.Z);
+        Assert.True(_app.Services.GetRequiredService<WorldData>().Map(GuildCampfireService.Dungeon)!.Nav!
+            .IsWalkable(host.MovementInfo.Pos.X, host.MovementInfo.Pos.Y, host.MovementInfo.Pos.Z));
         var seed = ao.Bases.First(b => b.EntityTemplateID == 7020001);
         Assert.Equal(1, (await Next(alice, GuildCampfireService.Stage, GuildCampFireStageInfo.Parser)).NowStage);
         // Present at the bonfire as the event starts: quest target 106018 is met.
         await QuestProbe.DoneAsync(_app, "alice", 1602000); // delivery waits on its action 115
+
+        // Party Host (7020006) rejects out-of-range and wrong interaction IDs, and opens dialogue 702000601 via 70200061.
+        await Move(alice, seed.MovementInfo.Pos);
+        await alice.SendGameAsync(SceneService.NpcInteraction,
+            new NpcInteractionReq { NpcUid = (long)host.Uuid, InteractionId = GuildCampfireService.HostInteraction });
+        Assert.Equal(ErrorCodes.NpcTooFar, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
+        await Move(alice, host.MovementInfo.Pos);
+        await alice.SendGameAsync(SceneService.NpcInteraction,
+            new NpcInteractionReq { NpcUid = (long)host.Uuid, InteractionId = GuildCampfireService.FireInteraction });
+        Assert.Equal(ErrorCodes.NpcParameter, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
+        await alice.SendGameAsync(SceneService.NpcInteraction,
+            new NpcInteractionReq { NpcUid = (long)host.Uuid, InteractionId = GuildCampfireService.HostInteraction });
+        Assert.Equal(0, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
 
         await alice.SendGameAsync(GuildCampfireService.Info, new GetGuildCampFireReq());
         var info = await Next(alice, GuildCampfireService.Info, GetGuildCampFireRsp.Parser);
         Assert.Equal(1, info.NowStageInfo.NowStage);
         Assert.NotEmpty(info.ShowList);
 
+        await Move(alice, seed.MovementInfo.Pos);
         await alice.SendGameAsync(GuildCampfireService.Accelerant, new GuildCampFireAddAccelerantReq
         { CampFireId = (long)fire.Uuid, AcceleantCfgId = 1 });
         Assert.Equal(ErrorCodes.NpcTooFar,
             (await Next(alice, GuildCampfireService.Accelerant, GuildCampFireAddAccelerantRsp.Parser)).Result);
 
-        await Move(alice, seed.MovementInfo.Pos);
         var collect = new NpcInteractionReq { NpcUid = (long)seed.Uuid, InteractionId = 41002104 };
         await alice.SendGameAsync(SceneService.NpcInteraction, collect);
         Assert.Equal(0, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
+        var seedRemoved = await Next(alice, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser,
+            v => v.LeaveAoi.Contains(seed.Uuid));
+        Assert.Contains(seed.Uuid, seedRemoved.LeaveAoi);
         await alice.SendGameAsync(SceneService.NpcInteraction, collect);
         Assert.Equal(ErrorCodes.RewardClaimed,
             (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
@@ -224,6 +248,9 @@ public sealed class GuildCampfireTests : IAsyncLifetime
         Assert.Empty(lucky.PlayerList);
 
         _clock.Advance(360); // 20:15, configured client boss stage 4
+        var bowlRemoved = await Next(alice, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser,
+            v => v.LeaveAoi.Contains(bowl.Uuid));
+        Assert.Contains(bowl.Uuid, bowlRemoved.LeaveAoi);
         Assert.Equal(4, (await Next(alice, GuildCampfireService.Stage, GuildCampFireStageInfo.Parser,
             r => r.NowStage == 4)).NowStage);
         MonsterUnit? boss = null;
@@ -341,5 +368,93 @@ public sealed class GuildCampfireTests : IAsyncLifetime
             if (fuelTask != null) await fuelTask.WaitAsync(Wait);
             if (gmTask != null) await gmTask.WaitAsync(Wait);
         }
+    }
+
+    [ClientDataFact]
+    public async Task CollectedKindlingLeavesOnlyCollectorAndStaysGoneOnReentryAndActorsLeaveAtFinish()
+    {
+        await using var alice = await InWorld("CinderA");
+        await using var bob = await InWorld("CinderB");
+        await Gm(alice, "!lvl 40");
+        await Gm(bob, "!lvl 40");
+        await alice.SendGameAsync(GuildService.Create, new GuildCreateReq
+        { Name = "Embers", Icon = new GuildHeadIcon { BackgroundType = 100101, IconType = 200101 } });
+        Assert.Equal(0, (await Next(alice, GuildService.Create, GuildCreateResp.Parser)).Result);
+        long guildId = (await Next(alice, GuildService.Full, GuildFullInfoNtf.Parser)).Guid;
+        await alice.SendGameAsync(GuildService.Edit, new GuildEditReq { Tp = (GuildEditReq.Types.EditType)6, AutoAcceptApply = true });
+        Assert.Equal(0, (await Next(alice, GuildService.Edit, GuildEditResp.Parser)).Result);
+        await bob.SendGameAsync(GuildService.Apply, new GuildEnterApplyReq { GuildIds = { guildId } });
+        Assert.Equal(0, Assert.Single((await Next(bob, GuildService.Apply, GuildEnterApplyResp.Parser)).ApplyResult).Result);
+        await Next(bob, GuildService.Full, GuildFullInfoNtf.Parser, x => x.Guid == guildId);
+
+        _clock.Advance(20); // 20:00:10, stage 1 active
+        async Task<AoIViewChangeData> EnterHomeAsync(BotClient bot)
+        {
+            await bot.SendGameAsync(DungeonService.Enter, new EnterDungeonReq { SceneEntry = GuildCampfireService.Dungeon });
+            Assert.Equal(0, (await Next(bot, DungeonService.Enter, EnterDungeonRsp.Parser)).Result);
+            await Next(bot, MsgId.SwitchSceneLine, SwitchSceneLineResp.Parser, r => r.SceneEntry == GuildCampfireService.Dungeon);
+            await bot.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = GuildCampfireService.Dungeon });
+            Assert.Equal(0, (await Next(bot, MsgId.SceneLoaded, SceneLoadedResp.Parser)).Result);
+            return await Next(bot, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser,
+                v => v.Bases.Any(b => b.EntityTemplateID == GuildCampfireService.FireNpc));
+        }
+
+        var aliceView = await EnterHomeAsync(alice);
+        var bobView = await EnterHomeAsync(bob);
+        var fire = aliceView.Bases.Single(b => b.EntityTemplateID == GuildCampfireService.FireNpc);
+        var bowl = aliceView.Bases.Single(b => b.EntityTemplateID == GuildCampfireService.FireBowlNpc);
+        var host = aliceView.Bases.Single(b => b.EntityTemplateID == GuildCampfireService.HostNpc);
+        var seed = aliceView.Bases.First(b => b.EntityTemplateID == 7020001);
+        Assert.Contains(bobView.Bases, b => b.Uuid == seed.Uuid);
+
+        await Move(alice, seed.MovementInfo.Pos);
+        await alice.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq { NpcUid = (long)seed.Uuid, InteractionId = 41002104 });
+        Assert.Equal(0, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
+        await Next(alice, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser, v => v.LeaveAoi.Contains(seed.Uuid));
+
+        // Bob did not receive LeaveAoi for Alice's personal pick and can still collect the same seed point.
+        Assert.DoesNotContain(bob.Inbox.Snapshot(), e => e.IsGame(GameAoiSink.SyncAoiView)
+            && AoIViewChangeData.Parser.ParseFrom(e.Body).LeaveAoi.Contains(seed.Uuid));
+        await Move(bob, seed.MovementInfo.Pos);
+        await bob.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq { NpcUid = (long)seed.Uuid, InteractionId = 41002104 });
+        Assert.Equal(0, (await Next(bob, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
+        await Next(bob, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser, v => v.LeaveAoi.Contains(seed.Uuid));
+
+        // Re-entering during stage 1 omits the already-collected seed while keeping the fire, bowl and host.
+        long aliceRoleId = (long)alice.Self!.Uuid;
+        await alice.SwitchRoleAsync();
+        await alice.EnterWorldAsync(aliceRoleId);
+        var reentry = await EnterHomeAsync(alice);
+        Assert.DoesNotContain(reentry.Bases, b => b.Uuid == seed.Uuid);
+        Assert.Equal(19, reentry.Bases.Count(b => b.EntityTemplateID is 7020001 or 7020002 or 7020003));
+        Assert.Contains(reentry.Bases, b => b.EntityTemplateID == GuildCampfireService.FireBowlNpc);
+        Assert.Contains(reentry.Bases, b => b.EntityTemplateID == GuildCampfireService.HostNpc);
+
+        // Jumping directly from stage 1 to stage 2 removes remaining seeds even without an intervening Tick in stage 1.
+        _clock.Advance(295); // 20:05:05, stage 2
+        var stage2Leave = await Next(bob, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser,
+            v => v.LeaveAoi.Contains(seed.Uuid));
+        Assert.Equal(20, stage2Leave.LeaveAoi.Count);
+        await Next(bob, GuildCampfireService.Stage, GuildCampFireStageInfo.Parser, s => s.NowStage == 2);
+
+        // Entering directly during stage 4 omits FireBowlNpc (replaced by Angeling 7020012) while keeping fire and host.
+        _clock.Advance(600); // 20:15:05, stage 4 (BossStage)
+        var stage4Leave = await Next(bob, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser,
+            v => v.LeaveAoi.Contains(bowl.Uuid));
+        Assert.Contains(bowl.Uuid, stage4Leave.LeaveAoi);
+        await alice.SwitchRoleAsync();
+        await alice.EnterWorldAsync(aliceRoleId);
+        var stage4Entry = await EnterHomeAsync(alice);
+        Assert.Contains(stage4Entry.Bases, b => b.EntityTemplateID == GuildCampfireService.FireNpc);
+        Assert.Contains(stage4Entry.Bases, b => b.EntityTemplateID == GuildCampfireService.HostNpc);
+        Assert.DoesNotContain(stage4Entry.Bases, b => b.EntityTemplateID == GuildCampfireService.FireBowlNpc);
+
+        // At Finish (20:25+), fire base, firebowl and host are all removed from the room's AOI.
+        _clock.Advance(610);
+        var finishView = await Next(bob, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser,
+            v => v.LeaveAoi.Contains(fire.Uuid));
+        Assert.Contains(bowl.Uuid, finishView.LeaveAoi);
+        Assert.Contains(host.Uuid, finishView.LeaveAoi);
+        await Next(bob, GuildCampfireService.Finish, GuildCampFireFinishNotify.Parser);
     }
 }

@@ -28,7 +28,10 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
     public const int Function = 1321; // FunctionConfig: Bonfire Party
     public const int Activity = 116; // DailyActivityConfig: Bonfire Party
     /// <summary>enum_CampFireAffixActionType (Lua_GameDefine): StageStart 0 opens a phase, End 19 closes the event.</summary>
-    private const long StageStartAction = 0, EndAction = 19;
+    private const long StageStartAction = 0, SpawnNpcAction = 1, EndAction = 19;
+    internal const int FirePointId = 413, FireBowlPointId = 414, HostPointId = 415;
+    internal const int FireNpc = 7020004, FireBowlNpc = 7020007, HostNpc = 7020006;
+    internal const int FireInteraction = 41002101, HostInteraction = 70200061;
     /// <summary>The stage after the event (or before it): its Finish is due and no content runs.</summary>
     private const int Over = int.MaxValue;
     /// <summary>
@@ -214,8 +217,50 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
     }
 
     private MapPoint? FirePoint() => _maps.Map(Dungeon)?.DungeonGroups.GetValueOrDefault(414)?
-        .FirstOrDefault(p => p.Id == 413) is { Id: 413 } point
+        .FirstOrDefault(p => p.Id == FirePointId) is { Id: FirePointId } point
             ? new MapPoint(point.X, point.Y, point.Z, point.Face) : null;
+
+    /// <summary>Facing angle from CampFireAffixNewConfig phase 1 action 1 (spawn NPC): [[slot],[npc],[count],[chance],[face]].</summary>
+    private float? PhaseOneSpawnFace(int npcId)
+    {
+        foreach (var row in Data.Config.CampFireAffixNewConfig.All(_data))
+            if (row.Phase == 1 && row.ActionType == SpawnNpcAction && row.ActionParams is [_, [var id, ..], ..] && id == npcId)
+                return row.ActionParams.Length >= 5 && row.ActionParams[4].Length > 0 ? row.ActionParams[4][0] : 0f;
+        return null;
+    }
+
+    /// <summary>
+    /// (inferred) Party Host (7020006) uses CampFirePosition slot 3 with face -180 (CampFireAffixNewConfig row 6).
+    /// CampFirePosition is an empty export in the client, so place the host on walkable plaza ground beside the fire.
+    /// </summary>
+    private MapPoint HostPoint(MapPoint fire, float face)
+    {
+        float x = fire.X + 4f, z = fire.Z + 3f, y = fire.Y;
+        if (_maps.Map(Dungeon)?.Nav is { } nav)
+        {
+            float best = float.MaxValue;
+            foreach (var (_, height) in nav.Layers(x, z))
+                if (MathF.Abs(height - fire.Y) < best) { best = MathF.Abs(height - fire.Y); y = height; }
+        }
+        return new MapPoint(x, y, z, face);
+    }
+
+    private MapPoint? HostPoint() => FirePoint() is { } fire && PhaseOneSpawnFace(HostNpc) is { } face
+        ? HostPoint(fire, face) : null;
+
+    /// <summary>NPCConfig[7020006]._iInteractDistance (3 m) plus a 0.5 m lag allowance (inferred).</summary>
+    private float HostReach() => (float)(Data.Config.NPCConfig.Get(_data, HostNpc)?.InteractDistance is > 0 and var d ? d : 3) + 0.5f;
+
+    private int BossStage() => (int)(Data.Config.PublicParams.Of(_data).CampfireFireBossStage ?? 4);
+
+    private void AddCampfireActors(AoIViewChangeData view, InstanceService.Room room, MapPoint fire, bool includeBowl)
+    {
+        AddNpc(view, room, FirePointId, FireNpc, fire);
+        if (includeBowl && PhaseOneSpawnFace(FireBowlNpc) is { } bowlFace)
+            AddNpc(view, room, FireBowlPointId, FireBowlNpc, new MapPoint(fire.X, fire.Y, fire.Z, bowlFace));
+        if (PhaseOneSpawnFace(HostNpc) is { } hostFace)
+            AddNpc(view, room, HostPointId, HostNpc, HostPoint(fire, hostFace));
+    }
 
     private IReadOnlyList<SpawnPoint> SeedPoints() => _maps.Map(Dungeon)?.SpawnGroups
         .FirstOrDefault(g => g.Id == 22)?.Points.OrderBy(p => p.Id).ToArray() ?? [];
@@ -316,28 +361,46 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
     /// <summary>Outside the event (or without its map data) a visitor gets an empty home.</summary>
     private async Task LoadedAsync(GameSession session)
     {
-        if (RoomFor(session) is not { } room || !Open(session) || FirePoint() is not { } fire) return;
+        if (RoomFor(session) is not { } room || !Open(session) || FirePoint() is not { } fire
+            || GuildId(session) is not { } guild || session.Role is not { Id: var role }) return;
         int stage = CurrentStage();
         if (!Running(stage)) return;
+        long day = Today();
+        var (seenDay, seen) = _sentStage.GetValueOrDefault(room.Id);
+        if (seenDay != day) seen = 0;
+        if (seen == 0)
+        {
+            // First live visit for today's event: initialize the room through AdvanceAsync so Tick never misses
+            // later stage-1/bowl/Finish cleanups or sends a duplicate initial AOI + Stage push.
+            _sentStage[room.Id] = (day, stage);
+            await AdvanceAsync(guild, room, stage, 0, day);
+            if (RoomFor(session)?.Id == room.Id) await PlayerInfoAsync(session);
+            return;
+        }
         MarkJoined(session);
+        int bossStage = BossStage();
         var view = new AoIViewChangeData();
-        AddNpc(view, room, 413, 7020004, fire);
-        if (stage == 1) AddSeeds(view, room);
+        AddCampfireActors(view, room, fire, includeBowl: stage < bossStage);
+        if (stage == 1) AddSeeds(view, room, Read(guild).Seeds.GetValueOrDefault(role));
         AddManuals(view, room);
         await session.SendGameAsync(GameAoiSink.SyncAoiView, view);
-        await session.SendGameAsync(Stage, StageInfo(GuildId(session)!.Value));
+        await session.SendGameAsync(Stage, StageInfo(guild));
         await PlayerInfoAsync(session);
         // Until the room's Tick has reset it for today's event, its stage push spawns the actors instead.
-        if (_eventDay.GetValueOrDefault(room.Id) != Today()) return;
+        if (_eventDay.GetValueOrDefault(room.Id) != day) return;
         if (stage is >= 2 and <= 4)
-            await SpawnFruitCohortAsync(GuildId(session)!.Value, room, stage);
-        if (stage == 4) await SpawnBossAsync(GuildId(session)!.Value, room);
+            await SpawnFruitCohortAsync(guild, room, stage);
+        if (stage == bossStage) await SpawnBossAsync(guild, room);
     }
 
-    private void AddSeeds(AoIViewChangeData view, InstanceService.Room room)
+    private void AddSeeds(AoIViewChangeData view, InstanceService.Room room, HashSet<int>? collected)
     {
         for (int i = 0; i < MaxSeeds(); i++)
-            if (SeedAt(1001 + i) is { } seed) AddNpc(view, room, 1001 + i, seed.Template, seed.Position);
+        {
+            int pointId = 1001 + i;
+            if (collected?.Contains(pointId) == true) continue;
+            if (SeedAt(pointId) is { } seed) AddNpc(view, room, pointId, seed.Template, seed.Position);
+        }
     }
 
     private void AddNpc(AoIViewChangeData view, InstanceService.Room room, int pointId, int configId, MapPoint point)
@@ -357,10 +420,14 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
         int pointId = room == null ? 0 : PointFromUid(room, req.NpcUid);
         if (pointId == 0) return false;
         int error;
-        if (!Open(session)) error = ErrorCodes.FeatureUnavailable;
-        else if (pointId == 413)
-            error = req.InteractionId == 41002101 && FirePoint() is { } fire && Near(session, fire, 10)
+        if (!Open(session) || !Running(CurrentStage())) error = ErrorCodes.FeatureUnavailable;
+        else if (pointId == FirePointId)
+            error = req.InteractionId == FireInteraction && FirePoint() is { } fire && Near(session, fire, 10)
                 ? 0 : ErrorCodes.NpcParameter;
+        else if (pointId == HostPointId)
+            error = req.InteractionId != HostInteraction ? ErrorCodes.NpcParameter
+                : HostPoint() is not { } host ? ErrorCodes.NpcMissing
+                : !Near(session, host, HostReach()) ? ErrorCodes.NpcTooFar : 0;
         else if (IsManualPoint(pointId)) error = await UseManualAsync(session, room!, req);
         else
         {
@@ -375,23 +442,33 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
                 // NPC talk reserves only its sender; the seed admits its guild gate as its own operation right
                 // after, and answers the interaction then.
                 int seedKind = 1 + (pointId - 1001) % 3;
-                _loop.TrackRuntimeDetached("campfire seed", async () => await session.SendGameAsync(SceneService.NpcInteraction,
-                    new NpcInteractionRsp { Result = await AddSeedAsync(session, pointId, seedKind), Req = req }));
+                long roomId = room!.Id;
+                var attachment = session.Attachment;
+                _loop.TrackRuntimeDetached("campfire seed", async () =>
+                {
+                    int seedResult = await AddSeedAsync(session, roomId, pointId, seedKind);
+                    if (ReferenceEquals(session.Attachment, attachment))
+                        await session.SendGameAsync(SceneService.NpcInteraction,
+                            new NpcInteractionRsp { Result = seedResult, Req = req });
+                });
                 return true;
             }
-            else error = await AddSeedAsync(session, pointId, 1 + (pointId - 1001) % 3);
+            else error = await AddSeedAsync(session, room!.Id, pointId, 1 + (pointId - 1001) % 3);
         }
         await session.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionRsp { Result = error, Req = req });
         return true;
     }
 
-    private async Task<int> AddSeedAsync(GameSession session, int pointId, int seedId)
+    private async Task<int> AddSeedAsync(GameSession session, long roomId, int pointId, int seedId)
     {
-        long guild = GuildId(session)!.Value, role = session.Role!.Id;
+        if (GuildId(session) is not { } guild || session.Role is not { Id: var role }) return ErrorCodes.NotInGuild;
+        var attachment = session.Attachment;
         using var scope = await EnterWithGuildGateAsync("campfire/seed", guild, [role]);
         try
         {
-            if (session.Role?.Id != role || GuildId(session) != guild) return ErrorCodes.NotInGuild;
+            if (!ReferenceEquals(session.Attachment, attachment) || session.Role?.Id != role
+                || GuildId(session) != guild || RoomFor(session)?.Id != roomId)
+                return ErrorCodes.NotInGuild;
             // A detached seed is admitted later than its NPC talk: the seed stage may have ended meanwhile.
             if (!Open(session) || CurrentStage() != 1) return ErrorCodes.FeatureUnavailable;
             var next = Read(guild);
@@ -403,7 +480,12 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
             collected.Add(pointId);
             next.Exp = Math.Min(MaxExp(), checked(next.Exp + exp));
             await SaveAsync(guild, next, session);
-            await PlayerInfoAsync(session);
+            if (ReferenceEquals(session.Attachment, attachment) && RoomFor(session) is { } room && room.Id == roomId)
+            {
+                await session.SendGameAsync(GameAoiSink.SyncAoiView,
+                    new AoIViewChangeData { LeaveAoi = { (ulong)Uid(room, pointId) } });
+                await PlayerInfoAsync(session);
+            }
             return 0;
         }
         finally { Gate(guild).Release(); }
@@ -512,8 +594,8 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
             if (seenDay != day) seen = 0;
             if (stage == seen || stage == Over && seen == 0) continue;
             _sentStage[room.Id] = (day, stage);
-            bool fresh = seen == 0;
-            _loop.TrackLegacyDetached("campfire stage", () => AdvanceAsync(guild, room, stage, day, fresh));
+            int previousStage = seen;
+            _loop.TrackLegacyDetached("campfire stage", () => AdvanceAsync(guild, room, stage, previousStage, day));
         }
         RunDueDraws(live.Select(r => (r.Guild, r.Room)), stage, day, second);
         RunBlessings(live.Select(r => (r.Guild, r.Room)), stage, day, second);
@@ -539,27 +621,49 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
         if (day is { } current && !room.Closed) _eventDay[room.Id] = current;
     }
 
-    private async Task AdvanceAsync(long guild, InstanceService.Room room, int stage, long day, bool fresh)
+    private AoIViewChangeData BuildStageView(InstanceService.Room room, int stage, int previousStage, HashSet<int>? collected)
+    {
+        bool fresh = previousStage == 0;
+        int bossStage = BossStage();
+        var view = new AoIViewChangeData();
+        // Members already inside when the event starts get the fire base, visible bowl and host with its first stage.
+        if (fresh && stage != Over && FirePoint() is { } fire)
+            AddCampfireActors(view, room, fire, includeBowl: stage < bossStage);
+        if (stage == 1) AddSeeds(view, room, collected);
+        else if (!fresh && previousStage == 1 || stage == Over)
+            for (int i = 0; i < MaxSeeds(); i++) view.LeaveAoi.Add((ulong)Uid(room, 1001 + i));
+        // Action 15 replaces 7020007 with Angeling 7020012 at BossStage; remove 7020007 once that stage begins.
+        if (!fresh && previousStage < bossStage && stage >= bossStage && stage != Over)
+            view.LeaveAoi.Add((ulong)Uid(room, FireBowlPointId));
+        // (inferred) The fire, bowl and host belong to the event: after Finish the home is empty again, as for a later visitor.
+        if (stage == Over)
+        {
+            view.LeaveAoi.Add((ulong)Uid(room, FirePointId));
+            view.LeaveAoi.Add((ulong)Uid(room, FireBowlPointId));
+            view.LeaveAoi.Add((ulong)Uid(room, HostPointId));
+        }
+        return view;
+    }
+
+    private async Task AdvanceAsync(long guild, InstanceService.Room room, int stage, int previousStage, long day)
     {
         if (room.Closed) return;
+        bool fresh = previousStage == 0;
+        int bossStage = BossStage();
         if (stage == Over) await ResetAsync(room, null);
         else if (fresh) await ResetAsync(room, day);
         var info = stage == Over ? null : StageInfo(guild);
-        var seeds = new AoIViewChangeData();
-        // Members already inside when the event starts get the fire with its first stage.
-        if (fresh && stage != Over && FirePoint() is { } fire) AddNpc(seeds, room, 413, 7020004, fire);
-        if (stage == 1) AddSeeds(seeds, room);
-        else if (stage is 2 or Over)
-            for (int i = 0; i < MaxSeeds(); i++) seeds.LeaveAoi.Add((ulong)Uid(room, 1001 + i));
-        // (inferred) The fire belongs to the event: after Finish the home is empty again, as for a later visitor.
-        if (stage == Over) seeds.LeaveAoi.Add((ulong)Uid(room, 413));
+        var state = stage == 1 ? Read(guild) : null;
+        var sharedView = stage == 1 ? null : BuildStageView(room, stage, previousStage, null);
         foreach (var member in room.ActiveMembers)
         {
             var session = member.Session;
             // Visitors below the event's level see an empty home, as on entry (LoadedAsync).
             if (session.SceneEntry != Dungeon || session.SceneLoading || !Eligible(session)) continue;
-            if (seeds.Bases.Count > 0 || seeds.LeaveAoi.Count > 0)
-                await session.SendGameAsync(GameAoiSink.SyncAoiView, seeds);
+            var view = sharedView ?? BuildStageView(room, stage, previousStage,
+                session.Role is { Id: var role } ? state?.Seeds.GetValueOrDefault(role) : null);
+            if (view.Bases.Count > 0 || view.LeaveAoi.Count > 0)
+                await session.SendGameAsync(GameAoiSink.SyncAoiView, view);
             if (info != null)
             {
                 await session.SendGameAsync(Stage, info);
@@ -569,7 +673,7 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
         }
         if (stage is >= 2 and <= 4) await DrawAsync(guild, room, stage);
         if (stage is >= 2 and <= 4) await SpawnFruitCohortAsync(guild, room, stage);
-        if (stage == 4) await SpawnBossAsync(guild, room);
+        if (stage == bossStage) await SpawnBossAsync(guild, room);
     }
 
     private (int Template, int Count)? FruitPlan(int stage)
