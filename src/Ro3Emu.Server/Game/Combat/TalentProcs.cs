@@ -293,6 +293,9 @@ public sealed partial class TalentProcs
     private readonly GameLoop _loop;
     private readonly ConditionalWeakTable<GameSession, Dictionary<long, long>> _readyAt = [];
     private readonly Dictionary<(long Id, long Level), SkillConfig?> _procRows = [];
+    /// <summary>A proc group's mode-0 rows by level, once per group: a scan of every SkillConfig row on each proc cost
+    /// USE_SKILL_REQ ~16 ms in the loop at 500 bots.</summary>
+    private readonly Dictionary<long, SkillConfig[]> _procGroups = [];
     private readonly Dictionary<(long Row, long Buff), JsonElement> _describedHits = [];
 
     // A test can fix each ten-thousandth roll without changing the production probability.
@@ -488,7 +491,8 @@ public sealed partial class TalentProcs
     private SkillConfig? ProcRow(long id, SkillConfig? trigger = null)
     {
         if (SkillConfig.Get(_data, id) is { } row) return row;
-        var levels = SkillConfig.All(_data).Where(r => r.SkillId == id && r.Mode == 0).OrderBy(r => r.Level).ToArray();
+        if (!_procGroups.TryGetValue(id, out var levels))
+            _procGroups[id] = levels = [.. SkillConfig.All(_data).Where(r => r.SkillId == id && r.Mode == 0).OrderBy(r => r.Level)];
         string script = levels.Length > 0 ? levels[0].ScriptLogic : "";
         bool repeats = trigger is { } t && script.Length > 0
             && (script == t.ScriptLogic || script == SkillConfig.Get(_data, t.SkillId * 100 + 1)?.ScriptLogic);
