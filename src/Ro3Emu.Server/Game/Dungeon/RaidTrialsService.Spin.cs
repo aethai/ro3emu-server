@@ -80,6 +80,12 @@ public sealed partial class RaidTrialsService
             float elapsedSec = Math.Clamp(now - o.SpinStartMs, 0, Math.Max(0, o.SpinEndMs - o.SpinStartMs)) / 1000f;
             float curDelta = o.SpinSpeed * elapsedSec;
             o.Unit.Face = NormalizeAngle(o.SpinStartFace + curDelta);
+            // A player down now is not judged; once up again, only from then on (not for the turn while it was down).
+            foreach (var down in o.SpinSeen.Keys.Where(p => !fighters.Contains(p)).ToArray())
+            {
+                o.SpinSeen[down] = (down.Position.X, down.Position.Z);
+                o.SpinResume.Add(down);
+            }
             foreach (var p in fighters)
                 if (!run.Swept.Contains(p) && !caught.Contains(p) && SweptAlongTheWay(o, p, o.SpinCheckedAngle, curDelta))
                     caught.Add(p);
@@ -102,8 +108,9 @@ public sealed partial class RaidTrialsService
         var spin = o.Spec.Spin!;
         float x = p.Position.X, z = p.Position.Z;
         o.SpinSeen[p] = (x, z);
+        if (o.SpinResume.Remove(p)) (prevDelta, from) = (curDelta, (x, z)); // just seen up: from now on
         int steps = Math.Max(1, (int)MathF.Ceiling(MathF.Abs(curDelta - prevDelta) / SpinStepDegrees));
-        for (int i = 1; i <= steps; i++)
+        for (int i = 0; i <= steps; i++) // from the moment of the last check (the firing itself, the first time)
         {
             float t = (float)i / steps, angle = prevDelta + (curDelta - prevDelta) * t;
             float px = from.X + (x - from.X) * t, pz = from.Z + (z - from.Z) * t;

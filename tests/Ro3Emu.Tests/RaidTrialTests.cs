@@ -353,6 +353,15 @@ public sealed class RaidTrialTests : IAsyncLifetime
         runner.Position.Z = At(20).Z;
         Assert.True(RaidTrialsService.SweptAlongTheWay(eye, runner, 12.9f, 25.8f));
         Assert.False(RaidTrialsService.SweptAlongTheWay(eye, new GameSession(null!, null!), 0, 180)); // never saw it fire
+        var still = new GameSession(null!, null!); // standing 34 m out, 2 degrees off the line when it fires: hit at once
+        eye.SpinSeen[still] = (34 * MathF.Sin(-2 * MathF.PI / 180), 34 * MathF.Cos(-2 * MathF.PI / 180));
+        (still.Position.X, still.Position.Z) = eye.SpinSeen[still];
+        Assert.True(RaidTrialsService.SweptAlongTheWay(eye, still, 0, 12.9f));
+        var revived = new GameSession(null!, null!); // down while the beam crossed +6 degrees, up after: not hit for it
+        eye.SpinSeen[revived] = (34 * MathF.Sin(6 * MathF.PI / 180), 34 * MathF.Cos(6 * MathF.PI / 180));
+        (revived.Position.X, revived.Position.Z) = eye.SpinSeen[revived];
+        eye.SpinResume.Add(revived);
+        Assert.False(RaidTrialsService.SweptAlongTheWay(eye, revived, 0, 12.9f));
     }
 
     /// <summary>A raid entered alone (test aid), its battle started and its boss fighting the player beside it.</summary>

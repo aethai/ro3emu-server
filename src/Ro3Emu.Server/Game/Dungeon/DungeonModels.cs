@@ -76,6 +76,8 @@ internal sealed class TrialUnit
     /// <summary>The players who saw the beam fire (the effect is played once): only they can be swept, each judged
     /// along the way it walked since the last check (where it stood then).</summary>
     public Dictionary<GameSession, (float X, float Z)> SpinSeen { get; } = [];
+    /// <summary>Players who were down at the last check: judged again only from the moment they are seen up.</summary>
+    public HashSet<GameSession> SpinResume { get; } = [];
 }
 
 /// <summary>
