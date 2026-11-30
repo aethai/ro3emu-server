@@ -734,18 +734,21 @@ public sealed class RaidTrialTests : IAsyncLifetime
         var bells = await UntilInRoom<MonsterUnit>(instance, m => m.Template.NpcId == 4380004 && !m.Dead, 3);
         var charged = await Service<GameLoop>().InvokeAsync(() => Task.FromResult(
             (MonsterUnit)Session(alice).DungeonAttempt!.Raid!.Active!.Objects.Single(o => o.Chosen).Unit));
-        // Two bells trade places in view, on the shuffle's displacement 4380616.
+        // The charged bell glows so it can be followed (4380649); then two bells trade places in view on 4380616.
+        await Next(alice, CombatService.SkillEffect, SkillEffectDisplayNotify.Parser, n => n.EffectId == 4380649 && n.SourceId == charged.Uid);
         var swap = await Next(alice, CombatService.SkillMove, SkillStartMoveNotify.Parser, m => m.SkillConfigId == 4380601 && m.EffectId == 4380616);
-        Assert.Contains(bells, b => (long)swap.EntityID == b.Uid);
+        var back = await Next(alice, CombatService.SkillMove, SkillStartMoveNotify.Parser, m => m.SkillConfigId == 4380601 && m.EntityID != swap.EntityID);
+        Assert.All([swap, back], m => Assert.Contains(bells, b => (long)m.EntityID == b.Uid));
+        Assert.Equal(swap.StartPos.X, back.EndPos.X, 0.01f); // they trade places
+        Assert.Equal(swap.EndPos.X, back.StartPos.X, 0.01f);
         await Break(alice, charged);
-        for (int i = 0; i < 100 && await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Session(alice).DungeonAttempt!.Raid!.Active != null)); i++)
-            await Task.Delay(20);
+        await UntilNoTrial(alice);
         Assert.Empty(await InRoom<MonsterUnit>(instance, m => m.Template.NpcId == 4380004 && !m.Dead));
 
         await Gm(alice, "!raidtrial 3");
         await Tip(alice, 5006);
-        var spotlights = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4380006, 3);
-        Assert.Equal(3, spotlights.Length); // two per player, at least three
+        var spotlights = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4380006, 6);
+        Assert.Equal(6, spotlights.Length); // two sets of two per player, at least three each
         // They come for her: a walk toward where she stands.
         await Next(alice, GameAoiSink.MovementChange, MovementChangeNtf.Parser, m => spotlights.Any(u => u.Uid == m.Uid)
             && m.MovementInfo.MoveType == MovementType.MoveTypeWalk && m.MovementInfo.MovementWalk.Speed > 0);
@@ -753,6 +756,8 @@ public sealed class RaidTrialTests : IAsyncLifetime
         await UntilBuff(alice, 4381901); // Blind
         NoHitOf(alice, 4380501, 4380601);
         await UntilNoTrial(alice);
+        Assert.Single(alice.Inbox.Snapshot(), e => e.IsGame(CombatService.SkillHit) && SkillHitInfo.Parser.ParseFrom(e.Body) is var h
+            && h.SkillId == 4380701 && h.Dsts.Any(d => d.DstID == (long)alice.Self!.Uuid)); // caught once a trial
 
         // The charged bells (two of four) go off first; the others when the window closes. Beside one of each: hit twice.
         await Gm(alice, "!hp 999999999");
@@ -765,6 +770,11 @@ public sealed class RaidTrialTests : IAsyncLifetime
             return Task.FromResult((objects.Where(o => o.Early).Select(o => o.Unit).ToArray(), objects.Where(o => !o.Early).Select(o => o.Unit).ToArray()));
         });
         Assert.Equal((2, 2), (early.Length, late.Length));
+        // The charged ones glow (4380876) under the short circle (4380878), the others under the long one (4380877).
+        var marks = alice.Inbox.Snapshot().Where(e => e.IsGame(CombatService.SkillEffect)).Select(e => SkillEffectDisplayNotify.Parser.ParseFrom(e.Body))
+            .Where(n => n.EffectId is 4380876 or 4380877 or 4380878).Select(n => (n.SourceId, n.EffectId)).ToHashSet();
+        Assert.All(early, u => Assert.Superset(new HashSet<(long, int)> { (u.Uid, 4380876), (u.Uid, 4380878) }, marks));
+        Assert.All(late, u => Assert.Contains((u.Uid, 4380877), marks));
         await WalkTo(alice, early[0]);
         Assert.Equal(max * 40 / 100, (await MechanicHit(alice, 4380801)).Dsts.Single().Damage);
         Assert.Empty(await InRoom<SceneActorUnit>(instance, u => early.Any(e => e.Uid == u.Uid))); // gone off
@@ -778,7 +788,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
     {
         var spec = new ReconstructedDungeons.TrialObject(SyntheticNpc, new ReconstructedDungeons.TrialPlace([], [], 0, false, false, false, 0, 0, 0, 0, 0),
             [], false, 0, false, ReconstructedDungeons.TrialUse.None, false, 0, 0, null)
-        { Chase = new(2000, 4) };
+        { Chase = new(2000, 4, 0) };
         var spotlight = new TrialUnit
         {
             Unit = new SceneActorUnit { Uid = 1, SceneEntry = 1, X = 0, Z = 0, Face = 0, NpcId = 1, Point = 0, EntityType = 10, Camp = 0, Name = "" },

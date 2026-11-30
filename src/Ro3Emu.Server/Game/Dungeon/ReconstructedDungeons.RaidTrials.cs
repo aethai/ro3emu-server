@@ -96,23 +96,28 @@ public sealed partial class ReconstructedDungeons
         /// <summary>The objects trade places in view, two at a time (Moonlight Flower's Hidden Bell, guide 1050801).</summary>
         public TrialShuffle? Shuffle { get; init; }
 
+        /// <summary>A gfx played on the chosen object when the trial starts, so the party can see and follow it (the charged
+        /// bell's glow 4380649, fx_moonlight_skill_zhong_buff_01, 10.2 s). 0: none.</summary>
+        public int ChosenGfx { get; init; }
+
         /// <summary>Some of the objects go off early (Moonlight Flower's charged bells, tip 5008 "They'll explode sooner").</summary>
         public TrialFuse? Fuse { get; init; }
     }
 
-    /// <summary>A hunting object: every <paramref name="EveryMs"/> it walks toward its player (players dealt out in turn)
-    /// at <paramref name="Speed"/> metres a second; a player it reaches is caught at once, once a trial.</summary>
-    public sealed record TrialChase(int EveryMs, float Speed);
+    /// <summary>A hunting object: every <paramref name="EveryMs"/> it walks toward its player (players dealt out in turn;
+    /// a player who is down or gone hands it to another) at <paramref name="Speed"/> metres a second, aiming at a random
+    /// spot up to <paramref name="Wander"/> metres from them; a player it reaches is caught at once, once a trial.</summary>
+    public sealed record TrialChase(int EveryMs, float Speed, float Wander);
 
     /// <summary>A shuffle: from <paramref name="StartMs"/>, <paramref name="Swaps"/> times every <paramref name="EveryMs"/>
     /// two of the objects trade places on <paramref name="Skill"/>'s displacement <paramref name="Effect"/>
     /// (<paramref name="MoveMs"/> long).</summary>
     public sealed record TrialShuffle(int StartMs, int Swaps, int EveryMs, long Skill, int Effect, int MoveMs);
 
-    /// <summary>Early blasts: <paramref name="Count"/> of the objects carry <paramref name="Buff"/> and the
-    /// <paramref name="EarlyGfx"/> circle and go off at <paramref name="AtMs"/>; the others carry <paramref name="LateGfx"/>
-    /// and go off when the window closes. Both judge the trial's radius around them.</summary>
-    public sealed record TrialFuse(int Count, int Buff, int AtMs, int EarlyGfx, int LateGfx);
+    /// <summary>Early blasts: <paramref name="Count"/> of the objects carry <paramref name="Buff"/>, the
+    /// <paramref name="Glow"/> and the <paramref name="EarlyGfx"/> circle and go off at <paramref name="AtMs"/>; the others
+    /// carry <paramref name="LateGfx"/> and go off when the window closes. Both judge the trial's radius around them.</summary>
+    public sealed record TrialFuse(int Count, int Buff, int AtMs, int EarlyGfx, int LateGfx, int Glow);
 
     /// <summary>
     /// A result: <paramref name="HpPercent"/> of the maximum HP of each player it reaches (with <paramref name="PerObject"/>,
@@ -221,6 +226,7 @@ public sealed partial class ReconstructedDungeons
             AddOutcomeSkills(own, trial.Fail);
             AddOutcomeSkills(own, trial.Success);
             AddOutcomeSkills(own, trial.Collide);
+            foreach (var spec in trial.Objects) if (spec.Shuffle is { Skill: > 0 } shuffle) own.Add(shuffle.Skill);
             if (trial.Replay is { } replay)
             {
                 if (replay.Show > 0) own.Add(replay.Show);
@@ -299,6 +305,9 @@ public sealed partial class ReconstructedDungeons
         };
         if (trial.WindowMs <= 0 || trial.FirstMs <= 0 && trial.Hp.Count == 0 || trial.EveryMs is > 0 and < 10000)
             throw new InvalidOperationException($"Raid trial '{trial.Name}' has no window or no start.");
+        if (trial.Objects.Any(o => o.Shuffle is { } s && s.StartMs + (s.Swaps - 1) * s.EveryMs + s.MoveMs >= trial.WindowMs
+            || o.Fuse is { } f && f.AtMs >= trial.WindowMs))
+            throw new InvalidOperationException($"Raid trial '{trial.Name}' shuffles or sets off objects after its window.");
         if (trial.Rule == TrialRule.Compose && trial.Replay is not { Pool.Count: > 0 })
             throw new InvalidOperationException($"Compose trial '{trial.Name}' has no replay pool.");
         if (trial.Rule == TrialRule.Charge && (trial.Charge is not { AtMs: > 0 } charges || trial.Marks <= 0 || trial.Width <= 0
@@ -330,19 +339,33 @@ public sealed partial class ReconstructedDungeons
             throw new InvalidOperationException($"Raid trial object {npcs[0]} collides without sweeping.");
         if (Int(o, "approachMs") > 0 && (!Bool(o, "monster") || Bool(o, "still")))
             throw new InvalidOperationException($"Raid trial object {npcs[0]} walks to the boss but is no moving monster.");
-        return new TrialObject(npcs, place, Ints(o, "buffs"), Bool(o, "monster"), Int(o, "hits"), Bool(o, "match"),
+        var made = new TrialObject(npcs, place, Ints(o, "buffs"), Bool(o, "monster"), Int(o, "hits"), Bool(o, "match"),
             o.TryGetProperty("use", out var use) ? Enum.Parse<TrialUse>(use.GetString()!, ignoreCase: true) : TrialUse.None,
             Bool(o, "chosen"), Int(o, "markBuff"), Int(o, "markMs"),
             o.TryGetProperty("lane", out var lane) ? (lane[0].GetSingle(), lane[1].GetSingle()) : null)
         {
             Still = Bool(o, "still"), Sweep = sweep, Linked = Bool(o, "linked"),
             Collide = collide, CancelSameColor = Bool(o, "cancelSameColor"), ApproachMs = Int(o, "approachMs"), Tether = Int(o, "tether"),
-            Chase = o.TryGetProperty("chase", out var chase) ? new TrialChase(Int(chase, "everyMs"), Float(chase, "speed")) : null,
+            Chase = o.TryGetProperty("chase", out var chase) ? new TrialChase(Int(chase, "everyMs"), Float(chase, "speed"), Float(chase, "wander")) : null,
             Shuffle = o.TryGetProperty("shuffle", out var shuffle) ? new TrialShuffle(Int(shuffle, "startMs"), Int(shuffle, "swaps"),
                 Int(shuffle, "everyMs"), shuffle.GetProperty("skill").GetInt64(), Int(shuffle, "effect"), Int(shuffle, "moveMs")) : null,
             Fuse = o.TryGetProperty("fuse", out var fuse) ? new TrialFuse(Int(fuse, "count"), Int(fuse, "buff"), Int(fuse, "atMs"),
-                Int(fuse, "early"), Int(fuse, "late")) : null,
+                Int(fuse, "early"), Int(fuse, "late"), Int(fuse, "glow")) : null,
+            ChosenGfx = Int(o, "chosenGfx"),
         };
+        CheckMoves(made);
+        return made;
+    }
+
+    /// <summary>The object's own moves must be able to run: a hunter needs a pace and a speed, a shuffle monsters and a
+    /// pace, a fuse at least one early object.</summary>
+    private static void CheckMoves(TrialObject o)
+    {
+        string? wrong = o.Chase is { EveryMs: <= 0 } or { Speed: <= 0 } ? "hunts without a pace or a speed"
+            : o.Shuffle is { } s && (!o.Monster || s.Swaps <= 0 || s.EveryMs <= 0 || s.MoveMs <= 0) ? "shuffles without monsters or a pace"
+            : o.Fuse is { Count: <= 0 } or { AtMs: <= 0 } ? "has a fuse without early objects or a time"
+            : null;
+        if (wrong != null) throw new InvalidOperationException($"Raid trial object {o.Npcs[0]} {wrong}.");
     }
 
     private static TrialCast Cast(JsonElement c) => new(c.GetProperty("skill").GetInt64(), c.GetProperty("everyMs").GetInt32(),

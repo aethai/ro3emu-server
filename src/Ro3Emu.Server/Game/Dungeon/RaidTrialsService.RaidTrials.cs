@@ -220,7 +220,7 @@ public sealed partial class RaidTrialsService
     /// <summary>What the trial's objects do on their own: hunt, shuffle, go off early.</summary>
     private async Task StartObjectMovesAsync(Attempt a, TrialRun run, GameSession[] fighters)
     {
-        if (run.Trial.Objects.Any(s => s.Chase != null)) await StartHuntsAsync(run, fighters);
+        if (run.Trial.Objects.Any(s => s.Chase != null)) await StartHuntsAsync(a, run, fighters);
         foreach (var spec in run.Trial.Objects)
         {
             if (spec.Shuffle is { } shuffle) StartShuffle(a, run, spec, shuffle);
@@ -320,6 +320,7 @@ public sealed partial class RaidTrialsService
                 run.Objects.Add(obj);
                 if (unit is MonsterUnit m) _trialMonsters[m.Uid] = (a, obj);
                 if (spec.Sweep && spec.Lane is { } lane) await StartSweepAsync(run, unit, lane.Length);
+                if (obj.Chosen && spec.ChosenGfx > 0) await ObjectGfxAsync(run, obj, spec.ChosenGfx);
                 if (obj.Chosen && spec.MarkBuff > 0)
                 {
                     int markMs = spec.MarkMs > 0 ? (int)PacedMs(spec.MarkMs) : (int)PacedMs(run.Trial.WindowMs);
@@ -519,6 +520,8 @@ public sealed partial class RaidTrialsService
     private async Task EndTrialAsync(Attempt a, TrialRun run, bool judge)
     {
         if (run.Over || a.Raid is not { } raid) return;
+        if (judge) await TrialHuntsAsync(a, run); // the last stretch of their walks is judged too
+        if (run.Over) return;
         run.Over = true;
         if (ReferenceEquals(raid.Active, run)) raid.Active = null;
         raid.QuietUntilMs = _loop.NowMs + PacedMs(TrialGapMs);
