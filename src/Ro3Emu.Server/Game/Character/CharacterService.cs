@@ -107,6 +107,9 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     /// character with the kit and no such receipt got it before the kit was recorded (PanelBackend's duplication check).</summary>
     internal const string StarterKitEconomyKind = "cd13a/character-starter-kit";
 
+    /// <summary>The ledger receipt of replacing legacy unusable 1255010 Blue Cards placeholders at login.</summary>
+    internal const string BlueCardMigrationEconomyKind = "cd13a/character-blue-card-migration";
+
     // ---- helpers ----
 
     internal void Save(GameSession session) => roles.SaveProgress(session.Role!.Id, session.Progress!);

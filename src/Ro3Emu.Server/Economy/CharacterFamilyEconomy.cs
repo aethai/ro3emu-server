@@ -47,6 +47,8 @@ internal static class CharacterFamilyEconomy
             (EconomyReason.GmRemove, EconomyReason.GmGrant),
         // A new character's kit at its first login (CharacterService.FinishLoadAsync): goods only.
         "cd13a/character-starter-kit" => (EconomyReason.ItemUse, EconomyReason.StarterGrant),
+        // Login replacement of legacy unusable 1255010 Blue Cards placeholders with rolled Blue Cards (CharacterService.FinishLoadAsync).
+        "cd13a/character-blue-card-migration" => (EconomyReason.ItemUse, EconomyReason.ActivityReward),
         _ => kind[6..].Split('-')[0] switch
         {
             "equipment" => (EconomyReason.EquipmentCost, EconomyReason.CraftOutput),
