@@ -131,10 +131,27 @@ public sealed partial class WildAfkService : IGameTicker
 
     private bool Ordinary(MonsterUnit monster) => _data.Row("NPCConfig", monster.Template.NpcId) is { } npc
         && GameData.Int(npc, "_iWildMonsters") == 1 && GameData.Int(npc, "_iNPCSubType") is 1 or 2;
-    // Only the player's own map: this runs every second per auto-battling player.
-    private bool MvpAggro(GameSession s) => _world.UnitsIn(s.WorldScene).OfType<MonsterUnit>().Any(m => !m.Dead && !m.Returning
-        && m.WorldScene == s.WorldScene && m.Target == s && _data.Row("NPCConfig", m.Template.NpcId) is { } npc
-        && GameData.Int(npc, "_iNPCSubType") is 3 or 4);
+    // Only the player's own map: this runs every second per auto-battling player and several times per kill, and each call
+    // walked every unit of the map (a fifth of the loop's time at 200 players). The players an MVP or boss targets are
+    // collected once per map per tick instead: a target taken within the same 50 ms tick counts from the next one.
+    internal bool MvpAggro(GameSession s) => MvpTargets(s.WorldScene).Contains(s);
+
+    private readonly Dictionary<long, (long Tick, HashSet<GameSession> Targets)> _mvpTargets = [];
+
+    private HashSet<GameSession> MvpTargets(long scene)
+    {
+        long tick = _loop.TickSerial;
+        if (_mvpTargets.TryGetValue(scene, out var known) && known.Tick == tick) return known.Targets;
+        var targets = known.Targets ?? [];
+        targets.Clear();
+        foreach (var unit in _world.UnitsIn(scene))
+            if (unit is MonsterUnit { Dead: false, Returning: false, Target: GameSession target } m && m.WorldScene == scene
+                && Data.Config.NPCConfig.Get(_data, m.Template.NpcId) is { NPCSubType: 3 or 4 })
+                targets.Add(target);
+        if (_mvpTargets.Count > 4096) _mvpTargets.Clear();
+        _mvpTargets[scene] = (tick, targets);
+        return targets;
+    }
 
     private long Epoch(long nowMs)
     {
