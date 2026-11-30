@@ -9,13 +9,14 @@ namespace Ro3Emu.Server.Game;
 /// <summary>
 /// What a class skill's buff does when its holder is hit. Each buff names the row it fires in _kLogicData, a row id or a group
 /// taken at the buff's level: Parry 1121001 [1121101] "casts [Auto Counter] in front of You", Shield Reflect 1140401 [11419],
-/// Reflect Damage 1161001 [11618, ...], Shrink 1140901 [11420], Death Bound 1131101 [1138101]. No client code reads these, so the
+/// Reflect Damage 1161001 [11618, ...], Shrink 1140901 [11420], Death Bound 1131101 [1138101], Shield Defense 1161602 [11621, ...].
+/// No client code reads these, so the
 /// rules come from each skill's text; the internal cooldowns are the text's, and a monster's or a player's hit reaches here alike.
 /// </summary>
 public sealed partial class CombatService
 {
     private const int ParryGroup = 11210, ShieldReflectGroup = 11404, ReflectDamageGroup = 11610, ShrinkGroup = 11409, DeathBoundGroup = 11311;
-    private const int AutoCounterGroup = 11105, AutoGuardGroup = 11403, DevotionGroup = 11504;
+    private const int AutoCounterGroup = 11105, AutoGuardGroup = 11403, DevotionGroup = 11504, ShieldDefenseGroup = 11616, ShieldDefenseSkill = 11613;
     private const int ReflectGrantsStancePercent = 50;
     private const long ParryCooldownMs = 1000, ReflectDamageCooldownMs = 500, ShrinkCooldownMs = 3000, DeathBoundCooldownMs = 200;
     private const long ShrinkSkill = 1141600, DeathBoundSkill = 1131100, AutoCounterSkill = 1110500;
@@ -62,7 +63,13 @@ public sealed partial class CombatService
         foreach (var buff in p.Buffs.Where(b => b.ExpireMs > Now).ToArray())
         {
             int group = buff.ConfigId / 100;
-            if (group is not (ParryGroup or ShieldReflectGroup or ReflectDamageGroup or ShrinkGroup or DeathBoundGroup or AutoCounterGroup)) continue;
+            if (group is not (ParryGroup or ShieldReflectGroup or ReflectDamageGroup or ShrinkGroup or DeathBoundGroup or AutoCounterGroup
+                or ShieldDefenseGroup)) continue;
+            if (group == ShieldDefenseGroup)
+            {
+                await SpearAutoCounterAsync(p, buff, attacker, enemy);
+                continue;
+            }
             if (group == AutoCounterGroup)
             {
                 // "If you take melee Physical damage while parrying, Auto Counter damage increases".
@@ -110,6 +117,35 @@ public sealed partial class CombatService
         }
         await CardHitReactions.InvokeAsync(p, enemy, row, damage);
     }
+
+    /// <summary>
+    /// Shield Defense 1161301: "When an enemy in front of you Deals DMG to you, trigger [Spear Auto Counter]" (skill/1162101),
+    /// which "Deals ... to up to ${2} enemies within a ${1}-meter semicircle in front of you and reduces the Cooldown of [Shield
+    /// Defense] by ${4} sec. (can only trigger once every ${5} sec.)". The carrier's halo buff 1161602 (its allies get 1161702)
+    /// names group 11621, taken at the level of the Shield Defense row that gives the buff (its ids step by two). In front is
+    /// the half the carrier faces (inferred).
+    /// </summary>
+    private async Task SpearAutoCounterAsync(GameSession p, ActiveBuff buff, Vec3 attacker, GameSession? enemy)
+    {
+        if (FacingOffset(attacker.X - p.Position.X, attacker.Z - p.Position.Z, p.Face).Forward < 0
+            || BuffConfig.Get(_data, buff.ConfigId)?.LogicData is not [var named, ..]
+            || !ShieldDefenseLevels().TryGetValue(buff.ConfigId, out long level)
+            || SkillConfig.Get(_data, named * 100 + level) is not { DescData: [_, _, _, var cut, var every, ..] } counter
+            || !ReactionReady(p, ShieldDefenseGroup, (long)(ParseDesc(every) * 1000))) return;
+        var inFront = MonstersNear(p, p.Position, counter.DistanceMax / 100f)
+            .Where(m => SkillAreaContains(counter.Row, p.Position, p.Position, p.Face, m.Pos))
+            .Take((int)Math.Max(1, counter.TargetMax)).ToList();
+        var struck = enemy != null && SkillAreaContains(counter.Row, p.Position, p.Position, p.Face, enemy.Position) ? enemy : null;
+        await StrikeBackAsync(p, counter, inFront, struck);
+        await CutCooldownAsync(p, ShieldDefenseSkill, (long)(ParseDesc(cut) * 1000));
+    }
+
+    private Dictionary<long, long>? _shieldDefenseLevels;
+
+    /// <summary>Shield Defense's halo buff by the level of the row that gives it (1161602 Lv. 1 ... 1161610 Lv. 5).</summary>
+    private Dictionary<long, long> ShieldDefenseLevels() => _shieldDefenseLevels ??= SkillConfig.All(_data)
+        .Where(r => r.SkillId == ShieldDefenseSkill && r.Mode == 0 && r.Buff1 is [[_, ..], ..])
+        .GroupBy(r => r.Buff1[0][0]).ToDictionary(g => g.Key, g => g.Min(r => r.Level));
 
     internal static double ParseDesc(string text) =>
         double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v) ? v : 0;

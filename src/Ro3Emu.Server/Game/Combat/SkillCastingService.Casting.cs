@@ -780,7 +780,9 @@ public sealed partial class SkillCastingService
     internal async Task<bool> AdmitAutomaticCostAsync(GameSession s, JsonElement row, CastSkillReq request, long id)
     {
         var costs = ResolveCosts(s, row);
-        if (costs.Items.Count == 0) return true;
+        // Sacrifice's normal attack rows (modes 1-10 of 10011, 10012, 11400) cost [1, 2000, 0, 30]: "Each Normal Attack
+        // consumes 30 HP" holds for the loop's own swings too, not only for the ones the client sends.
+        if (costs is { Items.Count: 0, Attrs.Count: 0, Buffs.Count: 0, Energy.Count: 0, Invalid: false }) return true;
         if (ValidateCosts(s, costs).Error != 0 || !_buffs.CanSpendEnergy(s, row)) return false;
         var lease = s.Attachment;
         long scene = s.SceneGeneration, worldScene = s.WorldScene;

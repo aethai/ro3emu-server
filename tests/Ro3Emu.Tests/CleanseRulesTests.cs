@@ -33,6 +33,15 @@ public sealed class CleanseRulesTests
         Assert.Equal([1], CombatService.CleanseKinds(Skill("PoisonBoom", 9999)));
     }
 
+    [Theory] // Detoxify's "Immune to [Poisoned]" (BuffService.ImmuneTo): Poisoned and its copies, dispellable or not
+    [InlineData(2, 1, 0, true)]
+    [InlineData(2, 51, 1, true)]
+    [InlineData(2, 80, 1, true)]
+    [InlineData(2, 3, 1, false)]
+    [InlineData(1, 1, 1, false)]
+    public void DetoxifyKeepsOutPoisonedAndItsCopies(int type, int kind, int disperse, bool kept) =>
+        Assert.Equal(kept, CombatEffectsService.Poisons(Row(type, disperse, kind, 999)));
+
     [Fact]
     public void AnOrdinarySkillRemovesNothing() => Assert.Empty(CombatService.CleanseKinds(Skill("Heal", 3, 4)));
 

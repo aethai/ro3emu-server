@@ -130,21 +130,29 @@ public sealed partial class SkillCombatTests
             && SkillHitInfo.Parser.ParseFrom(e.Body) is { SkillId: 1112101 } x && x.SessionId != proc.SessionId);
     }
 
-    [ClientDataFact]
-    public async Task DoubleCounterCastsBowlingBashOneExtraTime()
+    // "cast it one Extra time": 11127 at the Bowling Bash's level, not always at Lv. 1 (90% + 210 under a Lv. 10 cast).
+    [ClientDataTheory]
+    [InlineData(1, 1110401, 1112701)]
+    [InlineData(10, 1110410, 1112710)]
+    public async Task DoubleCounterCastsBowlingBashOneExtraTime(int level, int bash, int repeat)
     {
         await using var alice = await InWorld("Alice");
         await Gm("alice", "!lvl 99"); await Gm("alice", "!job 1200"); await Teach("alice", 11104);
+        await Loop.InvokeAsync(async () =>
+        {
+            using var held = await CharacterService.Lock(Session("alice"));
+            Session("alice").Progress!.Skills[11104] = level;
+        });
         await ChooseProfessionTalent(alice, "alice", 10102107);
         _app.Services.GetRequiredService<TalentProcs>().Roll = _ => 0;
         var monster = await Target("alice", stationary: true);
         await Loop.InvokeAsync(() => { monster.Hp = 1_000_000; return Task.CompletedTask; });
 
-        await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = 1110401, TargetId = monster.Uid, TargetPos = monster.Pos.Clone() });
+        await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = bash, TargetId = monster.Uid, TargetPos = monster.Pos.Clone() });
         var accepted = await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser);
         Assert.Equal(0, accepted.Result);
         await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, x => x.SessionId == accepted.SessionId);
-        var extra = await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, x => x.SkillId == 1112701);
+        var extra = await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, x => x.SkillId == repeat);
         Assert.Contains(extra.Dsts, d => d.DstID == monster.Uid && d.Damage > 0);
     }
 

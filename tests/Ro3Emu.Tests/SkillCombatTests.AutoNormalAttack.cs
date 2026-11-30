@@ -46,6 +46,33 @@ public sealed partial class SkillCombatTests
     }
 
     /// <summary>
+    /// Sacrifice (buff 1150101 [0, 10011, 15, 2, 1]) puts the Knight's normal attack in mode 1, whose row costs
+    /// [1, 2000, 0, 30]: "Each Normal Attack consumes 30 HP". The loop's own swings paid nothing.
+    /// </summary>
+    [ClientDataFact]
+    public async Task SacrificesHpCostIsPaidOnTheLoopsOwnSwings()
+    {
+        await using var alice = await InWorld("Alice");
+        await Gm("alice", "!job 1200");
+        var target = await Target("alice", stationary: true);
+        await Loop.InvokeAsync(() => { target.Hp = 1_000_000_000; return Task.CompletedTask; });
+        await Loop.InvokeAsync(() => _app.Services.GetRequiredService<BuffService>().AddAsync(Session("alice"), 1150101, 60000, Session("alice").Role!.Id));
+        Task<long> Hp() => Loop.InvokeAsync(() => Task.FromResult(Character.Stats(Session("alice"))[AttributeId.Hp]));
+
+        await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = 1001101, TargetId = target.Uid, ComboIndex = 1 });
+        var accepted = await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser);
+        Assert.Equal(0, accepted.Result);
+        long afterFirst = await Hp();
+
+        long self = await Loop.InvokeAsync(() => Task.FromResult(Session("alice").Role!.Id));
+        for (int i = 0; i < 2; i++)
+            Assert.Equal(1001111, (await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser,
+                u => u.SrcID == self && u.SessionId != accepted.SessionId && u.SkillID == 1001111)).SkillID);
+        // Two loop swings pay 60; a regeneration tick in between gives back less than one.
+        Assert.True(afterFirst - await Hp() >= 30, "the loop's swings paid no HP");
+    }
+
+    /// <summary>
     /// Clicking an enemy out of range: the client walks, sends the normal attack on reaching range and its stop a few
     /// milliseconds later (in-game 11.10). That stop moved the player off the loop's start point and ended the
     /// auto-attack after one swing, so clicking from afar only ever attacked once.
