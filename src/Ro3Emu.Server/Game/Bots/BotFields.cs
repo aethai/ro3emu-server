@@ -29,7 +29,7 @@ internal sealed class BotFields(WorldData world, PublicLineManager lines, GameDa
         /// <summary>The share of the map's monsters from level <paramref name="low"/> to <paramref name="high"/>.</summary>
         internal double Share(int low, int high)
         {
-            if (Levels.Length == 0) return 0;
+            if (Levels.Length == 0 || high < low) return 0;
             int from = LowerBound(Levels, low), to = LowerBound(Levels, high + 1);
             return (double)(to - from) / Levels.Length;
         }
