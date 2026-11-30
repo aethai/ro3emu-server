@@ -368,6 +368,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
         eye.SpinResume.Add(revived); // up again only after the beam ended, standing on its last line: not hit
         (revived.Position.X, revived.Position.Z) = (0, 10);
         Assert.False(RaidTrialsService.SweptAlongTheWay(eye, revived, 180, 180, over: true));
+        Assert.False(RaidTrialsService.SweptAlongTheWay(eye, revived, 180, 180, over: true)); // nor at the verdict's last look
     }
 
     /// <summary>A raid entered alone (test aid), its battle started and its boss fighting the player beside it.</summary>

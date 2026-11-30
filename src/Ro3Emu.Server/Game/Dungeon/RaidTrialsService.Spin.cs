@@ -126,9 +126,10 @@ public sealed partial class RaidTrialsService
         var spin = o.Spec.Spin!;
         float x = p.Position.X, z = p.Position.Z;
         o.SpinSeen[p] = (x, z);
-        if (o.SpinResume.Remove(p))
+        if (o.SpinResume.Contains(p))
         {
-            if (over) return false; // back up only once the beam was gone
+            if (over) return false; // back up only once the beam was gone: it stays flagged for any later look too
+            o.SpinResume.Remove(p);
             (prevDelta, from) = (curDelta, (x, z)); // back up: from now on, never for the turn behind them
         }
         int steps = Math.Max(1, (int)MathF.Ceiling(MathF.Abs(curDelta - prevDelta) / SpinStepDegrees));
