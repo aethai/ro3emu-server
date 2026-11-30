@@ -143,5 +143,10 @@ public sealed partial class SkillCombatTests
         Assert.True(first);
         Assert.InRange(hp, 29, 30); // ${2} = 30% of Max Life
         Assert.False(second);
+        // #764: the save shows [Withered] (1439701) for the own row's 240000 ms, not the blessing's own row 1430701.
+        var withered = await Loop.InvokeAsync(() => Task.FromResult(Session("alice").Buffs.SingleOrDefault(b => b.ConfigId == 1439701)));
+        Assert.NotNull(withered);
+        Assert.Equal(240_000, withered.DurationMs);
+        Assert.DoesNotContain(Session("alice").Buffs, b => b.ConfigId == 1430701);
     }
 }

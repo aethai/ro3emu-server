@@ -306,7 +306,9 @@ public sealed class PassiveSkills : IGameTicker
     /// <summary>
     /// Wood Spirit's Blessing: "when you take lethal damage, you gain one chance to [Respawn]. When triggered, you recover
     /// ${2}% Life and enter the [Withered] state for ${3} minutes. During this time, [Respawn] cannot trigger again." The
-    /// own row's _kLogicData[0] (240000 ms) is the Withered time.
+    /// own row's _kLogicData[0] (240000 ms) is the Withered time, and [Withered] is BuffConfig 1439701 (_iName "枯萎", the
+    /// English "Decay": "Already protected by the Sacred Tree Spirit. Cannot be triggered again."), shown for that time.
+    /// The own row 1430701 is the blessing itself ("granting one chance to Instant respawn"), not the lockout.
     /// </summary>
     private async Task<bool> WoodSpiritsBlessingAsync(GameSession s)
     {
@@ -314,6 +316,9 @@ public sealed class PassiveSkills : IGameTicker
             || !Ready(s, WoodSpiritsBlessing, withered)) return false;
         var stats = _character.Stats(s);
         await _character.SetHpSpAsync(s, Math.Max(1, (long)(stats[AttrMaxHp] * Value(blessing.DescData, 1) / 100)), null);
+        if (s.Role != null) await _buffs.AddAsync(s, WitheredBuff, (int)withered, s.Role.Id);
         return true;
     }
+
+    private const int WitheredBuff = 1439701;
 }
