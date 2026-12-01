@@ -144,7 +144,7 @@ public sealed class S3EconomyDecoderTests
         f.Insert("UPDATE role SET task_followup=$0 WHERE id=101", B("""["mvp/kill/1/1/123/456"]"""));
         f.Insert("UPDATE role SET totem_refine_epoch=$0,activity_runtime=$1,pet_books=$2,season_page_meta=$3,equip_plans=$4,card_plans=$5 WHERE id=101",
             B("101:638000000000000000"),
-            B("""{"AdventureTreasure":{"PointId":0,"GroupId":0,"ItemId":0,"EventId":0,"Began":0,"PendingMonsterUid":0,"PendingMonsterAward":0,"PendingMonsterId":0}}"""),
+            B("""{"AdventureTreasure":{"PointId":0,"GroupId":0,"ItemId":0,"EventId":0,"Began":0,"PendingMonsterUid":0,"PendingMonsterAward":0,"PendingMonsterId":0,"PendingMonsterScene":0,"PendingMonsterX":0,"PendingMonsterY":0,"PendingMonsterZ":0}}"""),
             B("""{"123":{"3":999}}"""), B("""{"SeasonId":1,"Baseline":{"11":500},"DungeonScore":800}"""),
             // DBEquipInfo.equipPlans[1].itemsEquipGrid[1]=inventory Guid 1: reference, not a second item.
             new byte[] { 0x3A, 0x0A, 0x08, 0x01, 0x12, 0x06, 0x0A, 0x04, 0x08, 0x01, 0x10, 0x01 },
