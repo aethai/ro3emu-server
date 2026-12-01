@@ -21,6 +21,8 @@ internal static class DungeonComposition
         services.AddSingleton<DungeonService>();
         services.AddSingleton<Game.Messaging.INpcInteractionHandler>(sp => sp.GetRequiredService<DungeonService>());
         services.AddSingleton<RaidTrialsService>();
+        services.AddSingleton<RealmOfGodsService>();
+        services.AddSingleton<DungeonStatisticsService>();
         services.AddSingleton<ScriptedDungeonService>();
         services.AddSingleton<TowerService>();
         services.AddSingleton<ValhallaService>();
@@ -37,6 +39,8 @@ internal static class DungeonComposition
         var dungeons = app.Services.GetRequiredService<DungeonService>();
         dungeons.BindSubsystems(
             app.Services.GetRequiredService<RaidTrialsService>(),
+            app.Services.GetRequiredService<RealmOfGodsService>(),
+            app.Services.GetRequiredService<DungeonStatisticsService>(),
             app.Services.GetRequiredService<ScriptedDungeonService>());
     }
 
@@ -74,7 +78,7 @@ internal static class DungeonComposition
         var scripted = app.Services.GetRequiredService<ScriptedDungeonService>();
 
         gm.Register("firstclear", "<bossId> [daysAgo] | <bossId> clear (Realm of the Gods test aid: the server's first clear "
-            + "of a boss, which unlocks its hall of fame entry and Sacred Blessing)", raids.FirstClearGmAsync);
+            + "of a boss, which unlocks its hall of fame entry and Sacred Blessing)", app.Services.GetRequiredService<RealmOfGodsService>().FirstClearGmAsync);
         gm.Register("actors", "[npcId | walk <x> <z> | use] (scripted scene test aid: the step's scene actors, jump beside one, "
             + "arrive at x z as a walk would, or complete the step server-side)", scripted.ActorsGmAsync);
         gm.Register("raidtrial", "[list | <n> | stop] (raid test aid: the raid boss's scripted trials; start trial n now, or end the "

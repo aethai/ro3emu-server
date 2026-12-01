@@ -9,7 +9,7 @@ using JourneyVictory = Ro3Emu.Server.Game.DungeonService.JourneyVictory;
 
 namespace Ro3Emu.Server.Game;
 
-public sealed partial class RaidTrialsService
+public sealed partial class DungeonStatisticsService
 {
     public const uint Statistics = 30110, StatisticsHistory = 30114, StatisticsModule = 30116,
         StatisticsCurrent = 30117, PlayerStatistics = 30123, TaskScore = 30126, QueryResult = 30128, ResultNotify = 30132;

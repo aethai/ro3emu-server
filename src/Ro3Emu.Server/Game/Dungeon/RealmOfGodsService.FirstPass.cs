@@ -18,7 +18,7 @@ namespace Ro3Emu.Server.Game;
 /// firstPassAward), and offering it to roles cleared before it was paid, are the maintainer's choice (inferred: the
 /// client supports both).
 /// </summary>
-public sealed partial class RaidTrialsService
+public sealed partial class RealmOfGodsService
 {
     /// <summary>5062 isFirst (UI_Sys_Dungeon_RightInfoWidgetCtrl iFirstAwardType): not cleared, cleared and unpaid, paid.</summary>
     internal const int FirstAwardNone = 0, FirstAwardComplete = 1, FirstAwardFinish = 2;
