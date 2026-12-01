@@ -69,7 +69,7 @@ dotnet_naming_rule.private_fields_are_underscore_camel_case.severity = warning
 dotnet_diagnostic.CA1001.severity = suggestion
 # 29: do not declare visible instance fields
 dotnet_diagnostic.CA1051.severity = suggestion
-# 390: specify IFormatProvider
+# 389: specify IFormatProvider
 dotnet_diagnostic.CA1305.severity = suggestion
 # 64: identifiers should not contain underscores
 dotnet_diagnostic.CA1707.severity = suggestion
