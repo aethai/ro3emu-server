@@ -391,6 +391,8 @@ public sealed class ReconnectTests : IAsyncLifetime
         });
         var moved = Service<GameLoop>().InvokeAsync(() => Service<SceneService>().EnterSceneAsync(session, 10100));
         int switches;
+        using var loaded = alice.Inbox.Expect(e => e.IsGame(MsgId.SceneLoaded));
+        using var self = alice.Inbox.Expect(e => e.IsGame(MsgId.EntitySelf));
         try
         {
             await entered.Task.WaitAsync(Wait);
@@ -400,11 +402,21 @@ public sealed class ReconnectTests : IAsyncLifetime
             var result = await alice.ReconnectGameAsync(expectResync: false);
             Assert.Equal(Reconnected, result.Result);
             Assert.Equal(10100, result.Login!.SceneId); // the client switches to it by itself
+            // ...and acknowledges it at once, while the destination is still being prepared: the 30005 waits.
+            await alice.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = 10100, NameBoardMaxCount = 7 });
+            await Until(() => session.WorldState.NameBoardLimit == 7, "the 30005 to reach its handler"); // set just before it
+            Assert.True(await OnLoop(() => session.SceneLoading && session.Handoff is { Completing: false }));
         }
         finally { release.TrySetResult(); }
         Assert.True(await moved.WaitAsync(Wait));
-        await LoadPendingAsync(alice, session, 10100);
+        Assert.Equal(0, SceneLoadedResp.Parser.ParseFrom((await loaded.WaitAsync(Wait)).Body).Result);
+        await self.WaitAsync(Wait);
+        await Until(() => !session.SceneLoading && session.Handoff == null, "the handoff to finish");
         Assert.Equal(switches, alice.Inbox.Snapshot().Count(e => e.IsGame(MsgId.SwitchSceneLine)));
+        // One announcement, one load: a second 30005 is refused as before.
+        using var second = alice.Inbox.Expect(e => e.IsGame(MsgId.SceneLoaded));
+        await alice.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = 10100 });
+        Assert.Equal(ErrorCodes.SceneMissing, SceneLoadedResp.Parser.ParseFrom((await second.WaitAsync(Wait)).Body).Result);
     }
 
     [Fact]

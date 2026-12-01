@@ -381,9 +381,10 @@ public sealed class ReconnectService
         bool handoffPending = session.SceneLoading && session.Handoff is { Completing: false };
         if (session.Handoff is { Completing: false } running)
         {
-            // What the 1011 below tells the client, and the 30005 it may now send twice (#812).
+            // What the 1011 below tells the client (#812). Once the handoff's 70010 is out, the client may load twice: from
+            // it and from this reply's sceneId, or from its replay below. Its second 30005 is then answered.
             running.AnnouncedScene = session.SceneEntry;
-            session.WorldState.ReloadGeneration = running.Generation;
+            if (handoffPending && running.Switch != null) session.WorldState.ReloadGeneration = running.Generation;
         }
         await session.SendGameAsync(MsgId.LoginReconnect, new UserLoginReconnectRsp
         {

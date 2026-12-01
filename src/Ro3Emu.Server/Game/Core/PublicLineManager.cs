@@ -161,4 +161,8 @@ public sealed record SceneHandoff(long Generation, RuntimeMapKey Destination, Da
     /// <summary>The sceneId a reconnect's 1011 gave the client while this handoff ran (0: none). A different one than
     /// <see cref="SourceScene"/> makes the client switch to it by itself.</summary>
     public long AnnouncedScene { get; set; }
+
+    /// <summary>Completed when the destination is ready and the 70010 is due, or the handoff ends without it. A 30005 that
+    /// a reconnect's 1011 brought before then waits for it (SceneService.SceneLoadedAsync).</summary>
+    public TaskCompletionSource Prepared { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }

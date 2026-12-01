@@ -217,6 +217,7 @@ public sealed partial class SceneService(
             // Kept for a reconnect: a transport lost during the awaits above takes this 70010 nowhere (#812). A reconnect
             // that already gave the client this map as its sceneId has it switching by itself, so it is not sent twice.
             handoff.Switch = change;
+            handoff.Prepared.TrySetResult();
             if (handoff.AnnouncedScene != scene || scene == handoff.SourceScene)
                 await s.SendGameAsync(MsgId.SwitchSceneLine, change);
             if (!CurrentTransfer())
@@ -232,6 +233,7 @@ public sealed partial class SceneService(
             finally { RequireReconnect(s, handoff); }
             throw;
         }
+        finally { handoff.Prepared.TrySetResult(); }
     }
 
     /// <summary>
@@ -266,6 +268,13 @@ public sealed partial class SceneService(
         {
             await RepeatLoadAsync(s, req);
             return;
+        }
+        // A reconnect's 1011 named the destination while it is still being prepared (its monsters, PlayerEntering), and
+        // the client loaded it at once: the acknowledgment waits for the handoff to be ready (#812).
+        if (s.Handoff is { Completing: false } early && !early.Prepared.Task.IsCompleted)
+        {
+            try { await early.Prepared.Task.WaitAsync(TimeSpan.FromSeconds(LoadTimeoutSeconds), clock); }
+            catch (TimeoutException) { }
         }
         var role = s.Role;
         var lease = s.Attachment;
@@ -361,22 +370,18 @@ public sealed partial class SceneService(
     /// <see cref="Loaded"/>). Unlike Loaded/AfterLoaded they must not persist anything.</summary>
     public AsyncHook<GameSession> Resync { get; } = new("Scene.Resync");
 
-    /// <summary>
-    /// The scene part of the silent-reconnect resync, after 1011: the own actor, its buffs,
-    /// the map's NPCs (an empty 31037 when there are none: the client's resync waits for one), then what the player
-    /// already sees, replayed to this client only. The caller holds the role's keys.
-    /// </summary>
     /// <summary>A second 30005 for a load a reconnect announced again (WorldSessionState.ReloadGeneration, #812): the
     /// client loaded the scene twice and waits for it as for the first.</summary>
     private static bool RepeatedLoad(GameSession s, SceneLoadedReq req) => s.Role != null && s.Handoff == null && !s.SceneLoading
         && !s.WorldState.SceneRecoveryRequired && req.SceneId == s.SceneEntry
         && s.WorldState.ReloadGeneration != 0 && s.WorldState.ReloadGeneration == s.SceneGeneration;
 
-    /// <summary>Answers a repeated 30005 once, then sends the scene again as a reconnect does (inferred).</summary>
+    /// <summary>Answers a repeated 30005 once, then sends the scene again as a reconnect does, under the same role and
+    /// lifecycle reservations (inferred).</summary>
     private async Task RepeatLoadAsync(GameSession s, SceneLoadedReq req)
     {
         s.WorldState.ReloadGeneration = 0;
-        var role = s.Role;
+        if (s.Role is not { } role) return;
         var lease = s.Attachment;
         long generation = s.SceneGeneration;
         bool Current() => ReferenceEquals(s.Role, role) && ReferenceEquals(s.Attachment, lease) && lease?.Cancelled != true
@@ -389,9 +394,18 @@ public sealed partial class SceneService(
             NameBoardMaxCount = req.NameBoardMaxCount,
             LodHighCount = req.LodHighCount,
         });
+        if (!Current()) return;
+        using var scope = s.Owners is { } owners
+            ? await owners.EnterAsync("scene reload", Ownership.ReservationKey.Role(role.Id), Ownership.ReservationKey.Lifecycle(role.Id))
+            : null;
         if (Current()) await ResyncAsync(s, Current);
     }
 
+    /// <summary>
+    /// The scene part of the silent-reconnect resync, after 1011: the own actor, its buffs,
+    /// the map's NPCs (an empty 31037 when there are none: the client's resync waits for one), then what the player
+    /// already sees, replayed to this client only. The caller holds the role's keys.
+    /// </summary>
     public async Task ResyncAsync(GameSession s, Func<bool> current)
     {
         await s.SendGameAsync(MsgId.EntitySelf, new EntitySelf { Base = RoleSessionService.PlayerEntity(s) });
