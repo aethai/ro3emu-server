@@ -1030,13 +1030,17 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.Equal(60, charge.MovementInfo.MovementWalk.Speed * charge.MovementInfo.MoveDuration / 1000, 1); // across the field
         await WalkAhead(alice, hornets[0], 30);
         Assert.Equal(max * 40 / 100, (await MechanicHit(alice, 4331301)).Dsts.Single().Damage);
+        // A second wave of rows follows 6 s after the first, and the first is gone once across.
+        var second = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4330006 && !hornets.Contains(u), 8);
+        Assert.Equal(8, second.Length);
+        await UntilGone(instance, u => u is SceneActorUnit row && hornets.Contains(row));
 
         // The advancing row reaches her: a hit, and a push ahead of it along its facing on the knockback 4339915.
         await Gm(alice, "!hp 999999999");
         var before = alice.Inbox.Snapshot().ToHashSet(ReferenceEqualityComparer.Instance);
         await Gm(alice, "!raidtrial 2");
         await Tip(alice, 4314409);
-        var rows = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4330006 && !hornets.Contains(u), 5);
+        var rows = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4330006 && !hornets.Contains(u) && !second.Contains(u), 5);
         Assert.Equal(5, rows.Length); // one gap
         await WalkAhead(alice, rows[0], 30);
         var pushed = await Next(alice, CombatService.SkillMove, SkillStartMoveNotify.Parser, m => m.EntityID == (ulong)alice.Self!.Uuid);
@@ -1311,12 +1315,13 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.False(await Running(), "the trial did not end");
     }
 
-    private async Task UntilGone(long instance, int npc)
+    private Task UntilGone(long instance, int npc) => UntilGone(instance, u => u is SceneActorUnit a && a.NpcId == npc
+        || u is MonsterUnit m && m.Template.NpcId == npc && !m.Dead);
+
+    private async Task UntilGone(long instance, Func<WorldUnit, bool> match)
     {
-        for (int i = 0; i < 200 && (await InRoom<WorldUnit>(instance, u => u is SceneActorUnit a && a.NpcId == npc
-            || u is MonsterUnit m && m.Template.NpcId == npc && !m.Dead)).Length > 0; i++)
+        for (int i = 0; i < 200 && (await InRoom(instance, match)).Length > 0; i++)
             await Task.Delay(20);
-        Assert.Empty(await InRoom<WorldUnit>(instance, u => u is SceneActorUnit a && a.NpcId == npc
-            || u is MonsterUnit m && m.Template.NpcId == npc && !m.Dead));
+        Assert.Empty(await InRoom(instance, match));
     }
 }

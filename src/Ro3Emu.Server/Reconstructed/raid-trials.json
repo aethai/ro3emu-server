@@ -673,10 +673,10 @@
         "EffectData 4339915: the hornets' knockback (m_kPoint.m_bMovement, m_iMovementTime 100 ms, height 2, curve '1'); 4339952: a 35 x 4 m lane warning (2 s), the length of the charge fx; 4339951: a 6 m ring warning (3 s); enum_SkillWarningRange 0 Rectangle, 1 Circle."
       ],
       "guessed": [
-        "Hornet Formation 25 s in and every 75 s: four marching hornet rows from the north edge (22-27) and four from the west edge (48-53) each charge across the field in 8 s, 10 m wide like the advancing rows (the row model fx_boss_mistress_walk, its points 10 m apart); one that reaches a player: 40%.",
-        "Hornet Advance 50 s in and every 75 s: five of the six offset west-edge rows (61-66) advance across the field in 8 s, 10 m wide each, leaving one 10 m gap; the first touch: 30%, and every touch knocks the player 5 m ahead of the row (again 0.3 s after the last push ends).",
-        "Hornet Charge 70 s in and every 75 s: two random players are targeted and a 6 m ring (4339951) is drawn where each stands; 2 s before the 5 s mark eight 35 x 4 m lanes are drawn out of that place, 45 degrees apart from the player's facing; at 5 s a charge (4330005) runs down each lane, taken as 1.2 s; one that reaches a player: 45%.",
-        "Angry at 50% HP: she holds (4332101) while four north-edge hornets charge and the targeted zones burst as in Hornet Charge; 50% to those caught."
+        "Hornet Formation 25 s in and every 75 s, for 20 s: three waves 6 s apart (a recording of the live game shows the rows on the field for about 20 s in several waves); in each, four marching hornet rows from the north edge (22-27) and four from the west edge (48-53) charge across the field in 8 s, 10 m wide like the advancing rows (the row model fx_boss_mistress_walk, its points 10 m apart); one that reaches a player: 40%.",
+        "Hornet Advance 50 s in and every 75 s, for 20 s: three waves 6 s apart; in each, five of the six offset west-edge rows (61-66) advance across the field in 8 s, 10 m wide each, leaving one 10 m gap; the first touch: 30%, and every touch knocks the player 5 m ahead of the row (again 0.3 s after the last push ends).",
+        "Hornet Charge 70 s in and every 75 s: two random players are targeted and a 6 m ring (4339951) is drawn where each stands; 2 s before the 5 s mark eight 35 x 4 m lanes are drawn out of that place, 45 degrees apart from the player's facing; at 5 s a charge (4330005) runs down each lane, taken as 1.2 s; the second player's 6 s later (the recording shows the two stars about 6 s apart); one that reaches a player: 45%.",
+        "Angry at 50% HP: she holds (4332101) for 13 s while four north-edge hornets charge and the targeted zones burst as in Hornet Charge, 6 s apart; 50% to those caught."
       ],
       "trials": [
         {
@@ -684,10 +684,12 @@
           "why": "tip 4314409 and the guide's Hornet Formation",
           "start": { "firstMs": 25000, "everyMs": 75000 },
           "tips": [4314409],
-          "windowMs": 8000,
+          "windowMs": 20000,
           "objects": [
-            { "npc": 4330006, "lane": [60, 10], "sweep": true, "at": { "points": [22, 23, 24, 25, 26, 27], "count": 4 }, "why": "hornets charging north to south" },
-            { "npc": 4330006, "lane": [60, 10], "sweep": true, "at": { "points": [48, 49, 50, 51, 52, 53], "count": 4 }, "why": "hornets charging west to east" }
+            { "npc": 4330006, "lane": [60, 10], "sweep": true, "at": { "points": [22, 23, 24, 25, 26, 27], "count": 4 },
+              "waves": { "count": 3, "everyMs": 6000, "crossMs": 8000 }, "why": "hornets charging north to south" },
+            { "npc": 4330006, "lane": [60, 10], "sweep": true, "at": { "points": [48, 49, 50, 51, 52, 53], "count": 4 },
+              "waves": { "count": 3, "everyMs": 6000, "crossMs": 8000 }, "why": "hornets charging west to east" }
           ],
           "rule": "avoid",
           "radius": 3,
@@ -698,11 +700,11 @@
           "why": "tip 4314409 and the guide's Hornet Advance: a line with a gap",
           "start": { "firstMs": 50000, "everyMs": 75000 },
           "tips": [4314409],
-          "windowMs": 8000,
+          "windowMs": 20000,
           "objects": [
             {
               "npc": 4330006, "lane": [60, 10], "sweep": true, "at": { "points": [61, 62, 63, 64, 65, 66], "count": 5 },
-              "knock": { "metres": 5, "effect": 4339915, "againMs": 300 }, "why": "five of six rows advance: one gap; a touch knocks back"
+              "knock": { "metres": 5, "effect": 4339915, "againMs": 300 }, "waves": { "count": 3, "everyMs": 6000, "crossMs": 8000 }, "why": "five of six rows advance: one gap; a touch knocks back"
             }
           ],
           "rule": "avoid",
@@ -714,13 +716,13 @@
           "why": "tip 4314410 and the guide's Hornet Charge",
           "start": { "firstMs": 70000, "everyMs": 75000 },
           "tips": [4314410],
-          "windowMs": 6500,
+          "windowMs": 13000,
           "marks": { "count": 2 },
           "warnEffect": 4339951,
           "objects": [
             {
               "npc": 0, "at": { "onMarked": true },
-              "burst": { "npc": 4330005, "lanes": 8, "length": 35, "width": 4, "atMs": 5000, "ms": 1200, "warnEffect": 4339952, "warnMs": 2000 },
+              "burst": { "npc": 4330005, "lanes": 8, "length": 35, "width": 4, "atMs": 5000, "ms": 1200, "warnEffect": 4339952, "warnMs": 2000, "gapMs": 6000 },
               "why": "where each targeted player stands, hornets in eight directions"
             }
           ],
@@ -733,7 +735,7 @@
           "why": "tip 4314411: infantry and cavalry together",
           "start": { "hp": [50] },
           "tips": [4314411],
-          "windowMs": 8000,
+          "windowMs": 13000,
           "boss": { "hold": true, "show": 4332101 },
           "marks": { "count": 2 },
           "warnEffect": 4339951,
@@ -741,7 +743,7 @@
             { "npc": 4330006, "lane": [60, 10], "sweep": true, "at": { "points": [22, 23, 24, 25, 26, 27], "count": 4 } },
             {
               "npc": 0, "at": { "onMarked": true },
-              "burst": { "npc": 4330005, "lanes": 8, "length": 35, "width": 4, "atMs": 5000, "ms": 1200, "warnEffect": 4339952, "warnMs": 2000 }
+              "burst": { "npc": 4330005, "lanes": 8, "length": 35, "width": 4, "atMs": 5000, "ms": 1200, "warnEffect": 4339952, "warnMs": 2000, "gapMs": 6000 }
             }
           ],
           "rule": "avoid",

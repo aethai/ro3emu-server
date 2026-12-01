@@ -1,0 +1,65 @@
+using Ro3Emu.Server.Maps;
+
+using Attempt = Ro3Emu.Server.Game.DungeonService.Attempt;
+
+namespace Ro3Emu.Server.Game;
+
+/// <summary>
+/// Sweeping objects that come in waves (raid-trials.json "waves"; Mistress's marching hornet rows, which a recording of
+/// the live game shows on the field for about 20 s in several waves). The first wave is the trial's own draw; every
+/// <c>everyMs</c> after it the object's places are drawn again and the new rows sweep across, each wave gone once it is
+/// across. Inferred: the number of waves, their pace and crossing time.
+/// </summary>
+public sealed partial class RaidTrialsService
+{
+    /// <summary>When a placed sweeping object walks: over its wave's crossing, or (0, 0) for the whole window.</summary>
+    private (long Start, long End) SweepTimes(ReconstructedDungeons.TrialObject spec) => spec.Waves is { } waves
+        ? (_loop.NowMs, _loop.NowMs + Math.Max(1, PacedMs(waves.CrossMs))) : (0, 0);
+
+    private void StartWaves(Attempt a, TrialRun run, ReconstructedDungeons.TrialObject spec, ReconstructedDungeons.TrialWaves waves,
+        GameSession[] fighters)
+    {
+        var first = run.Objects.Where(o => ReferenceEquals(o.Spec, spec)).ToArray();
+        TrialLater(a, waves.CrossMs, () => ClearWaveAsync(a, run, first));
+        for (int wave = 1; wave < waves.Count; wave++)
+            TrialLater(a, wave * waves.EveryMs, () => NextWaveAsync(a, run, spec, waves, fighters));
+    }
+
+    /// <summary>A wave across: its rows are gone.</summary>
+    private async Task ClearWaveAsync(Attempt a, TrialRun run, TrialUnit[] wave)
+    {
+        if (!TrialLive(a, run)) return;
+        foreach (var o in wave.Where(o => !o.Gone))
+        {
+            o.Gone = true;
+            await _instances.RemovePropAsync(a.Room, o.Unit);
+        }
+    }
+
+    /// <summary>A fresh draw of the object's places sweeps across.</summary>
+    private async Task NextWaveAsync(Attempt a, TrialRun run, ReconstructedDungeons.TrialObject spec, ReconstructedDungeons.TrialWaves waves,
+        GameSession[] fighters)
+    {
+        if (!TrialLive(a, run) || _catalog.Map(a.Plan.SceneEntry) is not { } map || spec.Lane is not { } lane) return;
+        var places = TrialPlaces(map, spec.Place, run.Boss, fighters, run.Marked);
+        int wanted = spec.Place.Count > 0 ? Math.Min(spec.Place.Count, places.Count) : places.Count;
+        var wave = new List<TrialUnit>();
+        foreach (var place in places.OrderBy(_ => Random.Shared.Next()).Take(wanted))
+        {
+            if (!TrialLive(a, run)) break;
+            var unit = await AddTrialPropAsync(a, spec.Npcs[0], map.Grounded(place), spec.Buffs);
+            if (unit == null) continue;
+            if (!TrialLive(a, run))
+            {
+                await _instances.RemovePropAsync(a.Room, unit);
+                break;
+            }
+            var (start, end) = SweepTimes(spec);
+            var o = new TrialUnit { Unit = unit, Spec = spec, SweepStartMs = start, SweepEndMs = end };
+            run.Objects.Add(o);
+            wave.Add(o);
+            await StartSweepAsync(run, unit, lane.Length, start, end);
+        }
+        TrialLater(a, waves.CrossMs, () => ClearWaveAsync(a, run, [.. wave]));
+    }
+}

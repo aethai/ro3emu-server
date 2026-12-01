@@ -106,7 +106,7 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   appears. A sweeping object's `knock` pushes every player it passes over `metres` along its facing on the displacement
   `effect` (31112, the effect's own move time), again only `againMs` after the last push ends. A `burst` object (a prop,
   or NPC 0: a point nobody sees) draws `lanes` `warnEffect` rectangles out of itself `warnMs` before `atMs`; at `atMs` it
-  is gone and a flyer `npc` stands on each lane, judged as sweeping it (`length` x `width`) in `ms`. A sweep judges the whole stretch its body passed since the last
+  is gone and a flyer `npc` stands on each lane, judged as sweeping it (`length` x `width`) in `ms`; the objects burst `gapMs` apart in the order placed. A sweeping object's `waves` (`count`, `everyMs`, `crossMs`) draws its places again every `everyMs`, each wave sweeping across in `crossMs` and gone after. A sweep judges the whole stretch its body passed since the last
   tick, so a fast flyer cannot skip a player.
 - Rules judged when the window closes: per player `stand` (inside an object, of your colour), `avoid` (outside every
   object's circle or lane), `shelter` (behind an object as seen from the boss), `guard` (a marked player with a carrier
@@ -216,16 +216,16 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   everyone takes 40% as 4305301. Inferred: lanes and their width, the storms' even speed and body, timing, damage,
   the lure rule itself. Earthquake (guide 1050103; 4305601, easy 4307001/4307101) stays in his own rotation.
 - Mistress (five-player raid, Mjolnir 3120301; easy 4330001, normal 4330000): **Hornet Formation** (tip 4314409 'A swarm
-  of Bee Infantry is approaching'; guide 1050401): 25 s in and every 75 s four Marching Hornets 4330006 from the north
+  of Bee Infantry is approaching'; guide 1050401): 25 s in and every 75 s, for 20 s in three waves 6 s apart, four Marching Hornets 4330006 from the north
   edge points 22-27 and four from the west edge points 48-53 each charge across the field in 8 s (10 m wide rows, as
   the advancing ones); one that reaches a player: 40% as Swarming Bees 4331301. **Hornet Advance** (tip 4314409; guide 1050402 'knocking back any
-  players they touch'): 50 s in and every 75 s five of the six offset west rows 61-66 advance across the field in 8 s
+  players they touch'): 50 s in and every 75 s, for 20 s in three waves 6 s apart, five of the six offset west rows 61-66 advance across the field in 8 s
   (10 m wide), one gap left; the first touch costs 30% as 4331601, and every touch pushes the player 5 m ahead of the row
   on the knockback 4339915 (31112, 100 ms). **Hornet Charge** (tip 4314410 'Bee Cavalry will target players and charge';
   guide 1050403 'damage in eight directions'): 70 s in and every 75 s two random players get a 6 m ring 4339951 where
   they stand; 2 s before the 5 s mark eight 35 x 4 m lanes 4339952 are drawn out of that place, 45 degrees apart; at 5 s
   a Charge Projectile 4330005 (its model is the 35 m charge) runs down each lane, judged over 1.2 s; one that reaches a
-  player: 45% as 4331501. **Angry**
+  player: 45% as 4331501; the second player's star bursts 6 s after the first. **Angry**
   (tip 4314411 'Infantry and cavalry will appear together'): at 50% HP she holds (4332101) while four north hornets
   charge and the two zones burst; 50% to those caught. Inferred: all lanes, widths, timing, damage and the push's length.
 - Maya (five-player raid, Ant Hell 3120501; easy 4340005, normal 4340000): **Quicksand** (tip 5201 'Quicksand will strike
