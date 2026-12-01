@@ -366,6 +366,8 @@ public sealed partial class ReconstructedDungeons
                 || burst.AtMs + (long)Math.Max(0, Bursting(o, trial) - 1) * burst.GapMs + burst.Ms >= trial.WindowMs)
             || o.Waves is { } w && (long)(w.Count - 1) * w.EveryMs + w.CrossMs > trial.WindowMs))
             throw new InvalidOperationException($"Raid trial '{trial.Name}' shuffles, spins, bursts, or sets off objects after its window.");
+        if (trial.Rule != TrialRule.Avoid && trial.Objects.Any(o => o.Waves != null))
+            throw new InvalidOperationException($"Raid trial '{trial.Name}' sends waves but is not judged as an avoid trial.");
         if (trial.Rule == TrialRule.Compose && trial.Replay is not { Pool.Count: > 0 })
             throw new InvalidOperationException($"Compose trial '{trial.Name}' has no replay pool.");
         if (trial.Rule == TrialRule.Charge && (trial.Charge is not { AtMs: > 0 } charges || trial.Marks <= 0 || trial.Width <= 0

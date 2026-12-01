@@ -248,6 +248,14 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.True(RaidTrialGeometry.InSweptPath(o, ahead, 0, 30));
         Assert.False(RaidTrialGeometry.InSweptPath(o, follower, 0, 20)); // walked onto ground already cleared
         Assert.False(RaidTrialGeometry.InSweptPath(o, ahead, 6, 30)); // beside the lane
+        // Beside the lane while it passes, then a diagonal step in behind it: the two never met.
+        var dodger = new GameSession(null!, null!);
+        (o.JudgedTravelled, o.Travelled) = (40, 40);
+        Assert.False(RaidTrialGeometry.InSweptPath(o, dodger, 9, 45));
+        (o.JudgedTravelled, o.Travelled) = (40, 55);
+        Assert.False(RaidTrialGeometry.InSweptPath(o, dodger, 3, 43));
+        Assert.True(RaidTrialGeometry.SegmentHitsSquare((10, 0), (-10, 0), 5));
+        Assert.False(RaidTrialGeometry.SegmentHitsSquare((8, 7), (-8, 6), 5));
     }
 
     private static readonly int[] SyntheticNpc = [1];

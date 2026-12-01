@@ -60,7 +60,7 @@ internal sealed class TrialUnit
     /// the whole stretch since, so a fast flyer never skips a player between two ticks.</summary>
     public float JudgedTravelled { get; set; }
     /// <summary>Each player's place along the lane relative to the body at the last check (RaidTrialGeometry.InSweptPath).</summary>
-    public Dictionary<GameSession, float> SweepSeen { get; } = [];
+    public Dictionary<GameSession, (float Along, float Across)> SweepSeen { get; } = [];
     /// <summary>When a sweeping object's walk starts and ends (a burst's flyer); 0: the trial's window.</summary>
     public long SweepStartMs { get; init; }
     public long SweepEndMs { get; init; }

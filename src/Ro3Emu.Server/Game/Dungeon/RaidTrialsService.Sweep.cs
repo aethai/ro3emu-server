@@ -69,13 +69,15 @@ public sealed partial class RaidTrialsService
         {
             var fighters = Fighters(a);
             var reached = new List<(GameSession P, TrialUnit By)>();
+            // One that has run its lane and was judged at its end catches nobody more (a charge waiting to be cleared).
+            var moving = sweeping.Where(o => o.Spec.Lane is not { } lane || o.Travelled < lane.Length || o.JudgedTravelled < lane.Length).ToArray();
             foreach (var p in fighters)
             {
                 var (x, z) = Where(p);
                 // A knocking object first: its push is not lost to another that passed over the player too.
-                if (sweeping.Where(o => InSweptPath(o, p, x, z)).OrderBy(o => o.Spec.Knock == null).FirstOrDefault() is { } by) reached.Add((p, by));
+                if (moving.Where(o => InSweptPath(o, p, x, z)).OrderBy(o => o.Spec.Knock == null).FirstOrDefault() is { } by) reached.Add((p, by));
             }
-            foreach (var o in sweeping) o.JudgedTravelled = o.Travelled;
+            foreach (var o in moving) o.JudgedTravelled = o.Travelled;
             GameSession[] caught = [.. reached.Where(t => !run.Swept.Contains(t.P)).Select(t => t.P)];
             if (caught.Length > 0)
             {
@@ -97,12 +99,10 @@ public sealed partial class RaidTrialsService
         if (p.Dead || run.KnockedUntilMs.TryGetValue(p, out long until) && now < until) return;
         var (_, ms) = CombatService.MovementEffectById(_data, knock.Effect);
         run.KnockedUntilMs[p] = now + ms + PacedMs(knock.AgainMs);
-        // Along the row's facing from the server's place, landing its length ahead of where the player was judged.
+        // Along the row's facing from where the player was judged (a running player is past their last report).
         float radians = by.Unit.Face * MathF.PI / 180, ux = MathF.Sin(radians), uz = MathF.Cos(radians);
-        var (x, z) = Where(p);
-        float ahead = Math.Max(0, (x - p.Position.X) * ux + (z - p.Position.Z) * uz);
-        await _combat.Effects.KnockPlayerAsync(p, p.Position.X - ux, p.Position.Z - uz, knock.Metres + ahead,
-            (int)run.Trial.Fail.Skill, knock.Effect, ms);
+        var at = WherePoint(p);
+        await _combat.Effects.KnockPlayerAsync(p, at.X - ux, at.Z - uz, knock.Metres, (int)run.Trial.Fail.Skill, knock.Effect, ms, at);
     }
 
     private async Task CheckTrialCollisionsAsync(Attempt a, TrialRun run, TrialUnit[] sweeping)
