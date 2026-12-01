@@ -813,7 +813,9 @@ public sealed partial class SkillCastingService
         // One pressed in mid-walk is the exception: the client walks on (PlayerMoved).
         if (actor == null && !s.WorldState.Walking && new SkillConfig(row).Movement == 0)
             SceneService.HoldWalk(s, s.UtcNow.AddMilliseconds(leadMs + action.ChantMs + action.ActionMs), s.WorldState.Walking);
+        // A cast that replaced a held one keeps the hold until here (CancelCastAsync), so the bit does not flicker.
         if (actor == null && WalkHoldMs(row, action) is { } hold) await _buffs.HoldWalkForCastAsync(s, action.StartMs + hold);
+        else if (actor == null && s.Combat.CastWalkLockUntilMs != 0) await _buffs.HoldWalkForCastAsync(s, 0);
         s.WorldState.ResurrectionCastId = IsResurrection(row) ? id : 0;
         s.Face = face;
         req.Face = face;
@@ -978,7 +980,9 @@ public sealed partial class SkillCastingService
         if (s.SkillCast is not { } action) return;
         action.Cancelled = true;
         s.SkillCast = null;
-        if (s.Combat.CastWalkLockUntilMs > Now) await _buffs.HoldWalkForCastAsync(s, 0);
+        // One cast replaced by the next (Skill) lets the next cast decide the hold in StartCastAsync.
+        if (s.Combat.CastWalkLockUntilMs != 0 && cause != SkillInterruptedInfo.Types.SkillInterruptType.Skill)
+            await _buffs.HoldWalkForCastAsync(s, 0);
         // The client lets a move end a swing only from the show's m_fInterruptTime_move, well after its hit. Without this a
         // step or a 31124 right after the hit, and a new swing, hits faster than the attack speed allows. A swing that killed
         // its target gains nothing from this, and walking on to the next monster must not be refused.

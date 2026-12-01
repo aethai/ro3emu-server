@@ -1106,6 +1106,12 @@ public sealed partial class CombatEffectsService
         s.Attack = null;
         if (s.SkillCast is { } cast) cast.Cancelled = true;
         s.SkillCast = null;
+        // Death, a scene change or a role switch ends a Lock skill's hold too; a loading scene is refreshed on arrival.
+        if (s.Combat.CastWalkLockUntilMs != 0)
+        {
+            if (s.SceneLoading) s.Combat.CastWalkLockUntilMs = 0;
+            else await _buffs.HoldWalkForCastAsync(s, 0);
+        }
         foreach (var unit in s.Combat.SkillObjects.ToArray()) await RemoveSkillObjectAsync(unit);
     }
 

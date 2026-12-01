@@ -305,6 +305,7 @@ public sealed partial class RoleSessionService(
         session.Combat.BuffEffectCds.Clear();
         session.Combat.ImmuneDeathOffer = null;
         session.Combat.ImmuneRecoveryUntilMs = 0;
+        session.Combat.CastWalkLockUntilMs = 0;
         session.StatusBits = 0;
         session.CurrentHp = null;
         session.CurrentSp = null;

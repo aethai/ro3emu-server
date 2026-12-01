@@ -512,7 +512,8 @@ public sealed partial class BuffService : IGameTicker
 
     /// <summary>
     /// Holds the caster in place until <paramref name="untilMs"/> (0 releases it), then lets go on its own unless a later
-    /// cast moved the hold on.
+    /// cast moved the hold on. The release clears the hold itself rather than trusting the clock: the timer runs on the
+    /// loop's monotonic time and the hold is compared with wall-clock NowMs, so an early tick must not leave it set.
     /// </summary>
     internal async Task HoldWalkForCastAsync(GameSession p, long untilMs)
     {
@@ -520,8 +521,12 @@ public sealed partial class BuffService : IGameTicker
         await RefreshControlAsync(p);
         long left = untilMs - _loop.NowMs;
         if (left <= 0) return;
-        _loop.ScheduleRuntime(TimeSpan.FromMilliseconds(left), () =>
-            p.Combat.CastWalkLockUntilMs == untilMs ? RefreshControlAsync(p) : Task.CompletedTask);
+        _loop.ScheduleRuntimeFor(p, TimeSpan.FromMilliseconds(left), async () =>
+        {
+            if (p.Combat.CastWalkLockUntilMs != untilMs) return;
+            p.Combat.CastWalkLockUntilMs = 0;
+            await RefreshControlAsync(p);
+        });
     }
 
     public bool HasForbidden(GameSession p, int ordinal) => p.Combat.ForbiddenOrdinals.Contains(ordinal)

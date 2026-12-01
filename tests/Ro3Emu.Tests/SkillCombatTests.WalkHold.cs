@@ -1,3 +1,4 @@
+﻿using Microsoft.Extensions.DependencyInjection;
 using Romsg;
 using Ro3Emu.Server.Game;
 
@@ -29,6 +30,25 @@ public sealed partial class SkillCombatTests
         var (startMs, until) = await Loop.InvokeAsync(() => Task.FromResult((a.SkillCast?.StartMs ?? 0, a.Combat.CastWalkLockUntilMs)));
         Assert.Equal(364, until - startMs);
 
+        await Next(alice, CharacterService.AoiAttrChange, AOIAttrChange.Parser,
+            c => c.EntityUuid == (ulong)a.Role!.Id && c.ForbidInfo is { } f && f.Data.Values.All(v => (v & WalkForbidden) == 0));
+        Assert.Equal(0, await Loop.InvokeAsync(() => Task.FromResult(a.Combat.CastWalkLockUntilMs)));
+    }
+
+    /// <summary>Clearing the caster's skills (death, a scene change, a role switch) ends the hold with them.</summary>
+    [ClientDataFact]
+    public async Task ClearingSkillsEndsTheHold()
+    {
+        var (alice, a, _) = await Caster("Alice", 3100, 13003, 10);
+        await using var _ = alice;
+        var target = await Target("alice", stationary: true);
+
+        await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = 1300310, TargetId = target.Uid, ComboIndex = 1 });
+        Assert.Equal(0, (await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
+        var combat = _app.Services.GetRequiredService<CombatService>();
+        await Loop.InvokeAsync(() => combat.ClearSkillsAsync(a));
+
+        Assert.Equal(0, await Loop.InvokeAsync(() => Task.FromResult(a.Combat.CastWalkLockUntilMs)));
         await Next(alice, CharacterService.AoiAttrChange, AOIAttrChange.Parser,
             c => c.EntityUuid == (ulong)a.Role!.Id && c.ForbidInfo is { } f && f.Data.Values.All(v => (v & WalkForbidden) == 0));
     }
