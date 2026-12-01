@@ -647,6 +647,8 @@ public sealed partial class MvpService : IGameTicker
         if (st.Retired) throw new OperationCanceledException("MVP line retired before lethal settlement.");
         online = online.Where(pair => pair.Value.Role?.Id == pair.Key && pair.Value.Progress != null
             && pair.Value.Attachment?.Cancelled != true).ToDictionary();
+        // The parties at the kill: a participant's last hit may predate a change of party (one raid shown as several).
+        foreach (var (role, stat) in st.Stats) (stat.TeamId, stat.Leader) = _teams.TeamOf(role);
         // Connect target 106012 asks for a party-mate among the participants (TaskService.Connect.cs).
         var taskPlans = online.ToDictionary(pair => pair.Key,
             pair => _tasks.StageMvpParticipant(pair.Value, parentSource, st.Def.NpcId, st.Stats.TryGetValue(pair.Key, out var me)
@@ -924,11 +926,9 @@ public sealed partial class MvpService : IGameTicker
 
     private Stat StatOf(State st, long role)
     {
-        if (!st.Stats.TryGetValue(role, out var stat))
-        {
-            var (team, leader) = _teams.TeamOf(role);
-            st.Stats[role] = stat = new Stat { TeamId = team, Leader = leader };
-        }
+        if (!st.Stats.TryGetValue(role, out var stat)) st.Stats[role] = stat = new Stat();
+        // The party as it is now: one taken at the first hit split a raid when members joined or changed party later.
+        (stat.TeamId, stat.Leader) = _teams.TeamOf(role);
         return stat;
     }
 
