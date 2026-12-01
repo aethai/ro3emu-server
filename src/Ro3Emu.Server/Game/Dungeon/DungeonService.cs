@@ -102,6 +102,16 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     internal ILogger<DungeonService> Log => _log;
     internal ServerOptions Options => _options;
 
+    /// <summary>(inferred) Grace period before a settled instance ejects remaining participants (issue #783):
+    /// covers the client's victory delay (3 s), victory panel (15 s), and Continue Battle prompt (30 s).</summary>
+    internal TimeSpan SettledExitDelay { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>Retry interval when a settled room's eject timer meets an active continuation ready check or scene load.</summary>
+    internal TimeSpan SettledEjectRetryDelay { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Test hook: invoked when <see cref="EjectSettledAsync"/> defers and reschedules.</summary>
+    internal Action? SettledEjectDeferredForTest { get; set; }
+
     internal RaidTrialsService Raids { get; private set; } = null!;
     internal RealmOfGodsService Realm { get; private set; } = null!;
     internal DungeonStatisticsService Stats { get; private set; } = null!;
@@ -300,6 +310,8 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         /// <summary>Spawned before the current wave (its own kill count is Killed.Count minus this).</summary>
         public int WaveBase { get; set; }
         public long StartMs { get; set; }
+        public long SettledStartMs { get; set; }
+        public long SettledEndMs { get; set; }
         public TimeSpan StartedAt { get; set; }
         public bool Advancing { get; set; }
         public bool Entering { get; set; } = true;
@@ -597,9 +609,11 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
             StageModuleData = new DungeonStageModuleData
             {
                 MapState = a.Settled ? 2 : a.Started ? 1 : 0,
-                Stage = a.Wave + 1, MapStateStartTime = a.StartMs, StageStartTime = a.StartMs,
-                MapStateEndTime = a.Started ? a.StartMs + a.Plan.DurationMs : 0,
-                StageEndTime = a.Started ? a.StartMs + a.Plan.DurationMs : 0,
+                Stage = a.Wave + 1,
+                MapStateStartTime = a.Settled && a.SettledEndMs > 0 ? a.SettledStartMs : a.StartMs,
+                StageStartTime = a.StartMs,
+                MapStateEndTime = a.Settled && a.SettledEndMs > 0 ? a.SettledEndMs : a.Started ? a.StartMs + a.Plan.DurationMs : 0,
+                StageEndTime = a.Settled && a.SettledEndMs > 0 ? a.SettledEndMs : a.Started ? a.StartMs + a.Plan.DurationMs : 0,
                 NextStageStartTime = 0, NextStageEndTime = 0
             },
         };
@@ -609,7 +623,7 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         if (FunctionButtons(a) is { } buttons) snapshot.Vars.Add(buttons);
         if (GuideWays(a) is { } ways) snapshot.Vars.Add(ways);
         if (Resurrections(a) is { } revives) snapshot.Vars.Add(revives);
-        if (a.Preparing)
+        if (a.Preparing && !a.Settled)
         {
             // (inferred) The preparation phase is the map's initializing state, ending when the boss fight begins.
             snapshot.StageModuleData.MapState = 0;
@@ -1200,5 +1214,48 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         }
         // A disconnected member's channel must never prevent another participant's committed award.
         foreach (var notify in notifications) await notify();
+        // Publish MapState 2 (Settling) with the eject deadline (UI_Sys_GVE_PreparationWidgetCtrl ForceQuitTime)
+        // and eject remaining participants once the grace period expires (#783).
+        if (!a.Room.Closed && Present(a).Length > 0)
+        {
+            long exitDelayMs = Math.Max(0, (long)SettledExitDelay.TotalMilliseconds);
+            a.SettledStartMs = _loop.NowMs;
+            a.SettledEndMs = a.SettledStartMs + exitDelayMs;
+            await BroadcastAsync(a, BaseInfo, Snapshot(a));
+            ScheduleSettledEject(a, TimeSpan.FromMilliseconds(exitDelayMs));
+        }
+    }
+
+    private void ScheduleSettledEject(Attempt a, TimeSpan delay, int retriesLeft = 12) =>
+        _loop.ScheduleLegacy(delay, () => EjectSettledAsync(a, retriesLeft));
+
+    private async Task EjectSettledAsync(Attempt a, int retriesLeft)
+    {
+        if (a.Room.Closed) return;
+        var remaining = Present(a);
+        if (remaining.Length == 0) return;
+        bool deferred = false, preparingOnly = true;
+        foreach (var s in remaining)
+        {
+            if (!ReferenceEquals(s.DungeonAttempt, a) || s.InstanceId != a.Room.Id || a.Room.Closed) continue;
+            if (Preparing(s)) { deferred = true; continue; }
+            if (s.SceneLoading || s.TransportLost) { deferred = true; preparingOnly = false; continue; }
+            try
+            {
+                await LeaveAsync(s);
+            }
+            catch (Exception e)
+            {
+                _log.LogWarning(e, "Settled dungeon auto-eject failed for {Role}, instance {Instance}", s.Role?.Id, a.Room.Id);
+                deferred = true;
+                preparingOnly = false;
+            }
+        }
+        int nextRetries = preparingOnly ? retriesLeft : retriesLeft - 1;
+        if (deferred && nextRetries > 0 && !a.Room.Closed && Present(a).Length > 0)
+        {
+            SettledEjectDeferredForTest?.Invoke();
+            ScheduleSettledEject(a, SettledEjectRetryDelay, nextRetries);
+        }
     }
 }

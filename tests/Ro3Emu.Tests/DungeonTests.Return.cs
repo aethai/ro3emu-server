@@ -691,4 +691,179 @@ public sealed partial class DungeonTests
         Assert.True(carolSession.Dead);
         Assert.Null(Service<InstanceService>().Find(instance));
     }
+
+    /// <summary>Issue #783: after a cleared multi-dungeon, the room publishes MapState 2 (Settling), rejects matchmaking
+    /// from inside the settled instance, and automatically ejects remaining players once the grace period expires.</summary>
+    [ClientDataFact]
+    public async Task SettledMultiDungeonPublishesSettlingStateAndEjectsRemainingPlayers()
+    {
+        var dungeons = Service<DungeonService>();
+        var savedDelay = dungeons.SettledExitDelay;
+        dungeons.SettledExitDelay = TimeSpan.FromSeconds(1);
+        try
+        {
+            await using var alice = await InWorld("Alice");
+            await using var bob = await InWorld("Bob");
+            await using var carol = await InWorld("Carol");
+            foreach (var bot in new[] { alice, bob, carol }) await Gm(bot, "!lvl 99");
+            await Party(alice, bob, carol);
+            Assert.Equal(0, await Enter(alice));
+            await Next(bob, DungeonService.ReadyQueue, TeamEnterReadyQueueNotify.Parser, n => !n.Cancel);
+            await bob.SendGameAsync(DungeonService.Confirm, new ConfirmTeamDungeonReq { IsAgree = true });
+            Assert.Equal(0, (await Next(bob, DungeonService.Confirm, ConfirmTeamDungeonRsp.Parser)).Result);
+            await carol.SendGameAsync(DungeonService.Confirm, new ConfirmTeamDungeonReq { IsAgree = true });
+            Assert.Equal(0, (await Next(carol, DungeonService.Confirm, ConfirmTeamDungeonRsp.Parser)).Result);
+            long instance = await Load(alice);
+            Assert.Equal(instance, await Load(bob));
+            Assert.Equal(instance, await Load(carol));
+
+            var boss = await BossIn(instance);
+            await Kill(alice, boss);
+            Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
+            Assert.Equal(DungeonRes.Success, (await Next(bob, DungeonService.Result, DungeonResNotify.Parser)).Res);
+            Assert.Equal(DungeonRes.Success, (await Next(carol, DungeonService.Result, DungeonResNotify.Parser)).Res);
+            var settlingAlice = await Next(alice, DungeonService.BaseInfo, DungeonBaseInfoNotify.Parser,
+                m => m.DungeonId == instance && m.StageModuleData.MapState == 2);
+            var settlingBob = await Next(bob, DungeonService.BaseInfo, DungeonBaseInfoNotify.Parser,
+                m => m.DungeonId == instance && m.StageModuleData.MapState == 2);
+            Assert.True(settlingAlice.StageModuleData.MapStateEndTime > settlingAlice.StageModuleData.MapStateStartTime);
+            Assert.Equal(settlingAlice.StageModuleData.MapStateEndTime, settlingBob.StageModuleData.MapStateEndTime);
+
+            // Leader Alice tries to queue from inside the settled instance: must be refused with DungeonBusy.
+            await alice.SendGameAsync(DungeonMatchService.StartMatch, new StartMatchReq
+            {
+                MatchEntryId = 100,
+                MatchData = new MatchData
+                {
+                    MatchEntryId = 100,
+                    MultiDungeon = new MultiDungeonMatchData { DungeonId = Scene, MultiDungeonId = Multi, MarkId = 1 }
+                }
+            });
+            Assert.Equal(ErrorCodes.DungeonBusy,
+                (await Next(alice, DungeonMatchService.StartMatch, StartMatchResp.Parser)).Result);
+
+            // Alice leaves manually; Bob and Carol stay inside.
+            await alice.SendGameAsync(DungeonService.Leave, new LeaveDungeonReq());
+            Assert.Equal(0, (await Next(alice, DungeonService.Leave, LeaveDungeonRsp.Parser)).Result);
+            await Next(alice, MsgId.SwitchSceneLine, SwitchSceneLineResp.Parser, n => n.SceneEntry == RoleStore.SpawnSceneEntry);
+            await alice.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = RoleStore.SpawnSceneEntry });
+            Assert.Equal(0, (await Next(alice, MsgId.SceneLoaded, SceneLoadedResp.Parser)).Result);
+
+            // Once SettledExitDelay elapses, Bob and Carol are automatically ejected back to town and the room closes.
+            Assert.Equal(0, (await Next(bob, DungeonService.Leave, LeaveDungeonRsp.Parser)).Result);
+            Assert.Equal(0, (await Next(carol, DungeonService.Leave, LeaveDungeonRsp.Parser)).Result);
+            await Next(bob, MsgId.SwitchSceneLine, SwitchSceneLineResp.Parser, n => n.SceneEntry == RoleStore.SpawnSceneEntry);
+            await Next(carol, MsgId.SwitchSceneLine, SwitchSceneLineResp.Parser, n => n.SceneEntry == RoleStore.SpawnSceneEntry);
+            await bob.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = RoleStore.SpawnSceneEntry });
+            Assert.Equal(0, (await Next(bob, MsgId.SceneLoaded, SceneLoadedResp.Parser)).Result);
+            await carol.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = RoleStore.SpawnSceneEntry });
+            Assert.Equal(0, (await Next(carol, MsgId.SceneLoaded, SceneLoadedResp.Parser)).Result);
+            Assert.Equal(0, Session(bob).InstanceId);
+            Assert.Equal(0, Session(carol).InstanceId);
+            Assert.Null(Service<InstanceService>().Find(instance));
+        }
+        finally { dungeons.SettledExitDelay = savedDelay; }
+    }
+
+    /// <summary>Issue #783: the settled eject timer defers while a continuation ready check is active, then ejects once
+    /// the vote is cancelled.</summary>
+    [ClientDataFact]
+    public async Task SettledAutoEjectDefersDuringContinuationVoteAndEjectsAfterCancel()
+    {
+        var dungeons = Service<DungeonService>();
+        var savedDelay = dungeons.SettledExitDelay;
+        var savedRetry = dungeons.SettledEjectRetryDelay;
+        var deferred = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        dungeons.SettledExitDelay = TimeSpan.FromMilliseconds(500);
+        dungeons.SettledEjectRetryDelay = TimeSpan.FromMilliseconds(50);
+        dungeons.SettledEjectDeferredForTest = () => deferred.TrySetResult();
+        try
+        {
+            await using var alice = await InWorld("Alice");
+            await using var bob = await InWorld("Bob");
+            await using var carol = await InWorld("Carol");
+            foreach (var bot in new[] { alice, bob, carol }) await Gm(bot, "!lvl 99");
+            await Party(alice, bob, carol);
+            Assert.Equal(0, await Enter(alice));
+            await Next(bob, DungeonService.ReadyQueue, TeamEnterReadyQueueNotify.Parser, n => !n.Cancel);
+            await bob.SendGameAsync(DungeonService.Confirm, new ConfirmTeamDungeonReq { IsAgree = true });
+            Assert.Equal(0, (await Next(bob, DungeonService.Confirm, ConfirmTeamDungeonRsp.Parser)).Result);
+            await carol.SendGameAsync(DungeonService.Confirm, new ConfirmTeamDungeonReq { IsAgree = true });
+            Assert.Equal(0, (await Next(carol, DungeonService.Confirm, ConfirmTeamDungeonRsp.Parser)).Result);
+            long instance = await Load(alice);
+            Assert.Equal(instance, await Load(bob));
+            Assert.Equal(instance, await Load(carol));
+
+            var boss = await BossIn(instance);
+            await Kill(alice, boss);
+            Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
+            Assert.Equal(DungeonRes.Success, (await Next(bob, DungeonService.Result, DungeonResNotify.Parser)).Res);
+            Assert.Equal(DungeonRes.Success, (await Next(carol, DungeonService.Result, DungeonResNotify.Parser)).Res);
+
+            // Start a continuation vote before the 500 ms eject deadline fires, then wait deterministically for deferral.
+            Assert.Equal(0, await Enter(alice));
+            await Next(bob, DungeonService.ReadyQueue, TeamEnterReadyQueueNotify.Parser, n => !n.Cancel);
+            await deferred.Task.WaitAsync(Wait);
+            Assert.Equal(instance, Session(alice).InstanceId);
+            Assert.Equal(instance, Session(bob).InstanceId);
+            Assert.Equal(instance, Session(carol).InstanceId);
+
+            // Bob declines; the retry timer then ejects all players cleanly back to town.
+            await bob.SendGameAsync(DungeonService.Confirm, new ConfirmTeamDungeonReq { IsAgree = false });
+            await Next(alice, DungeonService.ReadyQueue, TeamEnterReadyQueueNotify.Parser, n => n.Cancel);
+            foreach (var bot in new[] { alice, bob, carol })
+            {
+                Assert.Equal(0, (await Next(bot, DungeonService.Leave, LeaveDungeonRsp.Parser)).Result);
+                await Next(bot, MsgId.SwitchSceneLine, SwitchSceneLineResp.Parser, n => n.SceneEntry == RoleStore.SpawnSceneEntry);
+                await bot.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = RoleStore.SpawnSceneEntry });
+                Assert.Equal(0, (await Next(bot, MsgId.SceneLoaded, SceneLoadedResp.Parser)).Result);
+                Assert.Equal(0, Session(bot).InstanceId);
+            }
+            Assert.Null(Service<InstanceService>().Find(instance));
+        }
+        finally
+        {
+            dungeons.SettledEjectDeferredForTest = null;
+            dungeons.SettledExitDelay = savedDelay;
+            dungeons.SettledEjectRetryDelay = savedRetry;
+        }
+    }
+
+    /// <summary>Issue #783: a defeated (give-up/wipe) dungeon also publishes MapState 2 and ejects dead players alive.</summary>
+    [ClientDataFact]
+    public async Task DefeatedDungeonAlsoEjectsRemainingDeadPlayers()
+    {
+        var dungeons = Service<DungeonService>();
+        var savedDelay = dungeons.SettledExitDelay;
+        dungeons.SettledExitDelay = TimeSpan.FromMilliseconds(150);
+        try
+        {
+            const long ordinary = 1022001;
+            await using var alice = await InWorld("Alice");
+            await Gm(alice, "!quest accept 10102200");
+            Assert.Equal(0, await Enter(alice, new EnterDungeonReq { SceneEntry = ordinary }));
+            long instance = await Load(alice, ordinary);
+            var aliceSession = Session(alice);
+            await OnLoop(async () =>
+            {
+                await Service<CharacterService>().SetHpSpAsync(aliceSession, 0, 0);
+                aliceSession.Dead = true;
+            });
+            await alice.SendGameAsync(DungeonService.ClientEvent, new ClientDungeonEvent { StrCmd = "DungeonGiveUp" });
+            Assert.Equal((DungeonRes)2, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
+            var settling = await Next(alice, DungeonService.BaseInfo, DungeonBaseInfoNotify.Parser,
+                m => m.DungeonId == instance && m.StageModuleData.MapState == 2);
+            Assert.True(settling.StageModuleData.MapStateEndTime > settling.StageModuleData.MapStateStartTime);
+
+            Assert.Equal(0, (await Next(alice, DungeonService.Leave, LeaveDungeonRsp.Parser)).Result);
+            await Next(alice, MsgId.SwitchSceneLine, SwitchSceneLineResp.Parser, n => n.SceneEntry == RoleStore.SpawnSceneEntry);
+            await alice.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = RoleStore.SpawnSceneEntry });
+            Assert.Equal(0, (await Next(alice, MsgId.SceneLoaded, SceneLoadedResp.Parser)).Result);
+            var self = await Next(alice, MsgId.EntitySelf, EntitySelf.Parser);
+            Assert.NotEqual(EntityState.Dead, self.Base.State);
+            Assert.False(aliceSession.Dead);
+            Assert.Null(Service<InstanceService>().Find(instance));
+        }
+        finally { dungeons.SettledExitDelay = savedDelay; }
+    }
 }
