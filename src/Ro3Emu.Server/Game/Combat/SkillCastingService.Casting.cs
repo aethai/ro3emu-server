@@ -811,10 +811,12 @@ public sealed partial class SkillCastingService
         // A caster that may not walk while casting (_bMovement 0) saves up no walking distance until the cast ends: a client
         // that walks on without reporting it cannot claim the distance afterwards (SceneService.AcceptWalkAsync).
         // One pressed in mid-walk is the exception: the client walks on (PlayerMoved).
+        // The budget is held as long as the client is (WalkHoldMs), so a step taken once the hold clears is not clipped.
+        int? walkHold = actor == null ? WalkHoldMs(row, action) : null;
         if (actor == null && !s.WorldState.Walking && new SkillConfig(row).Movement == 0)
-            SceneService.HoldWalk(s, s.UtcNow.AddMilliseconds(leadMs + action.ChantMs + action.ActionMs), s.WorldState.Walking);
+            SceneService.HoldWalk(s, s.UtcNow.AddMilliseconds(leadMs + (walkHold ?? action.ChantMs + action.ActionMs)), s.WorldState.Walking);
         // A cast that replaced a held one keeps the hold until here (CancelCastAsync), so the bit does not flicker.
-        if (actor == null && WalkHoldMs(row, action) is { } hold) await _buffs.HoldWalkForCastAsync(s, action.StartMs + hold);
+        if (walkHold is { } hold) await _buffs.HoldWalkForCastAsync(s, action.StartMs + hold);
         else if (actor == null && s.Combat.CastWalkLockUntilMs != 0) await _buffs.HoldWalkForCastAsync(s, 0);
         s.WorldState.ResurrectionCastId = IsResurrection(row) ? id : 0;
         s.Face = face;

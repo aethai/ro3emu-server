@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 using Romsg;
 using Ro3Emu.Server.Game;
 
@@ -61,8 +61,11 @@ public sealed partial class SkillCombatTests
         await using var _ = alice;
         var target = await Target("alice", stationary: true);
 
-        await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = 1300610, TargetId = target.Uid, ComboIndex = 1,
-            TargetPos = new() { X = target.X, Y = a.Position.Y, Z = target.Z } });
+        await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq
+        {
+            SkillId = 1300610, TargetId = target.Uid, ComboIndex = 1,
+            TargetPos = new() { X = target.X, Y = a.Position.Y, Z = target.Z }
+        });
         Assert.Equal(0, (await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
         Assert.Equal(0, await Loop.InvokeAsync(() => Task.FromResult(a.Combat.CastWalkLockUntilMs)));
     }
