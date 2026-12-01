@@ -389,11 +389,30 @@ public sealed class ReconnectService
             SceneId = session.SceneEntry,
         });
         if (!Current()) return;
-        if (handoffPending) session.ReconnectAoiPending = true;
+        if (handoffPending)
+        {
+            session.ReconnectAoiPending = true;
+            await ReplayLostSwitchAsync(session);
+        }
         else await _scene.ResyncAsync(session, Current);
         Reconnects++;
         _log.LogInformation("{Account} resynced after reconnect (scene {Scene}{Pending})", session.Account, session.SceneEntry,
             handoffPending ? ", map load pending" : "");
+    }
+
+    /// <summary>
+    /// A handoff whose 70010 went out on the lost transport (#812). The client's 30081 handler
+    /// (NW_GameServerHandler._RefreshReconnect) switches to the reply's sceneId by itself when it differs from its current
+    /// scene (BeginSocketResync, ServerLocation SwitchScene), so a move to another map needs nothing. A move within the
+    /// same scene entry (another line, another instance of the same dungeon) looks settled to it, so the 70010 is sent
+    /// again after the reply (inferred: the client's handling of a 70010 during its resync is not in the Lua).
+    /// </summary>
+    private static async Task ReplayLostSwitchAsync(GameSession session)
+    {
+        if (session.Handoff is not { Completing: false, Unsent: { } change } handoff) return;
+        handoff.Unsent = null;
+        if (handoff.Destination.SceneEntry != handoff.SourceScene) return;
+        await session.SendGameAsync(MsgId.SwitchSceneLine, change);
     }
 
     // ---------------------------------------------------------------- GM

@@ -150,4 +150,11 @@ public sealed record SceneHandoff(long Generation, RuntimeMapKey Destination, Da
 {
     public bool Completing { get; set; }
     public Func<GameSession, bool>? AdmissionValid { get; init; }
+
+    /// <summary>The scene the player is leaving; a reconnect's 30081 sceneId equal to it does not move the client.</summary>
+    public long SourceScene { get; init; }
+
+    /// <summary>The 70010 of this handoff when it went out while the transport was lost: the reconnect sends it again
+    /// if the client cannot tell from its sceneId (ReconnectService).</summary>
+    public Romsg.SwitchSceneLineResp? Unsent { get; set; }
 }

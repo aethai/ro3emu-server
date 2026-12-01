@@ -155,7 +155,7 @@ public sealed partial class SceneService(
         }
         var destination = reservation?.Map ?? RuntimeMapKey.Private(scene, instanceId);
         var handoff = new SceneHandoff(++s.SceneGeneration, destination, clock.GetUtcNow().AddSeconds(LoadTimeoutSeconds), reservation)
-        { AdmissionValid = transfer?.Valid };
+        { AdmissionValid = transfer?.Valid, SourceScene = s.SceneEntry };
         s.Handoff = handoff;
         bool CurrentTransfer() => s.Handoff == handoff && !s.WorldState.SceneRecoveryRequired
             && ReferenceEquals(s.Role, role) && ReferenceEquals(s.Attachment, lease)
@@ -205,7 +205,7 @@ public sealed partial class SceneService(
                 }
             }
             log.LogInformation("{Name} -> scene {Scene} {Map} at {X:F1} {Y:F1} {Z:F1}", s.Role?.Name, scene, data.MapName(scene), arrival.X, arrival.Y, arrival.Z);
-            await s.SendGameAsync(MsgId.SwitchSceneLine, new SwitchSceneLineResp
+            var change = new SwitchSceneLineResp
             {
                 Result = 0,
                 SceneEntry = scene,
@@ -213,7 +213,10 @@ public sealed partial class SceneService(
                 Linenum = destination.LineNumber,
                 Reason = (SwitchSceneReasonType)reason,
                 ESource = source,
-            });
+            };
+            // A transport lost during the leave hooks above takes this 70010 nowhere (#812).
+            if (s.TransportLost) handoff.Unsent = change;
+            await s.SendGameAsync(MsgId.SwitchSceneLine, change);
             if (!CurrentTransfer())
             {
                 RequireReconnect(s, handoff);
