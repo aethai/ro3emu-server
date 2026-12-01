@@ -103,7 +103,11 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   A `spin` object (a prop) draws its `warnEffects`, after `warnMs` plays its `beamEffect` and turns `degrees` over the
   rest of the window (31085 ContinueTurningChangeNtf, also in its entity for late viewers); a player one of its `beams`
   (`length` x `width`) sweeps across is caught at once, once a trial. A monster object's `show` is played on it when it
-  appears.
+  appears. A sweeping object's `knock` pushes every player it passes over `metres` along its facing on the displacement
+  `effect` (31112, the effect's own move time), again only `againMs` after the last push ends. A `burst` object (a prop,
+  or NPC 0: a point nobody sees) draws `lanes` `warnEffect` rectangles out of itself `warnMs` before `atMs`; at `atMs` it
+  is gone and a flyer `npc` stands on each lane, judged as sweeping it (`length` x `width`) in `ms`. A sweep judges the whole stretch its body passed since the last
+  tick, so a fast flyer cannot skip a player.
 - Rules judged when the window closes: per player `stand` (inside an object, of your colour), `avoid` (outside every
   object's circle or lane), `shelter` (behind an object as seen from the boss), `guard` (a marked player with a carrier
   beside), `spread` (a marked player with nobody beside); for the party `occupy` (every object at once), `collect`
@@ -213,13 +217,17 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   the lure rule itself. Earthquake (guide 1050103; 4305601, easy 4307001/4307101) stays in his own rotation.
 - Mistress (five-player raid, Mjolnir 3120301; easy 4330001, normal 4330000): **Hornet Formation** (tip 4314409 'A swarm
   of Bee Infantry is approaching'; guide 1050401): 25 s in and every 75 s four Marching Hornets 4330006 from the north
-  edge points 22-27 and four from the west edge points 48-53, each a 60 x 5 m lane; in a lane after 8 s: 40% as Swarming
-  Bees 4331301. **Hornet Advance** (tip 4314409; guide 1050402): 50 s in and every 75 s five of the six offset west rows
-  61-66 march (60 x 10 m), one gap left; in a lane after 8 s: 30% as 4331601. **Hornet Charge** (tip 4314410 'Bee Cavalry
-  will target players and charge'; guide 1050403): 70 s in and every 75 s two random players get a warning zone 4330004
-  (6 m) under them; anyone in a zone after 5 s takes 45% as 4331501. **Angry** (tip 4314411 'Infantry and cavalry will
-  appear together'): at 50% HP she holds (4332101) while four north lanes and the two zones come together; 50% to those
-  caught after 8 s. Inferred: all lanes, widths, timing and damage; no knockback, no eight-way charge.
+  edge points 22-27 and four from the west edge points 48-53 each charge across the field in 8 s (10 m wide rows, as
+  the advancing ones); one that reaches a player: 40% as Swarming Bees 4331301. **Hornet Advance** (tip 4314409; guide 1050402 'knocking back any
+  players they touch'): 50 s in and every 75 s five of the six offset west rows 61-66 advance across the field in 8 s
+  (10 m wide), one gap left; the first touch costs 30% as 4331601, and every touch pushes the player 5 m ahead of the row
+  on the knockback 4339915 (31112, 100 ms). **Hornet Charge** (tip 4314410 'Bee Cavalry will target players and charge';
+  guide 1050403 'damage in eight directions'): 70 s in and every 75 s two random players get a 6 m ring 4339951 where
+  they stand; 2 s before the 5 s mark eight 35 x 4 m lanes 4339952 are drawn out of that place, 45 degrees apart; at 5 s
+  a Charge Projectile 4330005 (its model is the 35 m charge) runs down each lane, judged over 1.2 s; one that reaches a
+  player: 45% as 4331501. **Angry**
+  (tip 4314411 'Infantry and cavalry will appear together'): at 50% HP she holds (4332101) while four north hornets
+  charge and the two zones burst; 50% to those caught. Inferred: all lanes, widths, timing, damage and the push's length.
 - Maya (five-player raid, Ant Hell 3120501; easy 4340005, normal 4340000): **Quicksand** (tip 5201 'Quicksand will strike
   in ${1} seconds! Hide behind a stone pillar', 10 s; guide 1050502): 35 s in and every 70 s Maya holds (New Ultimate
   4342601) while one stone pillar 4340006 per player (two to four) rises at the diagonal points 32-35, 14 m out; a player

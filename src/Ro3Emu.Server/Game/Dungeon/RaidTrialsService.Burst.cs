@@ -1,0 +1,57 @@
+using Romsg;
+using Ro3Emu.Server.Maps;
+
+using Attempt = Ro3Emu.Server.Game.DungeonService.Attempt;
+
+using static Ro3Emu.Server.Game.RaidTrialGeometry;
+
+namespace Ro3Emu.Server.Game;
+
+/// <summary>
+/// Bursting trial objects (raid-trials.json "burst"; Mistress's Hornet Charge, guide 1050403 "After Mistress targets random
+/// players, several warning zones appear. When the warnings end, she summons Hornets that deal damage in eight
+/// directions"). The zone's lanes are drawn as warning rectangles (EffectData 4339952, 35 x 4 m, 2 s), then the zone is
+/// gone and a Charge Projectile (NPCConfig 4330005, unit 33125 'charge effect', whose model is the 35 m charge
+/// fx_boss_mistress_skill_juxing1_35) stands on each lane, judged as a sweep of it. The warnings and the flyers are sent to
+/// the boss's viewers (the zone may be a point nobody sees). Inferred: the lanes are evenly spaced from the zone's facing,
+/// and the charge's time.
+/// </summary>
+public sealed partial class RaidTrialsService
+{
+    private void StartBurst(Attempt a, TrialRun run, ReconstructedDungeons.TrialObject spec, ReconstructedDungeons.TrialBurst burst)
+    {
+        if (burst.WarnEffect > 0) TrialLater(a, burst.AtMs - burst.WarnMs, () => WarnBurstAsync(a, run, spec, burst));
+        TrialLater(a, burst.AtMs, () => BurstAsync(a, run, spec, burst));
+    }
+
+    private async Task WarnBurstAsync(Attempt a, TrialRun run, ReconstructedDungeons.TrialObject spec, ReconstructedDungeons.TrialBurst burst)
+    {
+        if (!TrialLive(a, run)) return;
+        foreach (var o in run.Objects.Where(o => ReferenceEquals(o.Spec, spec) && !o.Gone))
+            foreach (float angle in BurstAngles(o.Unit.Face, burst.Lanes))
+                await _world.ToUnitViewersAsync(run.Boss, CombatService.SkillEffect, new SkillEffectDisplayNotify
+                {
+                    SourceId = run.Boss.Uid, MasterId = run.Boss.Uid, EffectId = burst.WarnEffect, EffectType = SkillCastingService.DisplayWarningRange,
+                    TargetPos = new Vec3 { X = o.Unit.X, Y = o.Unit.Y, Z = o.Unit.Z }, Angle = angle, SkillId = run.Trial.Fail.Skill,
+                });
+    }
+
+    /// <summary>The objects are gone and their flyers charge out of them, one down each lane.</summary>
+    private async Task BurstAsync(Attempt a, TrialRun run, ReconstructedDungeons.TrialObject spec, ReconstructedDungeons.TrialBurst burst)
+    {
+        if (!TrialLive(a, run)) return;
+        long start = _loop.NowMs, end = start + Math.Max(1, PacedMs(burst.Ms));
+        foreach (var o in run.Objects.Where(o => ReferenceEquals(o.Spec, spec) && !o.Gone).ToArray())
+        {
+            o.Gone = true;
+            if (!IsPoint(o)) await _instances.RemovePropAsync(a.Room, o.Unit);
+            foreach (float angle in BurstAngles(o.Unit.Face, burst.Lanes))
+            {
+                var unit = await AddTrialPropAsync(a, burst.Npc, new MapPoint(o.Unit.X, o.Unit.Y, o.Unit.Z, angle), []);
+                if (unit == null) continue;
+                run.Objects.Add(new TrialUnit { Unit = unit, Spec = burst.Flyer, SweepStartMs = start, SweepEndMs = end });
+                await _world.ShowFromAfarAsync(unit);
+            }
+        }
+    }
+}

@@ -4,6 +4,8 @@ using Who = Ro3Emu.Server.Game.ReconstructedDungeons.TrialWho;
 
 using Attempt = Ro3Emu.Server.Game.DungeonService.Attempt;
 
+using static Ro3Emu.Server.Game.RaidTrialGeometry;
+
 namespace Ro3Emu.Server.Game;
 
 /// <summary>
@@ -163,41 +165,4 @@ public sealed partial class RaidTrialsService
             Angle = NormalizeAngle(o.Unit.Face),
             SkillId = run.Trial.Fail.Skill,
         });
-
-    /// <summary>Whether target <c>(px, pz)</c> was touched by any of <paramref name="beams"/> evenly spaced radial rays
-    /// of <paramref name="length"/> x <paramref name="width"/> metres sweeping from <c>startFace + prevDelta</c> to
-    /// <c>startFace + curDelta</c> (degrees, client yaw convention: 0 = +Z, 90 = +X).</summary>
-    internal static bool SpinBeamHit(float ox, float oz, float startFace, float prevDelta, float curDelta,
-        int beams, float length, float width, float px, float pz)
-    {
-        if (beams <= 0 || length <= 0 || width <= 0) return false;
-        float dx = px - ox, dz = pz - oz;
-        float distSq = dx * dx + dz * dz;
-        if (distSq > length * length) return false;
-        float halfWidth = width * 0.5f;
-        if (distSq <= halfWidth * halfWidth) return true;
-        float r = MathF.Sqrt(distSq);
-        float targetAngle = MathF.Atan2(dx, dz) * (180f / MathF.PI);
-        float halfAngularWidth = MathF.Asin(Math.Clamp(halfWidth / r, 0f, 1f)) * (180f / MathF.PI);
-        float step = 360f / beams;
-        float sweep = curDelta - prevDelta;
-        float lo = Math.Min(0f, sweep) - halfAngularWidth;
-        float hi = Math.Max(0f, sweep) + halfAngularWidth;
-        for (int k = 0; k < beams; k++)
-        {
-            float armStart = startFace + k * step + prevDelta;
-            float rel = Wrap180(targetAngle - armStart);
-            if (rel >= lo && rel <= hi || rel + 360f >= lo && rel + 360f <= hi || rel - 360f >= lo && rel - 360f <= hi)
-                return true;
-        }
-        return false;
-    }
-
-    private static float NormalizeAngle(float deg) => ((deg % 360f) + 360f) % 360f;
-
-    private static float Wrap180(float deg)
-    {
-        float n = NormalizeAngle(deg);
-        return n > 180f ? n - 360f : n;
-    }
 }

@@ -110,6 +110,32 @@ public sealed partial class ReconstructedDungeons
         /// <summary>A rotating beam emitter: shows ground warning rectangles, then fires radial beams and spins via 31085
         /// ContinueTurningChangeNtf (Pharaoh's Eye of the Pyramid Death Ray, guide 1050701).</summary>
         public TrialSpin? Spin { get; init; }
+
+        /// <summary>A sweeping object pushes a player it reaches along its facing (Mistress's Hornet Advance, guide 1050402
+        /// "knocking back any players they touch").</summary>
+        public TrialKnock? Knock { get; init; }
+
+        /// <summary>The object bursts: its lanes are drawn, then it is gone and its flyers sweep out of it in every
+        /// direction (Mistress's Hornet Charge, guide 1050403 "When the warnings end, she summons Hornets that deal damage
+        /// in eight directions").</summary>
+        public TrialBurst? Burst { get; init; }
+    }
+
+    /// <summary>A knockback: <paramref name="Metres"/> along the sweeping object's facing on the displacement
+    /// <paramref name="Effect"/> (EffectData m_kPoint.m_bMovement; its m_iMovementTime is the move's time). A player is
+    /// pushed again only once the last push is over and <paramref name="AgainMs"/> more have passed.</summary>
+    public sealed record TrialKnock(float Metres, int Effect, int AgainMs);
+
+    /// <summary>A burst: <paramref name="WarnMs"/> before <paramref name="AtMs"/> into the window, <paramref name="Lanes"/>
+    /// evenly spaced <paramref name="WarnEffect"/> rectangles are drawn out of the object (the first straight along its
+    /// facing); at <paramref name="AtMs"/> the object is gone and a <see cref="Flyer"/> of <paramref name="Npc"/> stands on
+    /// each lane, judged as sweeping it, <paramref name="Length"/> x <paramref name="Width"/> metres in <paramref name="Ms"/>:
+    /// its own model is the charge down the lane (unit 33125 fx_boss_mistress_skill_juxing1_35), so it is not moved. An
+    /// object of NPC 0 is a point: nothing is shown for it.</summary>
+    public sealed record TrialBurst(int Npc, int Lanes, float Length, float Width, int AtMs, int Ms, int WarnEffect, int WarnMs)
+    {
+        /// <summary>The sweeping object each lane's flyer is judged as.</summary>
+        public required TrialObject Flyer { get; init; }
     }
 
     /// <summary>A rotating beam emitter: draws <paramref name="WarnEffects"/> for <paramref name="WarnMs"/>, then plays
@@ -326,8 +352,9 @@ public sealed partial class ReconstructedDungeons
             throw new InvalidOperationException($"Raid trial '{trial.Name}' has no window or no start.");
         if (trial.Objects.Any(o => o.Shuffle is { } s && s.StartMs + (s.Swaps - 1) * s.EveryMs + s.MoveMs >= trial.WindowMs
             || o.Fuse is { } f && f.AtMs >= trial.WindowMs
-            || o.Spin is { } sp && sp.WarnMs >= trial.WindowMs))
-            throw new InvalidOperationException($"Raid trial '{trial.Name}' shuffles, spins, or sets off objects after its window.");
+            || o.Spin is { } sp && sp.WarnMs >= trial.WindowMs
+            || o.Burst is { } burst && burst.AtMs + burst.Ms >= trial.WindowMs))
+            throw new InvalidOperationException($"Raid trial '{trial.Name}' shuffles, spins, bursts, or sets off objects after its window.");
         if (trial.Rule == TrialRule.Compose && trial.Replay is not { Pool.Count: > 0 })
             throw new InvalidOperationException($"Compose trial '{trial.Name}' has no replay pool.");
         if (trial.Rule == TrialRule.Charge && (trial.Charge is not { AtMs: > 0 } charges || trial.Marks <= 0 || trial.Width <= 0
@@ -375,9 +402,24 @@ public sealed partial class ReconstructedDungeons
             Show = o.TryGetProperty("show", out var show) ? show.GetInt64() : 0,
             Spin = o.TryGetProperty("spin", out var spin) ? new TrialSpin(Int(spin, "warnMs"), Ints(spin, "warnEffects"),
                 Int(spin, "beamEffect"), Int(spin, "beams"), Float(spin, "degrees"), Float(spin, "length"), Float(spin, "width")) : null,
+            Knock = o.TryGetProperty("knock", out var knock) ? new TrialKnock(Float(knock, "metres"), Int(knock, "effect"), Int(knock, "againMs")) : null,
+            Burst = o.TryGetProperty("burst", out var burst) ? Burst(burst) : null,
         };
         CheckMoves(made);
         return made;
+    }
+
+    private static TrialBurst Burst(JsonElement b)
+    {
+        int npc = b.GetProperty("npc").GetInt32();
+        float length = Float(b, "length"), width = Float(b, "width");
+        var flyer = new TrialObject([npc], new TrialPlace([], [], 0, false, false, false, 0, 0, 0, int.MaxValue, 0), [], false, 0, false,
+            TrialUse.None, false, 0, 0, (length, width))
+        { Sweep = true };
+        return new TrialBurst(npc, Int(b, "lanes"), length, width, Int(b, "atMs"), Int(b, "ms"), Int(b, "warnEffect"), Int(b, "warnMs"))
+        {
+            Flyer = flyer,
+        };
     }
 
     /// <summary>The object's own moves must be able to run: a hunter needs a pace and a speed, a shuffle monsters and a
@@ -389,6 +431,10 @@ public sealed partial class ReconstructedDungeons
             : o.Fuse is { Count: <= 0 } or { AtMs: <= 0 } ? "has a fuse without early objects or a time"
             : o.Show > 0 && !o.Monster ? "plays a show without being a monster"
             : o.Spin is { } sp && (o.Monster || sp.WarnMs < 0 || sp.Beams <= 0 || sp.Degrees <= 0 || sp.Length <= 0 || sp.Width <= 0) ? "spins without a prop or valid beams and sweep geometry"
+            : o.Knock is { } k && (!o.Sweep || k.Metres <= 0 || k.Effect <= 0 || k.AgainMs < 0) ? "knocks back without sweeping, a distance or an effect"
+            : o.Npcs.Contains(0) && (o.Burst == null || o.Npcs.Count > 1) ? "is a point (NPC 0) that does not burst"
+            : o.Burst is { } bu && (o.Monster || o.Sweep || bu.Lanes <= 0 || bu.Length <= 0 || bu.Width <= 0 || bu.AtMs <= 0 || bu.Ms <= 0
+                || bu.WarnMs < 0 || bu.WarnMs > bu.AtMs) ? "bursts without a standing prop, lanes, a time or a flight"
             : null;
         if (wrong != null) throw new InvalidOperationException($"Raid trial object {o.Npcs[0]} {wrong}.");
     }

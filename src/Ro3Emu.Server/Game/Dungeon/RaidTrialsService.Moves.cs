@@ -4,6 +4,8 @@ using Who = Ro3Emu.Server.Game.ReconstructedDungeons.TrialWho;
 
 using Attempt = Ro3Emu.Server.Game.DungeonService.Attempt;
 
+using static Ro3Emu.Server.Game.RaidTrialGeometry;
+
 namespace Ro3Emu.Server.Game;
 
 /// <summary>

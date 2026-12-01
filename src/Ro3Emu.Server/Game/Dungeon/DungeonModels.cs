@@ -34,6 +34,8 @@ internal sealed class TrialRun
     public HashSet<long> Marked { get; } = [];
     /// <summary>The players a sweeping object has caught (and hit) in this trial.</summary>
     public HashSet<GameSession> Swept { get; } = [];
+    /// <summary>When a knocked-back player may be pushed again (<see cref="ReconstructedDungeons.TrialKnock"/>).</summary>
+    public Dictionary<GameSession, long> KnockedUntilMs { get; } = [];
     /// <summary>True once two colliding objects of different colours have exploded in this trial.</summary>
     public bool Collided { get; set; }
     /// <summary>The walking objects that got to the boss in this trial (their shares are capped together).</summary>
@@ -54,6 +56,12 @@ internal sealed class TrialUnit
     public float Travelled { get; set; }
     /// <summary>How far along its lane collision checks have already scanned (metres), so movement ticks never skip a crossing.</summary>
     public float CheckedTravelled { get; set; }
+    /// <summary>How far along its lane players were last judged against a sweeping object (metres): the next check takes
+    /// the whole stretch since, so a fast flyer never skips a player between two ticks.</summary>
+    public float JudgedTravelled { get; set; }
+    /// <summary>When a sweeping object's walk starts and ends (a burst's flyer); 0: the trial's window.</summary>
+    public long SweepStartMs { get; init; }
+    public long SweepEndMs { get; init; }
     /// <summary>A hunting object's player and its walk under way: from (FromX, FromZ) along (DirX, DirZ) at Speed m/s,
     /// from StartMs until EndMs.</summary>
     public GameSession? Hunted { get; set; }

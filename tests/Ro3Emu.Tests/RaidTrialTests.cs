@@ -156,7 +156,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
                         foreach (var o in trial.Objects)
                         {
                             Assert.True(o.Npcs.Count == 1 || o.Npcs.Count == trial.Colors.Count, $"{where}: one NPC per colour");
-                            foreach (int npc in o.Npcs)
+                            foreach (int npc in o.Npcs.Where(n => n != 0)) // 0: a point
                             {
                                 Assert.True(data.Row("NPCConfig", npc) != null, $"{where}: NPC {npc}");
                                 if (o.Monster) Assert.True(Service<MonsterService>().Template(npc) != null, $"{where}: {npc} cannot be a monster");
@@ -204,6 +204,22 @@ public sealed class RaidTrialTests : IAsyncLifetime
         var circle = new TrialUnit { Unit = unit, Spec = spec with { Lane = null } };
         Assert.True(DungeonService.InTrialArea(circle, 3, 2, 2));
         Assert.False(DungeonService.InTrialArea(circle, 3, 3, 3));
+    }
+
+    // A burst's lanes are evenly spaced, the first along the object's facing; a flyer sweeps its lane on its own clock.
+    [Fact]
+    public void ABurstsLanesAreEvenlySpacedFromItsFacing()
+    {
+        Assert.Equal([350f, 35f, 80f, 125f, 170f, 215f, 260f, 305f], RaidTrialGeometry.BurstAngles(350, 8).Select(a => MathF.Round(a)));
+        Assert.Equal([90f, 270f], RaidTrialGeometry.BurstAngles(-270, 2).Select(a => MathF.Round(a)));
+        var place = new ReconstructedDungeons.TrialPlace([], [], 0, false, false, false, 0, 0, 0, 0, 0);
+        var flyer = new ReconstructedDungeons.TrialObject(SyntheticNpc, place, [], false, 0, false, ReconstructedDungeons.TrialUse.None,
+            false, 0, 0, (35, 4))
+        { Sweep = true };
+        var unit = new SceneActorUnit { Uid = 1, SceneEntry = 1, X = 0, Z = 0, Face = 90, NpcId = 1, Point = 0, EntityType = 4, Camp = 0, Name = "" };
+        var o = new TrialUnit { Unit = unit, Spec = flyer, SweepStartMs = 1000, SweepEndMs = 2000, Travelled = 17.5f };
+        Assert.True(DungeonService.InTrialArea(o, 6, 17.5f, 1.9f)); // half way down its lane (90 degrees: +x)
+        Assert.False(DungeonService.InTrialArea(o, 6, 17.5f, 2.1f));
     }
 
     private static readonly int[] SyntheticNpc = [1];
@@ -260,9 +276,9 @@ public sealed class RaidTrialTests : IAsyncLifetime
         var (ux, uz, stop) = RaidTrialsService.ChargeLane([Pillar(10, 30)], 0, 0, 0, 20)!.Value;
         Assert.Equal((0f, 1f), (ux, uz));
         Assert.Equal(18.5f, stop, 3);
-        Assert.True(RaidTrialsService.InChargeLane(0, 0, ux, uz, stop + 1.5f, 6, 2.9f, 20)); // the player, and beside her
-        Assert.False(RaidTrialsService.InChargeLane(0, 0, ux, uz, stop + 1.5f, 6, 3.1f, 20));
-        Assert.False(RaidTrialsService.InChargeLane(0, 0, ux, uz, stop + 1.5f, 6, 0, -1)); // behind the boss
+        Assert.True(RaidTrialGeometry.InChargeLane(0, 0, ux, uz, stop + 1.5f, 6, 2.9f, 20)); // the player, and beside her
+        Assert.False(RaidTrialGeometry.InChargeLane(0, 0, ux, uz, stop + 1.5f, 6, 3.1f, 20));
+        Assert.False(RaidTrialGeometry.InChargeLane(0, 0, ux, uz, stop + 1.5f, 6, 0, -1)); // behind the boss
         // A pillar 12 m out on the lane's line (its body within 1.5 m of it): he stops 3 m in front of its centre.
         Assert.Equal(9f, RaidTrialsService.ChargeLane([Pillar(0, 12)], 0, 0, 0, 20)!.Value.Stop, 3);
         Assert.Equal(9f, RaidTrialsService.ChargeLane([Pillar(1.4f, 12), Pillar(-1, 16)], 0, 0, 0, 20)!.Value.Stop, 3);
@@ -270,11 +286,11 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.Equal(18.5f, RaidTrialsService.ChargeLane([Pillar(0, 25), Pillar(0, -5), Pillar(2, 10), Pillar(4.4f, 12)], 0, 0, 0, 20)!.Value.Stop, 3);
         // A player hiding 3 m behind the pillar is past where he stops.
         var (_, _, blocked) = RaidTrialsService.ChargeLane([Pillar(0, 12)], 0, 0, 0, 15)!.Value;
-        Assert.False(RaidTrialsService.InChargeLane(0, 0, 0, 1, blocked + 1.5f + 0.25f, 6, 0, 15));
+        Assert.False(RaidTrialGeometry.InChargeLane(0, 0, 0, 1, blocked + 1.5f + 0.25f, 6, 0, 15));
         Assert.Null(RaidTrialsService.ChargeLane([], 0, 0, 0.1f, 0.1f));
         // A diagonal lane still takes in the player standing at its end (the reach's rounding slack).
         var (dx, dz, diagonal) = RaidTrialsService.ChargeLane([], 0, 0, 3, 3)!.Value;
-        Assert.True(RaidTrialsService.InChargeLane(0, 0, dx, dz, diagonal + 1.5f + 0.25f, 6, 3, 3));
+        Assert.True(RaidTrialGeometry.InChargeLane(0, 0, dx, dz, diagonal + 1.5f + 0.25f, 6, 3, 3));
     }
 
     // Every damage path takes HP through MonsterUnit.Wound: none while invulnerable, and the hit that crosses the guard
@@ -313,7 +329,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
             Unit = new SceneActorUnit { Uid = 1, SceneEntry = 1, X = 100, Z = 72, Face = 0, NpcId = 1, Point = 0, EntityType = 1, Camp = 0, Name = "" },
             Spec = spec, Travelled = 28,
         };
-        var (nx, nz) = RaidTrialsService.ObjectPosition(north);
+        var (nx, nz) = RaidTrialGeometry.ObjectPosition(north);
         Assert.InRange(nx, 99.9f, 100.1f);
         Assert.InRange(nz, 99.9f, 100.1f);
         var west = new TrialUnit
@@ -321,48 +337,48 @@ public sealed class RaidTrialTests : IAsyncLifetime
             Unit = new SceneActorUnit { Uid = 2, SceneEntry = 1, X = 72, Z = 100, Face = 90, NpcId = 1, Point = 0, EntityType = 1, Camp = 0, Name = "" },
             Spec = spec, Travelled = 28,
         };
-        var (wx, wz) = RaidTrialsService.ObjectPosition(west);
+        var (wx, wz) = RaidTrialGeometry.ObjectPosition(west);
         Assert.InRange(wx, 99.9f, 100.1f);
         Assert.InRange(wz, 99.9f, 100.1f);
 
         // Continuous segment closest approach catches crossing bubbles in chronological order even across a large tick jump.
-        var (crossDist2, earlyTime) = RaidTrialsService.ClosestApproach((104.5f, 72f), (104.5f, 128f), (128f, 95.5f), (72f, 95.5f));
+        var (crossDist2, earlyTime) = RaidTrialGeometry.ClosestApproach((104.5f, 72f), (104.5f, 128f), (128f, 95.5f), (72f, 95.5f));
         Assert.InRange(crossDist2, 0f, 0.01f); // 152 and 163 cross at (104.5, 95.5) at t = 23.5/56
-        var (lateDist2, lateTime) = RaidTrialsService.ClosestApproach((104.5f, 72f), (104.5f, 128f), (72f, 104.5f), (128f, 104.5f));
+        var (lateDist2, lateTime) = RaidTrialGeometry.ClosestApproach((104.5f, 72f), (104.5f, 128f), (72f, 104.5f), (128f, 104.5f));
         Assert.InRange(lateDist2, 0f, 0.01f); // 152 and 62 cross later at (104.5, 104.5) at t = 32.5/56
         Assert.True(earlyTime < lateTime);
-        var (missDist2, _) = RaidTrialsService.ClosestApproach((104.5f, 72f), (104.5f, 90f), (128f, 95.5f), (110f, 95.5f));
+        var (missDist2, _) = RaidTrialGeometry.ClosestApproach((104.5f, 72f), (104.5f, 90f), (128f, 95.5f), (110f, 95.5f));
         Assert.True(missDist2 > 4f); // stopped before reaching the crossing
 
         var frontRect = new ReconstructedDungeons.TrialReplayStep(14780101, 14780108, 600, "rect", 30, 60, 0, 0, 40, 0, 0);
-        Assert.True(RaidTrialsService.InReplayShape(100, 100, 0, frontRect, 120, 115)); // 15 m ahead, 20 m right (within 60 m width)
-        Assert.False(RaidTrialsService.InReplayShape(100, 100, 0, frontRect, 100, 90)); // behind boss
+        Assert.True(RaidTrialGeometry.InReplayShape(100, 100, 0, frontRect, 120, 115)); // 15 m ahead, 20 m right (within 60 m width)
+        Assert.False(RaidTrialGeometry.InReplayShape(100, 100, 0, frontRect, 100, 90)); // behind boss
         var rearRect = frontRect with { Skill = 14780201, WarnEffect = 14780208, YawDeg = 180 };
-        Assert.True(RaidTrialsService.InReplayShape(100, 100, 0, rearRect, 100, 80));
-        Assert.False(RaidTrialsService.InReplayShape(100, 100, 0, rearRect, 100, 115));
+        Assert.True(RaidTrialGeometry.InReplayShape(100, 100, 0, rearRect, 100, 80));
+        Assert.False(RaidTrialGeometry.InReplayShape(100, 100, 0, rearRect, 100, 115));
         var innerCircle = new ReconstructedDungeons.TrialReplayStep(14780501, 14780508, 600, "circle", 20, 0, 0, 0, 40, 0, 0);
-        Assert.True(RaidTrialsService.InReplayShape(100, 100, 0, innerCircle, 100, 115));
-        Assert.False(RaidTrialsService.InReplayShape(100, 100, 0, innerCircle, 100, 125));
+        Assert.True(RaidTrialGeometry.InReplayShape(100, 100, 0, innerCircle, 100, 115));
+        Assert.False(RaidTrialGeometry.InReplayShape(100, 100, 0, innerCircle, 100, 125));
         var outerRing = new ReconstructedDungeons.TrialReplayStep(14780601, 14780608, 600, "ring", 35, 0, 15, 0, 40, 0, 0);
-        Assert.False(RaidTrialsService.InReplayShape(100, 100, 0, outerRing, 100, 110)); // inside inner 15 m
-        Assert.True(RaidTrialsService.InReplayShape(100, 100, 0, outerRing, 100, 125));  // between 15 and 35 m
-        Assert.False(RaidTrialsService.InReplayShape(100, 100, 0, outerRing, 100, 140)); // outside 35 m
+        Assert.False(RaidTrialGeometry.InReplayShape(100, 100, 0, outerRing, 100, 110)); // inside inner 15 m
+        Assert.True(RaidTrialGeometry.InReplayShape(100, 100, 0, outerRing, 100, 125));  // between 15 and 35 m
+        Assert.False(RaidTrialGeometry.InReplayShape(100, 100, 0, outerRing, 100, 140)); // outside 35 m
 
         // Rotating Death Ray beams: static hit/miss, swept arc without tunneling, CCW sweep, +-180 wrap, 4-beam symmetry, range, core.
-        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 4, 35, 3, 50, 70));       // straight ahead (+Z, 0 deg)
-        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 4, 35, 3, 70, 50));       // right arm (+X, 90 deg)
-        Assert.False(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 4, 35, 3, 60, 60));      // 45 deg between arms
-        Assert.False(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 4, 35, 3, 50, 90));      // outside 35 m length
-        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 4, 35, 3, 50.5f, 50.5f)); // inside emitter core (r <= width/2)
-        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 20, 60, 4, 35, 3, 60, 60));     // CW sweep crosses 45 deg between ticks
-        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, -20, -60, 4, 35, 3, 40, 60));   // CCW sweep crosses -45 deg
-        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 170, 0, 25, 1, 35, 3, 48, 30));    // single beam crosses +-180 wrap
-        Assert.False(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 15, 4, 35, 3, 60, 60));     // sweep stopped before 45 deg
+        Assert.True(RaidTrialGeometry.SpinBeamHit(50, 50, 0, 0, 0, 4, 35, 3, 50, 70));       // straight ahead (+Z, 0 deg)
+        Assert.True(RaidTrialGeometry.SpinBeamHit(50, 50, 0, 0, 0, 4, 35, 3, 70, 50));       // right arm (+X, 90 deg)
+        Assert.False(RaidTrialGeometry.SpinBeamHit(50, 50, 0, 0, 0, 4, 35, 3, 60, 60));      // 45 deg between arms
+        Assert.False(RaidTrialGeometry.SpinBeamHit(50, 50, 0, 0, 0, 4, 35, 3, 50, 90));      // outside 35 m length
+        Assert.True(RaidTrialGeometry.SpinBeamHit(50, 50, 0, 0, 0, 4, 35, 3, 50.5f, 50.5f)); // inside emitter core (r <= width/2)
+        Assert.True(RaidTrialGeometry.SpinBeamHit(50, 50, 0, 20, 60, 4, 35, 3, 60, 60));     // CW sweep crosses 45 deg between ticks
+        Assert.True(RaidTrialGeometry.SpinBeamHit(50, 50, 0, -20, -60, 4, 35, 3, 40, 60));   // CCW sweep crosses -45 deg
+        Assert.True(RaidTrialGeometry.SpinBeamHit(50, 50, 170, 0, 25, 1, 35, 3, 48, 30));    // single beam crosses +-180 wrap
+        Assert.False(RaidTrialGeometry.SpinBeamHit(50, 50, 0, 0, 15, 4, 35, 3, 60, 60));     // sweep stopped before 45 deg
         // Pharaoh's two-armed line (0 and 180 deg): both arms hit, the side stays safe until the line turns across it.
-        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 2, 35, 3, 50, 70));
-        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 2, 35, 3, 50, 30));
-        Assert.False(RaidTrialsService.SpinBeamHit(50, 50, 0, 0, 0, 2, 35, 3, 70, 50));
-        Assert.True(RaidTrialsService.SpinBeamHit(50, 50, 0, 60, 100, 2, 35, 3, 70, 50));
+        Assert.True(RaidTrialGeometry.SpinBeamHit(50, 50, 0, 0, 0, 2, 35, 3, 50, 70));
+        Assert.True(RaidTrialGeometry.SpinBeamHit(50, 50, 0, 0, 0, 2, 35, 3, 50, 30));
+        Assert.False(RaidTrialGeometry.SpinBeamHit(50, 50, 0, 0, 0, 2, 35, 3, 70, 50));
+        Assert.True(RaidTrialGeometry.SpinBeamHit(50, 50, 0, 60, 100, 2, 35, 3, 70, 50));
 
         // A player who keeps 10 degrees behind a turning beam (10 m out, 3 m wide: 8.6 degrees of half width) is never in
         // it: the turn and the walk are judged together, not the whole arc against where the walk ended.
@@ -380,7 +396,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
         runner.Position.X = At(2.9f).X;
         runner.Position.Z = At(2.9f).Z;
         Assert.False(RaidTrialsService.SweptAlongTheWay(eye, runner, 0, 12.9f));
-        Assert.True(RaidTrialsService.SpinBeamHit(0, 0, 0, 0, 12.9f, 1, 35, 3, At(2.9f).X, At(2.9f).Z)); // the old whole-arc check would
+        Assert.True(RaidTrialGeometry.SpinBeamHit(0, 0, 0, 0, 12.9f, 1, 35, 3, At(2.9f).X, At(2.9f).Z)); // the old whole-arc check would
         eye.SpinSeen[runner] = At(-9.2f); // closer behind, still at least 1.58 m from its line all the way
         runner.Position.X = At(3.7f).X;
         runner.Position.Z = At(3.7f).Z;
@@ -990,9 +1006,10 @@ public sealed class RaidTrialTests : IAsyncLifetime
         return Gm(bot, FormattableString.Invariant($"!actors walk {from.X + metres * (float)Math.Sin(turn)} {from.Z + metres * (float)Math.Cos(turn)}"));
     }
 
-    // Mistress: a hornet lane costs HP; standing in the targeted zone too; at half HP she grows angry.
+    // Mistress: her hornets charge across their lanes, the advancing rows knock back whoever they reach, and the targeted
+    // zone bursts into eight hornet lanes; at half HP she grows angry.
     [ClientDataFact]
-    public async Task MistresssHornetsPunishTheirLanesAndHerChargeItsZone()
+    public async Task MistresssHornetsChargeTheirLanesKnockBackAndBurstInEightDirections()
     {
         await using var alice = await InWorld("Alice");
         var (instance, mistress) = await RaidFight(alice, 50102, 1, 3120301, 4330001);
@@ -1001,13 +1018,41 @@ public sealed class RaidTrialTests : IAsyncLifetime
         await Tip(alice, 4314409);
         var hornets = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4330006, 8);
         Assert.Equal(8, hornets.Length); // four from the north, four from the west
+        var charge = await Next(alice, GameAoiSink.MovementChange, MovementChangeNtf.Parser, m => m.Uid == hornets[0].Uid);
+        Assert.Equal(60, charge.MovementInfo.MovementWalk.Speed * charge.MovementInfo.MoveDuration / 1000, 1); // across the field
         await WalkAhead(alice, hornets[0], 30);
         Assert.Equal(max * 40 / 100, (await MechanicHit(alice, 4331301)).Dsts.Single().Damage);
 
+        // The advancing row reaches her: a hit, and a push ahead of it along its facing on the knockback 4339915.
+        await Gm(alice, "!hp 999999999");
+        var before = alice.Inbox.Snapshot().ToHashSet(ReferenceEqualityComparer.Instance);
+        await Gm(alice, "!raidtrial 2");
+        await Tip(alice, 4314409);
+        var rows = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4330006 && !hornets.Contains(u), 5);
+        Assert.Equal(5, rows.Length); // one gap
+        await WalkAhead(alice, rows[0], 30);
+        var pushed = await Next(alice, CombatService.SkillMove, SkillStartMoveNotify.Parser, m => m.EntityID == (ulong)alice.Self!.Uuid);
+        Assert.Equal(4339915, pushed.EffectId);
+        double along = rows[0].Face * Math.PI / 180;
+        float dx = pushed.EndPos.X - pushed.StartPos.X, dz = pushed.EndPos.Z - pushed.StartPos.Z;
+        Assert.True(dx * Math.Sin(along) + dz * Math.Cos(along) > 1); // ahead of the row
+        Assert.Contains(alice.Inbox.Snapshot(), e => !before.Contains(e) && e.IsGame(CombatService.SkillHit)
+            && SkillHitInfo.Parser.ParseFrom(e.Body).SkillId == 4331601);
+
+        // A ring where she stands, eight lanes 45 degrees apart out of it, then a charge down each.
         await Gm(alice, "!hp 999999999");
         await Gm(alice, "!raidtrial 3");
         await Tip(alice, 4314410);
-        Assert.Single(await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4330004)); // under her
+        var ring = await Next(alice, CombatService.SkillEffect, SkillEffectDisplayNotify.Parser, w => w.EffectId == 4339951);
+        var lanes = new List<SkillEffectDisplayNotify>();
+        for (int i = 0; i < 8; i++)
+            lanes.Add(await Next(alice, CombatService.SkillEffect, SkillEffectDisplayNotify.Parser,
+                w => w.EffectId == 4339952 && lanes.All(l => l.Angle != w.Angle)));
+        Assert.All(lanes, l => Assert.True(MonsterService.Distance(l.TargetPos.X, l.TargetPos.Z, ring.TargetPos.X, ring.TargetPos.Z) < 0.01));
+        float first = lanes.Min(l => l.Angle);
+        Assert.Equal(Enumerable.Range(0, 8).Select(i => MathF.Round(first + i * 45)), lanes.Select(l => MathF.Round(l.Angle)).Order());
+        var flyers = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4330005, 8);
+        Assert.Equal(8, flyers.Length);
         Assert.Equal(max * 45 / 100, (await MechanicHit(alice, 4331501)).Dsts.Single().Damage);
 
         await Gm(alice, "!hp 999999999");
