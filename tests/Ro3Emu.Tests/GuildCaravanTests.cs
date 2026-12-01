@@ -337,6 +337,7 @@ public sealed class GuildCaravanTests : IAsyncLifetime
         Assert.Equal(2681, depart.AwardId); // Eight loaded slots select GuildTransportTaskConfig threshold 8.
         Assert.Contains(depart.Award.Rewards, x => x.ItemEntry == 104 && x.Stack == 1000);
         Assert.Contains(depart.Award.Rewards, x => x.ItemEntry == 102 && x.Stack == 2000);
+        Assert.Equal([1], [.. depart.Award.RewardType]);
         Assert.Equal(moneyBefore + 1000, guildStore.Get(guild)!.Money);
         Assert.Equal(contributionBefore + 2000, guildStore.Get(guild)!.Members[(long)alice.Self.Uuid].CurContribute);
         Assert.Equal(personalBefore + 2000, _app.Services.GetRequiredService<SessionRegistry>().All()
