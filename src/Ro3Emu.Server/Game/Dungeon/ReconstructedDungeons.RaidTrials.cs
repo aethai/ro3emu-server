@@ -362,7 +362,7 @@ public sealed partial class ReconstructedDungeons
         if (trial.Objects.Any(o => o.Shuffle is { } s && s.StartMs + (s.Swaps - 1) * s.EveryMs + s.MoveMs >= trial.WindowMs
             || o.Fuse is { } f && f.AtMs >= trial.WindowMs
             || o.Spin is { } sp && sp.WarnMs >= trial.WindowMs
-            || o.Burst is { } burst && burst.AtMs + (o.Place.OnMarked ? Math.Max(0, trial.Marks - 1) : 0) * burst.GapMs + burst.Ms >= trial.WindowMs
+            || o.Burst is { } burst && burst.AtMs + Math.Max(0, Bursting(o, trial) - 1) * burst.GapMs + burst.Ms >= trial.WindowMs
             || o.Waves is { } w && (w.Count - 1) * w.EveryMs + w.CrossMs > trial.WindowMs))
             throw new InvalidOperationException($"Raid trial '{trial.Name}' shuffles, spins, bursts, or sets off objects after its window.");
         if (trial.Rule == TrialRule.Compose && trial.Replay is not { Pool.Count: > 0 })
@@ -419,6 +419,10 @@ public sealed partial class ReconstructedDungeons
         CheckMoves(made);
         return made;
     }
+
+    /// <summary>How many objects of a spec can burst one after another (its marks, its count, or every place it lists).</summary>
+    private static int Bursting(TrialObject o, RaidTrial trial) => o.Place.OnMarked ? trial.Marks
+        : o.Place.Count > 0 ? o.Place.Count : o.Place.Points.Count + o.Place.Regions.Count;
 
     private static TrialBurst Burst(JsonElement b)
     {

@@ -27,10 +27,16 @@ public sealed partial class RaidTrialsService
         {
             var o = mine[i];
             int at = burst.AtMs + i * burst.GapMs;
+            // A later zone shows the trial's ring again when its own countdown starts (the first one's was drawn at the start).
+            if (i > 0 && run.Trial.WarnEffect > 0) TrialLater(a, i * burst.GapMs, () => WarnZoneAsync(a, run, o));
             if (burst.WarnEffect > 0) TrialLater(a, at - burst.WarnMs, () => WarnBurstAsync(a, run, o, burst));
             TrialLater(a, at, () => BurstAsync(a, run, o, burst));
         }
     }
+
+    private Task WarnZoneAsync(Attempt a, TrialRun run, TrialUnit o) => !TrialLive(a, run) || o.Gone ? Task.CompletedTask
+        : _combat.Effects.PlayWarningRangeAsync(run.Boss, new Vec3 { X = o.Unit.X, Y = o.Unit.Y, Z = o.Unit.Z }, run.Boss.Face,
+            run.Trial.WarnEffect, (int)run.Trial.Fail.Skill);
 
     private async Task WarnBurstAsync(Attempt a, TrialRun run, TrialUnit o, ReconstructedDungeons.TrialBurst burst)
     {
@@ -48,6 +54,8 @@ public sealed partial class RaidTrialsService
     {
         if (!TrialLive(a, run) || o.Gone) return;
         long start = _loop.NowMs, end = start + Math.Max(1, PacedMs(burst.Ms));
+        var flyers = new List<TrialUnit>();
+        TrialLater(a, burst.Ms, () => ClearWaveAsync(a, run, [.. flyers])); // across: gone, not a hazard at the lanes' ends
         {
             o.Gone = true;
             if (!IsPoint(o)) await _instances.RemovePropAsync(a.Room, o.Unit);
@@ -61,7 +69,9 @@ public sealed partial class RaidTrialsService
                     await _instances.RemovePropAsync(a.Room, unit);
                     return;
                 }
-                run.Objects.Add(new TrialUnit { Unit = unit, Spec = burst.Flyer, SweepStartMs = start, SweepEndMs = end });
+                var flyer = new TrialUnit { Unit = unit, Spec = burst.Flyer, SweepStartMs = start, SweepEndMs = end };
+                run.Objects.Add(flyer);
+                flyers.Add(flyer);
                 await _world.ShowFromAfarAsync(unit);
             }
         }

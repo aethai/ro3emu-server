@@ -230,7 +230,7 @@ public sealed partial class RaidTrialsService
             if (spec.Shuffle is { } shuffle) StartShuffle(a, run, spec, shuffle);
             if (spec.Fuse is { } fuse) await StartFuseAsync(a, run, spec, fuse);
             if (spec.Burst is { } burst) StartBurst(a, run, spec, burst);
-            if (spec.Waves is { } waves) StartWaves(a, run, spec, waves, fighters);
+            if (spec.Waves is { } waves) StartWaves(a, run, spec, waves);
         }
         foreach (var o in run.Objects)
             if (!o.Gone && o.Spec.Spin != null) await StartSpinAsync(a, run, o);
@@ -304,9 +304,7 @@ public sealed partial class RaidTrialsService
         foreach (var spec in run.Trial.Objects)
         {
             var places = TrialPlaces(map, spec.Place, boss, fighters, run.Marked);
-            int wanted = spec.Place.Count > 0 ? spec.Place.Count
-                : spec.Place.PerPlayer > 0 ? Math.Clamp(spec.Place.PerPlayer * fighters.Length, spec.Place.Min, spec.Place.Max)
-                : places.Count;
+            int wanted = WantedPlaces(spec.Place, fighters.Length, places.Count);
             bool everyPlace = spec.Place.OnMarked || spec.Place.OnPlayers || spec.Place.AtBoss;
             var drawn = everyPlace || wanted >= places.Count ? places : [.. places.OrderBy(_ => Random.Shared.Next()).Take(wanted)];
             int chosen = spec.Chosen && drawn.Count > 0 ? Random.Shared.Next(drawn.Count) : -1;
@@ -368,6 +366,10 @@ public sealed partial class RaidTrialsService
         return place.Inward <= 0 ? raw
             : [.. raw.Select(p => new MapPoint(p.X + (boss.X - p.X) * place.Inward, p.Y, p.Z + (boss.Z - p.Z) * place.Inward, p.Face))];
     }
+
+    /// <summary>How many of the drawn places an object spec takes: its count, or per present player within its bounds, or all.</summary>
+    private static int WantedPlaces(ReconstructedDungeons.TrialPlace place, int players, int places) => place.Count > 0 ? place.Count
+        : place.PerPlayer > 0 ? Math.Clamp(place.PerPlayer * players, place.Min, place.Max) : places;
 
     /// <summary>A place an object stands for without being shown (NPC 0, a burst's origin): never added to the room.</summary>
     private SceneActorUnit TrialPoint(Attempt a, MapPoint at) => new()

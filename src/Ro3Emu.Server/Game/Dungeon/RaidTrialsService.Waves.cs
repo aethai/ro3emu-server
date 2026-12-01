@@ -16,18 +16,20 @@ public sealed partial class RaidTrialsService
     private (long Start, long End) SweepTimes(ReconstructedDungeons.TrialObject spec) => spec.Waves is { } waves
         ? (_loop.NowMs, _loop.NowMs + Math.Max(1, PacedMs(waves.CrossMs))) : (0, 0);
 
-    private void StartWaves(Attempt a, TrialRun run, ReconstructedDungeons.TrialObject spec, ReconstructedDungeons.TrialWaves waves,
-        GameSession[] fighters)
+    private void StartWaves(Attempt a, TrialRun run, ReconstructedDungeons.TrialObject spec, ReconstructedDungeons.TrialWaves waves)
     {
         var first = run.Objects.Where(o => ReferenceEquals(o.Spec, spec)).ToArray();
         TrialLater(a, waves.CrossMs, () => ClearWaveAsync(a, run, first));
         for (int wave = 1; wave < waves.Count; wave++)
-            TrialLater(a, wave * waves.EveryMs, () => NextWaveAsync(a, run, spec, waves, fighters));
+            TrialLater(a, wave * waves.EveryMs, () => NextWaveAsync(a, run, spec, waves));
     }
 
-    /// <summary>A wave across: its rows are gone.</summary>
+    /// <summary>A wave across: its last stretch is judged, then its rows are gone.</summary>
     private async Task ClearWaveAsync(Attempt a, TrialRun run, TrialUnit[] wave)
     {
+        if (!TrialLive(a, run)) return;
+        AdvanceSweeps(run);
+        await TrialSweepOutcomesAsync(a, run);
         if (!TrialLive(a, run)) return;
         foreach (var o in wave.Where(o => !o.Gone))
         {
@@ -37,12 +39,12 @@ public sealed partial class RaidTrialsService
     }
 
     /// <summary>A fresh draw of the object's places sweeps across.</summary>
-    private async Task NextWaveAsync(Attempt a, TrialRun run, ReconstructedDungeons.TrialObject spec, ReconstructedDungeons.TrialWaves waves,
-        GameSession[] fighters)
+    private async Task NextWaveAsync(Attempt a, TrialRun run, ReconstructedDungeons.TrialObject spec, ReconstructedDungeons.TrialWaves waves)
     {
         if (!TrialLive(a, run) || _catalog.Map(a.Plan.SceneEntry) is not { } map || spec.Lane is not { } lane) return;
+        var fighters = Fighters(a);
         var places = TrialPlaces(map, spec.Place, run.Boss, fighters, run.Marked);
-        int wanted = spec.Place.Count > 0 ? Math.Min(spec.Place.Count, places.Count) : places.Count;
+        int wanted = Math.Min(places.Count, WantedPlaces(spec.Place, fighters.Length, places.Count));
         var wave = new List<TrialUnit>();
         foreach (var place in places.OrderBy(_ => Random.Shared.Next()).Take(wanted))
         {

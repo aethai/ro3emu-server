@@ -1066,6 +1066,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
         var flyers = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4330005, 8);
         Assert.Equal(8, flyers.Length);
         Assert.Equal(max * 45 / 100, (await MechanicHit(alice, 4331501)).Dsts.Single().Damage);
+        await UntilGone(instance, 4330005); // across: no hazard left at the lanes' ends
 
         await Gm(alice, "!hp 999999999");
         await OnLoop(() => { mistress.Hp = mistress.Template.MaxHp * 49 / 100; return Task.CompletedTask; });
