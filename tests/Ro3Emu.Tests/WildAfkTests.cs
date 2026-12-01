@@ -349,8 +349,8 @@ public sealed class WildAfkTests : IAsyncLifetime
             Session(bot).Instances.OdinStatue!.CurLv = statueLevel;
             return Task.CompletedTask;
         });
-        int reduced = await KillYoyoAndReadExp(1);
-        Assert.Equal(21, reduced); // NPCDropConfig env 0: item 100 x30, corrected by 70%.
+        int manual = await KillYoyoAndReadExp(1);
+        Assert.Equal(207, manual); // Bonus Time without Auto Battle: NPCDropConfig env 1, corrected by 70%, no statue.
         if (!bonusTime)
         {
             await bot.SendGameAsync(WildAfkService.Pause, new PauseHighMultiplierTimeReq());
@@ -358,6 +358,30 @@ public sealed class WildAfkTests : IAsyncLifetime
         }
         await Auto(bot, true);
         Assert.Equal(expectedAutoExp, await KillYoyoAndReadExp(2));
+    }
+
+    [ClientDataFact]
+    public async Task FieldKillsRunBonusTimeWithoutTheClientAutoBattle()
+    {
+        await using var bot = await InWorld();
+        await Eligible(bot);
+        await Warp(bot, 10111);
+        Assert.False(await State(bot, s => s.Combat.AutoBattle));
+        await Kill(bot);
+        Assert.False(await State(bot, s => s.Activities.WildAfk!.Info.IsSuspended));
+        Assert.True(await State(bot, s => s.Activities.WildAfk!.LastKillAtMs > 0));
+        await OnOwnedLoop(bot, "AFK manual clock fixture", _ =>
+        {
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var s = Session(bot).Activities.WildAfk!;
+            s.Info.HighMultiplierTimeSeconds = 3600;
+            s.AccountedAtMs = now - 5000;
+            s.LastKillAtMs = now;
+            s.RemainderMs = 0;
+            return Task.CompletedTask;
+        });
+        Assert.Equal(3595, await Query(bot));
+        Assert.False(await State(bot, s => s.Activities.WildAfk!.Info.IsSuspended));
     }
 
     private Task RunningClock(BotClient bot) => OnOwnedLoop(bot, "AFK running fixture", _ =>
