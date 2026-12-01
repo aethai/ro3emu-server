@@ -52,9 +52,8 @@ public sealed partial class RaidTrialsService
         if (!TrialLive(a, run) || _catalog.Map(a.Plan.SceneEntry) is not { } map || spec.Lane is not { } lane) return;
         var fighters = Fighters(a);
         var places = TrialPlaces(map, spec.Place, run.Boss, fighters, run.Marked);
-        int wanted = Math.Min(places.Count, WantedPlaces(spec.Place, fighters.Length, places.Count));
         var wave = new List<TrialUnit>();
-        foreach (var place in places.OrderBy(_ => Random.Shared.Next()).Take(wanted))
+        foreach (var place in DrawPlaces(spec.Place, places, fighters.Length))
         {
             if (!TrialLive(a, run)) break;
             var unit = await AddTrialPropAsync(a, spec.Npcs[0], map.Grounded(place), spec.Buffs);

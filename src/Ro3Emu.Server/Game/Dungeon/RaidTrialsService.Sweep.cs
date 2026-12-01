@@ -59,9 +59,10 @@ public sealed partial class RaidTrialsService
     /// <summary>After touches have been processed at live positions, Avoid trials punish players a sweeping object passed
     /// over since the last check (and push them on with its knock) and colliding lane objects that crossed between <see cref="TrialUnit.CheckedTravelled"/> and
     /// <see cref="TrialUnit.Travelled"/> explode (different colours) or cancel (same colour).</summary>
-    private async Task TrialSweepOutcomesAsync(Attempt a, TrialRun run)
+    private async Task TrialSweepOutcomesAsync(Attempt a, TrialRun run, bool advance = false)
     {
         if (run.Over) return;
+        if (advance) AdvanceSweeps(run);
         var sweeping = run.Objects.Where(o => o.Spec.Sweep && !o.Gone).ToArray();
         if (sweeping.Length == 0) return;
         if (run.Trial.Rule == Rule.Avoid)
@@ -72,7 +73,7 @@ public sealed partial class RaidTrialsService
             {
                 var (x, z) = Where(p);
                 // A knocking object first: its push is not lost to another that passed over the player too.
-                if (sweeping.Where(o => InSweptPath(o, x, z)).OrderBy(o => o.Spec.Knock == null).FirstOrDefault() is { } by) reached.Add((p, by));
+                if (sweeping.Where(o => InSweptPath(o, p, x, z)).OrderBy(o => o.Spec.Knock == null).FirstOrDefault() is { } by) reached.Add((p, by));
             }
             foreach (var o in sweeping) o.JudgedTravelled = o.Travelled;
             GameSession[] caught = [.. reached.Where(t => !run.Swept.Contains(t.P)).Select(t => t.P)];
@@ -96,9 +97,11 @@ public sealed partial class RaidTrialsService
         if (p.Dead || run.KnockedUntilMs.TryGetValue(p, out long until) && now < until) return;
         var (_, ms) = CombatService.MovementEffectById(_data, knock.Effect);
         run.KnockedUntilMs[p] = now + ms + PacedMs(knock.AgainMs);
-        // From a metre behind where the server has the player (the knockback starts there), so the push is along the row's facing.
-        float radians = by.Unit.Face * MathF.PI / 180;
-        await _combat.Effects.KnockPlayerAsync(p, p.Position.X - MathF.Sin(radians), p.Position.Z - MathF.Cos(radians), knock.Metres,
+        // Along the row's facing from the server's place, landing its length ahead of where the player was judged.
+        float radians = by.Unit.Face * MathF.PI / 180, ux = MathF.Sin(radians), uz = MathF.Cos(radians);
+        var (x, z) = Where(p);
+        float ahead = Math.Max(0, (x - p.Position.X) * ux + (z - p.Position.Z) * uz);
+        await _combat.Effects.KnockPlayerAsync(p, p.Position.X - ux, p.Position.Z - uz, knock.Metres + ahead,
             (int)run.Trial.Fail.Skill, knock.Effect, ms);
     }
 

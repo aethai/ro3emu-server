@@ -30,7 +30,8 @@ public sealed partial class RaidTrialsService
             // A later zone shows the trial's ring again when its own countdown starts (the first one's was drawn at the start).
             if (i > 0 && run.Trial.WarnEffect > 0) TrialLater(a, i * burst.GapMs, () => WarnZoneAsync(a, run, o));
             if (burst.WarnEffect > 0) TrialLater(a, at - burst.WarnMs, () => WarnBurstAsync(a, run, o, burst));
-            TrialLater(a, at, () => BurstAsync(a, run, o, burst));
+            long due = run.StartedAtMs + PacedMs(at);
+            TrialLater(a, at, () => BurstAsync(a, run, o, burst, due));
         }
     }
 
@@ -50,10 +51,10 @@ public sealed partial class RaidTrialsService
     }
 
     /// <summary>The object is gone and its flyers charge out of it, one down each lane.</summary>
-    private async Task BurstAsync(Attempt a, TrialRun run, TrialUnit o, ReconstructedDungeons.TrialBurst burst)
+    private async Task BurstAsync(Attempt a, TrialRun run, TrialUnit o, ReconstructedDungeons.TrialBurst burst, long start)
     {
         if (!TrialLive(a, run) || o.Gone) return;
-        long start = _loop.NowMs, end = start + Math.Max(1, PacedMs(burst.Ms));
+        long end = start + Math.Max(1, PacedMs(burst.Ms)); // from when it was due: a late one still runs its lanes in time
         var flyers = new List<TrialUnit>();
         TrialLater(a, burst.Ms, () => ClearWaveAsync(a, run, [.. flyers])); // across: gone, not a hazard at the lanes' ends
         {

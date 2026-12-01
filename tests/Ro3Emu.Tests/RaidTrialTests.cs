@@ -230,6 +230,26 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.False(DungeonService.InTrialArea(o, 6, 17.5f, 2.1f));
     }
 
+    // A sweep catches a player its body passed over, not one who keeps behind it and steps onto ground it cleared.
+    [Fact]
+    public void ASweepCatchesWhomItPassesOverNotWhoFollowsIt()
+    {
+        var place = new ReconstructedDungeons.TrialPlace([], [], 0, false, false, false, 0, 0, 0, 0, 0);
+        var row = new ReconstructedDungeons.TrialObject(SyntheticNpc, place, [], false, 0, false, ReconstructedDungeons.TrialUse.None,
+            false, 0, 0, (60, 10))
+        { Sweep = true };
+        var unit = new SceneActorUnit { Uid = 1, SceneEntry = 1, X = 0, Z = 0, Face = 0, NpcId = 1, Point = 0, EntityType = 4, Camp = 0, Name = "" };
+        var o = new TrialUnit { Unit = unit, Spec = row };
+        var ahead = new GameSession(null!, null!);
+        var follower = new GameSession(null!, null!);
+        Assert.False(RaidTrialGeometry.InSweptPath(o, ahead, 0, 30)); // 30 m ahead of the body at 0
+        Assert.False(RaidTrialGeometry.InSweptPath(o, follower, 0, -8)); // behind it
+        (o.JudgedTravelled, o.Travelled) = (0, 40); // a long step: the body went past the one ahead
+        Assert.True(RaidTrialGeometry.InSweptPath(o, ahead, 0, 30));
+        Assert.False(RaidTrialGeometry.InSweptPath(o, follower, 0, 20)); // walked onto ground already cleared
+        Assert.False(RaidTrialGeometry.InSweptPath(o, ahead, 6, 30)); // beside the lane
+    }
+
     private static readonly int[] SyntheticNpc = [1];
 
     // Between two walk reports a running player is carried on along the last one (31082 dir: 0 = +Z, 90 = +X) at the walk

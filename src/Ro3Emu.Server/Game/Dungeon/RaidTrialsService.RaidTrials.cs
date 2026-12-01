@@ -304,9 +304,7 @@ public sealed partial class RaidTrialsService
         foreach (var spec in run.Trial.Objects)
         {
             var places = TrialPlaces(map, spec.Place, boss, fighters, run.Marked);
-            int wanted = WantedPlaces(spec.Place, fighters.Length, places.Count);
-            bool everyPlace = spec.Place.OnMarked || spec.Place.OnPlayers || spec.Place.AtBoss;
-            var drawn = everyPlace || wanted >= places.Count ? places : [.. places.OrderBy(_ => Random.Shared.Next()).Take(wanted)];
+            var drawn = DrawPlaces(spec.Place, places, fighters.Length);
             int chosen = spec.Chosen && drawn.Count > 0 ? Random.Shared.Next(drawn.Count) : -1;
             int replayOffset = a.Raid?.ReplayOffset ?? 0;
             for (int i = 0; i < drawn.Count; i++)
@@ -428,7 +426,7 @@ public sealed partial class RaidTrialsService
         if (run.Over || run.Trial.Rule is not (Rule.Collect or Rule.Carry or Rule.Guard or Rule.Compose)) return;
         AdvanceSweeps(run);
         foreach (var p in Fighters(a))
-            foreach (var o in run.Objects.Where(o => !o.Gone && !o.Pickup && o.Unit is SceneActorUnit))
+            foreach (var o in run.Objects.Where(o => !o.Gone && !o.Pickup && o.Unit is SceneActorUnit && !IsPoint(o)))
             {
                 if (!InTrialArea(o, Math.Max(1, run.Trial.Radius), Where(p).X, Where(p).Z)) continue;
                 if (o.Spec.Match && o.Color != ColorOf(p, run.Trial)) continue;
@@ -541,8 +539,7 @@ public sealed partial class RaidTrialsService
             if (run.Over) return;
             await TrialSpinsAsync(a, run); // the last stretch of spinning beams is judged too
             if (run.Over) return;
-            AdvanceSweeps(run);
-            await TrialSweepOutcomesAsync(a, run); // and of the sweeps
+            if (TrialLive(a, run)) await TrialSweepOutcomesAsync(a, run, advance: true); // and of the sweeps, while she still fights
         }
         if (run.Over) return;
         run.Over = true;

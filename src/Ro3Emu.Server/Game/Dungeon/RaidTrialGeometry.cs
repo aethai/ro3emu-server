@@ -1,3 +1,4 @@
+using Ro3Emu.Server.Maps;
 namespace Ro3Emu.Server.Game;
 
 /// <summary>The raid trials' geometry: where an object's area, a lane, a shadow, a beam or a replay shape lies, in the
@@ -105,14 +106,18 @@ internal static class RaidTrialGeometry
     internal static IEnumerable<float> BurstAngles(float face, int lanes) =>
         Enumerable.Range(0, lanes).Select(i => NormalizeAngle(face + i * 360f / lanes));
 
-    /// <summary>Whether a sweeping object's body passed over (x, z) since players were last judged against it: the stretch
-    /// of its lane from <see cref="TrialUnit.JudgedTravelled"/> to <see cref="TrialUnit.Travelled"/>, its width wide.</summary>
-    internal static bool InSweptPath(TrialUnit o, float x, float z)
+    /// <summary>Whether a sweeping object's body passed over a player (now at x, z) since the last check: the player's
+    /// place along the lane relative to the body then (or, first seen, where they are now against where the body was) and
+    /// now are on both sides of, or inside, the body's width. A player who keeps behind it, walking onto ground it already
+    /// cleared, is not caught.</summary>
+    internal static bool InSweptPath(TrialUnit o, GameSession p, float x, float z)
     {
         if (o.Spec.Lane is not { } lane) return false;
         var (forward, side) = CombatService.FacingOffset(x - o.Unit.X, z - o.Unit.Z, o.Unit.Face);
-        float half = lane.Width / 2;
-        return Math.Abs(side) <= half && forward >= Math.Min(o.JudgedTravelled, o.Travelled) - half && forward <= o.Travelled + half;
+        float half = lane.Width / 2, now = (float)(forward - o.Travelled);
+        float before = o.SweepSeen.TryGetValue(p, out float seen) ? seen : (float)(forward - o.JudgedTravelled);
+        o.SweepSeen[p] = now;
+        return Math.Abs(side) <= half && Math.Min(before, now) <= half && Math.Max(before, now) >= -half;
     }
 
     /// <summary>Whether (x, z) lies in an object's area: its lane (for a sweeping object, the square of the lane's width
@@ -127,6 +132,14 @@ internal static class RaidTrialGeometry
     }
 
     /// <summary>How many of the drawn places an object spec takes: its count, or per present player within its bounds, or all.</summary>
+    /// <summary>The places an object spec stands on: every one for players, marks or the boss, else its share drawn at random.</summary>
+    internal static List<MapPoint> DrawPlaces(ReconstructedDungeons.TrialPlace place, List<MapPoint> places, int players)
+    {
+        int wanted = WantedPlaces(place, players, places.Count);
+        bool everyPlace = place.OnMarked || place.OnPlayers || place.AtBoss;
+        return everyPlace || wanted >= places.Count ? places : [.. places.OrderBy(_ => Random.Shared.Next()).Take(wanted)];
+    }
+
     internal static int WantedPlaces(ReconstructedDungeons.TrialPlace place, int players, int places) => place.Count > 0 ? place.Count
         : place.PerPlayer > 0 ? Math.Clamp(place.PerPlayer * players, place.Min, place.Max) : places;
 }

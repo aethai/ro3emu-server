@@ -423,8 +423,14 @@ public sealed partial class ReconstructedDungeons
 
     /// <summary>How many objects of a spec can burst one after another (its marks, its count, or every place it lists); -1
     /// when the placement has no known bound (on every player, a whole group, per player).</summary>
-    private static int Bursting(TrialObject o, RaidTrial trial) => o.Place.OnPlayers || o.Place.Group != 0 || o.Place.PerPlayer > 0 ? -1
-        : o.Place.OnMarked ? trial.Marks : o.Place.Count > 0 ? o.Place.Count : o.Place.Points.Count + o.Place.Regions.Count + (o.Place.AtBoss ? 1 : 0);
+    private static int Bursting(TrialObject o, RaidTrial trial)
+    {
+        var p = o.Place;
+        if (p.OnPlayers || p.Group != 0 || p.PerPlayer > 0) return -1;
+        int listed = p.Points.Count + p.Regions.Count;
+        // With marks or the boss every listed place is taken too (TrialPlaces); else its count of them.
+        return p.OnMarked || p.AtBoss ? listed + (p.OnMarked ? trial.Marks : 0) + (p.AtBoss ? 1 : 0) : p.Count > 0 ? p.Count : listed;
+    }
 
     private static TrialBurst Burst(JsonElement b)
     {
