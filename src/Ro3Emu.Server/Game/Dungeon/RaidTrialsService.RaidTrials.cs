@@ -726,6 +726,7 @@ public sealed partial class RaidTrialsService
         }
         if (!int.TryParse(args[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) || n < 1 || n > raid.Script.Trials.Count)
             throw new ArgumentException($"list | 1-{raid.Script.Trials.Count} | stop");
+        if (raid.Script.Trials[n - 1].Link != null && Fighters(a).Length < 2) throw new ArgumentException("Silk Spit needs two players");
         if (raid.Active is { } previous) await EndTrialAsync(a, previous, judge: false);
         if (boss.Target == null) _monsters.Engage(boss, s);
         if (raid.EngagedAtMs == 0) Engaged(raid, boss, _loop.NowMs);

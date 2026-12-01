@@ -28,7 +28,7 @@ public sealed partial class RaidTrialsService
         return Linked(run, pair) && fighters.Contains(pair.A) && fighters.Contains(pair.B);
     }
 
-    private static bool Here(TrialRun run, GameSession p) => !p.Dead && p.Role != null && !p.SceneLoading
+    private static bool Here(TrialRun run, GameSession p) => !p.Dead && p.Role != null && !p.SceneLoading && p.DungeonAttempt != null
         && p.WorldScene == run.Boss.WorldScene && p.InstanceId == run.Boss.InstanceId;
 
     private async Task PullInAsync(Attempt a, TrialRun run, ReconstructedDungeons.TrialPull pull)
