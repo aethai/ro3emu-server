@@ -27,7 +27,7 @@ public sealed class ReconnectTests : IAsyncLifetime
 
     public Task InitializeAsync() => Task.CompletedTask;
 
-    private async Task StartAsync(int graceSeconds = 60, bool gameData = false)
+    private async Task StartAsync(int graceSeconds = 60, bool gameData = false, int loadTimeoutSeconds = 90)
     {
         var (hp, mp, gp) = TestPorts.FreePorts();
         _app = ServerHost.Create([], o =>
@@ -39,6 +39,7 @@ public sealed class ReconnectTests : IAsyncLifetime
             o.MicroGatePort = mp;
             o.GameGatePort = gp;
             o.ReconnectGraceSeconds = graceSeconds;
+            o.SceneLoadTimeoutSeconds = loadTimeoutSeconds;
         });
         await _app.StartAsync();
         _http = $"http://127.0.0.1:{hp}";
@@ -332,6 +333,204 @@ public sealed class ReconnectTests : IAsyncLifetime
         Assert.Equal(10100, await OnLoop(() => session.SceneEntry));
         Assert.False(await OnLoop(() => session.SceneLoading));
         Assert.Empty(_phases);
+    }
+
+    [Fact]
+    public async Task ASwitchLostToAnotherMapIsLeftToTheReconnectsSceneId()
+    {
+        await StartAsync();
+        await using var alice = await InWorldAsync("Alice");
+        var session = SessionOf("alice");
+        long from = await OnLoop(() => session.SceneEntry);
+        Assert.NotEqual(10100, from);
+        int switches = await LostSwitchAsync(alice, session, s => Service<SceneService>().EnterSceneAsync(s, 10100));
+
+        var result = await alice.ReconnectGameAsync(expectResync: false);
+        Assert.Equal(Reconnected, result.Result);
+        // The client moves to a sceneId other than its own by itself (_RefreshReconnect), so no 70010 is sent again.
+        Assert.Equal(10100, result.Login!.SceneId);
+        await LoadPendingAsync(alice, session, 10100);
+        Assert.Equal(switches, alice.Inbox.Snapshot().Count(e => e.IsGame(MsgId.SwitchSceneLine)));
+    }
+
+    [Fact]
+    public async Task ASwitchLostWithinItsSceneIsSentAgainAfterTheReconnect()
+    {
+        await StartAsync();
+        await using var alice = await InWorldAsync("Alice");
+        var session = SessionOf("alice");
+        long from = await OnLoop(() => session.SceneEntry);
+        // A move within the same scene entry (here its own line; another line or instance of it is the same to the client).
+        await LostSwitchAsync(alice, session, s => Service<SceneService>().EnterSceneAsync(s, from));
+
+        using var replay = alice.Inbox.Expect(e => e.IsGame(MsgId.SwitchSceneLine));
+        var result = await alice.ReconnectGameAsync(expectResync: false);
+        Assert.Equal(Reconnected, result.Result);
+        Assert.Equal(from, result.Login!.SceneId); // the client sees no move in it
+        var change = SwitchSceneLineResp.Parser.ParseFrom((await replay.WaitAsync(Wait)).Body);
+        Assert.Equal((from, await OnLoop(() => session.LineNumber)), (change.SceneEntry, (int)change.Linenum));
+        await LoadPendingAsync(alice, session, from);
+    }
+
+    [Fact]
+    public async Task AReconnectThatAlreadyNamedTheNewMapKeepsTheHandoffFromSendingItsSwitch()
+    {
+        await StartAsync();
+        await using var alice = await InWorldAsync("Alice");
+        var session = SessionOf("alice");
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await OnLoop(() =>
+        {
+            Service<SceneService>().PlayerEntering.Subscribe(async _ =>
+            {
+                if (entered.Task.IsCompleted) return;
+                entered.TrySetResult();
+                await release.Task;
+            });
+            return true;
+        });
+        var moved = Service<GameLoop>().InvokeAsync(() => Service<SceneService>().EnterSceneAsync(session, 10100));
+        int switches;
+        using var loaded = alice.Inbox.Expect(e => e.IsGame(MsgId.SceneLoaded));
+        using var self = alice.Inbox.Expect(e => e.IsGame(MsgId.EntitySelf));
+        try
+        {
+            await entered.Task.WaitAsync(Wait);
+            await alice.DropGameAsync(BotDrop.Abrupt);
+            await WaitGraceAsync(session);
+            switches = alice.Inbox.Snapshot().Count(e => e.IsGame(MsgId.SwitchSceneLine));
+            var result = await alice.ReconnectGameAsync(expectResync: false);
+            Assert.Equal(Reconnected, result.Result);
+            Assert.Equal(10100, result.Login!.SceneId); // the client switches to it by itself
+            // ...and acknowledges it at once, while the destination is still being prepared: the 30005 waits.
+            await alice.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = 10100, NameBoardMaxCount = 7 });
+            await Until(() => session.WorldState.NameBoardLimit == 7, "the 30005 to reach its handler"); // set just before it
+            Assert.True(await OnLoop(() => session.SceneLoading && session.Handoff is { Completing: false }));
+        }
+        finally { release.TrySetResult(); }
+        Assert.True(await moved.WaitAsync(Wait));
+        Assert.Equal(0, SceneLoadedResp.Parser.ParseFrom((await loaded.WaitAsync(Wait)).Body).Result);
+        await self.WaitAsync(Wait);
+        await Until(() => !session.SceneLoading && session.Handoff == null, "the handoff to finish");
+        Assert.Equal(switches, alice.Inbox.Snapshot().Count(e => e.IsGame(MsgId.SwitchSceneLine)));
+        // One announcement, one load: a second 30005 is refused as before.
+        using var second = alice.Inbox.Expect(e => e.IsGame(MsgId.SceneLoaded));
+        await alice.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = 10100 });
+        Assert.Equal(ErrorCodes.SceneMissing, SceneLoadedResp.Parser.ParseFrom((await second.WaitAsync(Wait)).Body).Result);
+    }
+
+    [Fact]
+    public async Task AnEarlyAcknowledgmentOfAHandoffThatNeverGetsReadyIsRefused()
+    {
+        await StartAsync(loadTimeoutSeconds: 10); // the server's floor
+        await using var alice = await InWorldAsync("Alice");
+        var session = SessionOf("alice");
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await OnLoop(() =>
+        {
+            Service<SceneService>().PlayerEntering.Subscribe(async _ =>
+            {
+                if (entered.Task.IsCompleted) return;
+                entered.TrySetResult();
+                await release.Task;
+            });
+            return true;
+        });
+        var moved = Service<GameLoop>().InvokeAsync(() => Service<SceneService>().EnterSceneAsync(session, 10100));
+        try
+        {
+            await entered.Task.WaitAsync(Wait);
+            await alice.DropGameAsync(BotDrop.Abrupt);
+            await WaitGraceAsync(session);
+            Assert.Equal(Reconnected, (await alice.ReconnectGameAsync(expectResync: false)).Result);
+            int selves = alice.Inbox.Snapshot().Count(e => e.IsGame(MsgId.EntitySelf));
+            await alice.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = 10100 });
+            // The destination is still held when the load deadline passes: the handoff ends as a load timeout (whichever of
+            // the expiry pass and the waiting acknowledgment sees it first), and nothing is published.
+            for (var end = DateTime.UtcNow + TimeSpan.FromSeconds(40); !await OnLoop(() => session.WorldState.SceneRecoveryRequired);
+                 await Task.Yield())
+                Assert.True(DateTime.UtcNow < end, "the load timeout");
+            Assert.Null(await OnLoop(() => session.Handoff));
+            Assert.DoesNotContain(alice.Inbox.Snapshot(), e => e.IsGame(MsgId.SceneLoaded)
+                && SceneLoadedResp.Parser.ParseFrom(e.Body).Result == 0 && SceneLoadedResp.Parser.ParseFrom(e.Body).SceneId == 10100);
+            Assert.Equal(selves, alice.Inbox.Snapshot().Count(e => e.IsGame(MsgId.EntitySelf)));
+        }
+        finally { release.TrySetResult(); }
+        Assert.False(await moved.WaitAsync(Wait));
+    }
+
+    [Fact]
+    public async Task AClientThatLoadsAReplayedSwitchTwiceGetsItsSceneBothTimes()
+    {
+        await StartAsync();
+        await using var alice = await InWorldAsync("Alice");
+        var session = SessionOf("alice");
+        long from = await OnLoop(() => session.SceneEntry);
+        // The 70010 arrives, then the transport drops: the reconnect cannot tell, so it sends it again.
+        using (var first = alice.Inbox.Expect(e => e.IsGame(MsgId.SwitchSceneLine)))
+        {
+            Assert.True(await Service<GameLoop>().InvokeAsync(() => Service<SceneService>().EnterSceneAsync(session, from)));
+            await first.WaitAsync(Wait);
+        }
+        await alice.DropGameAsync(BotDrop.Abrupt);
+        await WaitGraceAsync(session);
+        using (var replay = alice.Inbox.Expect(e => e.IsGame(MsgId.SwitchSceneLine)))
+        {
+            Assert.Equal(Reconnected, (await alice.ReconnectGameAsync(expectResync: false)).Result);
+            await replay.WaitAsync(Wait);
+        }
+        await LoadPendingAsync(alice, session, from);
+        using (var again = alice.Inbox.Expect(e => e.IsGame(MsgId.SceneLoaded)))
+        using (var self = alice.Inbox.Expect(e => e.IsGame(MsgId.EntitySelf)))
+        {
+            await alice.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = from });
+            Assert.Equal(0, SceneLoadedResp.Parser.ParseFrom((await again.WaitAsync(Wait)).Body).Result);
+            await self.WaitAsync(Wait);
+        }
+        // Only once: a third is the repeated-packet refusal it always was.
+        using var third = alice.Inbox.Expect(e => e.IsGame(MsgId.SceneLoaded));
+        await alice.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = from });
+        Assert.Equal(ErrorCodes.SceneMissing, SceneLoadedResp.Parser.ParseFrom((await third.WaitAsync(Wait)).Body).Result);
+    }
+
+    /// <summary>Starts <paramref name="move"/>, drops the transport while its leave hooks run, and lets it send its 70010
+    /// on the lost transport. Returns how many 70010 the client had before.</summary>
+    private async Task<int> LostSwitchAsync(BotClient bot, GameSession session, Func<GameSession, Task<bool>> move)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await OnLoop(() =>
+        {
+            Service<SceneService>().Leaving.Subscribe(async s =>
+            {
+                if (s != session || entered.Task.IsCompleted) return;
+                entered.TrySetResult();
+                await release.Task;
+            });
+            return true;
+        });
+        var moved = Service<GameLoop>().InvokeAsync(() => move(session));
+        try
+        {
+            await entered.Task.WaitAsync(Wait);
+            await bot.DropGameAsync(BotDrop.Abrupt);
+            await WaitGraceAsync(session);
+        }
+        finally { release.TrySetResult(); }
+        Assert.True(await moved.WaitAsync(Wait));
+        Assert.NotNull(await OnLoop(() => session.Handoff?.Switch));
+        return bot.Inbox.Snapshot().Count(e => e.IsGame(MsgId.SwitchSceneLine));
+    }
+
+    /// <summary>The client's 30005 for the pending handoff, answered with its EntitySelf.</summary>
+    private async Task LoadPendingAsync(BotClient bot, GameSession session, long scene)
+    {
+        using var self = bot.Inbox.Expect(e => e.IsGame(MsgId.EntitySelf));
+        await bot.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = scene });
+        await self.WaitAsync(Wait);
+        await Until(() => !session.SceneLoading && session.Handoff == null, "the handoff to finish");
     }
 
     [Fact]

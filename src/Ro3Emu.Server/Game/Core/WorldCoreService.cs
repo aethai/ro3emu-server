@@ -19,6 +19,10 @@ public sealed class WorldSessionState
     /// unit for the player yet, so its own attribute changes wait (GameSession.HoldsOwn).</summary>
     public bool SelfPending { get; set; }
 
+    /// <summary>The scene generation whose 30005 may come once more: a reconnect during its handoff can leave the client
+    /// loading it twice (ReconnectService, SceneService.SceneLoadedAsync, #812). 0 when none.</summary>
+    public long ReloadGeneration { get; set; }
+
     public WorldRoleState Saved { get; set; } = new();
     public bool MiniMap { get; set; }
     public ulong NameBoardLimit { get; set; }

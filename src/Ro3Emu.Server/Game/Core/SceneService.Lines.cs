@@ -43,6 +43,7 @@ public sealed partial class SceneService
 
     private void RequireReconnect(GameSession s, SceneHandoff handoff)
     {
+        handoff.Prepared.TrySetResult(); // a 30005 waiting on it is refused now, not at its own timeout
         if (handoff.Reservation is { } reservation) lines.Release(s, reservation);
         if (s.Handoff != handoff) return;
         s.WorldState.SceneRecoveryRequired = true;

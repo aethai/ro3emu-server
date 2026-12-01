@@ -150,4 +150,19 @@ public sealed record SceneHandoff(long Generation, RuntimeMapKey Destination, Da
 {
     public bool Completing { get; set; }
     public Func<GameSession, bool>? AdmissionValid { get; init; }
+
+    /// <summary>The scene the player is leaving; a reconnect's 1011 sceneId equal to it does not move the client.</summary>
+    public long SourceScene { get; init; }
+
+    /// <summary>This handoff's 70010 once it is sent: a reconnect sends it again when the client cannot tell the move from
+    /// its sceneId (ReconnectService, #812).</summary>
+    public Romsg.SwitchSceneLineResp? Switch { get; set; }
+
+    /// <summary>The sceneId a reconnect's 1011 gave the client while this handoff ran (0: none). A different one than
+    /// <see cref="SourceScene"/> makes the client switch to it by itself.</summary>
+    public long AnnouncedScene { get; set; }
+
+    /// <summary>Completed when the destination is ready and the 70010 is due, or the handoff ends without it. A 30005 that
+    /// a reconnect's 1011 brought before then waits for it (SceneService.SceneLoadedAsync).</summary>
+    public TaskCompletionSource Prepared { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }

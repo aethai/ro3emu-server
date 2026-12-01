@@ -379,6 +379,13 @@ public sealed class ReconnectService
             : null;
         if (!Current()) return;
         bool handoffPending = session.SceneLoading && session.Handoff is { Completing: false };
+        if (session.Handoff is { Completing: false } running)
+        {
+            // What the 1011 below tells the client (#812). Once the handoff's 70010 is out, the client may load twice: from
+            // it and from this reply's sceneId, or from its replay below. Its second 30005 is then answered.
+            running.AnnouncedScene = session.SceneEntry;
+            if (handoffPending && running.Switch != null) session.WorldState.ReloadGeneration = running.Generation;
+        }
         await session.SendGameAsync(MsgId.LoginReconnect, new UserLoginReconnectRsp
         {
             Result = 0,
@@ -389,11 +396,30 @@ public sealed class ReconnectService
             SceneId = session.SceneEntry,
         });
         if (!Current()) return;
-        if (handoffPending) session.ReconnectAoiPending = true;
+        if (handoffPending)
+        {
+            session.ReconnectAoiPending = true;
+            await ReplayLostSwitchAsync(session);
+        }
         else await _scene.ResyncAsync(session, Current);
         Reconnects++;
         _log.LogInformation("{Account} resynced after reconnect (scene {Scene}{Pending})", session.Account, session.SceneEntry,
             handoffPending ? ", map load pending" : "");
+    }
+
+    /// <summary>
+    /// A handoff still waiting for its 30005 after a reconnect (#812). Whether its 70010 reached the client cannot be told:
+    /// the transport may have been lost during the leave hooks, or before its writer delivered the frame. The client's
+    /// 1011 handler (NW_GameServerHandler._RefreshReconnect) switches to the reply's sceneId by itself when it differs from
+    /// its current scene (BeginSocketResync, ServerLocation SwitchScene), so a move to another map needs nothing. A move
+    /// within the same scene entry (another line, another instance of the same dungeon) looks settled to it, so its 70010
+    /// is sent again after the reply (inferred: the client's handling of a 70010 during its resync is not in the Lua). A
+    /// client that had it already then loads twice; its second 30005 is answered (SceneService.SceneLoadedAsync).
+    /// </summary>
+    private static async Task ReplayLostSwitchAsync(GameSession session)
+    {
+        if (session.Handoff is { Completing: false, Switch: { } change } handoff && handoff.Destination.SceneEntry == handoff.SourceScene)
+            await session.SendGameAsync(MsgId.SwitchSceneLine, change);
     }
 
     // ---------------------------------------------------------------- GM

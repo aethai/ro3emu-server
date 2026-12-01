@@ -155,7 +155,7 @@ public sealed partial class SceneService(
         }
         var destination = reservation?.Map ?? RuntimeMapKey.Private(scene, instanceId);
         var handoff = new SceneHandoff(++s.SceneGeneration, destination, clock.GetUtcNow().AddSeconds(LoadTimeoutSeconds), reservation)
-        { AdmissionValid = transfer?.Valid };
+        { AdmissionValid = transfer?.Valid, SourceScene = s.SceneEntry };
         s.Handoff = handoff;
         bool CurrentTransfer() => s.Handoff == handoff && !s.WorldState.SceneRecoveryRequired
             && ReferenceEquals(s.Role, role) && ReferenceEquals(s.Attachment, lease)
@@ -205,7 +205,7 @@ public sealed partial class SceneService(
                 }
             }
             log.LogInformation("{Name} -> scene {Scene} {Map} at {X:F1} {Y:F1} {Z:F1}", s.Role?.Name, scene, data.MapName(scene), arrival.X, arrival.Y, arrival.Z);
-            await s.SendGameAsync(MsgId.SwitchSceneLine, new SwitchSceneLineResp
+            var change = new SwitchSceneLineResp
             {
                 Result = 0,
                 SceneEntry = scene,
@@ -213,7 +213,13 @@ public sealed partial class SceneService(
                 Linenum = destination.LineNumber,
                 Reason = (SwitchSceneReasonType)reason,
                 ESource = source,
-            });
+            };
+            // Kept for a reconnect: a transport lost during the awaits above takes this 70010 nowhere (#812). A reconnect
+            // that already gave the client this map as its sceneId has it switching by itself, so it is not sent twice.
+            handoff.Switch = change;
+            handoff.Prepared.TrySetResult();
+            if (handoff.AnnouncedScene != scene || scene == handoff.SourceScene)
+                await s.SendGameAsync(MsgId.SwitchSceneLine, change);
             if (!CurrentTransfer())
             {
                 RequireReconnect(s, handoff);
@@ -227,6 +233,7 @@ public sealed partial class SceneService(
             finally { RequireReconnect(s, handoff); }
             throw;
         }
+        finally { handoff.Prepared.TrySetResult(); }
     }
 
     /// <summary>
@@ -253,10 +260,17 @@ public sealed partial class SceneService(
         return map.IsWalkable(grounded.X, grounded.Y, grounded.Z) ? grounded : map.Born is { } born ? map.Grounded(born) : grounded;
     }
 
-    /// <summary>30005: reply, then the player at its arrival point, then everything that lives on the map.</summary>
-    public async Task SceneLoadedAsync(GameSession s, SceneLoadedReq req)
+    /// <summary>30005: reply, then the player at its arrival point, then everything that lives on the map. False when the
+    /// request belonged to a connection that is gone: its route publishes nothing for it.</summary>
+    public async Task<bool> SceneLoadedAsync(GameSession s, SceneLoadedReq req)
     {
         log.LogInformation("{Account} loaded scene {Scene}", s.Account, req.SceneId);
+        if (RepeatedLoad(s, req)) return await RepeatLoadAsync(s, req);
+        // A reconnect's 1011 named the destination while it is still being prepared (its monsters, PlayerEntering), and
+        // the client loaded it at once: the acknowledgment waits for the handoff to be ready (#812).
+        if (s.Handoff is { Completing: false } early && !early.Prepared.Task.IsCompleted
+            && await AwaitPreparedAsync(s, early, req) is var waited and not Waited.Ready)
+            return waited != Waited.Dropped;
         var role = s.Role;
         var lease = s.Attachment;
         var handoff = s.Handoff;
@@ -280,8 +294,8 @@ public sealed partial class SceneService(
         });
         // A wrong-config ACK is a refusal, not evidence that the current load failed. Keep its exact claim
         // for the correct ACK or deadline; preserve the private-room wrong/repeated-packet negative path.
-        if (!valid) return;
-        if (!CurrentScene() || !s.SceneLoading) return;
+        if (!valid) return true;
+        if (!CurrentScene() || !s.SceneLoading) return true;
         try
         {
             s.SceneLoading = false;
@@ -289,22 +303,22 @@ public sealed partial class SceneService(
             {
                 await handler(s);
                 // An opted-in private-room return can wait for death publication. A newer handoff owns its own 30005/ENTITYSELF.
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
             }
             // Revive/death completion above must remain free to resolve or be superseded. Loaded hooks below include
             // persistent world/activity updates: they run under the role's keys plus the keys the hooks declare (HookKeys).
             using (var ownerScope = s.Owners is { } owners
                 ? await EnterHooksAsync(owners, "scene loaded hooks", s) : null)
             {
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
                 // Must follow the client's 30005: the ShowBattleUI listener lives in the freshly loaded scene logic.
                 await s.SendGameAsync(MsgId.EntitySelf, new EntitySelf { Base = RoleSessionService.PlayerEntity(s) });
                 s.WorldState.SelfPending = false;
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
                 await s.SendGameAsync(MsgId.SelfInfoEndFrameNotify, new SelfInfoEndFrameNotify());
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
                 if (s.Buffs.Count > 0) await buffs.ResendAsync(s);
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
                 bool reconnectAoi = s.ReconnectAoiPending;
                 s.ReconnectAoiPending = false;
                 if (s.ReceivesMessages && worldData.Map(s.SceneEntry) is { Npcs.Count: > 0 } map)
@@ -312,30 +326,30 @@ public sealed partial class SceneService(
                     var view = new AoIViewChangeData();
                     foreach (var npc in map.Npcs) view.Bases.Add(NpcEntity(npc));
                     await s.SendGameAsync(GameAoiSink.SyncAoiView, view);
-                    if (!CurrentScene() || s.SceneLoading) return;
+                    if (!CurrentScene() || s.SceneLoading) return true;
                 }
                 else if (reconnectAoi)
                 {
                     // The reconnect resync of the client completes only on a 31037/31044.
                     await s.SendGameAsync(GameAoiSink.SyncAoiView, new AoIViewChangeData());
-                    if (!CurrentScene() || s.SceneLoading) return;
+                    if (!CurrentScene() || s.SceneLoading) return true;
                 }
                 foreach (var handler in Loaded.Handlers)
                 {
                     await handler(s);
-                    if (!CurrentScene() || s.SceneLoading) return;
+                    if (!CurrentScene() || s.SceneLoading) return true;
                 }
                 await world.JoinAsync(s, () => CurrentScene() && !s.SceneLoading);
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
                 if (handoff!.Reservation is { } loadedReservation) lines.Release(s, loadedReservation);
             }
             foreach (var handler in AfterLoaded.Handlers)
             {
                 using var hookScope = !_ownedAfterLoaded.Contains(handler) && s.Owners is { } hookOwners
                     ? await EnterHooksAsync(hookOwners, "scene after-loaded hook", s) : null;
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
                 await handler(s);
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
             }
             s.Handoff = null;
         }
@@ -345,11 +359,70 @@ public sealed partial class SceneService(
             RequireReconnect(s, handoff!);
             throw;
         }
+        return true;
     }
 
     /// <summary>Presentation-only replays after a silent reconnect (map-scoped views a service pushes in
     /// <see cref="Loaded"/>). Unlike Loaded/AfterLoaded they must not persist anything.</summary>
     public AsyncHook<GameSession> Resync { get; } = new("Scene.Resync");
+
+    private enum Waited { Ready, Refused, Dropped }
+
+    /// <summary>Waits for an early 30005's handoff to be ready (#812). It answers only the connection that sent it
+    /// (Dropped otherwise), and only for the handoff it waited on once that is ready (Refused otherwise).</summary>
+    private async Task<Waited> AwaitPreparedAsync(GameSession s, SceneHandoff early, SceneLoadedReq req)
+    {
+        var (waitRole, waitLease, waitChannel) = (s.Role, s.Attachment, s.Channel);
+        bool timedOut = false;
+        try { await early.Prepared.Task.WaitAsync(TimeSpan.FromSeconds(LoadTimeoutSeconds), clock); }
+        catch (TimeoutException) { timedOut = true; }
+        if (!ReferenceEquals(s.Channel, waitChannel)) return Waited.Dropped;
+        timedOut &= s.Handoff == early && !s.WorldState.SceneRecoveryRequired;
+        if (!timedOut && s.Handoff == early && ReferenceEquals(s.Role, waitRole) && ReferenceEquals(s.Attachment, waitLease))
+            return Waited.Ready;
+        await s.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedResp { Result = ErrorCodes.SceneMissing, SceneId = req.SceneId });
+        // A handoff that outlived its deadline ends as the load timeout ends it (ExpireLineLoad).
+        if (timedOut && s.Handoff == early)
+        {
+            LogLoadTimedOut(log, s.Role?.Id ?? 0, early.Destination.SceneEntry, LoadTimeoutSeconds);
+            RequireReconnect(s, early);
+        }
+        return Waited.Refused;
+    }
+
+    /// <summary>A second 30005 for a load a reconnect announced again (WorldSessionState.ReloadGeneration, #812): the
+    /// client loaded the scene twice and waits for it as for the first.</summary>
+    private static bool RepeatedLoad(GameSession s, SceneLoadedReq req) => s.Role != null && s.Handoff == null && !s.SceneLoading
+        && !s.WorldState.SceneRecoveryRequired && req.SceneId == s.SceneEntry
+        && s.WorldState.ReloadGeneration != 0 && s.WorldState.ReloadGeneration == s.SceneGeneration;
+
+    /// <summary>Answers a repeated 30005 once, then sends the scene again as a reconnect does, under the same role and
+    /// lifecycle reservations (inferred).</summary>
+    private async Task<bool> RepeatLoadAsync(GameSession s, SceneLoadedReq req)
+    {
+        s.WorldState.ReloadGeneration = 0;
+        if (s.Role is not { } role) return true;
+        var lease = s.Attachment;
+        var channel = s.Channel;
+        long generation = s.SceneGeneration;
+        bool Current() => ReferenceEquals(s.Role, role) && ReferenceEquals(s.Attachment, lease) && lease?.Cancelled != true
+            && ReferenceEquals(s.Channel, channel)
+            && s.SceneGeneration == generation && s.Handoff == null && !s.SceneLoading && !s.WorldState.SceneRecoveryRequired;
+        await s.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedResp
+        {
+            Result = 0,
+            SceneId = req.SceneId,
+            ViewMaxCount = req.ViewMaxCount,
+            NameBoardMaxCount = req.NameBoardMaxCount,
+            LodHighCount = req.LodHighCount,
+        });
+        if (!Current()) return ReferenceEquals(s.Channel, channel);
+        using var scope = s.Owners is { } owners
+            ? await owners.EnterAsync("scene reload", Ownership.ReservationKey.Role(role.Id), Ownership.ReservationKey.Lifecycle(role.Id))
+            : null;
+        if (Current()) await ResyncAsync(s, Current);
+        return ReferenceEquals(s.Channel, channel); // a request of a connection that is gone publishes nothing
+    }
 
     /// <summary>
     /// The scene part of the silent-reconnect resync, after 1011: the own actor, its buffs,
