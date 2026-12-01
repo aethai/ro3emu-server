@@ -80,8 +80,23 @@ public static class MsgTableExporter
 
     // Every global the chunks read that is not set yet is a fresh table (NW_Helper and whatever else they index), so
     // the defines run without the rest of the client. A row needs a name, an integer id and a response type, as in
-    // msgtable.js; a later chunk's row for the same id wins.
+    // msgtable.js; a later chunk's row for the same id wins. The chunks come from the client's files, so the VM keeps
+    // no way out to the file system, processes or native code, as in LuaConfigExporter.
     private const string Driver = """
+        local rawLoadfile = loadfile
+        package.searchers = { package.searchers[1] }
+        package.loadlib = nil
+        package.path = ""
+        package.cpath = ""
+        package.loaded.os = nil
+        package.loaded.io = nil
+        package.loaded.debug = nil
+        os = nil
+        io = nil
+        debug = nil
+        dofile = nil
+        loadfile = nil
+
         local env = setmetatable({}, { __index = function(t, k)
           local v = _G[k]
           if v == nil then v = {}; rawset(t, k, v) end
@@ -89,7 +104,7 @@ public static class MsgTableExporter
         end })
 
         function run(path)
-          local chunk = assert(loadfile(path, "b", env))
+          local chunk = assert(rawLoadfile(path, "b", env))
           chunk()
         end
 

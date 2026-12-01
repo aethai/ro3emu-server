@@ -116,6 +116,10 @@ public sealed class LuaConfigExporter : IDisposable
         package.loadlib = nil
         package.path = ""
         package.cpath = ""
+        -- require returns package.loaded entries before any searcher runs, so the libraries go from there too.
+        package.loaded.os = nil
+        package.loaded.io = nil
+        package.loaded.debug = nil
         os = nil
         io = nil
         debug = nil
