@@ -214,9 +214,11 @@ public sealed partial class SceneService(
                 Reason = (SwitchSceneReasonType)reason,
                 ESource = source,
             };
-            // A transport lost during the leave hooks above takes this 70010 nowhere (#812).
-            if (s.TransportLost) handoff.Unsent = change;
-            await s.SendGameAsync(MsgId.SwitchSceneLine, change);
+            // Kept for a reconnect: a transport lost during the awaits above takes this 70010 nowhere (#812). A reconnect
+            // that already gave the client this map as its sceneId has it switching by itself, so it is not sent twice.
+            handoff.Switch = change;
+            if (handoff.AnnouncedScene != scene || scene == handoff.SourceScene)
+                await s.SendGameAsync(MsgId.SwitchSceneLine, change);
             if (!CurrentTransfer())
             {
                 RequireReconnect(s, handoff);
@@ -260,6 +262,11 @@ public sealed partial class SceneService(
     public async Task SceneLoadedAsync(GameSession s, SceneLoadedReq req)
     {
         log.LogInformation("{Account} loaded scene {Scene}", s.Account, req.SceneId);
+        if (RepeatedLoad(s, req))
+        {
+            await RepeatLoadAsync(s, req);
+            return;
+        }
         var role = s.Role;
         var lease = s.Attachment;
         var handoff = s.Handoff;
@@ -359,6 +366,32 @@ public sealed partial class SceneService(
     /// the map's NPCs (an empty 31037 when there are none: the client's resync waits for one), then what the player
     /// already sees, replayed to this client only. The caller holds the role's keys.
     /// </summary>
+    /// <summary>A second 30005 for a load a reconnect announced again (WorldSessionState.ReloadGeneration, #812): the
+    /// client loaded the scene twice and waits for it as for the first.</summary>
+    private static bool RepeatedLoad(GameSession s, SceneLoadedReq req) => s.Role != null && s.Handoff == null && !s.SceneLoading
+        && !s.WorldState.SceneRecoveryRequired && req.SceneId == s.SceneEntry
+        && s.WorldState.ReloadGeneration != 0 && s.WorldState.ReloadGeneration == s.SceneGeneration;
+
+    /// <summary>Answers a repeated 30005 once, then sends the scene again as a reconnect does (inferred).</summary>
+    private async Task RepeatLoadAsync(GameSession s, SceneLoadedReq req)
+    {
+        s.WorldState.ReloadGeneration = 0;
+        var role = s.Role;
+        var lease = s.Attachment;
+        long generation = s.SceneGeneration;
+        bool Current() => ReferenceEquals(s.Role, role) && ReferenceEquals(s.Attachment, lease) && lease?.Cancelled != true
+            && s.SceneGeneration == generation && s.Handoff == null && !s.SceneLoading && !s.WorldState.SceneRecoveryRequired;
+        await s.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedResp
+        {
+            Result = 0,
+            SceneId = req.SceneId,
+            ViewMaxCount = req.ViewMaxCount,
+            NameBoardMaxCount = req.NameBoardMaxCount,
+            LodHighCount = req.LodHighCount,
+        });
+        if (Current()) await ResyncAsync(s, Current);
+    }
+
     public async Task ResyncAsync(GameSession s, Func<bool> current)
     {
         await s.SendGameAsync(MsgId.EntitySelf, new EntitySelf { Base = RoleSessionService.PlayerEntity(s) });

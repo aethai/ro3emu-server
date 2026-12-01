@@ -371,6 +371,76 @@ public sealed class ReconnectTests : IAsyncLifetime
         await LoadPendingAsync(alice, session, from);
     }
 
+    [Fact]
+    public async Task AReconnectThatAlreadyNamedTheNewMapKeepsTheHandoffFromSendingItsSwitch()
+    {
+        await StartAsync();
+        await using var alice = await InWorldAsync("Alice");
+        var session = SessionOf("alice");
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await OnLoop(() =>
+        {
+            Service<SceneService>().PlayerEntering.Subscribe(async _ =>
+            {
+                if (entered.Task.IsCompleted) return;
+                entered.TrySetResult();
+                await release.Task;
+            });
+            return true;
+        });
+        var moved = Service<GameLoop>().InvokeAsync(() => Service<SceneService>().EnterSceneAsync(session, 10100));
+        int switches;
+        try
+        {
+            await entered.Task.WaitAsync(Wait);
+            await alice.DropGameAsync(BotDrop.Abrupt);
+            await WaitGraceAsync(session);
+            switches = alice.Inbox.Snapshot().Count(e => e.IsGame(MsgId.SwitchSceneLine));
+            var result = await alice.ReconnectGameAsync(expectResync: false);
+            Assert.Equal(Reconnected, result.Result);
+            Assert.Equal(10100, result.Login!.SceneId); // the client switches to it by itself
+        }
+        finally { release.TrySetResult(); }
+        Assert.True(await moved.WaitAsync(Wait));
+        await LoadPendingAsync(alice, session, 10100);
+        Assert.Equal(switches, alice.Inbox.Snapshot().Count(e => e.IsGame(MsgId.SwitchSceneLine)));
+    }
+
+    [Fact]
+    public async Task AClientThatLoadsAReplayedSwitchTwiceGetsItsSceneBothTimes()
+    {
+        await StartAsync();
+        await using var alice = await InWorldAsync("Alice");
+        var session = SessionOf("alice");
+        long from = await OnLoop(() => session.SceneEntry);
+        // The 70010 arrives, then the transport drops: the reconnect cannot tell, so it sends it again.
+        using (var first = alice.Inbox.Expect(e => e.IsGame(MsgId.SwitchSceneLine)))
+        {
+            Assert.True(await Service<GameLoop>().InvokeAsync(() => Service<SceneService>().EnterSceneAsync(session, from)));
+            await first.WaitAsync(Wait);
+        }
+        await alice.DropGameAsync(BotDrop.Abrupt);
+        await WaitGraceAsync(session);
+        using (var replay = alice.Inbox.Expect(e => e.IsGame(MsgId.SwitchSceneLine)))
+        {
+            Assert.Equal(Reconnected, (await alice.ReconnectGameAsync(expectResync: false)).Result);
+            await replay.WaitAsync(Wait);
+        }
+        await LoadPendingAsync(alice, session, from);
+        using (var again = alice.Inbox.Expect(e => e.IsGame(MsgId.SceneLoaded)))
+        using (var self = alice.Inbox.Expect(e => e.IsGame(MsgId.EntitySelf)))
+        {
+            await alice.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = from });
+            Assert.Equal(0, SceneLoadedResp.Parser.ParseFrom((await again.WaitAsync(Wait)).Body).Result);
+            await self.WaitAsync(Wait);
+        }
+        // Only once: a third is the repeated-packet refusal it always was.
+        using var third = alice.Inbox.Expect(e => e.IsGame(MsgId.SceneLoaded));
+        await alice.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = from });
+        Assert.Equal(ErrorCodes.SceneMissing, SceneLoadedResp.Parser.ParseFrom((await third.WaitAsync(Wait)).Body).Result);
+    }
+
     /// <summary>Starts <paramref name="move"/>, drops the transport while its leave hooks run, and lets it send its 70010
     /// on the lost transport. Returns how many 70010 the client had before.</summary>
     private async Task<int> LostSwitchAsync(BotClient bot, GameSession session, Func<GameSession, Task<bool>> move)
@@ -396,7 +466,7 @@ public sealed class ReconnectTests : IAsyncLifetime
         }
         finally { release.TrySetResult(); }
         Assert.True(await moved.WaitAsync(Wait));
-        Assert.NotNull(await OnLoop(() => session.Handoff?.Unsent));
+        Assert.NotNull(await OnLoop(() => session.Handoff?.Switch));
         return bot.Inbox.Snapshot().Count(e => e.IsGame(MsgId.SwitchSceneLine));
     }
 
