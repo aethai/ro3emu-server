@@ -1,12 +1,9 @@
-using System.Text.Json;
 using Google.Protobuf;
 using Romsg;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Data;
 using Ro3Emu.Server.Maps;
 using Attempt = Ro3Emu.Server.Game.DungeonService.Attempt;
-using Record = Ro3Emu.Server.Game.DungeonService.Record;
-using State = Ro3Emu.Server.Game.DungeonService.State;
 
 namespace Ro3Emu.Server.Game;
 
