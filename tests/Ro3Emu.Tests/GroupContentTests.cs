@@ -700,6 +700,23 @@ public sealed partial class GroupContentTests : IAsyncLifetime
         Assert.Equal(1, saved.Honors[$"{Trial}:1"][101012]);
     }
 
+    /// <summary>Issue #783: a raid given up in its preparation settles without its Start Battle button.</summary>
+    [ClientDataFact]
+    public async Task RaidGivenUpInPreparationDropsStartBattle()
+    {
+        await using var alice = await InWorld("Alice");
+        await Gm(alice, "!lvl 99");
+        await Gm(alice, "!dungeonsolo on");
+        Assert.Equal(0, await Enter(alice, Request(Trial, 1, RaidScene)));
+        var (instance, info) = await Load(alice, RaidScene);
+        if (!info.Vars.Any(v => v.VarId == 1001))
+            await Next(alice, DungeonService.BaseInfo, DungeonBaseInfoNotify.Parser, m => m.Vars.Any(v => v.VarId == 1001));
+        await alice.SendGameAsync(DungeonService.ClientEvent, new ClientDungeonEvent { StrCmd = "DungeonGiveUp" });
+        var settled = await Next(alice, DungeonService.BaseInfo, DungeonBaseInfoNotify.Parser,
+            m => m.DungeonId == instance && m.StageModuleData.MapState == 2);
+        Assert.Empty(settled.Vars.Single(v => v.VarId == 1001).Vi64);
+    }
+
     [ClientDataFact]
     public async Task FirstClearUnlocksSacredBlessingLevelsTipAndRunBuffs()
     {

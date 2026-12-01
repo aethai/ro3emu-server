@@ -774,7 +774,7 @@ public sealed partial class DungeonTests
         var savedDelay = dungeons.SettledExitDelay;
         var savedRetry = dungeons.SettledEjectRetryDelay;
         var deferred = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        dungeons.SettledExitDelay = TimeSpan.FromMilliseconds(500);
+        dungeons.SettledExitDelay = TimeSpan.FromHours(1); // the test runs the eject itself, once the vote is open
         dungeons.SettledEjectRetryDelay = TimeSpan.FromMilliseconds(50);
         dungeons.SettledEjectDeferredForTest = () => deferred.TrySetResult();
         try
@@ -800,9 +800,11 @@ public sealed partial class DungeonTests
             Assert.Equal(DungeonRes.Success, (await Next(bob, DungeonService.Result, DungeonResNotify.Parser)).Res);
             Assert.Equal(DungeonRes.Success, (await Next(carol, DungeonService.Result, DungeonResNotify.Parser)).Res);
 
-            // Start a continuation vote before the 500 ms eject deadline fires, then wait deterministically for deferral.
+            // A continuation vote is open when the eject comes: everyone waits for it.
+            var attempt = Session(alice).DungeonAttempt!;
             Assert.Equal(0, await Enter(alice));
             await Next(bob, DungeonService.ReadyQueue, TeamEnterReadyQueueNotify.Parser, n => !n.Cancel);
+            await OnLoop(() => dungeons.EjectSettledAsync(attempt, []));
             await deferred.Task.WaitAsync(Wait);
             Assert.Equal(instance, Session(alice).InstanceId);
             Assert.Equal(instance, Session(bob).InstanceId);
@@ -900,6 +902,62 @@ public sealed partial class DungeonTests
             dungeons.SettledEjectDeferredForTest = null;
             dungeons.SettledExitDelay = savedDelay;
             dungeons.SettledEjectRetryDelay = savedRetry;
+        }
+    }
+
+    /// <summary>Issue #783: an eject into a full town queues and keeps its place; one whose queue is canceled is queued again
+    /// at the next look rather than left in the settled room.</summary>
+    [ClientDataFact]
+    public async Task SettledEjectKeepsAQueuedExitAndQueuesACanceledOneAgain()
+    {
+        var dungeons = Service<DungeonService>();
+        var savedDelay = dungeons.SettledExitDelay;
+        var savedRetry = dungeons.SettledEjectRetryDelay;
+        dungeons.SettledExitDelay = TimeSpan.FromMilliseconds(200);
+        dungeons.SettledEjectRetryDelay = TimeSpan.FromMilliseconds(20);
+        try
+        {
+            var (alice, bob, carol, instance) = await PartyInMulti();
+            await using (alice) await using (bob) await using (carol)
+            {
+                var boss = await BossIn(instance);
+                await Kill(alice, boss);
+                Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
+                await alice.SendGameAsync(DungeonService.Leave, new LeaveDungeonReq());
+                await BackInTown(alice);
+                // The town now holds one: Bob's and Carol's exits queue.
+                string town = RoleStore.SpawnSceneEntry.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                ChangeRow("MapConfig", town, row => { row["_iRoleCntLimit"] = 1; row["_iAllowCreateLine"] = 0; });
+                await Next(bob, WorldCoreService.SceneQueue, SceneQueuingRes.Parser, q => q.LineOrder > 0);
+                await Next(carol, WorldCoreService.SceneQueue, SceneQueuingRes.Parser, q => q.LineOrder > 0);
+                await carol.SendGameAsync(WorldCoreService.QueueCancel, new SceneQueuingCancel { SceneId = RoleStore.SpawnSceneEntry });
+                await Until(() => Session(carol).WorldState.QueueScene == 0);
+                await Until(() => Session(carol).WorldState.QueueScene == RoleStore.SpawnSceneEntry);
+                Assert.Equal(instance, Session(bob).InstanceId);
+                Assert.Equal(instance, Session(carol).InstanceId);
+
+                ChangeRow("MapConfig", town, row => row["_iRoleCntLimit"] = 10);
+                _clock.Advance(TimeSpan.FromSeconds(2));
+                foreach (var bot in new[] { bob, carol }) await BackInTown(bot);
+                Assert.Null(Service<InstanceService>().Find(instance));
+            }
+        }
+        finally
+        {
+            dungeons.SettledExitDelay = savedDelay;
+            dungeons.SettledEjectRetryDelay = savedRetry;
+        }
+    }
+
+    /// <summary>Waits on the game loop until <paramref name="done"/> holds.</summary>
+    private async Task Until(Func<bool> done)
+    {
+        for (var end = DateTime.UtcNow + Wait; ; await Task.Yield())
+        {
+            bool ok = false;
+            await OnLoop(() => { ok = done(); return Task.CompletedTask; });
+            if (ok) return;
+            Assert.True(DateTime.UtcNow < end, "condition not reached");
         }
     }
 
