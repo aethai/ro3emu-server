@@ -170,11 +170,20 @@ public sealed class GuildCampfireTests : IAsyncLifetime
         await alice.SendGameAsync(SceneService.NpcInteraction, collect);
         Assert.Equal(ErrorCodes.RewardClaimed,
             (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
-        await alice.SendGameAsync(GuildCampfireService.PlayerInfo, new NullArg());
-        Assert.Equal(1, (await Next(alice, GuildCampfireService.PlayerInfo, CampFirePlayerInfo.Parser,
-            p => p.AddSeedCount == 1)).AddSeedCount);
+        // The seed is a Live Coal in hand (CampFireSeed._iBuffid 7020001, buff group 70200), not EXP yet (#785).
+        Assert.Contains(Session(alice).Buffs, b => b.ConfigId == 7020001);
 
         await Move(alice, fire.MovementInfo.Pos);
+        var deliver = new NpcInteractionReq { NpcUid = (long)fire.Uuid, InteractionId = GuildCampfireService.FireInteraction };
+        await alice.SendGameAsync(SceneService.NpcInteraction, deliver);
+        Assert.Equal(0, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
+        Assert.Equal(1, (await Next(alice, GuildCampfireService.PlayerInfo, CampFirePlayerInfo.Parser,
+            p => p.AddSeedCount == 1)).AddSeedCount);
+        Assert.DoesNotContain(Session(alice).Buffs, b => b.ConfigId == 7020001);
+        // Empty-handed, the fire takes nothing.
+        await alice.SendGameAsync(SceneService.NpcInteraction, deliver);
+        Assert.Equal(ErrorCodes.NpcParameter, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
+
         var fuel = new GuildCampFireAddAccelerantReq { CampFireId = (long)fire.Uuid, AcceleantCfgId = 1 };
         await alice.SendGameAsync(GuildCampfireService.Accelerant, fuel);
         Assert.Equal(ErrorCodes.ItemsShort,
@@ -241,8 +250,16 @@ public sealed class GuildCampfireTests : IAsyncLifetime
         await alice.SendGameAsync(SceneService.NpcInteraction, transform);
         Assert.Equal(ErrorCodes.NpcMissing, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
 
+        // A kill brings no successor at once; the next 30 s wave of action 25 tops the cohort up again (#785).
+        var known = await AliveFruit(change.SceneID);
+        _clock.Advance(30);
+        for (var end = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+             (await AliveFruit(change.SceneID)).Count <= known.Count; await Task.Yield())
+            Assert.True(DateTime.UtcNow < end, "no fruit wave 30 s after the kill");
+        Assert.Equal(known.Count + 1, (await AliveFruit(change.SceneID)).Count);
+
         // 20:09, 240 s into stage 2: the Third Prize draw (action 5). One member is below the 10-player band: no winner.
-        _clock.Advance(240);
+        _clock.Advance(210);
         var lucky = await Next(alice, GuildCampfireService.Lucky, GuildCampFireLuckyPlayerNotify.Parser);
         Assert.Equal(3, lucky.AwardLevel);
         Assert.Empty(lucky.PlayerList);
@@ -293,6 +310,18 @@ public sealed class GuildCampfireTests : IAsyncLifetime
         _clock.Advance(2);
         await Task.Delay(200);
         Assert.DoesNotContain(again.Inbox.Snapshot(), e => e.IsGame(GuildCampfireService.Finish));
+    }
+
+    private async Task<HashSet<long>> AliveFruit(long room)
+    {
+        HashSet<long> alive = [];
+        await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() =>
+        {
+            alive = [.. _app.Services.GetRequiredService<World>().AllUnits().OfType<MonsterUnit>()
+                .Where(m => m.InstanceId == room && m.Template.NpcId == 7020018 && !m.Dead).Select(m => m.Uid)];
+            return Task.CompletedTask;
+        });
+        return alive;
     }
 
     [ClientDataFact]
