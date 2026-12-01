@@ -27,7 +27,7 @@ public sealed class ReconnectTests : IAsyncLifetime
 
     public Task InitializeAsync() => Task.CompletedTask;
 
-    private async Task StartAsync(int graceSeconds = 60, bool gameData = false)
+    private async Task StartAsync(int graceSeconds = 60, bool gameData = false, int loadTimeoutSeconds = 90)
     {
         var (hp, mp, gp) = TestPorts.FreePorts();
         _app = ServerHost.Create([], o =>
@@ -39,6 +39,7 @@ public sealed class ReconnectTests : IAsyncLifetime
             o.MicroGatePort = mp;
             o.GameGatePort = gp;
             o.ReconnectGraceSeconds = graceSeconds;
+            o.SceneLoadTimeoutSeconds = loadTimeoutSeconds;
         });
         await _app.StartAsync();
         _http = $"http://127.0.0.1:{hp}";
@@ -417,6 +418,43 @@ public sealed class ReconnectTests : IAsyncLifetime
         using var second = alice.Inbox.Expect(e => e.IsGame(MsgId.SceneLoaded));
         await alice.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = 10100 });
         Assert.Equal(ErrorCodes.SceneMissing, SceneLoadedResp.Parser.ParseFrom((await second.WaitAsync(Wait)).Body).Result);
+    }
+
+    [Fact]
+    public async Task AnEarlyAcknowledgmentOfAHandoffThatNeverGetsReadyIsRefused()
+    {
+        await StartAsync(loadTimeoutSeconds: 10); // the server's floor
+        await using var alice = await InWorldAsync("Alice");
+        var session = SessionOf("alice");
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await OnLoop(() =>
+        {
+            Service<SceneService>().PlayerEntering.Subscribe(async _ =>
+            {
+                if (entered.Task.IsCompleted) return;
+                entered.TrySetResult();
+                await release.Task;
+            });
+            return true;
+        });
+        var moved = Service<GameLoop>().InvokeAsync(() => Service<SceneService>().EnterSceneAsync(session, 10100));
+        try
+        {
+            await entered.Task.WaitAsync(Wait);
+            await alice.DropGameAsync(BotDrop.Abrupt);
+            await WaitGraceAsync(session);
+            Assert.Equal(Reconnected, (await alice.ReconnectGameAsync(expectResync: false)).Result);
+            int selves = alice.Inbox.Snapshot().Count(e => e.IsGame(MsgId.EntitySelf));
+            using var loaded = alice.Inbox.Expect(e => e.IsGame(MsgId.SceneLoaded));
+            await alice.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = 10100 });
+            // The destination is still held when the load deadline passes: the acknowledgment is refused, nothing is published.
+            var answer = SceneLoadedResp.Parser.ParseFrom((await loaded.WaitAsync(TimeSpan.FromSeconds(40))).Body);
+            Assert.Equal(ErrorCodes.SceneMissing, answer.Result);
+            Assert.Equal(selves, alice.Inbox.Snapshot().Count(e => e.IsGame(MsgId.EntitySelf)));
+        }
+        finally { release.TrySetResult(); }
+        Assert.False(await moved.WaitAsync(Wait));
     }
 
     [Fact]

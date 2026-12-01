@@ -271,11 +271,8 @@ public sealed partial class SceneService(
         }
         // A reconnect's 1011 named the destination while it is still being prepared (its monsters, PlayerEntering), and
         // the client loaded it at once: the acknowledgment waits for the handoff to be ready (#812).
-        if (s.Handoff is { Completing: false } early && !early.Prepared.Task.IsCompleted)
-        {
-            try { await early.Prepared.Task.WaitAsync(TimeSpan.FromSeconds(LoadTimeoutSeconds), clock); }
-            catch (TimeoutException) { }
-        }
+        if (s.Handoff is { Completing: false } early && !early.Prepared.Task.IsCompleted && !await AwaitPreparedAsync(s, early, req))
+            return;
         var role = s.Role;
         var lease = s.Attachment;
         var handoff = s.Handoff;
@@ -369,6 +366,27 @@ public sealed partial class SceneService(
     /// <summary>Presentation-only replays after a silent reconnect (map-scoped views a service pushes in
     /// <see cref="Loaded"/>). Unlike Loaded/AfterLoaded they must not persist anything.</summary>
     public AsyncHook<GameSession> Resync { get; } = new("Scene.Resync");
+
+    /// <summary>Waits for an early 30005's handoff to be ready (#812). False when the request was answered or dropped here:
+    /// it answers only the connection that sent it, and only for the handoff it waited on, once that is ready.</summary>
+    private async Task<bool> AwaitPreparedAsync(GameSession s, SceneHandoff early, SceneLoadedReq req)
+    {
+        var (waitRole, waitLease, waitChannel) = (s.Role, s.Attachment, s.Channel);
+        try { await early.Prepared.Task.WaitAsync(TimeSpan.FromSeconds(LoadTimeoutSeconds), clock); }
+        catch (TimeoutException) { }
+        if (!ReferenceEquals(s.Channel, waitChannel)) return false;
+        bool timedOut = !early.Prepared.Task.IsCompleted && s.Handoff == early && !s.WorldState.SceneRecoveryRequired;
+        if (!timedOut && s.Handoff == early && ReferenceEquals(s.Role, waitRole) && ReferenceEquals(s.Attachment, waitLease))
+            return true;
+        await s.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedResp { Result = ErrorCodes.SceneMissing, SceneId = req.SceneId });
+        // A handoff that outlived its deadline ends as the load timeout ends it (ExpireLineLoad).
+        if (timedOut && s.Handoff == early)
+        {
+            LogLoadTimedOut(log, s.Role?.Id ?? 0, early.Destination.SceneEntry, LoadTimeoutSeconds);
+            RequireReconnect(s, early);
+        }
+        return false;
+    }
 
     /// <summary>A second 30005 for a load a reconnect announced again (WorldSessionState.ReloadGeneration, #812): the
     /// client loaded the scene twice and waits for it as for the first.</summary>
