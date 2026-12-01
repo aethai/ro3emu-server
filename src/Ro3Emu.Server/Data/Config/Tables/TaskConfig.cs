@@ -14,6 +14,7 @@ public readonly partial record struct TaskConfig(JsonElement Row)
     [ConfigField("_iName")] public partial JsonElement? Name { get; }
     [ConfigField("_iStrongerRank")] public partial long StrongerRank { get; }
     [ConfigField("_iTaskID")] public partial long TaskId { get; }
+    [ConfigField("_iTaskRank")] public partial long TaskRank { get; }
     [ConfigField("_iTaskSonType")] public partial long TaskSonType { get; }
     [ConfigField("_iTaskType")] public partial long TaskType { get; }
     [ConfigField("_kAcceptAction")] public partial JsonElement? AcceptAction { get; }

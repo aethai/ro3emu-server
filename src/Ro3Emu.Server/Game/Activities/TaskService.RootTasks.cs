@@ -1,3 +1,5 @@
+using Ro3Emu.Server.Data.Config;
+
 namespace Ro3Emu.Server.Game;
 
 /// <summary>
@@ -21,12 +23,27 @@ public sealed partial class TaskService
             && d.Type is MainTaskType or SideTaskType or GuideTaskType or ConnectTaskType)
         .OrderBy(d => d.Id)];
 
+    private ILookup<long, long>? _rootsByRank;
+
+    /// <summary>
+    /// Root quests that share a _iTaskRank are one slot: Guide 306070 "Phantom Realm" and 306080 "Conquer the World" have
+    /// the same condition, target and rank, and both in the tracker read as one quest twice. Only the first (lowest id) is
+    /// started, and none while another of its rank is active or done (inferred; the client only sorts by the rank,
+    /// LC_TaskHelper and UI_Sys_TaskWidgetCtrl).
+    /// </summary>
+    private bool RankTaken(GameSession session, TaskDef def)
+    {
+        _rootsByRank ??= RootTasks().ToLookup(d => TaskConfig.Get(_data, d.Id)?.TaskRank ?? d.Id, d => d.Id);
+        long rank = TaskConfig.Get(_data, def.Id)?.TaskRank ?? def.Id;
+        return _rootsByRank[rank].Any(id => id != def.Id && (Active(session, id) || IsDelivered(session, id)));
+    }
+
     private int AcceptRootTasks(GameSession session)
     {
         int accepted = 0;
         foreach (var def in RootTasks())
         {
-            if (Active(session, def.Id) || IsDelivered(session, def.Id) || !Ready(session, def)) continue;
+            if (Active(session, def.Id) || IsDelivered(session, def.Id) || !Ready(session, def) || RankTaken(session, def)) continue;
             Accept(session, def.Id);
             accepted++;
         }
