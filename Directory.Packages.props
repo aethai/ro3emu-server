@@ -10,7 +10,7 @@
     <PackageVersion Include="AssetRipper.TextureDecoder" Version="2.7.0" />
     <PackageVersion Include="AssetsTools.NET" Version="3.0.5" />
     <PackageVersion Include="Google.Protobuf" Version="3.36.2" />
-    <PackageVersion Include="Grpc.Tools" Version="2.85.0" />
+    <PackageVersion Include="Grpc.Tools" Version="2.86.0" />
     <PackageVersion Include="KeraLua" Version="1.4.11" />
     <PackageVersion Include="MessagePack" Version="3.1.12" />
     <!-- Roslyn for the server's source generator: no newer than the compiler of the oldest SDK band in use. -->
