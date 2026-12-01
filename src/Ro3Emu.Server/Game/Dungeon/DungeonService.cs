@@ -103,11 +103,15 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     internal ServerOptions Options => _options;
 
     internal RaidTrialsService Raids { get; private set; } = null!;
+    internal RealmOfGodsService Realm { get; private set; } = null!;
+    internal DungeonStatisticsService Stats { get; private set; } = null!;
     internal ScriptedDungeonService Scripted { get; private set; } = null!;
 
-    internal void BindSubsystems(RaidTrialsService raids, ScriptedDungeonService scripted)
+    internal void BindSubsystems(RaidTrialsService raids, RealmOfGodsService realm, DungeonStatisticsService stats, ScriptedDungeonService scripted)
     {
         Raids = raids;
+        Realm = realm;
+        Stats = stats;
         Scripted = scripted;
         raids.WireCombat();
         scripted.WireScene();
@@ -121,19 +125,19 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         _character.ProgressHandlers.Subscribe(SyncLockedAsync); // CharacterService invokes these while holding StateLock.
     }
 
-    // ---- RaidTrialsService & ScriptedDungeonService facades ----
+    // ---- RaidTrialsService, RealmOfGodsService, DungeonStatisticsService & ScriptedDungeonService facades ----
 
-    public const uint HallOfFame = RaidTrialsService.HallOfFame, MarkBlessings = RaidTrialsService.MarkBlessings,
-        ClaimHonor = RaidTrialsService.ClaimHonor, ModuleButton = RaidTrialsService.ModuleButton;
-    internal const string ServerInfoKey = RaidTrialsService.ServerInfoKey;
-    internal static readonly long[] StartBattleScenes = RaidTrialsService.StartBattleScenes;
-    internal const int FirstAwardNone = RaidTrialsService.FirstAwardNone,
-        FirstAwardComplete = RaidTrialsService.FirstAwardComplete,
-        FirstAwardFinish = RaidTrialsService.FirstAwardFinish;
-    public const uint Statistics = RaidTrialsService.Statistics, StatisticsHistory = RaidTrialsService.StatisticsHistory,
-        StatisticsModule = RaidTrialsService.StatisticsModule, StatisticsCurrent = RaidTrialsService.StatisticsCurrent,
-        PlayerStatistics = RaidTrialsService.PlayerStatistics, TaskScore = RaidTrialsService.TaskScore,
-        QueryResult = RaidTrialsService.QueryResult, ResultNotify = RaidTrialsService.ResultNotify;
+    public const uint HallOfFame = RealmOfGodsService.HallOfFame, MarkBlessings = RealmOfGodsService.MarkBlessings,
+        ClaimHonor = RealmOfGodsService.ClaimHonor, ModuleButton = RealmOfGodsService.ModuleButton;
+    internal const string ServerInfoKey = RealmOfGodsService.ServerInfoKey;
+    internal static readonly long[] StartBattleScenes = RealmOfGodsService.StartBattleScenes;
+    internal const int FirstAwardNone = RealmOfGodsService.FirstAwardNone,
+        FirstAwardComplete = RealmOfGodsService.FirstAwardComplete,
+        FirstAwardFinish = RealmOfGodsService.FirstAwardFinish;
+    public const uint Statistics = DungeonStatisticsService.Statistics, StatisticsHistory = DungeonStatisticsService.StatisticsHistory,
+        StatisticsModule = DungeonStatisticsService.StatisticsModule, StatisticsCurrent = DungeonStatisticsService.StatisticsCurrent,
+        PlayerStatistics = DungeonStatisticsService.PlayerStatistics, TaskScore = DungeonStatisticsService.TaskScore,
+        QueryResult = DungeonStatisticsService.QueryResult, ResultNotify = DungeonStatisticsService.ResultNotify;
     public const uint RandomDungeon = ScriptedDungeonService.RandomDungeon;
     public const int RegionEnterDungeonAction = ScriptedDungeonService.RegionEnterDungeonAction;
     public const int StoryVar = ScriptedDungeonService.StoryVar;
@@ -149,9 +153,9 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     public sealed record JourneyVictory(string Source, long SceneEntry, long ActId, long NodeId,
         long ActivityStart, long ActivityEnd, long PlayBook);
 
-    internal DBMultiDungeonServerInfo ServerInfo => Raids.ServerInfo;
+    internal DBMultiDungeonServerInfo ServerInfo => Realm.ServerInfo;
     internal Func<GameSession, DungeonStatisticsInfoWithDungeon?>? CurrentStatisticsOwner
-    { get => Raids.CurrentStatisticsOwner; set => Raids.CurrentStatisticsOwner = value; }
+    { get => Stats.CurrentStatisticsOwner; set => Stats.CurrentStatisticsOwner = value; }
     internal Func<GameSession, JourneyVictory, Action<Accounts.Persistence.RoleItemPlanBuilder>, Action, Task<bool>>? JourneyWon
     { get => Scripted.JourneyWon; set => Scripted.JourneyWon = value; }
     internal Func<GameSession, bool>? CanStageJourneyVictory
@@ -162,21 +166,21 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     public static long PositionFor(GameData data, GameSession s) => RaidTrialsService.PositionFor(data, s);
     internal static long[] PositionsFor(GameData data, long job) => RaidTrialsService.PositionsFor(data, job);
     internal static GameSession? CompanionCreditAmong(IReadOnlyList<GameSession> loaded) => RaidTrialsService.CompanionCreditAmong(loaded);
-    public Task ClaimFirstPassAsync(GameSession s, ClaimFirstPassAwardReq req) => Raids.ClaimFirstPassAsync(s, req);
-    public Task HallOfFameAsync(GameSession s, QueryHallOfFameInfoReq req) => Raids.HallOfFameAsync(s, req);
-    internal Task StoreFirstClearAsync(DBMultiDungeonHallOfFame record, bool replace = false) => Raids.StoreFirstClearAsync(record, replace);
-    internal (DBMultiDungeonSacredBlessings Info, JsonElement? Row)? Blessing(JsonElement boss) => Raids.Blessing(boss);
-    public Task MarkBlessingsAsync(GameSession s, MultiDungeonMarkSacredBlessingsReq req) => Raids.MarkBlessingsAsync(s, req);
-    public Task ClaimHonorAsync(GameSession s, MultiDungeonClaimHonorAwardReq req) => Raids.ClaimHonorAsync(s, req);
-    public Task ModuleButtonAsync(GameSession s, DungeonModuleButtonReq req) => Raids.ModuleButtonAsync(s, req);
-    public Task StatisticsAsync(GameSession s) => Raids.StatisticsAsync(s);
-    public Task StatisticsCurrentAsync(GameSession s) => Raids.StatisticsCurrentAsync(s);
-    public Task StatisticsHistoryAsync(GameSession s, DungeonStatisticsInfoWithDungeonReq req) => Raids.StatisticsHistoryAsync(s, req);
-    public Task StatisticsModuleAsync(GameSession s) => Raids.StatisticsModuleAsync(s);
-    public Task QueryResultAsync(GameSession s, QueryDungeonResultReq req) => Raids.QueryResultAsync(s, req);
-    public Task StoreExternalResultAsync(GameSession s, DungeonResultNotify notice) => Raids.StoreExternalResultAsync(s, notice);
+    public Task ClaimFirstPassAsync(GameSession s, ClaimFirstPassAwardReq req) => Realm.ClaimFirstPassAsync(s, req);
+    public Task HallOfFameAsync(GameSession s, QueryHallOfFameInfoReq req) => Realm.HallOfFameAsync(s, req);
+    internal Task StoreFirstClearAsync(DBMultiDungeonHallOfFame record, bool replace = false) => Realm.StoreFirstClearAsync(record, replace);
+    internal (DBMultiDungeonSacredBlessings Info, JsonElement? Row)? Blessing(JsonElement boss) => Realm.Blessing(boss);
+    public Task MarkBlessingsAsync(GameSession s, MultiDungeonMarkSacredBlessingsReq req) => Realm.MarkBlessingsAsync(s, req);
+    public Task ClaimHonorAsync(GameSession s, MultiDungeonClaimHonorAwardReq req) => Realm.ClaimHonorAsync(s, req);
+    public Task ModuleButtonAsync(GameSession s, DungeonModuleButtonReq req) => Realm.ModuleButtonAsync(s, req);
+    public Task StatisticsAsync(GameSession s) => Stats.StatisticsAsync(s);
+    public Task StatisticsCurrentAsync(GameSession s) => Stats.StatisticsCurrentAsync(s);
+    public Task StatisticsHistoryAsync(GameSession s, DungeonStatisticsInfoWithDungeonReq req) => Stats.StatisticsHistoryAsync(s, req);
+    public Task StatisticsModuleAsync(GameSession s) => Stats.StatisticsModuleAsync(s);
+    public Task QueryResultAsync(GameSession s, QueryDungeonResultReq req) => Stats.QueryResultAsync(s, req);
+    public Task StoreExternalResultAsync(GameSession s, DungeonResultNotify notice) => Stats.StoreExternalResultAsync(s, notice);
     public static DungeonPlayerStatisticsNtf PlayerCounters(long roleId, long kills, long assists) =>
-        RaidTrialsService.PlayerCounters(roleId, kills, assists);
+        DungeonStatisticsService.PlayerCounters(roleId, kills, assists);
     internal static bool InTrialArea(TrialUnit o, float radius, float x, float z) => RaidTrialGeometry.InTrialArea(o, radius, x, z);
     internal static (List<GameSession> Passed, List<GameSession> Failing, bool PartyFailed) Judge(ReconstructedDungeons.RaidTrial trial,
         TrialRun run, MonsterUnit boss, IReadOnlyList<GameSession> fighters) => RaidTrialVerdict.Judge(trial, run, boss, fighters);
@@ -215,15 +219,15 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     private Task RefreshBondsAsync(Attempt attempt) => Raids.RefreshBondsAsync(attempt);
     private Task ClearBondsAsync(GameSession s, Attempt attempt) => Raids.ClearBondsAsync(s, attempt);
     private static int FirstPassAwardState(State state, string key, JsonElement boss, Record? record) =>
-        RaidTrialsService.FirstPassAwardState(state, key, boss, record);
-    private void RecordFirstClear(Attempt a, JsonElement boss, GameSession[] party) => Raids.RecordFirstClear(a, boss, party);
-    private static int BlessingRevives(Attempt a) => RaidTrialsService.BlessingRevives(a);
-    private static DBMultiDungeonHonor? HonorView(State state, string key, JsonElement boss) => RaidTrialsService.HonorView(state, key, boss);
-    private void EarnHonors(State next, Attempt a, JsonElement boss, long durationMs) => Raids.EarnHonors(next, a, boss, durationMs);
-    private static DBMultiDungeonHonor? EarnedHonors(Accounts.DungeonRewardObligation row) => RaidTrialsService.EarnedHonors(row);
-    private static DungeonVar? FunctionButtons(Attempt a) => RaidTrialsService.FunctionButtons(a);
-    private Task EndPreparationAsync(Attempt a) => Raids.EndPreparationAsync(a);
-    private void StoreHistory(State state, Attempt a) => Raids.StoreHistory(state, a);
+        RealmOfGodsService.FirstPassAwardState(state, key, boss, record);
+    private void RecordFirstClear(Attempt a, JsonElement boss, GameSession[] party) => Realm.RecordFirstClear(a, boss, party);
+    private static int BlessingRevives(Attempt a) => RealmOfGodsService.BlessingRevives(a);
+    private static DBMultiDungeonHonor? HonorView(State state, string key, JsonElement boss) => RealmOfGodsService.HonorView(state, key, boss);
+    private void EarnHonors(State next, Attempt a, JsonElement boss, long durationMs) => Realm.EarnHonors(next, a, boss, durationMs);
+    private static DBMultiDungeonHonor? EarnedHonors(Accounts.DungeonRewardObligation row) => RealmOfGodsService.EarnedHonors(row);
+    private static DungeonVar? FunctionButtons(Attempt a) => RealmOfGodsService.FunctionButtons(a);
+    private Task EndPreparationAsync(Attempt a) => Realm.EndPreparationAsync(a);
+    private void StoreHistory(State state, Attempt a) => Stats.StoreHistory(state, a);
     private Task FlyAsync(Attempt a, MonsterUnit unit, IReadOnlyList<(float X, float Y, float Z)> route) => Raids.FlyAsync(a, unit, route);
     private TimeSpan Paced(int ms) => Raids.Paced(ms);
     private long ContinuationOf(long scene) => Scripted.ContinuationOf(scene);
