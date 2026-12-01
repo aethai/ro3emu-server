@@ -362,8 +362,9 @@ public sealed partial class ReconstructedDungeons
         if (trial.Objects.Any(o => o.Shuffle is { } s && s.StartMs + (s.Swaps - 1) * s.EveryMs + s.MoveMs >= trial.WindowMs
             || o.Fuse is { } f && f.AtMs >= trial.WindowMs
             || o.Spin is { } sp && sp.WarnMs >= trial.WindowMs
-            || o.Burst is { } burst && burst.AtMs + Math.Max(0, Bursting(o, trial) - 1) * burst.GapMs + burst.Ms >= trial.WindowMs
-            || o.Waves is { } w && (w.Count - 1) * w.EveryMs + w.CrossMs > trial.WindowMs))
+            || o.Burst is { } burst && (burst.GapMs > 0 && Bursting(o, trial) < 0
+                || burst.AtMs + (long)Math.Max(0, Bursting(o, trial) - 1) * burst.GapMs + burst.Ms >= trial.WindowMs)
+            || o.Waves is { } w && (long)(w.Count - 1) * w.EveryMs + w.CrossMs > trial.WindowMs))
             throw new InvalidOperationException($"Raid trial '{trial.Name}' shuffles, spins, bursts, or sets off objects after its window.");
         if (trial.Rule == TrialRule.Compose && trial.Replay is not { Pool.Count: > 0 })
             throw new InvalidOperationException($"Compose trial '{trial.Name}' has no replay pool.");
@@ -420,9 +421,10 @@ public sealed partial class ReconstructedDungeons
         return made;
     }
 
-    /// <summary>How many objects of a spec can burst one after another (its marks, its count, or every place it lists).</summary>
-    private static int Bursting(TrialObject o, RaidTrial trial) => o.Place.OnMarked ? trial.Marks
-        : o.Place.Count > 0 ? o.Place.Count : o.Place.Points.Count + o.Place.Regions.Count;
+    /// <summary>How many objects of a spec can burst one after another (its marks, its count, or every place it lists); -1
+    /// when the placement has no known bound (on every player, a whole group, per player).</summary>
+    private static int Bursting(TrialObject o, RaidTrial trial) => o.Place.OnPlayers || o.Place.Group != 0 || o.Place.PerPlayer > 0 ? -1
+        : o.Place.OnMarked ? trial.Marks : o.Place.Count > 0 ? o.Place.Count : o.Place.Points.Count + o.Place.Regions.Count + (o.Place.AtBoss ? 1 : 0);
 
     private static TrialBurst Burst(JsonElement b)
     {
@@ -453,8 +455,8 @@ public sealed partial class ReconstructedDungeons
                 ? "is a point (NPC 0) that does anything but burst"
             : o.Burst is { } bu && (o.Monster || o.Sweep || bu.Lanes <= 0 || bu.Length <= 0 || bu.Width <= 0 || bu.AtMs <= 0 || bu.Ms <= 0
                 || bu.WarnMs < 0 || bu.WarnMs > bu.AtMs || bu.GapMs < 0) ? "bursts without a standing prop, lanes, a time or a flight"
-            : o.Waves is { } wv && (!o.Sweep || o.Monster || wv.Count < 1 || wv.CrossMs <= 0 || wv.Count > 1 && wv.EveryMs <= 0)
-                ? "comes in waves without sweeping, a count or a pace"
+            : o.Waves is { } wv && (!o.Sweep || o.Monster || o.Npcs.Count != 1 || wv.Count < 1 || wv.CrossMs <= 0 || wv.Count > 1 && wv.EveryMs <= 0)
+                ? "comes in waves without sweeping, a single NPC, a count or a pace"
             : null;
         if (wrong != null) throw new InvalidOperationException($"Raid trial object {o.Npcs[0]} {wrong}.");
     }

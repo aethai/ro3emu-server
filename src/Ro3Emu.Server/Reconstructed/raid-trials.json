@@ -673,16 +673,16 @@
         "EffectData 4339915: the hornets' knockback (m_kPoint.m_bMovement, m_iMovementTime 100 ms, height 2, curve '1'); 4339952: a 35 x 4 m lane warning (2 s), the length of the charge fx; 4339951: a 6 m ring warning (3 s); enum_SkillWarningRange 0 Rectangle, 1 Circle."
       ],
       "guessed": [
-        "Hornet Formation 25 s in and every 75 s, for 20 s: three waves 6 s apart (a recording of the live game shows the rows on the field for about 20 s in several waves); in each, four marching hornet rows from the north edge (22-27) and four from the west edge (48-53) charge across the field in 8 s, 10 m wide like the advancing rows (the row model fx_boss_mistress_walk, its points 10 m apart); one that reaches a player: 40%.",
-        "Hornet Advance 50 s in and every 75 s, for 20 s: three waves 6 s apart; in each, five of the six offset west-edge rows (61-66) advance across the field in 8 s, 10 m wide each, leaving one 10 m gap; the first touch: 30%, and every touch knocks the player 5 m ahead of the row (again 0.3 s after the last push ends).",
-        "Hornet Charge 70 s in and every 75 s: two random players are targeted and a 6 m ring (4339951) is drawn where each stands; 2 s before the 5 s mark eight 35 x 4 m lanes are drawn out of that place, 45 degrees apart from the player's facing; at 5 s a charge (4330005) runs down each lane, taken as 1.2 s; the second player's 6 s later (the recording shows the two stars about 6 s apart); one that reaches a player: 45%.",
+        "Hornet Formation 25 s in and every 83 s (63 s after it ends), for 20 s: three waves 6 s apart (a recording of the live game shows the rows on the field for about 20 s in several waves); in each, four marching hornet rows from the north edge (22-27) and four from the west edge (48-53) charge across the field in 8 s, 10 m wide like the advancing rows (the row model fx_boss_mistress_walk, its points 10 m apart); one that reaches a player: 40%.",
+        "Hornet Advance 50 s in and every 83 s (63 s after it ends), for 20 s: three waves 6 s apart; in each, five of the six offset west-edge rows (61-66) advance across the field in 8 s, 10 m wide each, leaving one 10 m gap; the first touch: 30%, and every touch knocks the player 5 m ahead of the row (again 0.3 s after the last push ends).",
+        "Hornet Charge 70 s in and every 80 s (67 s after it ends): two random players are targeted and a 6 m ring (4339951) is drawn where each stands; 2 s before the 5 s mark eight 35 x 4 m lanes are drawn out of that place, 45 degrees apart from the player's facing; at 5 s a charge (4330005) runs down each lane, taken as 1.2 s; the second player's 6 s later (the recording shows the two stars about 6 s apart); one that reaches a player: 45%.",
         "Angry at 50% HP: she holds (4332101) for 13 s while four north-edge hornets charge and the targeted zones burst as in Hornet Charge, 6 s apart; 50% to those caught."
       ],
       "trials": [
         {
           "name": "Hornet Formation",
           "why": "tip 4314409 and the guide's Hornet Formation",
-          "start": { "firstMs": 25000, "everyMs": 75000 },
+          "start": { "firstMs": 25000, "everyMs": 63000 },
           "tips": [4314409],
           "windowMs": 20000,
           "objects": [
@@ -698,7 +698,7 @@
         {
           "name": "Hornet Advance",
           "why": "tip 4314409 and the guide's Hornet Advance: a line with a gap",
-          "start": { "firstMs": 50000, "everyMs": 75000 },
+          "start": { "firstMs": 50000, "everyMs": 63000 },
           "tips": [4314409],
           "windowMs": 20000,
           "objects": [
@@ -714,7 +714,7 @@
         {
           "name": "Hornet Charge",
           "why": "tip 4314410 and the guide's Hornet Charge",
-          "start": { "firstMs": 70000, "everyMs": 75000 },
+          "start": { "firstMs": 70000, "everyMs": 67000 },
           "tips": [4314410],
           "windowMs": 13000,
           "marks": { "count": 2 },

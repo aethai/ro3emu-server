@@ -2,6 +2,8 @@ using Ro3Emu.Server.Maps;
 
 using Attempt = Ro3Emu.Server.Game.DungeonService.Attempt;
 
+using static Ro3Emu.Server.Game.RaidTrialGeometry;
+
 namespace Ro3Emu.Server.Game;
 
 /// <summary>
@@ -21,7 +23,11 @@ public sealed partial class RaidTrialsService
         var first = run.Objects.Where(o => ReferenceEquals(o.Spec, spec)).ToArray();
         TrialLater(a, waves.CrossMs, () => ClearWaveAsync(a, run, first));
         for (int wave = 1; wave < waves.Count; wave++)
-            TrialLater(a, wave * waves.EveryMs, () => NextWaveAsync(a, run, spec, waves));
+        {
+            // Its clock runs from when it is due, not from when the callback got to it: a late one still crosses in time.
+            long start = run.StartedAtMs + PacedMs(wave * waves.EveryMs);
+            TrialLater(a, wave * waves.EveryMs, () => NextWaveAsync(a, run, spec, waves, start));
+        }
     }
 
     /// <summary>A wave across: its last stretch is judged, then its rows are gone.</summary>
@@ -39,8 +45,10 @@ public sealed partial class RaidTrialsService
     }
 
     /// <summary>A fresh draw of the object's places sweeps across.</summary>
-    private async Task NextWaveAsync(Attempt a, TrialRun run, ReconstructedDungeons.TrialObject spec, ReconstructedDungeons.TrialWaves waves)
+    private async Task NextWaveAsync(Attempt a, TrialRun run, ReconstructedDungeons.TrialObject spec, ReconstructedDungeons.TrialWaves waves,
+        long start)
     {
+        long end = start + Math.Max(1, PacedMs(waves.CrossMs));
         if (!TrialLive(a, run) || _catalog.Map(a.Plan.SceneEntry) is not { } map || spec.Lane is not { } lane) return;
         var fighters = Fighters(a);
         var places = TrialPlaces(map, spec.Place, run.Boss, fighters, run.Marked);
@@ -56,12 +64,11 @@ public sealed partial class RaidTrialsService
                 await _instances.RemovePropAsync(a.Room, unit);
                 break;
             }
-            var (start, end) = SweepTimes(spec);
             var o = new TrialUnit { Unit = unit, Spec = spec, SweepStartMs = start, SweepEndMs = end };
             run.Objects.Add(o);
             wave.Add(o);
             await StartSweepAsync(run, unit, lane.Length, start, end);
         }
-        TrialLater(a, waves.CrossMs, () => ClearWaveAsync(a, run, [.. wave]));
+        TrialLater(a, (int)Math.Max(0, (end - _loop.NowMs) * waves.CrossMs / Math.Max(1, end - start)), () => ClearWaveAsync(a, run, [.. wave]));
     }
 }

@@ -72,7 +72,7 @@ guide (TenChallengeHandbookIDConfig), the mechanic's NPCs and buffs, and the sce
 placement has its reason in the json (`why`, `evidence`, `guessed`).
 
 - A raid boss with a script gets a 0.5 s trial tick when the fight begins. Its trials take turns: one starts
-  `start.firstMs` after the boss engages and then every `start.everyMs`, and once at each `start.hp` threshold (percent
+  `start.firstMs` after the boss engages and then `start.everyMs` after each of its windows ends, and once at each `start.hp` threshold (percent
   of the boss's HP; a big hit fires the passed thresholds once). No trial starts within 6 s of the previous one's end.
   A boss that leaves combat ends its trial without a verdict and restarts its clock.
   While a moving hazard is out (a sweep, a hunter, a turning beam, a walker, a charge) the tick is 0.1 s. The client
@@ -216,13 +216,13 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   everyone takes 40% as 4305301. Inferred: lanes and their width, the storms' even speed and body, timing, damage,
   the lure rule itself. Earthquake (guide 1050103; 4305601, easy 4307001/4307101) stays in his own rotation.
 - Mistress (five-player raid, Mjolnir 3120301; easy 4330001, normal 4330000): **Hornet Formation** (tip 4314409 'A swarm
-  of Bee Infantry is approaching'; guide 1050401): 25 s in and every 75 s, for 20 s in three waves 6 s apart, four Marching Hornets 4330006 from the north
+  of Bee Infantry is approaching'; guide 1050401): 25 s in and every 83 s, for 20 s in three waves 6 s apart, four Marching Hornets 4330006 from the north
   edge points 22-27 and four from the west edge points 48-53 each charge across the field in 8 s (10 m wide rows, as
   the advancing ones); one that reaches a player: 40% as Swarming Bees 4331301. **Hornet Advance** (tip 4314409; guide 1050402 'knocking back any
-  players they touch'): 50 s in and every 75 s, for 20 s in three waves 6 s apart, five of the six offset west rows 61-66 advance across the field in 8 s
+  players they touch'): 50 s in and every 83 s, for 20 s in three waves 6 s apart, five of the six offset west rows 61-66 advance across the field in 8 s
   (10 m wide), one gap left; the first touch costs 30% as 4331601, and every touch pushes the player 5 m ahead of the row
   on the knockback 4339915 (31112, 100 ms). **Hornet Charge** (tip 4314410 'Bee Cavalry will target players and charge';
-  guide 1050403 'damage in eight directions'): 70 s in and every 75 s two random players get a 6 m ring 4339951 where
+  guide 1050403 'damage in eight directions'): 70 s in and every 80 s two random players get a 6 m ring 4339951 where
   they stand; 2 s before the 5 s mark eight 35 x 4 m lanes 4339952 are drawn out of that place, 45 degrees apart; at 5 s
   a Charge Projectile 4330005 (its model is the 35 m charge) runs down each lane, judged over 1.2 s; one that reaches a
   player: 45% as 4331501; the second player's star bursts 6 s after the first. **Angry**

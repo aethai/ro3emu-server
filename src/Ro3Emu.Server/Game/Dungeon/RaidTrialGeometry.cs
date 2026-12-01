@@ -125,4 +125,8 @@ internal static class RaidTrialGeometry
         if (Math.Abs(side) > lane.Width / 2) return false;
         return o.Spec.Sweep ? Math.Abs(forward - o.Travelled) <= lane.Width / 2 : forward >= -lane.Width / 2 && forward <= lane.Length;
     }
+
+    /// <summary>How many of the drawn places an object spec takes: its count, or per present player within its bounds, or all.</summary>
+    internal static int WantedPlaces(ReconstructedDungeons.TrialPlace place, int players, int places) => place.Count > 0 ? place.Count
+        : place.PerPlayer > 0 ? Math.Clamp(place.PerPlayer * players, place.Min, place.Max) : places;
 }

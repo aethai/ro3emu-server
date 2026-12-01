@@ -367,10 +367,6 @@ public sealed partial class RaidTrialsService
             : [.. raw.Select(p => new MapPoint(p.X + (boss.X - p.X) * place.Inward, p.Y, p.Z + (boss.Z - p.Z) * place.Inward, p.Face))];
     }
 
-    /// <summary>How many of the drawn places an object spec takes: its count, or per present player within its bounds, or all.</summary>
-    private static int WantedPlaces(ReconstructedDungeons.TrialPlace place, int players, int places) => place.Count > 0 ? place.Count
-        : place.PerPlayer > 0 ? Math.Clamp(place.PerPlayer * players, place.Min, place.Max) : places;
-
     /// <summary>A place an object stands for without being shown (NPC 0, a burst's origin): never added to the room.</summary>
     private SceneActorUnit TrialPoint(Attempt a, MapPoint at) => new()
     {
