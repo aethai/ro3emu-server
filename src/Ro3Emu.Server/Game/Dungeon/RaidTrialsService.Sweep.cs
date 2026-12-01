@@ -71,7 +71,8 @@ public sealed partial class RaidTrialsService
             foreach (var p in fighters)
             {
                 var (x, z) = Where(p);
-                if (sweeping.FirstOrDefault(o => InSweptPath(o, x, z)) is { } by) reached.Add((p, by));
+                // A knocking object first: its push is not lost to another that passed over the player too.
+                if (sweeping.Where(o => InSweptPath(o, x, z)).OrderBy(o => o.Spec.Knock == null).FirstOrDefault() is { } by) reached.Add((p, by));
             }
             foreach (var o in sweeping) o.JudgedTravelled = o.Travelled;
             GameSession[] caught = [.. reached.Where(t => !run.Swept.Contains(t.P)).Select(t => t.P)];
@@ -95,9 +96,9 @@ public sealed partial class RaidTrialsService
         if (p.Dead || run.KnockedUntilMs.TryGetValue(p, out long until) && now < until) return;
         var (_, ms) = CombatService.MovementEffectById(_data, knock.Effect);
         run.KnockedUntilMs[p] = now + ms + PacedMs(knock.AgainMs);
+        // From a metre behind where the server has the player (the knockback starts there), so the push is along the row's facing.
         float radians = by.Unit.Face * MathF.PI / 180;
-        var (x, z) = Where(p);
-        await _combat.Effects.KnockPlayerAsync(p, x - MathF.Sin(radians), z - MathF.Cos(radians), knock.Metres,
+        await _combat.Effects.KnockPlayerAsync(p, p.Position.X - MathF.Sin(radians), p.Position.Z - MathF.Cos(radians), knock.Metres,
             (int)run.Trial.Fail.Skill, knock.Effect, ms);
     }
 

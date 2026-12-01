@@ -432,7 +432,9 @@ public sealed partial class ReconstructedDungeons
             : o.Show > 0 && !o.Monster ? "plays a show without being a monster"
             : o.Spin is { } sp && (o.Monster || sp.WarnMs < 0 || sp.Beams <= 0 || sp.Degrees <= 0 || sp.Length <= 0 || sp.Width <= 0) ? "spins without a prop or valid beams and sweep geometry"
             : o.Knock is { } k && (!o.Sweep || k.Metres <= 0 || k.Effect <= 0 || k.AgainMs < 0) ? "knocks back without sweeping, a distance or an effect"
-            : o.Npcs.Contains(0) && (o.Burst == null || o.Npcs.Count > 1) ? "is a point (NPC 0) that does not burst"
+            : o.Npcs.Contains(0) && (o.Burst == null || o.Npcs.Count > 1 || o.Monster || o.Use != TrialUse.None || o.Linked || o.Chosen
+                || o.Lane != null || o.Tether > 0 || o.Chase != null || o.Shuffle != null || o.Fuse != null || o.Spin != null)
+                ? "is a point (NPC 0) that does anything but burst"
             : o.Burst is { } bu && (o.Monster || o.Sweep || bu.Lanes <= 0 || bu.Length <= 0 || bu.Width <= 0 || bu.AtMs <= 0 || bu.Ms <= 0
                 || bu.WarnMs < 0 || bu.WarnMs > bu.AtMs) ? "bursts without a standing prop, lanes, a time or a flight"
             : null;

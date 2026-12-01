@@ -521,7 +521,7 @@ public sealed partial class RaidTrialsService
         {
             o.Gone = true;
             if (o.Unit is MonsterUnit m) { _trialMonsters.TryRemove(m.Uid, out _); await _monsters.KillAsync(m); }
-            else await _instances.RemovePropAsync(a.Room, o.Unit);
+            else if (!IsPoint(o)) await _instances.RemovePropAsync(a.Room, o.Unit);
         }
         if (!run.Over && run.Trial.Rule == Rule.Kill && KillSolved(run)) await EndTrialAsync(a, run, judge: true);
     }
@@ -536,6 +536,9 @@ public sealed partial class RaidTrialsService
             await TrialHuntsAsync(a, run, newWalks: false); // the last stretch of their walks is judged too
             if (run.Over) return;
             await TrialSpinsAsync(a, run); // the last stretch of spinning beams is judged too
+            if (run.Over) return;
+            AdvanceSweeps(run);
+            await TrialSweepOutcomesAsync(a, run); // and of the sweeps
         }
         if (run.Over) return;
         run.Over = true;

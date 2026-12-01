@@ -171,6 +171,14 @@ public sealed class RaidTrialTests : IAsyncLifetime
                                 Assert.All(spin.WarnEffects.Where(e => e > 0), e => Assert.True(effects.ContainsKey(e.ToString(CultureInfo.InvariantCulture)), $"{where}: spin warnEffect {e}"));
                                 Assert.True(spin.BeamEffect == 0 || effects.ContainsKey(spin.BeamEffect.ToString(CultureInfo.InvariantCulture)), $"{where}: spin beamEffect {spin.BeamEffect}");
                             }
+                            if (o.Burst is { } burst)
+                            {
+                                Assert.True(data.Row("NPCConfig", burst.Npc) != null, $"{where}: burst NPC {burst.Npc}");
+                                Assert.True(burst.WarnEffect == 0 || data.SkillTemplateTable("Lua_Config_EffectData").ContainsKey(
+                                    burst.WarnEffect.ToString(CultureInfo.InvariantCulture)), $"{where}: burst warnEffect {burst.WarnEffect}");
+                            }
+                            if (o.Knock is { } knock) // a displacement, or the client moves nobody (LC_PerformEffect_Agent.SkillStartMove)
+                                Assert.True(CombatService.MovementEffectById(data, knock.Effect).Id == knock.Effect, $"{where}: knock effect {knock.Effect}");
                             Assert.All(o.Place.Points, p => Assert.True(map.Points.ContainsKey(p), $"{where}: point {p}"));
                             Assert.All(o.Place.Regions, r => Assert.True(map.Regions.ContainsKey(r), $"{where}: region {r}"));
                             Assert.True(o.Place.Group == 0 || map.DungeonGroups.ContainsKey(o.Place.Group), $"{where}: group {o.Place.Group}");

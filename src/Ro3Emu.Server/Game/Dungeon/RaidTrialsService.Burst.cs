@@ -47,8 +47,14 @@ public sealed partial class RaidTrialsService
             if (!IsPoint(o)) await _instances.RemovePropAsync(a.Room, o.Unit);
             foreach (float angle in BurstAngles(o.Unit.Face, burst.Lanes))
             {
+                if (!TrialLive(a, run)) return; // ended meanwhile: its objects are cleared, add none after
                 var unit = await AddTrialPropAsync(a, burst.Npc, new MapPoint(o.Unit.X, o.Unit.Y, o.Unit.Z, angle), []);
                 if (unit == null) continue;
+                if (!TrialLive(a, run))
+                {
+                    await _instances.RemovePropAsync(a.Room, unit);
+                    return;
+                }
                 run.Objects.Add(new TrialUnit { Unit = unit, Spec = burst.Flyer, SweepStartMs = start, SweepEndMs = end });
                 await _world.ShowFromAfarAsync(unit);
             }
