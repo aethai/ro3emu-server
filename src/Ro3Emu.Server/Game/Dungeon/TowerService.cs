@@ -657,7 +657,7 @@ public sealed partial class TowerService
     /// for every player) and pops any non-zero result as a tip (LC_BaseDAL.DecodeError), so a refusal showed "This feature
     /// is unavailable" on map changes before the tower unlocks. The records are the realm's, not the role's (inferred).
     /// </summary>
-    public Task FirstPassRangeAsync(GameSession s, QueryClimbTowerFirstPassRangeReq req)
+    public async Task FirstPassRangeAsync(GameSession s, QueryClimbTowerFirstPassRangeReq req)
     {
         var floors = Floors();
         int error = floors.Count == 0 || req.MinLayer < 1 || req.MaxLayer < req.MinLayer || req.MaxLayer > floors[^1].Floor
@@ -665,7 +665,7 @@ public sealed partial class TowerService
         var response = new QueryClimbTowerFirstPassRangeResp { Result = error };
         if (error == 0)
         {
-            var records = _roles.LoadTowerFirstPasses(req.MinLayer, req.MaxLayer);
+            var records = await _roles.LoadTowerFirstPassesAsync(req.MinLayer, req.MaxLayer);
             foreach (var f in floors)
             {
                 long n = f.Floor;
@@ -675,7 +675,7 @@ public sealed partial class TowerService
             }
             if (response.Results.Count == 0) response.Result = ErrorCodes.Parameter;
         }
-        return s.SendGameAsync(FirstPassRange, response);
+        await s.SendGameAsync(FirstPassRange, response);
     }
 
     /// <summary>

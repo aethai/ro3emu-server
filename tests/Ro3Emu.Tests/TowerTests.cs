@@ -378,6 +378,8 @@ public sealed class TowerTests : IAsyncLifetime
         var closed = await Next(alice, TowerService.FirstPassRange, QueryClimbTowerFirstPassRangeResp.Parser);
         Assert.Equal(0, closed.Result);
         Assert.Equal(230, closed.Results.Count);
+        await alice.SendGameAsync(TowerService.ClaimFirstPass, new ClimbTowerClaimFirstPassRewardReq());
+        Assert.Equal(ErrorCodes.FeatureUnavailable, (await Next(alice, TowerService.ClaimFirstPass, ClimbTowerClaimFirstPassRewardRes.Parser)).Result);
         await Eligible(alice);
         await alice.SendGameAsync(TowerService.FirstPassRange, new QueryClimbTowerFirstPassRangeReq { MinLayer = 1, MaxLayer = 230 });
         var range = await Next(alice, TowerService.FirstPassRange, QueryClimbTowerFirstPassRangeResp.Parser);
