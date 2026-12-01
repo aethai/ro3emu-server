@@ -79,6 +79,13 @@ public class DataExportTests
     [InlineData("return { x = package.loaded.os.execute('echo hi') }")]
     [InlineData("return { x = package.loaded.io.open('nope', 'r') }")]
     [InlineData("return { x = package.loaded.debug.getinfo(1) }")]
+    [InlineData("return { x = load('return 1')() }")]
+    [InlineData("return { x = string.dump(print) }")]
+    [InlineData("return { x = package.searchpath('a', 'C:/?.lua') }")]
+    [InlineData("return { x = collectgarbage('count') }")]
+    [InlineData("return { x = coroutine.create(print) }")]
+    [InlineData("return { x = MODULES.evil }")]
+    [InlineData("return { x = export('nope.luac') }")]
     public void LuaSandboxBlocksDangerousGlobalsDuringConfigExport(string maliciousLua)
     {
         var dir = Directory.CreateTempSubdirectory("ro3emu-sandbox-");
@@ -105,6 +112,12 @@ public class DataExportTests
     [InlineData("debug.getinfo(1)")]
     [InlineData("require('os').execute('echo hi')")]
     [InlineData("package.loaded.io.open(MARKER, 'w')")]
+    [InlineData("load('return 1')()")]
+    [InlineData("string.dump(print)")]
+    [InlineData("package.searchpath('a', 'C:/?.lua')")]
+    [InlineData("run('nope.luac')")]
+    [InlineData("_G.run('nope.luac')")]
+    [InlineData("rows()")]
     public void LuaSandboxBlocksDangerousGlobalsDuringMessageTableExport(string maliciousLua)
     {
         var dir = Directory.CreateTempSubdirectory("ro3emu-sandbox-msg-");
@@ -119,6 +132,30 @@ public class DataExportTests
             Assert.False(File.Exists(marker));
         }
         finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public void AModuleFileNameIsNeverRunAsLua()
+    {
+        var dir = Directory.CreateTempSubdirectory("ro3emu-sandbox-name-");
+        string marker = Path.Combine(Environment.CurrentDirectory, "ro3emu-name-injection.txt");
+        try
+        {
+            File.Delete(marker);
+            // Legal on Windows and Linux; spliced into Lua source it would close the path string and open a file.
+            File.WriteAllBytes(Path.Combine(dir.FullName, "x]==],[1]=io.open('ro3emu-name-injection.txt','w'),[2]=[==[.luac"), []);
+            string chunkPath = Path.Combine(dir.FullName, "Plain.luac");
+            DumpChunk("return { [1] = { name = 'plain' } }", chunkPath);
+
+            using var exporter = new LuaConfigExporter(dir.FullName);
+            Assert.True(exporter.TryExport(chunkPath, out _, out string error), error);
+            Assert.False(File.Exists(marker));
+        }
+        finally
+        {
+            File.Delete(marker);
+            dir.Delete(true);
+        }
     }
 
     [Fact]

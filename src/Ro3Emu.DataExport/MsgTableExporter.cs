@@ -20,7 +20,7 @@ public static class MsgTableExporter
     /// <summary>Reads the table from the decoded tree (<paramref name="luacRoot"/>/Network/*.luac).</summary>
     public static IReadOnlyList<Row> Read(string luacRoot)
     {
-        using var lua = new Lua();
+        using var lua = new Lua(openLibs: false);
         lua.Encoding = Encoding.UTF8;
         lua.OpenLibs();
         Run(lua, Driver, "msgtable");
@@ -86,19 +86,33 @@ public static class MsgTableExporter
         local rawLoadfile = loadfile
         package.searchers = { package.searchers[1] }
         package.loadlib = nil
+        package.searchpath = nil
         package.path = ""
         package.cpath = ""
         package.loaded.os = nil
         package.loaded.io = nil
         package.loaded.debug = nil
+        package.loaded.coroutine = nil
         os = nil
         io = nil
         debug = nil
+        coroutine = nil
         dofile = nil
         loadfile = nil
+        load = nil
+        string.dump = nil
+        collectgarbage = nil
 
+        -- The chunks see only these globals, never _G (which holds run and rows).
+        local safe = {
+          string = string, table = table, math = math, utf8 = utf8,
+          pairs = pairs, ipairs = ipairs, next = next, select = select, type = type,
+          tostring = tostring, tonumber = tonumber, rawget = rawget, rawset = rawset, rawequal = rawequal,
+          rawlen = rawlen, setmetatable = setmetatable, getmetatable = getmetatable,
+          pcall = pcall, xpcall = xpcall, error = error, assert = assert, print = function() end,
+        }
         local env = setmetatable({}, { __index = function(t, k)
-          local v = _G[k]
+          local v = safe[k]
           if v == nil then v = {}; rawset(t, k, v) end
           return v
         end })
