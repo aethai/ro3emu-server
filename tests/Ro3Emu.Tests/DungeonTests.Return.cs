@@ -906,20 +906,21 @@ public sealed partial class DungeonTests
     }
 
     /// <summary>Issue #783: an eject into a full town queues and keeps its place; one whose queue is canceled is queued again
-    /// at the next look rather than left in the settled room.</summary>
+    /// at the next look rather than left in the settled room; one who loses its transport keeps its place until it is back.</summary>
     [ClientDataFact]
     public async Task SettledEjectKeepsAQueuedExitAndQueuesACanceledOneAgain()
     {
         var dungeons = Service<DungeonService>();
         var savedDelay = dungeons.SettledExitDelay;
         var savedRetry = dungeons.SettledEjectRetryDelay;
-        dungeons.SettledExitDelay = TimeSpan.FromMilliseconds(200);
-        dungeons.SettledEjectRetryDelay = TimeSpan.FromMilliseconds(20);
+        dungeons.SettledExitDelay = TimeSpan.FromHours(1); // the test runs the eject itself, once the town is full
+        dungeons.SettledEjectRetryDelay = TimeSpan.FromHours(1); // and each look after it
         try
         {
             var (alice, bob, carol, instance) = await PartyInMulti();
             await using (alice) await using (bob) await using (carol)
             {
+                var attempt = Session(alice).DungeonAttempt!;
                 var boss = await BossIn(instance);
                 await Kill(alice, boss);
                 Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
@@ -928,17 +929,27 @@ public sealed partial class DungeonTests
                 // The town now holds one: Bob's and Carol's exits queue.
                 string town = RoleStore.SpawnSceneEntry.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 ChangeRow("MapConfig", town, row => { row["_iRoleCntLimit"] = 1; row["_iAllowCreateLine"] = 0; });
+                await OnLoop(() => dungeons.EjectSettledAsync(attempt, []));
                 await Next(bob, WorldCoreService.SceneQueue, SceneQueuingRes.Parser, q => q.LineOrder > 0);
                 await Next(carol, WorldCoreService.SceneQueue, SceneQueuingRes.Parser, q => q.LineOrder > 0);
                 await carol.SendGameAsync(WorldCoreService.QueueCancel, new SceneQueuingCancel { SceneId = RoleStore.SpawnSceneEntry });
                 await Until(() => Session(carol).WorldState.QueueScene == 0);
-                await Until(() => Session(carol).WorldState.QueueScene == RoleStore.SpawnSceneEntry);
+                await OnLoop(() => dungeons.EjectSettledAsync(attempt, []));
+                Assert.Equal(RoleStore.SpawnSceneEntry, Session(carol).WorldState.QueueScene);
                 Assert.Equal(instance, Session(bob).InstanceId);
                 Assert.Equal(instance, Session(carol).InstanceId);
 
+                // Bob's transport drops while he waits: the town opens, Carol goes in, Bob keeps his place.
+                var bobSession = Session(bob);
+                await OnLoop(() => { bobSession.TransportLost = true; return Task.CompletedTask; });
                 ChangeRow("MapConfig", town, row => row["_iRoleCntLimit"] = 10);
                 _clock.Advance(TimeSpan.FromSeconds(2));
-                foreach (var bot in new[] { bob, carol }) await BackInTown(bot);
+                await BackInTown(carol);
+                Assert.Equal(instance, bobSession.InstanceId);
+                Assert.Equal(RoleStore.SpawnSceneEntry, bobSession.WorldState.QueueScene);
+                await OnLoop(() => { bobSession.TransportLost = false; return Task.CompletedTask; });
+                _clock.Advance(TimeSpan.FromSeconds(2));
+                await BackInTown(bob);
                 Assert.Null(Service<InstanceService>().Find(instance));
             }
         }

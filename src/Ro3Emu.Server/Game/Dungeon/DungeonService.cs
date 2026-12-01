@@ -1253,7 +1253,8 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         if (a.Room.Closed) return;
         foreach (var s in Present(a))
         {
-            if (failures.GetValueOrDefault(s) >= SettledEjectFailures || Waiting(s)) continue;
+            // An exit awaited above may have let another one leave, or move on to another run, meanwhile.
+            if (a.Room.Closed || !Inside(a, s) || failures.GetValueOrDefault(s) >= SettledEjectFailures || Waiting(s)) continue;
             try { await LeaveAsync(s); }
             catch (Exception e) { LogSettledEjectFailed(_log, e, s.Role?.Id ?? 0, a.Room.Id); }
             if (Inside(a, s) && !Waiting(s)) failures[s] = failures.GetValueOrDefault(s) + 1;
