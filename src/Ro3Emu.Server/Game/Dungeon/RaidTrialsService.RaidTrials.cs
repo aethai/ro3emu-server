@@ -134,6 +134,11 @@ public sealed partial class RaidTrialsService
             int threshold = trial.Hp.Where(h => AtOrBelow(boss, h) && !raid.HpFired.Contains((i, h))).DefaultIfEmpty(-1).Max();
             if (threshold < 0 && now < raid.NextDueMs[i]) continue;
             if (Fighters(a).Length == 0) return; // nobody to face it: tried again next tick
+            if (trial.Link != null && Fighters(a).Length < 2) // skipped alone (skill 4340601): the next one may go
+            {
+                raid.NextDueMs[i] = trial.EveryMs > 0 ? now + PacedMs(trial.EveryMs) : long.MaxValue;
+                continue;
+            }
             // A threshold passes every higher one of the same trial too: one big hit does not queue them up.
             foreach (int h in trial.Hp.Where(h => AtOrBelow(boss, h))) raid.HpFired.Add((i, h));
             await StartTrialAsync(a, raid, i, boss);
@@ -151,7 +156,7 @@ public sealed partial class RaidTrialsService
     {
         var trial = raid.Script.Trials[index];
         var fighters = Fighters(a);
-        if (fighters.Length == 0) return false;
+        if (fighters.Length == 0 || trial.Link != null && fighters.Length < 2) return false;
         long now = _loop.NowMs, window = PacedMs(trial.WindowMs);
         var run = new TrialRun { Trial = trial, Index = index, Boss = boss, StartedAtMs = now, EndsAtMs = now + window, Players = fighters.Length };
         raid.ReplayGeneration++;

@@ -1155,9 +1155,14 @@ public sealed class RaidTrialTests : IAsyncLifetime
 
             // One of the first pair walks 15 m off: both are drawn together, their line red for a moment.
             var (a, b) = pairs[0];
-            await OnLoop(() => Service<SceneService>().TeleportInMapAsync(a, new MapPoint(b.Position.X + 15, b.Position.Y, b.Position.Z, 0)));
-            var drawn = await Next(alice, CombatService.SkillMove, SkillStartMoveNotify.Parser, m => m.EffectId == 4340810);
-            Assert.Contains((long)drawn.EntityID, new[] { a.Role!.Id, b.Role!.Id });
+            float mx = b.Position.X + 7.5f, mz = b.Position.Z; // where they are drawn to: half way
+            await OnLoop(() => Service<SceneService>().TeleportInMapAsync(a, new MapPoint(mx + 7.5f, b.Position.Y, mz, 0)));
+            foreach (var who in new[] { a, b }) // both are drawn, each to 1 m from their midpoint
+            {
+                var drawn = await Next(alice, CombatService.SkillMove, SkillStartMoveNotify.Parser,
+                    m => m.EffectId == 4340810 && (long)m.EntityID == who.Role!.Id);
+                Assert.Equal(1, MonsterService.Distance(drawn.EndPos.X, drawn.EndPos.Z, mx, mz), 0.3);
+            }
             await Next(alice, WorldCoreService.CustomChange, CustomDataChange.Parser,
                 c => c.EntityId == maya.Uid && c.CustomDatas.Any(d => d.Id == 64 && d.CustomParam.ListLongParam.Contains(4349904)));
 
@@ -1198,11 +1203,10 @@ public sealed class RaidTrialTests : IAsyncLifetime
         await UntilGone(instance, 4340006);
         NoHitOf(alice, 4342601);
 
-        // Silk Spit alone: nobody to tie her to, so she is not marked either (skill 4340601: skipped with one player).
+        // Silk Spit alone: skipped (skill 4340601 "When only 1 remains, this mechanic is skipped"), no trial starts.
         await Gm(alice, "!raidtrial 2");
-        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SrcID == maya.Uid && u.SkillID == 4340601);
+        Assert.Null(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Session(alice).DungeonAttempt!.Raid!.Active)));
         Assert.Equal(0, await BuffOf(alice, [4340201]));
-        await Gm(alice, "!raidtrial stop");
 
         await Gm(alice, "!raidtrial 3");
         Assert.Single(await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4340015)); // under her
