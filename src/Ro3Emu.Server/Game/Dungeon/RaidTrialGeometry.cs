@@ -1,3 +1,4 @@
+using Ro3Emu.Server.Maps;
 namespace Ro3Emu.Server.Game;
 
 /// <summary>The raid trials' geometry: where an object's area, a lane, a shadow, a beam or a replay shape lies, in the
@@ -105,14 +106,32 @@ internal static class RaidTrialGeometry
     internal static IEnumerable<float> BurstAngles(float face, int lanes) =>
         Enumerable.Range(0, lanes).Select(i => NormalizeAngle(face + i * 360f / lanes));
 
-    /// <summary>Whether a sweeping object's body passed over (x, z) since players were last judged against it: the stretch
-    /// of its lane from <see cref="TrialUnit.JudgedTravelled"/> to <see cref="TrialUnit.Travelled"/>, its width wide.</summary>
-    internal static bool InSweptPath(TrialUnit o, float x, float z)
+    /// <summary>Whether a sweeping object's body passed over a player (now at x, z) since the last check: in the body's
+    /// frame the player moved from where they were then (or, first seen, from where they are now against where the body
+    /// was) to where they are now, and that segment crosses the body's square (the lane's width each way). A player who
+    /// keeps behind it, or beside it until it has passed, is not caught.</summary>
+    internal static bool InSweptPath(TrialUnit o, GameSession p, float x, float z)
     {
         if (o.Spec.Lane is not { } lane) return false;
         var (forward, side) = CombatService.FacingOffset(x - o.Unit.X, z - o.Unit.Z, o.Unit.Face);
-        float half = lane.Width / 2;
-        return Math.Abs(side) <= half && forward >= Math.Min(o.JudgedTravelled, o.Travelled) - half && forward <= o.Travelled + half;
+        var now = ((float)(forward - o.Travelled), (float)side);
+        var before = o.SweepSeen.TryGetValue(p, out var seen) ? seen : ((float)(forward - o.JudgedTravelled), (float)side);
+        o.SweepSeen[p] = now;
+        return SegmentHitsSquare(before, now, lane.Width / 2);
+    }
+
+    /// <summary>Whether the segment from a to b meets the square of half-side h around the origin (Liang-Barsky).</summary>
+    internal static bool SegmentHitsSquare((float X, float Y) a, (float X, float Y) b, float h)
+    {
+        float t0 = 0, t1 = 1, dx = b.X - a.X, dy = b.Y - a.Y;
+        foreach (var (p, q) in new[] { (-dx, a.X + h), (dx, h - a.X), (-dy, a.Y + h), (dy, h - a.Y) })
+        {
+            if (p == 0) { if (q < 0) return false; continue; }
+            float r = q / p;
+            if (p < 0) t0 = Math.Max(t0, r); else t1 = Math.Min(t1, r);
+            if (t0 > t1) return false;
+        }
+        return true;
     }
 
     /// <summary>Whether (x, z) lies in an object's area: its lane (for a sweeping object, the square of the lane's width
@@ -125,4 +144,16 @@ internal static class RaidTrialGeometry
         if (Math.Abs(side) > lane.Width / 2) return false;
         return o.Spec.Sweep ? Math.Abs(forward - o.Travelled) <= lane.Width / 2 : forward >= -lane.Width / 2 && forward <= lane.Length;
     }
+
+    /// <summary>How many of the drawn places an object spec takes: its count, or per present player within its bounds, or all.</summary>
+    /// <summary>The places an object spec stands on: every one for players, marks or the boss, else its share drawn at random.</summary>
+    internal static List<MapPoint> DrawPlaces(ReconstructedDungeons.TrialPlace place, List<MapPoint> places, int players)
+    {
+        int wanted = WantedPlaces(place, players, places.Count);
+        bool everyPlace = place.OnMarked || place.OnPlayers || place.AtBoss;
+        return everyPlace || wanted >= places.Count ? places : [.. places.OrderBy(_ => Random.Shared.Next()).Take(wanted)];
+    }
+
+    internal static int WantedPlaces(ReconstructedDungeons.TrialPlace place, int players, int places) => place.Count > 0 ? place.Count
+        : place.PerPlayer > 0 ? Math.Clamp(place.PerPlayer * players, place.Min, place.Max) : places;
 }

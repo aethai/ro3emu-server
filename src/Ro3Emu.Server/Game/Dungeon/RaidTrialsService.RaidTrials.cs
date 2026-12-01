@@ -230,6 +230,7 @@ public sealed partial class RaidTrialsService
             if (spec.Shuffle is { } shuffle) StartShuffle(a, run, spec, shuffle);
             if (spec.Fuse is { } fuse) await StartFuseAsync(a, run, spec, fuse);
             if (spec.Burst is { } burst) StartBurst(a, run, spec, burst);
+            if (spec.Waves is { } waves) StartWaves(a, run, spec, waves);
         }
         foreach (var o in run.Objects)
             if (!o.Gone && o.Spec.Spin != null) await StartSpinAsync(a, run, o);
@@ -287,7 +288,7 @@ public sealed partial class RaidTrialsService
     }
 
     /// <summary>A player's colour in the trial: the first of its colour buffs the player carries (-1: none).</summary>
-    private static int ColorOf(GameSession p, ReconstructedDungeons.RaidTrial trial)
+    internal static int ColorOf(GameSession p, ReconstructedDungeons.RaidTrial trial)
     {
         long now = p.NowMs;
         for (int i = 0; i < trial.Colors.Count; i++)
@@ -303,11 +304,7 @@ public sealed partial class RaidTrialsService
         foreach (var spec in run.Trial.Objects)
         {
             var places = TrialPlaces(map, spec.Place, boss, fighters, run.Marked);
-            int wanted = spec.Place.Count > 0 ? spec.Place.Count
-                : spec.Place.PerPlayer > 0 ? Math.Clamp(spec.Place.PerPlayer * fighters.Length, spec.Place.Min, spec.Place.Max)
-                : places.Count;
-            bool everyPlace = spec.Place.OnMarked || spec.Place.OnPlayers || spec.Place.AtBoss;
-            var drawn = everyPlace || wanted >= places.Count ? places : [.. places.OrderBy(_ => Random.Shared.Next()).Take(wanted)];
+            var drawn = DrawPlaces(spec.Place, places, fighters.Length);
             int chosen = spec.Chosen && drawn.Count > 0 ? Random.Shared.Next(drawn.Count) : -1;
             int replayOffset = a.Raid?.ReplayOffset ?? 0;
             for (int i = 0; i < drawn.Count; i++)
@@ -324,12 +321,17 @@ public sealed partial class RaidTrialsService
                 if (unit == null) continue;
                 var replayStep = run.Trial.Rule == Rule.Compose && run.Trial.Replay is { Pool.Count: > 0 } replay
                     ? replay.Pool[(replayOffset + i) % replay.Pool.Count] : null;
-                var obj = new TrialUnit { Unit = unit, Spec = spec, Color = color, Chosen = i == chosen, ReplayStep = replayStep };
+                var (sweepStart, sweepEnd) = SweepTimes(spec);
+                var obj = new TrialUnit
+                {
+                    Unit = unit, Spec = spec, Color = color, Chosen = i == chosen, ReplayStep = replayStep,
+                    SweepStartMs = sweepStart, SweepEndMs = sweepEnd,
+                };
                 run.Objects.Add(obj);
                 if (unit is MonsterUnit m) _trialMonsters[m.Uid] = (a, obj);
                 if (spec.Show > 0 && unit is MonsterUnit showMonster)
                     await _combat.PlayBossShowAsync(showMonster, (int)spec.Show, (int)PacedMs(run.Trial.WindowMs));
-                if (spec.Sweep && spec.Lane is { } lane) await StartSweepAsync(run, unit, lane.Length);
+                if (spec.Sweep && spec.Lane is { } lane) await StartSweepAsync(run, unit, lane.Length, sweepStart, sweepEnd);
                 if (obj.Chosen && spec.ChosenGfx > 0) await ObjectGfxAsync(run, obj, spec.ChosenGfx);
                 if (obj.Chosen && spec.MarkBuff > 0)
                 {
@@ -424,7 +426,7 @@ public sealed partial class RaidTrialsService
         if (run.Over || run.Trial.Rule is not (Rule.Collect or Rule.Carry or Rule.Guard or Rule.Compose)) return;
         AdvanceSweeps(run);
         foreach (var p in Fighters(a))
-            foreach (var o in run.Objects.Where(o => !o.Gone && !o.Pickup && o.Unit is SceneActorUnit))
+            foreach (var o in run.Objects.Where(o => !o.Gone && !o.Pickup && o.Unit is SceneActorUnit && !IsPoint(o)))
             {
                 if (!InTrialArea(o, Math.Max(1, run.Trial.Radius), Where(p).X, Where(p).Z)) continue;
                 if (o.Spec.Match && o.Color != ColorOf(p, run.Trial)) continue;
@@ -492,7 +494,7 @@ public sealed partial class RaidTrialsService
         if (run.Trial.Rule == Rule.Kill && KillSolved(run)) await EndTrialAsync(a, run, judge: true);
     }
 
-    private static bool KillSolved(TrialRun run) => run.Objects.Any(o => o.Chosen)
+    internal static bool KillSolved(TrialRun run) => run.Objects.Any(o => o.Chosen)
         ? run.Objects.Where(o => o.Chosen).All(o => o.Gone) : run.Objects.Where(o => !o.Pickup).All(o => o.Gone);
 
     /// <summary>A Carry trial is solved when a carrier hits the boss.</summary>
@@ -537,8 +539,7 @@ public sealed partial class RaidTrialsService
             if (run.Over) return;
             await TrialSpinsAsync(a, run); // the last stretch of spinning beams is judged too
             if (run.Over) return;
-            AdvanceSweeps(run);
-            await TrialSweepOutcomesAsync(a, run); // and of the sweeps
+            if (TrialLive(a, run)) await TrialSweepOutcomesAsync(a, run, advance: true); // and of the sweeps, while she still fights
         }
         if (run.Over) return;
         run.Over = true;
@@ -550,7 +551,7 @@ public sealed partial class RaidTrialsService
         bool bossFights = !boss.Dead && boss.Hp > 0 && boss.Target != null && !a.Settled && !a.Room.Closed;
         if (judge && bossFights)
         {
-            var (passed, failing, partyFailed) = Judge(trial, run, boss, fighters);
+            var (passed, failing, partyFailed) = RaidTrialVerdict.Judge(trial, run, boss, fighters);
             LogTrialVerdict(_log, raid.Script.Key, trial.Name, partyFailed || failing.Count > 0 ? "failed" : "solved", failing.Count);
             int left = run.Objects.Count(o => !o.Gone && !o.Pickup);
             if (run.Arrived > 0 && trial.Fail.PerObject) left = ArrivalShares(run, left); // one cap with the arrivals
@@ -591,67 +592,6 @@ public sealed partial class RaidTrialsService
     private static partial void LogTrialVerdict(ILogger logger, string raid, string trial, string verdict, int failing);
 
     private static bool IsPerPlayer(Rule rule) => rule is Rule.Stand or Rule.Avoid or Rule.Shelter or Rule.Guard or Rule.Spread or Rule.Charge;
-
-    /// <summary>The verdict: the players who passed, those who failed, and whether the party as a whole failed.</summary>
-    internal static (List<GameSession> Passed, List<GameSession> Failing, bool PartyFailed) Judge(ReconstructedDungeons.RaidTrial trial,
-        TrialRun run, MonsterUnit boss, IReadOnlyList<GameSession> fighters)
-    {
-        var objects = run.Objects.Where(o => !o.Gone && !o.Pickup).ToArray();
-        bool Inside(GameSession p, TrialUnit o) => InTrialArea(o, trial.Radius, Where(p).X, Where(p).Z);
-        bool Matches(GameSession p, TrialUnit o) => !o.Spec.Match || o.Color < 0 || ColorOf(p, trial) == o.Color;
-        bool Carrier(GameSession p) => trial.Carry.Buff > 0 && p.Buffs.Any(b => b.ConfigId == trial.Carry.Buff && b.ExpireMs > p.NowMs);
-        bool IsMarked(GameSession p) => run.Marked.Contains(p.Role!.Id);
-        var failing = new List<GameSession>();
-        bool party = false;
-        switch (trial.Rule)
-        {
-            case Rule.Stand:
-                failing.AddRange(fighters.Where(p => !objects.Any(o => Inside(p, o) && Matches(p, o))));
-                break;
-            case Rule.Avoid:
-                // A sweeping, hunting, or spinning object has judged as it went: those it caught fail, wherever they stand now.
-                failing.AddRange(fighters.Where(p => run.Swept.Contains(p) || objects.Any(o => !o.Spec.Sweep && o.Spec.Chase == null && o.Spec.Spin == null && Inside(p, o))));
-                break;
-            case Rule.Shelter:
-                failing.AddRange(fighters.Where(p => !objects.Any(o => Sheltered(boss.X, boss.Z, o.Unit.X, o.Unit.Z, Where(p).X, Where(p).Z,
-                    trial.Width, trial.Depth))));
-                break;
-            case Rule.Guard:
-                failing.AddRange(fighters.Where(p => IsMarked(p) && !fighters.Any(g => Carrier(g)
-                    && MonsterService.Distance(Where(g).X, Where(g).Z, Where(p).X, Where(p).Z) <= trial.Radius)));
-                break;
-            case Rule.Spread:
-                foreach (var p in fighters.Where(IsMarked))
-                {
-                    var near = fighters.Where(o => !ReferenceEquals(o, p)
-                        && MonsterService.Distance(Where(o).X, Where(o).Z, Where(p).X, Where(p).Z) <= trial.Radius).ToArray();
-                    if (near.Length == 0) continue;
-                    failing.AddRange(near.Prepend(p).Where(x => !failing.Contains(x)));
-                }
-                break;
-            case Rule.Occupy:
-                party = objects.Any(o => !fighters.Any(p => Inside(p, o) && Matches(p, o)));
-                break;
-            case Rule.Collect:
-            case Rule.Compose:
-                party = objects.Length > 0;
-                break;
-            case Rule.Kill:
-                party = !KillSolved(run);
-                break;
-            case Rule.Carry:
-                party = !run.Objects.All(o => o.Gone) || run.Objects.Count == 0;
-                break;
-            case Rule.Charge:
-                // Each charge judged its lane as it ran (RaidTrialsService.Charge): those it caught are in run.Swept.
-                failing.AddRange(fighters.Where(run.Swept.Contains));
-                break;
-            case Rule.Lure:
-                party = objects.Length > 0 && !objects.Any(o => InTrialArea(o, trial.Radius, boss.X, boss.Z));
-                break;
-        }
-        return ([.. fighters.Where(p => !failing.Contains(p))], failing, party);
-    }
 
     /// <summary>An outcome on the players it reaches: the share of their maximum HP as the boss's hit, a buff, a line, a
     /// stagger of the boss.</summary>
