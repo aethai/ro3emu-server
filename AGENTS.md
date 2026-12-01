@@ -26,7 +26,12 @@ client cannot establish is marked `(inferred)` where it is implemented. Never pr
 ## Code
 
 - Game state changes only on the game loop (`GameLoop`). Persist first, then change the in-memory state from the
-  commit callback.
+  commit callback. The few things saved later (role parts saved through `LazyRolePart`: position, settings, Bonus
+  Time) are listed in [architecture](docs/architecture.md#commit-before-reply).
+- Give every new message route the narrowest `RouteAdmission` that is correct (`Role`, `Account`, `Runtime`, or
+  `Economic` when the handler reserves for itself). An undeclared route runs under the realm-wide `Realm` key and
+  holds back every other player while it runs. Don't add synchronous database calls (`ReadSync`, `WriteSync`) on
+  the loop. [Architecture](docs/architecture.md) explains the loop, reservations and the writer.
 - Mutable state belongs to a host instance (a service, `AccountStore`), never to a `static` field: tests run several
   hosts in one process. The only process-wide state is diagnostic: `MessageCoverage`, the SQLite trace hooks of
   `SqliteMetrics` (native callbacks) and the GC event listener.
