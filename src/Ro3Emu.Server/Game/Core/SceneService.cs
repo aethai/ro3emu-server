@@ -260,19 +260,21 @@ public sealed partial class SceneService(
         return map.IsWalkable(grounded.X, grounded.Y, grounded.Z) ? grounded : map.Born is { } born ? map.Grounded(born) : grounded;
     }
 
-    /// <summary>30005: reply, then the player at its arrival point, then everything that lives on the map.</summary>
-    public async Task SceneLoadedAsync(GameSession s, SceneLoadedReq req)
+    /// <summary>30005: reply, then the player at its arrival point, then everything that lives on the map. False when the
+    /// request belonged to a connection that is gone: its route publishes nothing for it.</summary>
+    public async Task<bool> SceneLoadedAsync(GameSession s, SceneLoadedReq req)
     {
         log.LogInformation("{Account} loaded scene {Scene}", s.Account, req.SceneId);
         if (RepeatedLoad(s, req))
         {
             await RepeatLoadAsync(s, req);
-            return;
+            return true;
         }
         // A reconnect's 1011 named the destination while it is still being prepared (its monsters, PlayerEntering), and
         // the client loaded it at once: the acknowledgment waits for the handoff to be ready (#812).
-        if (s.Handoff is { Completing: false } early && !early.Prepared.Task.IsCompleted && !await AwaitPreparedAsync(s, early, req))
-            return;
+        if (s.Handoff is { Completing: false } early && !early.Prepared.Task.IsCompleted
+            && await AwaitPreparedAsync(s, early, req) is var waited and not Waited.Ready)
+            return waited != Waited.Dropped;
         var role = s.Role;
         var lease = s.Attachment;
         var handoff = s.Handoff;
@@ -296,8 +298,8 @@ public sealed partial class SceneService(
         });
         // A wrong-config ACK is a refusal, not evidence that the current load failed. Keep its exact claim
         // for the correct ACK or deadline; preserve the private-room wrong/repeated-packet negative path.
-        if (!valid) return;
-        if (!CurrentScene() || !s.SceneLoading) return;
+        if (!valid) return true;
+        if (!CurrentScene() || !s.SceneLoading) return true;
         try
         {
             s.SceneLoading = false;
@@ -305,22 +307,22 @@ public sealed partial class SceneService(
             {
                 await handler(s);
                 // An opted-in private-room return can wait for death publication. A newer handoff owns its own 30005/ENTITYSELF.
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
             }
             // Revive/death completion above must remain free to resolve or be superseded. Loaded hooks below include
             // persistent world/activity updates: they run under the role's keys plus the keys the hooks declare (HookKeys).
             using (var ownerScope = s.Owners is { } owners
                 ? await EnterHooksAsync(owners, "scene loaded hooks", s) : null)
             {
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
                 // Must follow the client's 30005: the ShowBattleUI listener lives in the freshly loaded scene logic.
                 await s.SendGameAsync(MsgId.EntitySelf, new EntitySelf { Base = RoleSessionService.PlayerEntity(s) });
                 s.WorldState.SelfPending = false;
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
                 await s.SendGameAsync(MsgId.SelfInfoEndFrameNotify, new SelfInfoEndFrameNotify());
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
                 if (s.Buffs.Count > 0) await buffs.ResendAsync(s);
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
                 bool reconnectAoi = s.ReconnectAoiPending;
                 s.ReconnectAoiPending = false;
                 if (s.ReceivesMessages && worldData.Map(s.SceneEntry) is { Npcs.Count: > 0 } map)
@@ -328,30 +330,30 @@ public sealed partial class SceneService(
                     var view = new AoIViewChangeData();
                     foreach (var npc in map.Npcs) view.Bases.Add(NpcEntity(npc));
                     await s.SendGameAsync(GameAoiSink.SyncAoiView, view);
-                    if (!CurrentScene() || s.SceneLoading) return;
+                    if (!CurrentScene() || s.SceneLoading) return true;
                 }
                 else if (reconnectAoi)
                 {
                     // The reconnect resync of the client completes only on a 31037/31044.
                     await s.SendGameAsync(GameAoiSink.SyncAoiView, new AoIViewChangeData());
-                    if (!CurrentScene() || s.SceneLoading) return;
+                    if (!CurrentScene() || s.SceneLoading) return true;
                 }
                 foreach (var handler in Loaded.Handlers)
                 {
                     await handler(s);
-                    if (!CurrentScene() || s.SceneLoading) return;
+                    if (!CurrentScene() || s.SceneLoading) return true;
                 }
                 await world.JoinAsync(s, () => CurrentScene() && !s.SceneLoading);
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
                 if (handoff!.Reservation is { } loadedReservation) lines.Release(s, loadedReservation);
             }
             foreach (var handler in AfterLoaded.Handlers)
             {
                 using var hookScope = !_ownedAfterLoaded.Contains(handler) && s.Owners is { } hookOwners
                     ? await EnterHooksAsync(hookOwners, "scene after-loaded hook", s) : null;
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
                 await handler(s);
-                if (!CurrentScene() || s.SceneLoading) return;
+                if (!CurrentScene() || s.SceneLoading) return true;
             }
             s.Handoff = null;
         }
@@ -361,23 +363,27 @@ public sealed partial class SceneService(
             RequireReconnect(s, handoff!);
             throw;
         }
+        return true;
     }
 
     /// <summary>Presentation-only replays after a silent reconnect (map-scoped views a service pushes in
     /// <see cref="Loaded"/>). Unlike Loaded/AfterLoaded they must not persist anything.</summary>
     public AsyncHook<GameSession> Resync { get; } = new("Scene.Resync");
 
-    /// <summary>Waits for an early 30005's handoff to be ready (#812). False when the request was answered or dropped here:
-    /// it answers only the connection that sent it, and only for the handoff it waited on, once that is ready.</summary>
-    private async Task<bool> AwaitPreparedAsync(GameSession s, SceneHandoff early, SceneLoadedReq req)
+    private enum Waited { Ready, Refused, Dropped }
+
+    /// <summary>Waits for an early 30005's handoff to be ready (#812). It answers only the connection that sent it
+    /// (Dropped otherwise), and only for the handoff it waited on once that is ready (Refused otherwise).</summary>
+    private async Task<Waited> AwaitPreparedAsync(GameSession s, SceneHandoff early, SceneLoadedReq req)
     {
         var (waitRole, waitLease, waitChannel) = (s.Role, s.Attachment, s.Channel);
+        bool timedOut = false;
         try { await early.Prepared.Task.WaitAsync(TimeSpan.FromSeconds(LoadTimeoutSeconds), clock); }
-        catch (TimeoutException) { }
-        if (!ReferenceEquals(s.Channel, waitChannel)) return false;
-        bool timedOut = !early.Prepared.Task.IsCompleted && s.Handoff == early && !s.WorldState.SceneRecoveryRequired;
+        catch (TimeoutException) { timedOut = true; }
+        if (!ReferenceEquals(s.Channel, waitChannel)) return Waited.Dropped;
+        timedOut &= s.Handoff == early && !s.WorldState.SceneRecoveryRequired;
         if (!timedOut && s.Handoff == early && ReferenceEquals(s.Role, waitRole) && ReferenceEquals(s.Attachment, waitLease))
-            return true;
+            return Waited.Ready;
         await s.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedResp { Result = ErrorCodes.SceneMissing, SceneId = req.SceneId });
         // A handoff that outlived its deadline ends as the load timeout ends it (ExpireLineLoad).
         if (timedOut && s.Handoff == early)
@@ -385,7 +391,7 @@ public sealed partial class SceneService(
             LogLoadTimedOut(log, s.Role?.Id ?? 0, early.Destination.SceneEntry, LoadTimeoutSeconds);
             RequireReconnect(s, early);
         }
-        return false;
+        return Waited.Refused;
     }
 
     /// <summary>A second 30005 for a load a reconnect announced again (WorldSessionState.ReloadGeneration, #812): the

@@ -73,7 +73,7 @@ public sealed class CoreMessages(
             var loadedAttachment = session.Attachment;
             long sceneGeneration = session.SceneGeneration;
             session.WorldState.NameBoardLimit = Math.Min(loadedReq.NameBoardMaxCount, 1000);
-            await scene.SceneLoadedAsync(session, loadedReq);
+            if (!await scene.SceneLoadedAsync(session, loadedReq)) return; // a request of a connection that is gone
             using var scope = session.Owners is { } loadedOwners ? await roleSessions.EnterScenePublicationAsync(loadedOwners, session) : null;
             if (!ReferenceEquals(session.Role, loadedRole) || !ReferenceEquals(session.Attachment, loadedAttachment)
                 || session.SceneGeneration != sceneGeneration) return;

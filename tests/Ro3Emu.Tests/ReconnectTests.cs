@@ -446,11 +446,15 @@ public sealed class ReconnectTests : IAsyncLifetime
             await WaitGraceAsync(session);
             Assert.Equal(Reconnected, (await alice.ReconnectGameAsync(expectResync: false)).Result);
             int selves = alice.Inbox.Snapshot().Count(e => e.IsGame(MsgId.EntitySelf));
-            using var loaded = alice.Inbox.Expect(e => e.IsGame(MsgId.SceneLoaded));
             await alice.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = 10100 });
-            // The destination is still held when the load deadline passes: the acknowledgment is refused, nothing is published.
-            var answer = SceneLoadedResp.Parser.ParseFrom((await loaded.WaitAsync(TimeSpan.FromSeconds(40))).Body);
-            Assert.Equal(ErrorCodes.SceneMissing, answer.Result);
+            // The destination is still held when the load deadline passes: the handoff ends as a load timeout (whichever of
+            // the expiry pass and the waiting acknowledgment sees it first), and nothing is published.
+            for (var end = DateTime.UtcNow + TimeSpan.FromSeconds(40); !await OnLoop(() => session.WorldState.SceneRecoveryRequired);
+                 await Task.Yield())
+                Assert.True(DateTime.UtcNow < end, "the load timeout");
+            Assert.Null(await OnLoop(() => session.Handoff));
+            Assert.DoesNotContain(alice.Inbox.Snapshot(), e => e.IsGame(MsgId.SceneLoaded)
+                && SceneLoadedResp.Parser.ParseFrom(e.Body).Result == 0 && SceneLoadedResp.Parser.ParseFrom(e.Body).SceneId == 10100);
             Assert.Equal(selves, alice.Inbox.Snapshot().Count(e => e.IsGame(MsgId.EntitySelf)));
         }
         finally { release.TrySetResult(); }
