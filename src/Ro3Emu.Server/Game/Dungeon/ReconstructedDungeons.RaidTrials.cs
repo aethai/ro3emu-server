@@ -119,7 +119,16 @@ public sealed partial class ReconstructedDungeons
         /// direction (Mistress's Hornet Charge, guide 1050403 "When the warnings end, she summons Hornets that deal damage
         /// in eight directions").</summary>
         public TrialBurst? Burst { get; init; }
+
+        /// <summary>A sweeping object comes in waves: every <see cref="TrialWaves.EveryMs"/> a fresh draw of its places
+        /// sweeps across in <see cref="TrialWaves.CrossMs"/> (Mistress's marching rows, on the field for about 20 s in
+        /// several waves in a recording of the live game).</summary>
+        public TrialWaves? Waves { get; init; }
     }
+
+    /// <summary>Waves: <paramref name="Count"/> draws of the object's places, one every <paramref name="EveryMs"/>, each
+    /// sweeping its lanes in <paramref name="CrossMs"/> and gone once across.</summary>
+    public sealed record TrialWaves(int Count, int EveryMs, int CrossMs);
 
     /// <summary>A knockback: <paramref name="Metres"/> along the sweeping object's facing on the displacement
     /// <paramref name="Effect"/> (EffectData m_kPoint.m_bMovement; its m_iMovementTime is the move's time). A player is
@@ -132,7 +141,7 @@ public sealed partial class ReconstructedDungeons
     /// each lane, judged as sweeping it, <paramref name="Length"/> x <paramref name="Width"/> metres in <paramref name="Ms"/>:
     /// its own model is the charge down the lane (unit 33125 fx_boss_mistress_skill_juxing1_35), so it is not moved. An
     /// object of NPC 0 is a point: nothing is shown for it.</summary>
-    public sealed record TrialBurst(int Npc, int Lanes, float Length, float Width, int AtMs, int Ms, int WarnEffect, int WarnMs)
+    public sealed record TrialBurst(int Npc, int Lanes, float Length, float Width, int AtMs, int Ms, int WarnEffect, int WarnMs, int GapMs)
     {
         /// <summary>The sweeping object each lane's flyer is judged as.</summary>
         public required TrialObject Flyer { get; init; }
@@ -374,8 +383,12 @@ public sealed partial class ReconstructedDungeons
         if (trial.Objects.Any(o => o.Shuffle is { } s && s.StartMs + (s.Swaps - 1) * s.EveryMs + s.MoveMs >= trial.WindowMs
             || o.Fuse is { } f && f.AtMs >= trial.WindowMs
             || o.Spin is { } sp && sp.WarnMs >= trial.WindowMs
-            || o.Burst is { } burst && burst.AtMs + burst.Ms >= trial.WindowMs))
+            || o.Burst is { } burst && (burst.GapMs > 0 && Bursting(o, trial) < 0
+                || burst.AtMs + (long)Math.Max(0, Bursting(o, trial) - 1) * burst.GapMs + burst.Ms >= trial.WindowMs)
+            || o.Waves is { } w && (long)(w.Count - 1) * w.EveryMs + w.CrossMs > trial.WindowMs))
             throw new InvalidOperationException($"Raid trial '{trial.Name}' shuffles, spins, bursts, or sets off objects after its window.");
+        if (trial.Rule != TrialRule.Avoid && trial.Objects.Any(o => o.Waves != null))
+            throw new InvalidOperationException($"Raid trial '{trial.Name}' sends waves but is not judged as an avoid trial.");
         if (trial.Rule == TrialRule.Compose && trial.Replay is not { Pool.Count: > 0 })
             throw new InvalidOperationException($"Compose trial '{trial.Name}' has no replay pool.");
         if (trial.Rule == TrialRule.Charge && (trial.Charge is not { AtMs: > 0 } charges || trial.Marks <= 0 || trial.Width <= 0
@@ -429,9 +442,21 @@ public sealed partial class ReconstructedDungeons
                 Int(spin, "beamEffect"), Int(spin, "beams"), Float(spin, "degrees"), Float(spin, "length"), Float(spin, "width")) : null,
             Knock = o.TryGetProperty("knock", out var knock) ? new TrialKnock(Float(knock, "metres"), Int(knock, "effect"), Int(knock, "againMs")) : null,
             Burst = o.TryGetProperty("burst", out var burst) ? Burst(burst) : null,
+            Waves = o.TryGetProperty("waves", out var waves) ? new TrialWaves(Int(waves, "count"), Int(waves, "everyMs"), Int(waves, "crossMs")) : null,
         };
         CheckMoves(made);
         return made;
+    }
+
+    /// <summary>How many objects of a spec can burst one after another (its marks, its count, or every place it lists); -1
+    /// when the placement has no known bound (on every player, a whole group, per player).</summary>
+    private static int Bursting(TrialObject o, RaidTrial trial)
+    {
+        var p = o.Place;
+        if (p.OnPlayers || p.Group != 0 || p.PerPlayer > 0) return -1;
+        int listed = p.Points.Count + p.Regions.Count;
+        // With marks or the boss every listed place is taken too (TrialPlaces); else its count of them.
+        return p.OnMarked || p.AtBoss ? listed + (p.OnMarked ? trial.Marks : 0) + (p.AtBoss ? 1 : 0) : p.Count > 0 ? p.Count : listed;
     }
 
     private static TrialBurst Burst(JsonElement b)
@@ -441,7 +466,8 @@ public sealed partial class ReconstructedDungeons
         var flyer = new TrialObject([npc], new TrialPlace([], [], 0, false, false, false, 0, 0, 0, int.MaxValue, 0), [], false, 0, false,
             TrialUse.None, false, 0, 0, (length, width))
         { Sweep = true };
-        return new TrialBurst(npc, Int(b, "lanes"), length, width, Int(b, "atMs"), Int(b, "ms"), Int(b, "warnEffect"), Int(b, "warnMs"))
+        return new TrialBurst(npc, Int(b, "lanes"), length, width, Int(b, "atMs"), Int(b, "ms"), Int(b, "warnEffect"), Int(b, "warnMs"),
+            Int(b, "gapMs"))
         {
             Flyer = flyer,
         };
@@ -461,7 +487,9 @@ public sealed partial class ReconstructedDungeons
                 || o.Lane != null || o.Tether > 0 || o.Chase != null || o.Shuffle != null || o.Fuse != null || o.Spin != null)
                 ? "is a point (NPC 0) that does anything but burst"
             : o.Burst is { } bu && (o.Monster || o.Sweep || bu.Lanes <= 0 || bu.Length <= 0 || bu.Width <= 0 || bu.AtMs <= 0 || bu.Ms <= 0
-                || bu.WarnMs < 0 || bu.WarnMs > bu.AtMs) ? "bursts without a standing prop, lanes, a time or a flight"
+                || bu.WarnMs < 0 || bu.WarnMs > bu.AtMs || bu.GapMs < 0) ? "bursts without a standing prop, lanes, a time or a flight"
+            : o.Waves is { } wv && (!o.Sweep || o.Monster || o.Npcs.Count != 1 || wv.Count < 1 || wv.CrossMs <= 0 || wv.Count > 1 && wv.EveryMs <= 0)
+                ? "comes in waves without sweeping, a single NPC, a count or a pace"
             : null;
         if (wrong != null) throw new InvalidOperationException($"Raid trial object {o.Npcs[0]} {wrong}.");
     }

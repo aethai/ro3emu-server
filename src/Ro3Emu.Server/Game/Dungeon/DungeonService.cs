@@ -179,7 +179,7 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         RaidTrialsService.PlayerCounters(roleId, kills, assists);
     internal static bool InTrialArea(TrialUnit o, float radius, float x, float z) => RaidTrialGeometry.InTrialArea(o, radius, x, z);
     internal static (List<GameSession> Passed, List<GameSession> Failing, bool PartyFailed) Judge(ReconstructedDungeons.RaidTrial trial,
-        TrialRun run, MonsterUnit boss, IReadOnlyList<GameSession> fighters) => RaidTrialsService.Judge(trial, run, boss, fighters);
+        TrialRun run, MonsterUnit boss, IReadOnlyList<GameSession> fighters) => RaidTrialVerdict.Judge(trial, run, boss, fighters);
     internal static bool Sheltered(float bossX, float bossZ, float coverX, float coverZ, float x, float z, ReconstructedDungeons.Shelter shelter) =>
         RaidTrialGeometry.Sheltered(bossX, bossZ, coverX, coverZ, x, z, shelter);
     internal static bool Sheltered(float bossX, float bossZ, float coverX, float coverZ, float x, float z, float width, float depth) =>

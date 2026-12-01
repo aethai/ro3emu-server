@@ -261,6 +261,34 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.True(RaidTrialGeometry.Stretched(pairs[1], 8));
     }
 
+    // A sweep catches a player its body passed over, not one who keeps behind it and steps onto ground it cleared.
+    [Fact]
+    public void ASweepCatchesWhomItPassesOverNotWhoFollowsIt()
+    {
+        var place = new ReconstructedDungeons.TrialPlace([], [], 0, false, false, false, 0, 0, 0, 0, 0);
+        var row = new ReconstructedDungeons.TrialObject(SyntheticNpc, place, [], false, 0, false, ReconstructedDungeons.TrialUse.None,
+            false, 0, 0, (60, 10))
+        { Sweep = true };
+        var unit = new SceneActorUnit { Uid = 1, SceneEntry = 1, X = 0, Z = 0, Face = 0, NpcId = 1, Point = 0, EntityType = 4, Camp = 0, Name = "" };
+        var o = new TrialUnit { Unit = unit, Spec = row };
+        var ahead = new GameSession(null!, null!);
+        var follower = new GameSession(null!, null!);
+        Assert.False(RaidTrialGeometry.InSweptPath(o, ahead, 0, 30)); // 30 m ahead of the body at 0
+        Assert.False(RaidTrialGeometry.InSweptPath(o, follower, 0, -8)); // behind it
+        (o.JudgedTravelled, o.Travelled) = (0, 40); // a long step: the body went past the one ahead
+        Assert.True(RaidTrialGeometry.InSweptPath(o, ahead, 0, 30));
+        Assert.False(RaidTrialGeometry.InSweptPath(o, follower, 0, 20)); // walked onto ground already cleared
+        Assert.False(RaidTrialGeometry.InSweptPath(o, ahead, 6, 30)); // beside the lane
+        // Beside the lane while it passes, then a diagonal step in behind it: the two never met.
+        var dodger = new GameSession(null!, null!);
+        (o.JudgedTravelled, o.Travelled) = (40, 40);
+        Assert.False(RaidTrialGeometry.InSweptPath(o, dodger, 9, 45));
+        (o.JudgedTravelled, o.Travelled) = (40, 55);
+        Assert.False(RaidTrialGeometry.InSweptPath(o, dodger, 3, 43));
+        Assert.True(RaidTrialGeometry.SegmentHitsSquare((10, 0), (-10, 0), 5));
+        Assert.False(RaidTrialGeometry.SegmentHitsSquare((8, 7), (-8, 6), 5));
+    }
+
     private static readonly int[] SyntheticNpc = [1];
 
     // Between two walk reports a running player is carried on along the last one (31082 dir: 0 = +Z, 90 = +X) at the walk
@@ -1061,13 +1089,17 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.Equal(60, charge.MovementInfo.MovementWalk.Speed * charge.MovementInfo.MoveDuration / 1000, 1); // across the field
         await WalkAhead(alice, hornets[0], 30);
         Assert.Equal(max * 40 / 100, (await MechanicHit(alice, 4331301)).Dsts.Single().Damage);
+        // A second wave of rows follows 6 s after the first, and the first is gone once across.
+        var second = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4330006 && !hornets.Contains(u), 8);
+        Assert.Equal(8, second.Length);
+        await UntilGone(instance, u => u is SceneActorUnit row && hornets.Contains(row));
 
         // The advancing row reaches her: a hit, and a push ahead of it along its facing on the knockback 4339915.
         await Gm(alice, "!hp 999999999");
         var before = alice.Inbox.Snapshot().ToHashSet(ReferenceEqualityComparer.Instance);
         await Gm(alice, "!raidtrial 2");
         await Tip(alice, 4314409);
-        var rows = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4330006 && !hornets.Contains(u), 5);
+        var rows = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4330006 && !hornets.Contains(u) && !second.Contains(u), 5);
         Assert.Equal(5, rows.Length); // one gap
         await WalkAhead(alice, rows[0], 30);
         var pushed = await Next(alice, CombatService.SkillMove, SkillStartMoveNotify.Parser, m => m.EntityID == (ulong)alice.Self!.Uuid);
@@ -1093,6 +1125,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
         var flyers = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4330005, 8);
         Assert.Equal(8, flyers.Length);
         Assert.Equal(max * 45 / 100, (await MechanicHit(alice, 4331501)).Dsts.Single().Damage);
+        await UntilGone(instance, 4330005); // across: no hazard left at the lanes' ends
 
         await Gm(alice, "!hp 999999999");
         await OnLoop(() => { mistress.Hp = mistress.Template.MaxHp * 49 / 100; return Task.CompletedTask; });
@@ -1428,12 +1461,13 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.False(await Running(), "the trial did not end");
     }
 
-    private async Task UntilGone(long instance, int npc)
+    private Task UntilGone(long instance, int npc) => UntilGone(instance, u => u is SceneActorUnit a && a.NpcId == npc
+        || u is MonsterUnit m && m.Template.NpcId == npc && !m.Dead);
+
+    private async Task UntilGone(long instance, Func<WorldUnit, bool> match)
     {
-        for (int i = 0; i < 200 && (await InRoom<WorldUnit>(instance, u => u is SceneActorUnit a && a.NpcId == npc
-            || u is MonsterUnit m && m.Template.NpcId == npc && !m.Dead)).Length > 0; i++)
+        for (int i = 0; i < 200 && (await InRoom(instance, match)).Length > 0; i++)
             await Task.Delay(20);
-        Assert.Empty(await InRoom<WorldUnit>(instance, u => u is SceneActorUnit a && a.NpcId == npc
-            || u is MonsterUnit m && m.Template.NpcId == npc && !m.Dead));
+        Assert.Empty(await InRoom(instance, match));
     }
 }
