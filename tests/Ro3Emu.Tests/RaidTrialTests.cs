@@ -1198,9 +1198,10 @@ public sealed class RaidTrialTests : IAsyncLifetime
         await UntilGone(instance, 4340006);
         NoHitOf(alice, 4342601);
 
-        // Silk Spit alone: she is marked (Player Link), but nobody is tied to her.
+        // Silk Spit alone: nobody to tie her to, so she is not marked either (skill 4340601: skipped with one player).
         await Gm(alice, "!raidtrial 2");
-        await UntilBuff(alice, 4340201);
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SrcID == maya.Uid && u.SkillID == 4340601);
+        Assert.Equal(0, await BuffOf(alice, [4340201]));
         await Gm(alice, "!raidtrial stop");
 
         await Gm(alice, "!raidtrial 3");

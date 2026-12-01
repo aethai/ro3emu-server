@@ -45,12 +45,14 @@ public sealed partial class RaidTrialsService
             && Stretched(p, link.Metres)).ToArray())
         {
             if (!TrialLive(a, run)) return; // ended meanwhile: its lines are cleared, draw none again
+            if (!Linked(run, pair) || !Stretched(pair, link.Metres)) continue; // changed during an earlier pair's pull
             pair.AgainMs = now + ms + PacedMs(link.AgainMs);
             pair.RedMs = now + PacedMs(link.StretchedMs);
             // Toward the midpoint of where the server has them, each stopping the gap short of it.
             float mx = (pair.A.Position.X + pair.B.Position.X) / 2, mz = (pair.A.Position.Z + pair.B.Position.Z) / 2;
             await _combat.Effects.KnockPlayerAsync(pair.A, mx, mz, -link.Gap, (int)run.Trial.Fail.Skill, link.Effect, ms);
             if (!TrialLive(a, run)) return;
+            if (!Linked(run, pair) || !Fighters(a).Contains(pair.B) || !Fighters(a).Contains(pair.A)) continue; // one fell meanwhile
             await _combat.Effects.KnockPlayerAsync(pair.B, mx, mz, -link.Gap, (int)run.Trial.Fail.Skill, link.Effect, ms);
             if (link.StretchedMs > 0) TrialLater(a, link.StretchedMs, () => TrialLive(a, run) ? SyncTethersAsync(run) : Task.CompletedTask);
         }

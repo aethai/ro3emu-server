@@ -190,11 +190,10 @@ internal static class RaidTrialGeometry
     internal static List<TrialPair> PairUp(IReadOnlyList<GameSession> drawn) =>
         [.. drawn.Chunk(2).Where(c => c.Length == 2).Select(c => new TrialPair(c[0], c[1]))];
 
-    /// <summary>Whether a pair is farther apart than the link allows, each where they are now.</summary>
+    /// <summary>Whether a pair is farther apart than the link allows, each where the server has them (the place the pull
+    /// starts from, so a pull never fires for a pair it cannot move).</summary>
     internal static bool Stretched(TrialPair pair, float metres)
     {
-        var (ax, az) = RaidTrialsService.Where(pair.A);
-        var (bx, bz) = RaidTrialsService.Where(pair.B);
-        return MonsterService.Distance(ax, az, bx, bz) > metres;
+        return MonsterService.Distance(pair.A.Position.X, pair.A.Position.Z, pair.B.Position.X, pair.B.Position.Z) > metres;
     }
 }

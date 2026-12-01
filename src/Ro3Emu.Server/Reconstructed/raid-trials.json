@@ -765,7 +765,7 @@
         "Petrify Mist 55 s in and every 70 s: a mist circle lands under every player; still within 4 m after 4 s: 30% and Petrify for 3 s.",
         "Sandstorm meteors at 40% HP: as Quicksand with the pillars at the north and south row points 36, 37, 40, 41 (about 15 m out) and 8 s (4343401).",
         "The pull: 1 s into Quicksand and the meteors every player is drawn to 5 m from Maya, so they must run back behind a pillar.",
-        "Silk Spit 70 s in and every 70 s (between Petrify Mist and the next Quicksand): four random players (two with two or three present, none alone) are tied in pairs for 20 s; a pair more than 8 m apart is drawn together, each to 1 m from their midpoint, the line red for 0.4 s; again 0.5 s after the pull ends. No damage (the guide names none)."
+        "Silk Spit 70 s in and again 60 s after it ends (every 80 s, as Quicksand): four random players (two with two or three present, none alone; only the tied are marked) are tied in pairs for 20 s; a pair more than 8 m apart is drawn together, each to 1 m from their midpoint, the line red for 0.4 s; again 0.5 s after the pull ends. No damage (the guide names none)."
       ],
       "trials": [
         {
@@ -786,7 +786,7 @@
         {
           "name": "Silk Spit",
           "why": "the guide's Silk Spit and skill 4340601: pairs tied together",
-          "start": { "firstMs": 70000, "everyMs": 70000 },
+          "start": { "firstMs": 70000, "everyMs": 60000 },
           "windowMs": 20000,
           "boss": { "show": 4340601 },
           "marks": { "count": 4, "buff": 4340201 },

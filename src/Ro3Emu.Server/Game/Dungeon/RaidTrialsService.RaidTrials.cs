@@ -174,8 +174,9 @@ public sealed partial class RaidTrialsService
                 await SetColorAsync(order[i], trial, color, (int)window + 2000, boss.Uid);
             }
         }
-        // Marks: random players (a trap, a target); a link ties them in pairs as drawn.
+        // Marks: random players (a trap, a target); a link ties them in pairs as drawn and marks only the tied.
         var drawn = fighters.OrderBy(_ => Random.Shared.Next()).Take(Math.Min(trial.Marks, fighters.Length)).ToArray();
+        if (trial.Link != null) drawn = [.. drawn.Take(drawn.Length / 2 * 2)];
         foreach (var marked in drawn)
         {
             run.Marked.Add(marked.Role!.Id);

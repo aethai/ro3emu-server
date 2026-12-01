@@ -383,7 +383,7 @@ public sealed partial class ReconstructedDungeons
             || charges.AtMs + (trial.Marks - 1) * charges.GapMs >= trial.WindowMs))
             throw new InvalidOperationException($"Charge trial '{trial.Name}' needs marks, a width and charges inside its window.");
         if (trial.Pull is { } pl && (pl.AtMs < 0 || pl.AtMs >= trial.WindowMs || pl.StopMetres <= 0 || pl.Effect <= 0)
-            || trial.Link is { } l && (trial.Marks < 2 || l.Metres <= 0 || l.Line <= 0 || l.Effect <= 0 || l.Gap < 0 || l.Gap * 2 >= l.Metres
+            || trial.Link is { } l && (trial.Marks < 2 || l.Metres <= 0 || l.Line <= 0 || l.Effect <= 0 || l.Gap <= 0 || l.Gap * 2 >= l.Metres
                 || l.AgainMs < 0 || l.StretchedMs < 0))
             throw new InvalidOperationException($"Raid trial '{trial.Name}' pulls or links without a distance, an effect or two marks.");
         return trial;

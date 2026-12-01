@@ -240,7 +240,7 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   her older quicksand show 43408); a player not in a pillar's shadow (2 m either side, 6 m deep, as seen from Maya) when
   it ends takes 50%. **Petrify Mist** (guide 1050503; 4342301): 55 s in and every 70 s a mist circle 4340015 lands under
   every player; still within 4 m after 4 s: 30% and Petrify 4340301 (3 s). **Silk Spit** (guide 1050501; 4340601): 70 s in
-  and every 70 s four random players (Player Link 4340201) are tied in pairs for 20 s by the silk line 4349903; a pair
+  and every 80 s four random players (Player Link 4340201, only those tied) are tied in pairs for 20 s by the silk line 4349903; a pair
   more than 8 m apart is drawn together on 4340810, its line red (4349904) for 0.4 s. **Sandstorm meteors** (tips 5202
   and 5203, 8 s): at 40% HP the same pull and shelter with the pillars at the row points 36, 37, 40, 41 (4343401).
   Inferred: timing, shadow size, damage, how close the pull stops, the link's distance and where a pair is drawn to.
