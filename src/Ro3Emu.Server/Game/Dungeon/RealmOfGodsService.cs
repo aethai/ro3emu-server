@@ -296,7 +296,8 @@ public sealed partial class RealmOfGodsService
     {
         if (!StartBattleScenes.Contains(a.Plan.SceneEntry) || a.Plan.Multi == null || !a.Started) return null;
         var v = new DungeonVar { VarId = FunctionButtonVar };
-        if (a.Preparing) v.Vi64.Add(StartBattleButton); // an empty list removes the button (UpdateFunctionBtn)
+        // An empty list removes the button (UpdateFunctionBtn); a run settled in its preparation (given up) has none.
+        if (a.Preparing && !a.Settled) v.Vi64.Add(StartBattleButton);
         return v;
     }
 

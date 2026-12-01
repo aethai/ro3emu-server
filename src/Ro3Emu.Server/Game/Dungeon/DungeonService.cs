@@ -102,6 +102,16 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     internal ILogger<DungeonService> Log => _log;
     internal ServerOptions Options => _options;
 
+    /// <summary>(inferred) How long a settled multi dungeon keeps its remaining participants before it sends them out
+    /// (issue #783): longer than the client's victory delay (3 s), victory panel (15 s) and Continue Battle prompt (30 s).</summary>
+    internal TimeSpan SettledExitDelay { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>The next look at a settled room whose eject met a ready check, a scene load, a lost transport or a failure.</summary>
+    internal TimeSpan SettledEjectRetryDelay { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Test hook: invoked when <see cref="EjectSettledAsync"/> defers and reschedules.</summary>
+    internal Action? SettledEjectDeferredForTest { get; set; }
+
     internal RaidTrialsService Raids { get; private set; } = null!;
     internal RealmOfGodsService Realm { get; private set; } = null!;
     internal DungeonStatisticsService Stats { get; private set; } = null!;
@@ -300,6 +310,8 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         /// <summary>Spawned before the current wave (its own kill count is Killed.Count minus this).</summary>
         public int WaveBase { get; set; }
         public long StartMs { get; set; }
+        public long SettledStartMs { get; set; }
+        public long SettledEndMs { get; set; }
         public TimeSpan StartedAt { get; set; }
         public bool Advancing { get; set; }
         public bool Entering { get; set; } = true;
@@ -597,8 +609,11 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
             StageModuleData = new DungeonStageModuleData
             {
                 MapState = a.Settled ? 2 : a.Started ? 1 : 0,
-                Stage = a.Wave + 1, MapStateStartTime = a.StartMs, StageStartTime = a.StartMs,
-                MapStateEndTime = a.Started ? a.StartMs + a.Plan.DurationMs : 0,
+                Stage = a.Wave + 1,
+                // A settled multi dungeon's map state runs to its eject (#783); the stage keeps its own times.
+                MapStateStartTime = a.Settled && a.SettledEndMs > 0 ? a.SettledStartMs : a.StartMs,
+                StageStartTime = a.StartMs,
+                MapStateEndTime = a.Settled && a.SettledEndMs > 0 ? a.SettledEndMs : a.Started ? a.StartMs + a.Plan.DurationMs : 0,
                 StageEndTime = a.Started ? a.StartMs + a.Plan.DurationMs : 0,
                 NextStageStartTime = 0, NextStageEndTime = 0
             },
@@ -609,7 +624,7 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         if (FunctionButtons(a) is { } buttons) snapshot.Vars.Add(buttons);
         if (GuideWays(a) is { } ways) snapshot.Vars.Add(ways);
         if (Resurrections(a) is { } revives) snapshot.Vars.Add(revives);
-        if (a.Preparing)
+        if (a.Preparing && !a.Settled)
         {
             // (inferred) The preparation phase is the map's initializing state, ending when the boss fight begins.
             snapshot.StageModuleData.MapState = 0;
@@ -1200,5 +1215,57 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         }
         // A disconnected member's channel must never prevent another participant's committed award.
         foreach (var notify in notifications) await notify();
+        // A settled multi dungeon sends out whoever is still inside once SettledExitDelay is over (#783: two of a party stayed
+        // in a cleared Phantom Realm until one relogged and the other was told to cancel her queue). The original's exit
+        // is not in the client, so the eject and its delay are (inferred). MapState 2 (enum_DungeonMapStage.Settling) with
+        // the deadline is what the client keeps for this, but only the Whale dungeon shows it
+        // (UI_Sys_GVE_PreparationWidgetCtrl._loadCountDownData, UIWords ForceQuitTime). LC_DunGeon_Base stores it and raises
+        // CurrentDungeonStageInfoUpdate and OnDungeonStageInfoChanged, which no ordinary or multi dungeon panel overrides.
+        // A solo scene keeps its own exits (its retry, LeavesAfterClear, its continuation) and is not ejected.
+        if (a.Plan.Multi != null && !a.Room.Closed && Present(a).Length > 0)
+        {
+            long exitDelayMs = Math.Max(0, (long)SettledExitDelay.TotalMilliseconds);
+            a.SettledStartMs = _loop.NowMs;
+            a.SettledEndMs = a.SettledStartMs + exitDelayMs;
+            await BroadcastAsync(a, BaseInfo, Snapshot(a));
+            ScheduleSettledEject(a, TimeSpan.FromMilliseconds(exitDelayMs));
+        }
     }
+
+    /// <summary>Exits that leave a participant in a settled room before the eject gives up on them (inferred).</summary>
+    private const int SettledEjectFailures = 12;
+
+    private void ScheduleSettledEject(Attempt a, TimeSpan delay, Dictionary<GameSession, int>? failures = null) =>
+        _loop.ScheduleLegacy(delay, () => EjectSettledAsync(a, failures ?? []));
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Settled dungeon eject failed for {Role}, instance {Instance}")]
+    private static partial void LogSettledEjectFailed(ILogger logger, Exception e, long role, long instance);
+
+    /// <summary>
+    /// Sends each remaining participant out through the exit button's own path (30402) and looks again while anyone is
+    /// still inside. One who is in a ready check, loading a scene, reconnecting (until its resync's EntitySelf) or queued
+    /// for the full town waits for the next look: each of those ends by itself (the vote's timeout, the load, the
+    /// reconnect grace, the queue), and a queued exit keeps its place. An exit that throws, or that leaves the
+    /// participant inside with none of those, counts against that participant's own SettledEjectFailures.
+    /// </summary>
+    internal async Task EjectSettledAsync(Attempt a, Dictionary<GameSession, int> failures)
+    {
+        if (a.Room.Closed) return;
+        foreach (var s in Present(a))
+        {
+            // An exit awaited above may have let another one leave, or move on to another run, meanwhile.
+            if (a.Room.Closed || !Inside(a, s) || failures.GetValueOrDefault(s) >= SettledEjectFailures || Waiting(s)) continue;
+            try { await LeaveAsync(s); }
+            catch (Exception e) { LogSettledEjectFailed(_log, e, s.Role?.Id ?? 0, a.Room.Id); }
+            if (Inside(a, s) && !Waiting(s)) failures[s] = failures.GetValueOrDefault(s) + 1;
+        }
+        if (a.Room.Closed || !Present(a).Any(s => failures.GetValueOrDefault(s) < SettledEjectFailures)) return;
+        SettledEjectDeferredForTest?.Invoke();
+        ScheduleSettledEject(a, SettledEjectRetryDelay, failures);
+    }
+
+    private static bool Inside(Attempt a, GameSession s) => ReferenceEquals(s.DungeonAttempt, a) && s.InstanceId == a.Room.Id;
+
+    private bool Waiting(GameSession s) => Preparing(s) || s.SceneLoading || s.TransportLost || s.WorldState.SelfPending
+        || s.WorldState.QueueScene != 0;
 }

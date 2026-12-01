@@ -65,7 +65,10 @@ public sealed partial class WorldCoreService
             // in-flight boundary: cancellation or replacement before it must discard this callback.
             if (!_admissions.TryGetValue(s, out var current) || !ReferenceEquals(current, a)) continue;
             if (!active.Contains(s) || s.Role == null) { _admissions.Remove(s); continue; }
-            if (s.SceneLoading || s.Handoff != null || _lines.TryReserve(s, a.Scene, follow: PreferredLine(s, a.Scene)) == null) continue;
+            // A player reconnecting keeps its place: a scene switch sent now would go to a dead channel, or reach a
+            // client still waiting for its resync (inferred).
+            if (s.SceneLoading || s.Handoff != null || s.TransportLost || s.WorldState.SelfPending) continue;
+            if (_lines.TryReserve(s, a.Scene, follow: PreferredLine(s, a.Scene)) == null) continue;
             _admissions.Remove(s); s.WorldState.QueueScene = 0;
 
             try
