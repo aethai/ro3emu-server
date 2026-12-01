@@ -95,9 +95,18 @@ public sealed partial class GuildTests : IAsyncLifetime
         await Level("alice");
         await Level("carol");
 
+        // Opening the tab with nothing to show is an empty success; a search with no match is refused.
         await carol.SendGameAsync(GuildService.HelperList, new GuildCreateHelperListReq());
+        var none = await Next(carol, GuildService.HelperList, GuildCreateHelperListResp.Parser);
+        Assert.Equal(0, none.Result);
+        Assert.Empty(none.Data);
+        await carol.SendGameAsync(GuildService.HelperList, new GuildCreateHelperListReq { SearchName = "Nobody" });
         Assert.Equal(ErrorCodes.GuildMissing,
             (await Next(carol, GuildService.HelperList, GuildCreateHelperListResp.Parser)).Result);
+        await carol.SendGameAsync(GuildService.Recommend, new GuildRecommendListReq { Count = 10 });
+        var recommended = await Next(carol, GuildService.Recommend, GuildRecommendListResp.Parser);
+        Assert.Equal(0, recommended.Result);
+        Assert.Equal(0, recommended.TotalGuildCount);
 
         await alice.SendGameAsync(GuildService.Create, Create("Banned"));
         Assert.Equal(ErrorCodes.TextSensitive, (await Next(alice, GuildService.Create, GuildCreateResp.Parser)).Result);

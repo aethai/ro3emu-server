@@ -574,25 +574,27 @@ public sealed partial class GuildService(GameData data, GuildStore store, RoleSt
         var list = store.List().Where(g => g.Status == (int)GuildStatus.Normal)
             .Where(g => req.SearchName.Length == 0 || g.Name.Contains(req.SearchName, StringComparison.OrdinalIgnoreCase))
             .Where(g => !req.IsCanJoin || g.Members.Count < MaxMembers(g)).Where(g => g.Id > req.LastGuildShortId).ToList();
-        // The bridge omits empty repeated messages; the success DAL ipairs(guilds) cannot parse an empty list.
-        // (inferred) A no-match refusal is safer than reporting a false success with an absent list.
         var resp = new GuildRecommendListResp
         {
-            Result = list.Count == 0 ? ErrorCodes.GuildMissing : 0,
+            Result = EmptyListResult(list.Count, req.SearchName),
             SearchName = req.SearchName, TotalGuildCount = list.Count
         };
         resp.Guilds.AddRange(list.Take(Math.Clamp(req.Count, 1, 100)).Select(g => Snapshot(g, s.Role?.Id ?? 0)));
         return s.SendGameAsync(Recommend, resp);
     }
 
+    /// <summary>A browsed empty list (the Join and Response tabs ask as they open) succeeds empty, like AuctionService's self
+    /// list, instead of 464 "This guild no longer exists"; a search with no match keeps 464 (inferred).</summary>
+    private static int EmptyListResult(int count, string searchName) =>
+        count > 0 || searchName.Length == 0 ? 0 : ErrorCodes.GuildMissing;
+
     private Task HelperListCoreAsync(GameSession s, GuildCreateHelperListReq req)
     {
         var guilds = store.List().Where(g => g.Status == (int)GuildStatus.PreCreate && g.HelperDeadlineMs > NowMs()
             && (req.SearchName.Length == 0 || g.Name.Contains(req.SearchName, StringComparison.OrdinalIgnoreCase))).ToArray();
-        // Empty repeated fields decode as nil in this bridge; the DAL calls ipairs without a guard.
         var rsp = new GuildCreateHelperListResp
         {
-            Result = guilds.Length == 0 ? ErrorCodes.GuildMissing : 0,
+            Result = EmptyListResult(guilds.Length, req.SearchName),
             SearchName = req.SearchName
         };
         rsp.Data.AddRange(guilds.Select(g => new GuildCreateHelperListResp.Types.GuildHelperInfo
