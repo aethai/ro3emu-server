@@ -90,7 +90,7 @@ public sealed partial class RaidTrialsService
         }
         finally
         {
-            if (!a.Settled && !a.Room.Closed) TrialLater(a, TrialTickMs, () => TrialTickAsync(a));
+            if (!a.Settled && !a.Room.Closed) TrialLater(a, MovingHazards(raid.Active) ? MovingTrialTickMs : TrialTickMs, () => TrialTickAsync(a));
         }
     }
 
@@ -214,8 +214,9 @@ public sealed partial class RaidTrialsService
     {
         if (run.Trial.Rule != Rule.Charge || ChargeTargets(a, run) is not [var target, ..])
             return _combat.PlayBossShowAsync(boss, (int)run.Trial.Show, ms);
-        float face = MonsterService.Angle(boss.X, boss.Z, target.Position.X, target.Position.Z);
-        return _combat.PlayBossShowAsync(boss, (int)run.Trial.Show, ms, target.Position.Clone(), face);
+        var at = WherePoint(target);
+        float face = MonsterService.Angle(boss.X, boss.Z, at.X, at.Z);
+        return _combat.PlayBossShowAsync(boss, (int)run.Trial.Show, ms, at, face);
     }
 
     /// <summary>What the trial's objects do on their own: hunt, shuffle, go off early.</summary>
@@ -236,7 +237,7 @@ public sealed partial class RaidTrialsService
         var trial = run.Trial;
         foreach (var p in fighters)
             if (trial.Marks == 0 || p.Role is { } role && run.Marked.Contains(role.Id))
-                await _combat.Effects.PlayWarningRangeAsync(run.Boss, p.Position, run.Boss.Face, trial.WarnEffect, (int)trial.Fail.Skill, p.Role?.Id ?? 0);
+                await _combat.Effects.PlayWarningRangeAsync(run.Boss, WherePoint(p), run.Boss.Face, trial.WarnEffect, (int)trial.Fail.Skill, p.Role?.Id ?? 0);
     }
 
     private void ScheduleTrialWarnings(Attempt a, TrialRun run, int everyMs) => TrialLater(a, everyMs, async () =>
@@ -265,8 +266,9 @@ public sealed partial class RaidTrialsService
     private async Task TrialBeamAsync(Attempt a, TrialRun run, ReconstructedDungeons.TrialCast cast, GameSession target)
     {
         var boss = run.Boss;
-        float face = MathF.Atan2(target.Position.X - boss.X, target.Position.Z - boss.Z) * 180 / MathF.PI;
-        await _combat.PlayBossShowAsync(boss, (int)cast.Skill, 2000, target.Position.Clone(), face);
+        var at = WherePoint(target);
+        float face = MathF.Atan2(at.X - boss.X, at.Z - boss.Z) * 180 / MathF.PI;
+        await _combat.PlayBossShowAsync(boss, (int)cast.Skill, 2000, at, face);
         await BreakTrialObjectsAsync(a, run, o =>
         {
             var (forward, side) = CombatService.FacingOffset(o.Unit.X - boss.X, o.Unit.Z - boss.Z, face);
@@ -350,7 +352,10 @@ public sealed partial class RaidTrialsService
         if (place.AtBoss) raw.Add(new MapPoint(boss.X, boss.Y, boss.Z, boss.Face));
         foreach (var p in fighters)
             if (place.OnPlayers || place.OnMarked && marked.Contains(p.Role!.Id))
-                raw.Add(new MapPoint(p.Position.X, p.Position.Y, p.Position.Z, p.Face));
+            {
+                var (x, z) = Where(p); // under them now, not at their last walk report
+                raw.Add(new MapPoint(x, p.Position.Y, z, p.Face));
+            }
         return place.Inward <= 0 ? raw
             : [.. raw.Select(p => new MapPoint(p.X + (boss.X - p.X) * place.Inward, p.Y, p.Z + (boss.Z - p.Z) * place.Inward, p.Face))];
     }
@@ -420,7 +425,7 @@ public sealed partial class RaidTrialsService
         foreach (var p in Fighters(a))
             foreach (var o in run.Objects.Where(o => !o.Gone && !o.Pickup && o.Unit is SceneActorUnit))
             {
-                if (!InTrialArea(o, Math.Max(1, run.Trial.Radius), p.Position.X, p.Position.Z)) continue;
+                if (!InTrialArea(o, Math.Max(1, run.Trial.Radius), Where(p).X, Where(p).Z)) continue;
                 if (o.Spec.Match && o.Color != ColorOf(p, run.Trial)) continue;
                 o.Gone = true;
                 await _instances.RemovePropAsync(a.Room, o.Unit);
@@ -588,7 +593,7 @@ public sealed partial class RaidTrialsService
         TrialRun run, MonsterUnit boss, IReadOnlyList<GameSession> fighters)
     {
         var objects = run.Objects.Where(o => !o.Gone && !o.Pickup).ToArray();
-        bool Inside(GameSession p, TrialUnit o) => InTrialArea(o, trial.Radius, p.Position.X, p.Position.Z);
+        bool Inside(GameSession p, TrialUnit o) => InTrialArea(o, trial.Radius, Where(p).X, Where(p).Z);
         bool Matches(GameSession p, TrialUnit o) => !o.Spec.Match || o.Color < 0 || ColorOf(p, trial) == o.Color;
         bool Carrier(GameSession p) => trial.Carry.Buff > 0 && p.Buffs.Any(b => b.ConfigId == trial.Carry.Buff && b.ExpireMs > p.NowMs);
         bool IsMarked(GameSession p) => run.Marked.Contains(p.Role!.Id);
@@ -604,18 +609,18 @@ public sealed partial class RaidTrialsService
                 failing.AddRange(fighters.Where(p => run.Swept.Contains(p) || objects.Any(o => !o.Spec.Sweep && o.Spec.Chase == null && o.Spec.Spin == null && Inside(p, o))));
                 break;
             case Rule.Shelter:
-                failing.AddRange(fighters.Where(p => !objects.Any(o => Sheltered(boss.X, boss.Z, o.Unit.X, o.Unit.Z, p.Position.X, p.Position.Z,
+                failing.AddRange(fighters.Where(p => !objects.Any(o => Sheltered(boss.X, boss.Z, o.Unit.X, o.Unit.Z, Where(p).X, Where(p).Z,
                     trial.Width, trial.Depth))));
                 break;
             case Rule.Guard:
                 failing.AddRange(fighters.Where(p => IsMarked(p) && !fighters.Any(g => Carrier(g)
-                    && MonsterService.Distance(g.Position.X, g.Position.Z, p.Position.X, p.Position.Z) <= trial.Radius)));
+                    && MonsterService.Distance(Where(g).X, Where(g).Z, Where(p).X, Where(p).Z) <= trial.Radius)));
                 break;
             case Rule.Spread:
                 foreach (var p in fighters.Where(IsMarked))
                 {
                     var near = fighters.Where(o => !ReferenceEquals(o, p)
-                        && MonsterService.Distance(o.Position.X, o.Position.Z, p.Position.X, p.Position.Z) <= trial.Radius).ToArray();
+                        && MonsterService.Distance(Where(o).X, Where(o).Z, Where(p).X, Where(p).Z) <= trial.Radius).ToArray();
                     if (near.Length == 0) continue;
                     failing.AddRange(near.Prepend(p).Where(x => !failing.Contains(x)));
                 }
@@ -655,7 +660,7 @@ public sealed partial class RaidTrialsService
             Who.All => fighters,
             Who.Marked => [.. fighters.Where(p => run.Marked.Contains(p.Role!.Id))],
             Who.Inside => [.. fighters.Where(p => run.Objects.Any(o => !o.Gone && !o.Pickup
-                && InTrialArea(o, run.Trial.Radius, p.Position.X, p.Position.Z)))],
+                && InTrialArea(o, run.Trial.Radius, Where(p).X, Where(p).Z)))],
             _ => chosen,
         };
         int percent = outcome.PerObject ? Math.Min(outcome.CapPercent, outcome.HpPercent * Math.Max(1, left)) : outcome.HpPercent;

@@ -65,7 +65,8 @@ public sealed partial class RaidTrialsService
             return;
         }
         double angle = Random.Shared.NextDouble() * Math.PI * 2, off = Random.Shared.NextDouble() * chase.Wander;
-        float tx = o.Hunted!.Position.X + (float)(Math.Sin(angle) * off), tz = o.Hunted.Position.Z + (float)(Math.Cos(angle) * off);
+        var (hx, hz) = Where(o.Hunted!);
+        float tx = hx + (float)(Math.Sin(angle) * off), tz = hz + (float)(Math.Cos(angle) * off);
         float dx = tx - x, dz = tz - z, length = MathF.Sqrt(dx * dx + dz * dz);
         float speed = chase.Speed * 1000 / Math.Max(1, PacedMs(1000));
         long ms = Math.Min(PacedMs(chase.EveryMs), (long)(length / Math.Max(0.1f, speed) * 1000));
@@ -112,8 +113,8 @@ public sealed partial class RaidTrialsService
         }
         float radius = Math.Max(1, run.Trial.Radius);
         var fighters = Fighters(a);
-        GameSession[] caught = [.. fighters.Where(p => !run.Swept.Contains(p) && hunters.Any(o =>
-            MonsterService.Distance(o.Unit.X, o.Unit.Z, p.Position.X, p.Position.Z) <= radius))];
+        GameSession[] caught = [.. fighters.Where(p => !run.Swept.Contains(p) && Where(p) is var (x, z) && hunters.Any(o =>
+            MonsterService.Distance(o.Unit.X, o.Unit.Z, x, z) <= radius))];
         if (caught.Length == 0 || !TrialLive(a, run)) return;
         run.Swept.UnionWith(caught);
         await TrialOutcomeAsync(a, run, run.Trial.Fail with { Who = Who.Failing }, caught, fighters, 1);
@@ -180,7 +181,7 @@ public sealed partial class RaidTrialsService
         if (early.Length == 0) return;
         var fighters = Fighters(a);
         float radius = run.Trial.Radius;
-        GameSession[] caught = [.. fighters.Where(p => early.Any(o => InTrialArea(o, radius, p.Position.X, p.Position.Z)))];
+        GameSession[] caught = [.. fighters.Where(p => Where(p) is var (x, z) && early.Any(o => InTrialArea(o, radius, x, z)))];
         foreach (var o in early) o.Gone = true;
         foreach (var o in early) await _instances.RemovePropAsync(a.Room, o.Unit);
         if (caught.Length > 0 && TrialLive(a, run)) await TrialOutcomeAsync(a, run, run.Trial.Fail with { Who = Who.Failing }, caught, fighters, 1);

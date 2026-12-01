@@ -60,7 +60,7 @@ public sealed partial class RaidTrialsService
     {
         if (!ReplayCurrent(a, raid, boss, generation) || step.HpPercent <= 0) return;
         if (_data.Row("SkillConfig", step.Skill) is not { } row) return;
-        GameSession[] caught = [.. Fighters(a).Where(p => InReplayShape(originX, originZ, face, step, p.Position.X, p.Position.Z))];
+        GameSession[] caught = [.. Fighters(a).Where(p => InReplayShape(originX, originZ, face, step, Where(p).X, Where(p).Z))];
         if (caught.Length == 0) return;
         await _combat.MonsterSkillHitAsync(boss, row, caught, boss.Uid, session: session, bossDebuffsOnly: true, maxHpBasisPoints: step.HpPercent * 100);
         if (step.Buff > 0)

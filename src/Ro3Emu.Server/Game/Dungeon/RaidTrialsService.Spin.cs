@@ -50,7 +50,7 @@ public sealed partial class RaidTrialsService
         o.SpinResume.Clear();
         foreach (var p in Present(a).Where(m => a.Loaded.Contains(m) && !m.SceneLoading))
         {
-            o.SpinSeen[p] = (p.Position.X, p.Position.Z);
+            o.SpinSeen[p] = Where(p);
             if (p.Dead) o.SpinResume.Add(p); // judged from when they are seen up again
         }
         var turning = new ContinueTurningInfo
@@ -88,7 +88,7 @@ public sealed partial class RaidTrialsService
             // A player down now is not judged; once up again, only from then on (not for the turn while it was down).
             foreach (var down in o.SpinSeen.Keys.Where(p => !fighters.Contains(p)).ToArray())
             {
-                o.SpinSeen[down] = (down.Position.X, down.Position.Z);
+                o.SpinSeen[down] = Where(down);
                 o.SpinResume.Add(down);
             }
             bool over = now >= o.SpinEndMs;
@@ -129,9 +129,10 @@ public sealed partial class RaidTrialsService
     {
         if (!o.SpinSeen.TryGetValue(p, out var from)) return false;
         var spin = o.Spec.Spin!;
-        o.SpinSeen[p] = (p.Position.X, p.Position.Z);
+        o.SpinSeen[p] = Where(p);
         // Where the walk had got to when the beam ended (all of it while the beam still turns).
-        float x = from.X + (p.Position.X - from.X) * walkShare, z = from.Z + (p.Position.Z - from.Z) * walkShare;
+        var now = o.SpinSeen[p];
+        float x = from.X + (now.X - from.X) * walkShare, z = from.Z + (now.Z - from.Z) * walkShare;
         if (o.SpinResume.Contains(p))
         {
             if (over) return false; // back up only once the beam was gone: it stays flagged for any later look too

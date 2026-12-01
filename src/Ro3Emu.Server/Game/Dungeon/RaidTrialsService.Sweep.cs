@@ -71,7 +71,7 @@ public sealed partial class RaidTrialsService
         {
             var fighters = Fighters(a);
             GameSession[] caught = [.. fighters.Where(p => !run.Swept.Contains(p)
-                && sweeping.Any(o => InTrialArea(o, run.Trial.Radius, p.Position.X, p.Position.Z)))];
+                && Where(p) is var (x, z) && sweeping.Any(o => InTrialArea(o, run.Trial.Radius, x, z)))];
             if (caught.Length > 0)
             {
                 run.Swept.UnionWith(caught);

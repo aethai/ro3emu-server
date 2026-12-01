@@ -208,6 +208,43 @@ public sealed class RaidTrialTests : IAsyncLifetime
 
     private static readonly int[] SyntheticNpc = [1];
 
+    // Between two walk reports a running player is carried on along the last one (31082 dir: 0 = +Z, 90 = +X) at the walk
+    // speed, for at most 1.5 s; a player standing stays where the report put them.
+    [Fact]
+    public void APlayersPlaceIsCarriedOnAlongTheirLastWalk()
+    {
+        var p = new GameSession(null!, null!);
+        (p.Position.X, p.Position.Z) = (10, 20);
+        var at = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+        var w = p.WorldState;
+        (w.Walking, w.WalkDir, w.LastWalkUtc, w.WalkFromX, w.WalkFromZ, w.WalkSpeedMps) = (true, 90, at, 10, 20, 7); // 7 m/s
+        var (x, z) = RaidTrialsService.Where(p, at.AddMilliseconds(500));
+        Assert.Equal(13.5f, x, 3);
+        Assert.Equal(20f, z, 3);
+        Assert.Equal(10f + 7 * 1.5f, RaidTrialsService.Where(p, at.AddSeconds(1.5)).X, 3);
+        Assert.Equal((10f, 20f), RaidTrialsService.Where(p, at.AddSeconds(5))); // a stale report: the last known place
+        w.WalkDir = 180;
+        Assert.Equal(20f - 3.5f, RaidTrialsService.Where(p, at.AddMilliseconds(500)).Z, 3);
+        var half = at.AddMilliseconds(500);
+        w.WalkDir = float.NaN;
+        Assert.Equal((10f, 20f), RaidTrialsService.Where(p, half)); // no real heading
+        w.WalkDir = 90;
+        p.Combat.ForbiddenOrdinals.Add(ForbiddenState.Walk);
+        Assert.Equal((10f, 20f), RaidTrialsService.Where(p, half)); // rooted, frozen or stunned
+        p.Combat.ForbiddenOrdinals.Clear();
+        p.Position.X = 30; // moved since the report (a teleport, a shadow step)
+        Assert.Equal((30f, 20f), RaidTrialsService.Where(p, half));
+        p.Position.X = 10;
+        w.WalkSpeedMps = 0;
+        Assert.Equal((10f, 20f), RaidTrialsService.Where(p, half));
+        w.WalkSpeedMps = 7;
+        p.Dead = true;
+        Assert.Equal((10f, 20f), RaidTrialsService.Where(p, half));
+        p.Dead = false;
+        w.Walking = false;
+        Assert.Equal((10f, 20f), RaidTrialsService.Where(p, half));
+    }
+
     // A charge runs the lane toward its target and stops short of it, or in front of the first object on the lane's line.
     [Fact]
     public void AChargeStopsInFrontOfTheFirstObjectOnItsLane()
