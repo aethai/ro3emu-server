@@ -5,6 +5,8 @@ using Who = Ro3Emu.Server.Game.ReconstructedDungeons.TrialWho;
 
 using Attempt = Ro3Emu.Server.Game.DungeonService.Attempt;
 
+using static Ro3Emu.Server.Game.RaidTrialGeometry;
+
 namespace Ro3Emu.Server.Game;
 
 /// <summary>
@@ -138,14 +140,6 @@ public sealed partial class RaidTrialsService
                 stop = Math.Min(stop, along - ChargeBlockerRadius - ChargeStopShort);
         }
         return (ux, uz, Math.Max(0, stop));
-    }
-
-    /// <summary>Whether (x, z) lies in a charge's lane: ahead of the boss up to <paramref name="reach"/>, within half the
-    /// lane's width of its line.</summary>
-    internal static bool InChargeLane(float bossX, float bossZ, float ux, float uz, float reach, float width, float x, float z)
-    {
-        float wx = x - bossX, wz = z - bossZ, along = wx * ux + wz * uz;
-        return along >= 0 && along <= reach && MathF.Abs(wx * uz - wz * ux) <= width / 2;
     }
 
     // ---- objects that walk to the boss ----

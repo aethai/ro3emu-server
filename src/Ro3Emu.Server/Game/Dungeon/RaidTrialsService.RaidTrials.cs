@@ -12,6 +12,8 @@ using State = Ro3Emu.Server.Game.DungeonService.State;
 using Record = Ro3Emu.Server.Game.DungeonService.Record;
 using JourneyVictory = Ro3Emu.Server.Game.DungeonService.JourneyVictory;
 
+using static Ro3Emu.Server.Game.RaidTrialGeometry;
+
 namespace Ro3Emu.Server.Game;
 
 /// <summary>
@@ -227,6 +229,7 @@ public sealed partial class RaidTrialsService
         {
             if (spec.Shuffle is { } shuffle) StartShuffle(a, run, spec, shuffle);
             if (spec.Fuse is { } fuse) await StartFuseAsync(a, run, spec, fuse);
+            if (spec.Burst is { } burst) StartBurst(a, run, spec, burst);
         }
         foreach (var o in run.Objects)
             if (!o.Gone && o.Spec.Spin != null) await StartSpinAsync(a, run, o);
@@ -317,7 +320,7 @@ public sealed partial class RaidTrialsService
                 int npc = color >= 0 ? spec.Npcs[color] : spec.Npcs[0];
                 var at = map.Grounded(drawn[i]);
                 var unit = spec.Monster ? await SpawnTrialMonsterAsync(a, boss, npc, at, spec, run.Trial)
-                    : await AddTrialPropAsync(a, npc, at, spec.Buffs);
+                    : npc == 0 ? TrialPoint(a, at) : await AddTrialPropAsync(a, npc, at, spec.Buffs);
                 if (unit == null) continue;
                 var replayStep = run.Trial.Rule == Rule.Compose && run.Trial.Replay is { Pool.Count: > 0 } replay
                     ? replay.Pool[(replayOffset + i) % replay.Pool.Count] : null;
@@ -359,6 +362,15 @@ public sealed partial class RaidTrialsService
         return place.Inward <= 0 ? raw
             : [.. raw.Select(p => new MapPoint(p.X + (boss.X - p.X) * place.Inward, p.Y, p.Z + (boss.Z - p.Z) * place.Inward, p.Face))];
     }
+
+    /// <summary>A place an object stands for without being shown (NPC 0, a burst's origin): never added to the room.</summary>
+    private SceneActorUnit TrialPoint(Attempt a, MapPoint at) => new()
+    {
+        Uid = NextSceneActorUid(), SceneEntry = a.Plan.SceneEntry, InstanceId = a.Room.Id, X = at.X, Y = at.Y, Z = at.Z, Face = at.Face,
+        NpcId = 0, Point = 0, EntityType = 4, Camp = 0, Name = "", BornMs = _loop.NowMs,
+    };
+
+    private static bool IsPoint(TrialUnit o) => o.Unit is SceneActorUnit { NpcId: 0 };
 
     private async Task<WorldUnit?> AddTrialPropAsync(Attempt a, int npc, MapPoint at, IReadOnlyList<int> buffs)
     {
@@ -402,17 +414,6 @@ public sealed partial class RaidTrialsService
         }
         if (!still && Fighters(a) is { Length: > 0 } fighters) _monsters.Engage(monster, fighters[Random.Shared.Next(fighters.Length)]);
         return monster;
-    }
-
-    /// <summary>Whether (x, z) lies in an object's area: its lane (for a sweeping object, the square of the lane's width
-    /// where it has got to, inferred), else the trial's radius around it.</summary>
-    internal static bool InTrialArea(TrialUnit o, float radius, float x, float z)
-    {
-        float dx = x - o.Unit.X, dz = z - o.Unit.Z;
-        if (o.Spec.Lane is not { } lane) return dx * dx + dz * dz <= radius * radius;
-        var (forward, side) = CombatService.FacingOffset(dx, dz, o.Unit.Face);
-        if (Math.Abs(side) > lane.Width / 2) return false;
-        return o.Spec.Sweep ? Math.Abs(forward - o.Travelled) <= lane.Width / 2 : forward >= -lane.Width / 2 && forward <= lane.Length;
     }
 
     // ---- touches, interactions, kills, the boss hit ----
@@ -520,7 +521,7 @@ public sealed partial class RaidTrialsService
         {
             o.Gone = true;
             if (o.Unit is MonsterUnit m) { _trialMonsters.TryRemove(m.Uid, out _); await _monsters.KillAsync(m); }
-            else await _instances.RemovePropAsync(a.Room, o.Unit);
+            else if (!IsPoint(o)) await _instances.RemovePropAsync(a.Room, o.Unit);
         }
         if (!run.Over && run.Trial.Rule == Rule.Kill && KillSolved(run)) await EndTrialAsync(a, run, judge: true);
     }
@@ -535,6 +536,9 @@ public sealed partial class RaidTrialsService
             await TrialHuntsAsync(a, run, newWalks: false); // the last stretch of their walks is judged too
             if (run.Over) return;
             await TrialSpinsAsync(a, run); // the last stretch of spinning beams is judged too
+            if (run.Over) return;
+            AdvanceSweeps(run);
+            await TrialSweepOutcomesAsync(a, run); // and of the sweeps
         }
         if (run.Over) return;
         run.Over = true;
@@ -568,7 +572,7 @@ public sealed partial class RaidTrialsService
         foreach (var o in run.Objects)
         {
             if (o.Unit is MonsterUnit m) _trialMonsters.TryRemove(m.Uid, out _);
-            if (!o.Gone || o.Unit is MonsterUnit) await _instances.RemovePropAsync(a.Room, o.Unit);
+            if ((!o.Gone || o.Unit is MonsterUnit) && !IsPoint(o)) await _instances.RemovePropAsync(a.Room, o.Unit);
         }
         // What the trial dealt out ends with it: colours, marks (a trap opens), carried objects.
         foreach (var p in Present(a))

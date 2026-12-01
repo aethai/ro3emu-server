@@ -2,6 +2,8 @@ using Romsg;
 using Ro3Emu.Server.Maps;
 using Attempt = Ro3Emu.Server.Game.DungeonService.Attempt;
 
+using static Ro3Emu.Server.Game.RaidTrialGeometry;
+
 namespace Ro3Emu.Server.Game;
 
 /// <summary>
@@ -71,19 +73,4 @@ public sealed partial class RaidTrialsService
     private static bool ReplayCurrent(Attempt a, RaidRun raid, MonsterUnit boss, int generation) =>
         !a.Settled && !a.Room.Closed && ReferenceEquals(a.Raid, raid) && raid.ReplayGeneration == generation
         && !boss.Dead && boss.Hp > 0 && boss.Target != null;
-
-    /// <summary>Whether (x, z) lies inside a recorded replay step's area around the boss ("rect", "circle", or "ring").</summary>
-    internal static bool InReplayShape(float bossX, float bossZ, float bossFace, ReconstructedDungeons.TrialReplayStep step, float x, float z)
-    {
-        float dx = x - bossX, dz = z - bossZ;
-        if (step.Shape.Equals("rect", StringComparison.OrdinalIgnoreCase))
-        {
-            var (forward, side) = CombatService.FacingOffset(dx, dz, bossFace + step.YawDeg);
-            return forward >= 0 && forward <= step.Radius && Math.Abs(side) <= step.Width / 2;
-        }
-        float d2 = dx * dx + dz * dz;
-        if (step.Shape.Equals("ring", StringComparison.OrdinalIgnoreCase))
-            return d2 >= step.InnerRadius * step.InnerRadius && d2 <= step.Radius * step.Radius;
-        return d2 <= step.Radius * step.Radius;
-    }
 }
