@@ -102,11 +102,11 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     internal ILogger<DungeonService> Log => _log;
     internal ServerOptions Options => _options;
 
-    /// <summary>(inferred) Grace period before a settled instance ejects remaining participants (issue #783):
-    /// covers the client's victory delay (3 s), victory panel (15 s), and Continue Battle prompt (30 s).</summary>
+    /// <summary>(inferred) How long a settled multi dungeon keeps its remaining participants before it sends them out
+    /// (issue #783): longer than the client's victory delay (3 s), victory panel (15 s) and Continue Battle prompt (30 s).</summary>
     internal TimeSpan SettledExitDelay { get; set; } = TimeSpan.FromSeconds(60);
 
-    /// <summary>Retry interval when a settled room's eject timer meets an active continuation ready check or scene load.</summary>
+    /// <summary>The next look at a settled room whose eject met a ready check, a scene load, a lost transport or a failure.</summary>
     internal TimeSpan SettledEjectRetryDelay { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>Test hook: invoked when <see cref="EjectSettledAsync"/> defers and reschedules.</summary>
@@ -1214,9 +1214,13 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         }
         // A disconnected member's channel must never prevent another participant's committed award.
         foreach (var notify in notifications) await notify();
-        // Publish MapState 2 (Settling) with the eject deadline (UI_Sys_GVE_PreparationWidgetCtrl ForceQuitTime)
-        // and eject remaining participants once the grace period expires (#783).
-        if (!a.Room.Closed && Present(a).Length > 0)
+        // A settled multi dungeon sends out whoever is still inside once SettledExitDelay is over (#783: two of a party stayed
+        // in a cleared Phantom Realm until one relogged and the other was told to cancel her queue). The original's exit
+        // is not in the client, so the eject and its delay are (inferred). MapState 2 (enum_DungeonMapStage.Settling) with
+        // the deadline is what the client keeps for this, but only the Whale dungeon shows it
+        // (UI_Sys_GVE_PreparationWidgetCtrl._loadCountDownData, UIWords ForceQuitTime); LC_DunGeon_Base takes it silently.
+        // A solo scene keeps its own exits (its retry, LeavesAfterClear, its continuation) and is not ejected.
+        if (a.Plan.Multi != null && !a.Room.Closed && Present(a).Length > 0)
         {
             long exitDelayMs = Math.Max(0, (long)SettledExitDelay.TotalMilliseconds);
             a.SettledStartMs = _loop.NowMs;
@@ -1226,36 +1230,40 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         }
     }
 
-    private void ScheduleSettledEject(Attempt a, TimeSpan delay, int retriesLeft = 12) =>
-        _loop.ScheduleLegacy(delay, () => EjectSettledAsync(a, retriesLeft));
+    /// <summary>Failed ejects a settled room retries before it gives up (inferred).</summary>
+    private const int SettledEjectFailures = 12;
 
-    private async Task EjectSettledAsync(Attempt a, int retriesLeft)
+    private void ScheduleSettledEject(Attempt a, TimeSpan delay, int failuresLeft = SettledEjectFailures) =>
+        _loop.ScheduleLegacy(delay, () => EjectSettledAsync(a, failuresLeft));
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Settled dungeon eject failed for {Role}, instance {Instance}")]
+    private static partial void LogSettledEjectFailed(ILogger logger, Exception e, long role, long instance);
+
+    /// <summary>
+    /// Sends each remaining participant out through the exit button's own path (30402). One in a ready check, loading a
+    /// scene or with a lost transport waits for the next look: each of those ends by itself (the vote's timeout, the load,
+    /// the reconnect grace), so waiting costs no retry. Only a failed exit counts against SettledEjectFailures.
+    /// </summary>
+    private async Task EjectSettledAsync(Attempt a, int failuresLeft)
     {
-        if (a.Room.Closed) return;
-        var remaining = Present(a);
-        if (remaining.Length == 0) return;
-        bool deferred = false, preparingOnly = true;
-        foreach (var s in remaining)
+        if (a.Room.Closed || Present(a).Length == 0) return;
+        bool waiting = false, failed = false;
+        foreach (var s in Present(a))
         {
             if (!ReferenceEquals(s.DungeonAttempt, a) || s.InstanceId != a.Room.Id || a.Room.Closed) continue;
-            if (Preparing(s)) { deferred = true; continue; }
-            if (s.SceneLoading || s.TransportLost) { deferred = true; preparingOnly = false; continue; }
-            try
-            {
-                await LeaveAsync(s);
-            }
+            if (Preparing(s) || s.SceneLoading || s.TransportLost) { waiting = true; continue; }
+            try { await LeaveAsync(s); }
             catch (Exception e)
             {
-                _log.LogWarning(e, "Settled dungeon auto-eject failed for {Role}, instance {Instance}", s.Role?.Id, a.Room.Id);
-                deferred = true;
-                preparingOnly = false;
+                LogSettledEjectFailed(_log, e, s.Role?.Id ?? 0, a.Room.Id);
+                failed = true;
             }
         }
-        int nextRetries = preparingOnly ? retriesLeft : retriesLeft - 1;
-        if (deferred && nextRetries > 0 && !a.Room.Closed && Present(a).Length > 0)
+        int left = failed ? failuresLeft - 1 : failuresLeft;
+        if ((waiting || failed) && left > 0 && !a.Room.Closed && Present(a).Length > 0)
         {
             SettledEjectDeferredForTest?.Invoke();
-            ScheduleSettledEject(a, SettledEjectRetryDelay, nextRetries);
+            ScheduleSettledEject(a, SettledEjectRetryDelay, left);
         }
     }
 }
