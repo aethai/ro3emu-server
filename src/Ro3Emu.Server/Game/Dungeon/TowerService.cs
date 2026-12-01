@@ -651,12 +651,17 @@ public sealed partial class TowerService
                 catch (Exception e) { _log.LogError(e, "Tower settlement hook failed for {Role}", s.Role.Id); }
     }
 
-    /// <summary>Inclusive bounded range of actual catalog floor numbers, including genuine uncleared records.</summary>
+    /// <summary>
+    /// Inclusive bounded range of actual catalog floor numbers, including genuine uncleared records. Answered whether or
+    /// not the tower is open to the role: the client asks on every scene entry (LC_ClimbTowerRedDotComponent._onEnterScene,
+    /// for every player) and pops any non-zero result as a tip (LC_BaseDAL.DecodeError), so a refusal showed "This feature
+    /// is unavailable" on map changes before the tower unlocks. The records are the realm's, not the role's (inferred).
+    /// </summary>
     public Task FirstPassRangeAsync(GameSession s, QueryClimbTowerFirstPassRangeReq req)
     {
         var floors = Floors();
-        int error = !Open(s) ? ErrorCodes.FeatureUnavailable : floors.Count == 0 || req.MinLayer < 1
-            || req.MaxLayer < req.MinLayer || req.MaxLayer > floors[^1].Floor ? ErrorCodes.Parameter : 0;
+        int error = floors.Count == 0 || req.MinLayer < 1 || req.MaxLayer < req.MinLayer || req.MaxLayer > floors[^1].Floor
+            ? ErrorCodes.Parameter : 0;
         var response = new QueryClimbTowerFirstPassRangeResp { Result = error };
         if (error == 0)
         {
