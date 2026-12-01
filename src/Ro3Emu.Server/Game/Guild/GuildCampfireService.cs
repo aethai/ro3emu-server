@@ -105,6 +105,8 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
         public HashSet<int> PrizeStages { get; set; } = [];
         /// <summary>Party Blessing payments per role (GuildCampfireService.Rewards.cs).</summary>
         public Dictionary<long, int> Blessings { get; set; } = [];
+        /// <summary>Live Coals each role carried to the fire (CampFirePlayerInfo.addSeedCount; GuildCampfireService.Coals.cs).</summary>
+        public Dictionary<long, int> Delivered { get; set; } = [];
     }
 
     private StateData Read(long guildId)
@@ -422,8 +424,24 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
         int error;
         if (!Open(session) || !Running(CurrentStage())) error = ErrorCodes.FeatureUnavailable;
         else if (pointId == FirePointId)
-            error = req.InteractionId == FireInteraction && FirePoint() is { } fire && Near(session, fire, 10)
-                ? 0 : ErrorCodes.NpcParameter;
+        {
+            error = FireError(session, req);
+            if (error == 0 && _loop.Owners?.Current is { RuntimeOnly: false })
+            {
+                // As a seed below: the guild gate is its own operation, answered when it runs.
+                var attachment = session.Attachment;
+                long fireRoom = room!.Id;
+                _loop.TrackRuntimeDetached("campfire coal", async () =>
+                {
+                    int coalResult = await DeliverCoalAsync(session, fireRoom, attachment);
+                    if (ReferenceEquals(session.Attachment, attachment))
+                        await session.SendGameAsync(SceneService.NpcInteraction,
+                            new NpcInteractionRsp { Result = coalResult, Req = req });
+                });
+                return true;
+            }
+            if (error == 0) error = await DeliverCoalAsync(session, room!.Id, session.Attachment);
+        }
         else if (pointId == HostPointId)
             error = req.InteractionId != HostInteraction ? ErrorCodes.NpcParameter
                 : HostPoint() is not { } host ? ErrorCodes.NpcMissing
@@ -474,12 +492,15 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
             var next = Read(guild);
             if (next.Seeds.GetValueOrDefault(role)?.Contains(pointId) == true) return ErrorCodes.RewardClaimed;
             if (next.Seeds.GetValueOrDefault(role)?.Count >= MaxSeeds() || next.Exp >= MaxExp()) return ErrorCodes.RewardClaimed;
-            int exp = _data.Row("CampFireSeed", seedId) is { } row ? (int)GameData.Int(row, "_iExp") : 0;
-            if (exp <= 0) return ErrorCodes.RewardMissing;
+            // One coal in hand at a time: it goes to the fire before the next one is picked up (buff group 70200 has
+            // _iMaxStack 0; inferred).
+            if (_buffs.HoldsBuffGroup(session, CarryGroup)) return ErrorCodes.RewardClaimed;
+            int carry = (int)(Data.Config.CampFireSeed.Get(_data, seedId)?.BuffId ?? 0);
+            if (carry <= 0 || Data.Config.BuffConfig.Get(_data, carry) == null) return ErrorCodes.RewardMissing;
             if (!next.Seeds.TryGetValue(role, out var collected)) next.Seeds[role] = collected = [];
             collected.Add(pointId);
-            next.Exp = Math.Min(MaxExp(), checked(next.Exp + exp));
             await SaveAsync(guild, next, session);
+            await _buffs.AddUntilSpentAsync(session, carry, role);
             if (ReferenceEquals(session.Attachment, attachment) && RoomFor(session) is { } room && room.Id == roomId)
             {
                 await session.SendGameAsync(GameAoiSink.SyncAoiView,
@@ -510,7 +531,7 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
         var state = GuildId(session) is { } guildId ? Read(guildId) : null;
         await session.SendGameAsync(PlayerInfo, new CampFirePlayerInfo
         {
-            AddSeedCount = state?.Seeds.GetValueOrDefault(session.Role?.Id ?? 0)?.Count ?? 0,
+            AddSeedCount = state?.Delivered.GetValueOrDefault(session.Role?.Id ?? 0) ?? 0,
             BubblesRewardCount = state?.Blessings.GetValueOrDefault(session.Role?.Id ?? 0) ?? 0, FireBlessingEndTime = 0,
         });
     }
@@ -598,6 +619,7 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
             _loop.TrackLegacyDetached("campfire stage", () => AdvanceAsync(guild, room, stage, previousStage, day));
         }
         RunDueDraws(live.Select(r => (r.Guild, r.Room)), stage, day, second);
+        RunFruitWaves(live.Select(r => (r.Guild, r.Room)), stage, day, second);
         RunBlessings(live.Select(r => (r.Guild, r.Room)), stage, day, second);
     }
 
@@ -607,7 +629,7 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
         _eventDay.Remove(roomId);
         _bosses.Remove(roomId);
         foreach (var key in _fruitCreated.Keys.Where(k => k.Room == roomId).ToArray())
-        { _fruitCreated.Remove(key); _fruitInitialKills.Remove(key); }
+        { _fruitCreated.Remove(key); _fruitInitialKills.Remove(key); _fruitWave.Remove(key); }
         foreach (var id in _fruitActors.Where(p => p.Value.Room == roomId).Select(p => p.Key).ToArray()) _fruitActors.Remove(id);
         foreach (var id in _manuals.Where(p => p.Value.Room == roomId).Select(p => p.Key).ToArray()) _manuals.Remove(id);
     }
@@ -699,6 +721,7 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
         int cap = Math.Clamp((int)(Data.Config.PublicParams.Of(_data).CampfireMonsterLimit ?? 10), 1, plan.Count);
         _fruitCreated[(room.Id, stage)] = 0;
         _fruitInitialKills[(room.Id, stage)] = killed;
+        _fruitWave[(room.Id, stage)] = Math.Max(0, FruitWaveDue(stage, _time.GetUtcNow().ToUnixTimeSeconds()));
         for (int i = 0; i < Math.Min(cap, plan.Count - killed); i++)
             await SpawnOneFruitAsync(guild, room, stage, plan);
     }
@@ -758,10 +781,8 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
                 if (Open(killer)) await PayKillAwardAsync(killer, fruit.Guild, fruit.Stage, monster);
                 if (Open(killer) && CurrentStage() == fruit.Stage)
                 {
+                    // The next monsters come with the phase's 30 s waves (RunFruitWaves), not at once on a kill.
                     var notice = new GuildCampFireCreateMonsterFruitNotify { DeadPosiiton = monster.Pos };
-                    if (FruitPlan(fruit.Stage) is { } plan
-                        && await SpawnOneFruitAsync(fruit.Guild, fruitRoom, fruit.Stage, plan) is { } child)
-                        notice.Infos.Add(new CreateMonsterFruitInfo { NpcGuid = child.Uid, CreatePosition = child.Pos });
                     await DropManualsAsync(fruitRoom, monster.Pos, notice);
                     if (notice.Infos.Count > 0) await ToRoomAsync(fruitRoom, Fruit, notice);
                 }
