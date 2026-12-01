@@ -18,16 +18,18 @@ public sealed partial class RaidTrialsService
 {
     private static long RoleOf(GameSession p) => p.Role?.Id ?? 0;
 
-    /// <summary>A pair still tied: both up and in the fight.</summary>
-    private static bool Linked(TrialRun run, TrialPair pair) => !pair.A.Dead && !pair.B.Dead && pair.A.Role != null && pair.B.Role != null
-        && pair.A.WorldScene == run.Boss.WorldScene && pair.B.WorldScene == run.Boss.WorldScene && !pair.A.SceneLoading && !pair.B.SceneLoading;
+    /// <summary>A pair still tied: both up and in the boss's room (a player who left or is loading is not).</summary>
+    private static bool Linked(TrialRun run, TrialPair pair) => Here(run, pair.A) && Here(run, pair.B);
+
+    private static bool Here(TrialRun run, GameSession p) => !p.Dead && p.Role != null && !p.SceneLoading
+        && p.WorldScene == run.Boss.WorldScene && p.InstanceId == run.Boss.InstanceId;
 
     private async Task PullInAsync(Attempt a, TrialRun run, ReconstructedDungeons.TrialPull pull)
     {
         if (!TrialLive(a, run)) return;
         var (_, ms) = CombatService.MovementEffectById(_data, pull.Effect);
         foreach (var p in Fighters(a))
-            if (MonsterService.Distance(p.Position.X, p.Position.Z, run.Boss.X, run.Boss.Z) > pull.StopMetres)
+            if (TrialLive(a, run) && MonsterService.Distance(p.Position.X, p.Position.Z, run.Boss.X, run.Boss.Z) > pull.StopMetres)
                 await _combat.Effects.KnockPlayerAsync(p, run.Boss.X, run.Boss.Z, -pull.StopMetres, (int)run.Trial.Fail.Skill, pull.Effect, ms);
     }
 
@@ -38,16 +40,20 @@ public sealed partial class RaidTrialsService
         if (run.Over || run.Trial.Link is not { } link || run.Pairs.Count == 0) return;
         long now = _loop.NowMs;
         var (_, ms) = CombatService.MovementEffectById(_data, link.Effect);
-        foreach (var pair in run.Pairs.Where(p => Linked(run, p) && now >= p.AgainMs && Stretched(p, link.Metres)))
+        var fighters = Fighters(a);
+        foreach (var pair in run.Pairs.Where(p => fighters.Contains(p.A) && fighters.Contains(p.B) && Linked(run, p) && now >= p.AgainMs
+            && Stretched(p, link.Metres)).ToArray())
         {
+            if (!TrialLive(a, run)) return; // ended meanwhile: its lines are cleared, draw none again
             pair.AgainMs = now + ms + PacedMs(link.AgainMs);
             pair.RedMs = now + PacedMs(link.StretchedMs);
             // Toward the midpoint of where the server has them, each stopping the gap short of it.
             float mx = (pair.A.Position.X + pair.B.Position.X) / 2, mz = (pair.A.Position.Z + pair.B.Position.Z) / 2;
             await _combat.Effects.KnockPlayerAsync(pair.A, mx, mz, -link.Gap, (int)run.Trial.Fail.Skill, link.Effect, ms);
+            if (!TrialLive(a, run)) return;
             await _combat.Effects.KnockPlayerAsync(pair.B, mx, mz, -link.Gap, (int)run.Trial.Fail.Skill, link.Effect, ms);
             if (link.StretchedMs > 0) TrialLater(a, link.StretchedMs, () => TrialLive(a, run) ? SyncTethersAsync(run) : Task.CompletedTask);
         }
-        await SyncTethersAsync(run);
+        if (TrialLive(a, run)) await SyncTethersAsync(run);
     }
 }

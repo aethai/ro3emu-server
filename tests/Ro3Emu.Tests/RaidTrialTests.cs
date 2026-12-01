@@ -153,6 +153,15 @@ public sealed class RaidTrialTests : IAsyncLifetime
                         }
                         foreach (long skill in trial.Breakers.Concat(trial.Casts.Select(c => c.Skill)))
                             Assert.True(book?.Skills.Any(k => k.Id == skill) == true, $"{where}: {skill} is not in the boss's set");
+                        if (trial.Pull is { } pull) // a displacement, or the client moves nobody (LC_PerformEffect_Agent.SkillStartMove)
+                            Assert.True(CombatService.MovementEffectById(data, pull.Effect).Id == pull.Effect, $"{where}: pull effect {pull.Effect}");
+                        if (trial.Link is { } link)
+                        {
+                            Assert.True(CombatService.MovementEffectById(data, link.Effect).Id == link.Effect, $"{where}: link effect {link.Effect}");
+                            var lineEffects = data.SkillTemplateTable("Lua_Config_EffectData");
+                            Assert.All(new[] { link.Line, link.Stretched }.Where(e => e > 0),
+                                e => Assert.True(lineEffects.ContainsKey(e.ToString(CultureInfo.InvariantCulture)), $"{where}: link line {e}"));
+                        }
                         foreach (var o in trial.Objects)
                         {
                             Assert.True(o.Npcs.Count == 1 || o.Npcs.Count == trial.Colors.Count, $"{where}: one NPC per colour");
@@ -1089,6 +1098,77 @@ public sealed class RaidTrialTests : IAsyncLifetime
         await OnLoop(() => { mistress.Hp = mistress.Template.MaxHp * 49 / 100; return Task.CompletedTask; });
         await Tip(alice, 4314411); // angry at half HP
         await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4330006, 4);
+    }
+
+    // Maya's Silk Spit with five players: four are tied in two pairs by the silk line; a pair pulled apart is drawn together
+    // on 4340810 and its line turns red; the trial's end takes the lines away.
+    [ClientDataFact]
+    public async Task MayasSilkSpitTiesPairsAndDrawsAStretchedPairTogether()
+    {
+        var bots = new List<BotClient>(5);
+        try
+        {
+            foreach (string name in RaidNames.Take(5))
+            {
+                var bot = await InWorld(name);
+                await Gm(bot, "!lvl 99");
+                bots.Add(bot);
+            }
+            var alice = bots[0];
+            await alice.SendGameAsync(TeamService.TeamCreate, new TeamCreateReq { TeamType = TeamType.Five });
+            Assert.Equal(0, (await Next(alice, TeamService.TeamCreate, TeamCreateResp.Parser)).Result);
+            foreach (var member in bots.Skip(1))
+            {
+                await alice.SendGameAsync(TeamService.TeamInvite, new InviteIntoTeamReq { Guid = (long)member.Self!.Uuid });
+                Assert.Equal(0, (await Next(alice, TeamService.TeamInvite, InviteIntoTeamResp.Parser)).Result);
+                var invite = await Next(member, TeamService.TeamNotifyInvitee, NotifyInvitee.Parser);
+                await member.SendGameAsync(TeamService.TeamInviteeResp, new InviteeResp
+                { TeamId = invite.TeamTotalSimpleInfo.Info.TeamId, IsAgree = true, InviteGuid = (long)alice.Self!.Uuid });
+                Assert.Equal(0, (await Next(member, TeamService.TeamInviteeResp, InviteeRespResp.Parser)).Result);
+            }
+            await alice.SendGameAsync(DungeonService.Enter, Request(50102, 2, 3120501));
+            Assert.Equal(0, (await Next(alice, DungeonService.Enter, EnterDungeonRsp.Parser)).Result);
+            foreach (var member in bots.Skip(1))
+            {
+                await member.SendGameAsync(DungeonService.Confirm, new ConfirmTeamDungeonReq { IsAgree = true });
+                Assert.Equal(0, (await Next(member, DungeonService.Confirm, ConfirmTeamDungeonRsp.Parser)).Result);
+            }
+            long instance = await Load(alice, 3120501);
+            foreach (var member in bots.Skip(1)) await Load(member, 3120501);
+            var maya = await BossIn(instance, 4340005);
+            await OnLoop(async () =>
+            {
+                maya.Template = maya.Template with { Atk = 1, Matk = 1 };
+                foreach (var bot in bots)
+                    await Service<SceneService>().TeleportInMapAsync(Session(bot), new MapPoint(maya.X + 3, maya.Y, maya.Z, maya.Face));
+                Service<MonsterService>().Engage(maya, Session(alice));
+            });
+
+            await Gm(alice, "!raidtrial 2");
+            var tied = await Next(alice, WorldCoreService.CustomChange, CustomDataChange.Parser,
+                c => c.EntityId == maya.Uid && c.CustomDatas.Any(d => d.Id == 64 && d.CustomParam.ListLongParam.Count == 8));
+            var lines = tied.CustomDatas.Single(d => d.Id == 64).CustomParam.ListLongParam;
+            Assert.Equal([4349903L, 4349903L], [lines[2], lines[6]]); // two pairs, each a silk line
+            var pairs = await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Session(alice).DungeonAttempt!.Raid!.Active!.Pairs
+                .Select(p => (p.A, p.B)).ToArray()));
+            Assert.Equal(2, pairs.Length);
+
+            // One of the first pair walks 15 m off: both are drawn together, their line red for a moment.
+            var (a, b) = pairs[0];
+            await OnLoop(() => Service<SceneService>().TeleportInMapAsync(a, new MapPoint(b.Position.X + 15, b.Position.Y, b.Position.Z, 0)));
+            var drawn = await Next(alice, CombatService.SkillMove, SkillStartMoveNotify.Parser, m => m.EffectId == 4340810);
+            Assert.Contains((long)drawn.EntityID, new[] { a.Role!.Id, b.Role!.Id });
+            await Next(alice, WorldCoreService.CustomChange, CustomDataChange.Parser,
+                c => c.EntityId == maya.Uid && c.CustomDatas.Any(d => d.Id == 64 && d.CustomParam.ListLongParam.Contains(4349904)));
+
+            await Gm(alice, "!raidtrial stop");
+            await Next(alice, WorldCoreService.CustomChange, CustomDataChange.Parser,
+                c => c.EntityId == maya.Uid && c.CustomDatas.Any(d => d.Id == 64 && d.CustomParam.ListLongParam.Count == 0));
+        }
+        finally
+        {
+            foreach (var bot in bots) await bot.DisposeAsync();
+        }
     }
 
     /// <summary>Walks a player into an object's shadow: <paramref name="metres"/> past it as seen from the boss.</summary>
