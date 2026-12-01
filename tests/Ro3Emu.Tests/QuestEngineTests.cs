@@ -127,6 +127,18 @@ public sealed class QuestEngineTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task RetiredGuideQuestsDoNotStartOnTheirOwn()
+    {
+        // Guide 306070 "Phantom Realm" and 306080 "Conquer the World": same condition (88000032/33, base level 30), target and
+        // _iTaskRank 306070, GuideConfig row 34 closed. Started as roots they showed one quest twice.
+        await using var bot = await InWorld();
+        await Gm("!lvl 30");
+        await Refresh();
+        Assert.False(await Read(s => s.Tasks!.Infos.ContainsKey(306070)));
+        Assert.False(await Read(s => s.Tasks!.Infos.ContainsKey(306080)));
+    }
+
+    [ClientDataFact]
     public async Task NoviceTrialGrantsExactlySevenExpAndReplaySurvivesRelog()
     {
         long role;
