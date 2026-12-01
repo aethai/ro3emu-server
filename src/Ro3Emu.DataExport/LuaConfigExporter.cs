@@ -13,25 +13,32 @@ public sealed class LuaConfigExporter : IDisposable
 {
     private readonly Lua _lua;
     private readonly string _root;
+    private readonly int _export;
 
     /// <param name="luacRoot">The decoded tree (LuaDecode output).</param>
     public LuaConfigExporter(string luacRoot)
     {
         _root = Path.GetFullPath(luacRoot);
-        // require() in the client resolves lower-case module names by file name anywhere in the tree.
-        var index = new StringBuilder("MODULES = {\n");
-        foreach (var file in Directory.EnumerateFiles(_root, "*.luac", SearchOption.AllDirectories))
-        {
-            var name = Path.GetFileNameWithoutExtension(file).ToLowerInvariant();
-            index.Append($"[\"{name}\"] = [==[{file}]==],\n");
-        }
-        index.Append("}\n");
-
-        _lua = new Lua();
+        _lua = new Lua(openLibs: false);
         _lua.Encoding = Encoding.UTF8; // Chinese names in the scene-editor tables
         _lua.OpenLibs();
-        Run(index.ToString(), "modules");
+
+        // require() in the client resolves lower-case module names by file name anywhere in the tree. The paths go in
+        // through the stack, never into Lua source: a file name is the client's, not ours.
+        _lua.NewTable();
+        foreach (var file in Directory.EnumerateFiles(_root, "*.luac", SearchOption.AllDirectories))
+        {
+            _lua.PushString(file);
+            _lua.SetField(-2, Path.GetFileNameWithoutExtension(file).ToLowerInvariant());
+        }
+        _lua.SetGlobal("MODULES");
         Run(Driver, "driver");
+
+        // The chunks run in this VM's globals; keep export where they cannot replace it.
+        _lua.GetGlobal("export");
+        _export = _lua.Ref(LuaRegistry.Index);
+        _lua.PushNil();
+        _lua.SetGlobal("export");
     }
 
     /// <summary>
@@ -68,7 +75,7 @@ public sealed class LuaConfigExporter : IDisposable
     /// <summary>Runs one module and returns its table as JSON.</summary>
     public bool TryExport(string file, out string json, out string message)
     {
-        _lua.GetGlobal("export");
+        _lua.RawGetInteger(LuaRegistry.Index, _export);
         _lua.PushString(file);
         if (_lua.PCall(1, 1, 0) != LuaStatus.OK)
         {
@@ -94,6 +101,8 @@ public sealed class LuaConfigExporter : IDisposable
     private const string Driver = """
         local rawAssert = assert
         local rawLoadfile = loadfile
+        local MODULES = MODULES
+        _G.MODULES = nil
 
         -- configdefine only supplies metatable helpers for the rows; stub them.
         package.preload["configdefine"] = function()
@@ -114,13 +123,24 @@ public sealed class LuaConfigExporter : IDisposable
           end,
         }
         package.loadlib = nil
+        package.searchpath = nil
         package.path = ""
         package.cpath = ""
+        -- require returns package.loaded entries before any searcher runs, so the libraries go from there too.
+        package.loaded.os = nil
+        package.loaded.io = nil
+        package.loaded.debug = nil
+        package.loaded.coroutine = nil
         os = nil
         io = nil
         debug = nil
+        coroutine = nil
         dofile = nil
         loadfile = nil
+        -- load and string.dump would hand bytecode built at run time to the VM; collectgarbage can stop the collector.
+        load = nil
+        string.dump = nil
+        collectgarbage = nil
 
         local function isArray(t)
           local n = 0
