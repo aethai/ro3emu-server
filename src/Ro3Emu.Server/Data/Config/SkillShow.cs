@@ -49,6 +49,12 @@ internal static class SkillShow
     public static int? MoveInterruptOffset(JsonElement? show, int chantMs, int actionMs) =>
         TimelineOffset(show, "m_fInterruptTime_move", chantMs, actionMs);
 
+    /// <summary>When a caster held by a Lock skill may walk again: m_fStartMoveTime placed on the cast's timeline like
+    /// the show's other times (LC_Skill_RunTimeContext's realStartMoveTime; its own product drops the division by the
+    /// action's length, inferred to be a slip). Null when the show has none.</summary>
+    public static int? StartMoveOffset(JsonElement? show, int chantMs, int actionMs) =>
+        TimelineOffset(show, "m_fStartMoveTime", chantMs, actionMs);
+
     private static int? TimelineOffset(JsonElement? show, string field, int chantMs, int actionMs)
     {
         if (show is not { } row || !row.TryGetProperty(field, out var value) || GameData.Number(value) is not { } time || time <= 0

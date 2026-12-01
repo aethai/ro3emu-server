@@ -811,8 +811,13 @@ public sealed partial class SkillCastingService
         // A caster that may not walk while casting (_bMovement 0) saves up no walking distance until the cast ends: a client
         // that walks on without reporting it cannot claim the distance afterwards (SceneService.AcceptWalkAsync).
         // One pressed in mid-walk is the exception: the client walks on (PlayerMoved).
+        // The budget is held as long as the client is (WalkHoldMs), so a step taken once the hold clears is not clipped.
+        int? walkHold = actor == null ? WalkHoldMs(row, action) : null;
         if (actor == null && !s.WorldState.Walking && new SkillConfig(row).Movement == 0)
-            SceneService.HoldWalk(s, s.UtcNow.AddMilliseconds(leadMs + action.ChantMs + action.ActionMs), s.WorldState.Walking);
+            SceneService.HoldWalk(s, s.UtcNow.AddMilliseconds(leadMs + (walkHold ?? action.ChantMs + action.ActionMs)), s.WorldState.Walking);
+        // A cast that replaced a held one keeps the hold until here (CancelCastAsync), so the bit does not flicker.
+        if (walkHold is { } hold) await _buffs.HoldWalkForCastAsync(s, action.StartMs + hold);
+        else if (actor == null && s.Combat.CastWalkLockUntilMs != 0) await _buffs.HoldWalkForCastAsync(s, 0);
         s.WorldState.ResurrectionCastId = IsResurrection(row) ? id : 0;
         s.Face = face;
         req.Face = face;
@@ -865,6 +870,22 @@ public sealed partial class SkillCastingService
     internal static bool Live(GameSession s, ActiveSkillCast action) => !action.Cancelled && ReferenceEquals(s.SkillCast, action)
         && !s.Dead && !s.SceneLoading && s.Role?.Id == action.OwnerId && s.WorldScene == action.WorldScene
         && (action.Operator == null || !action.Operator.Removing && action.Operator.ExpiresMs > s.NowMs);
+
+    /// <summary>
+    /// How long a Lock skill (_bMovement 0, enum_SkillLockMoveType.Lock) holds its caster in place from the cast's start:
+    /// to the show's m_fStartMoveTime, after which LC_State_Unit_Skill lets a held key walk the skill off, or the whole
+    /// cast when the show has none (LC_Skill_RunTimeContext then never hands the caster back to walking; inferred). A
+    /// chant whose _iChantMoveEffect is not Lock may be walked through, so such casts are not held. Normal attacks keep
+    /// their own pacing (SwingLockUntilMs). Null when nothing is held.
+    /// </summary>
+    private int? WalkHoldMs(JsonElement row, ActiveSkillCast action)
+    {
+        var skill = new SkillConfig(row);
+        if (skill.Movement != 0 || skill.IsNormalAttack(_data) || action.ChantMs > 0 && skill.ChantMoveEffect != 0) return null;
+        int hold = SkillShow.StartMoveOffset(_data.SkillTemplate(skill.ScriptShow), action.ChantMs, action.ActionMs)
+            ?? action.ChantMs + action.ActionMs;
+        return hold > 0 ? hold : null;
+    }
 
     internal int SkillMs(GameSession s, JsonElement row)
     {
@@ -961,6 +982,9 @@ public sealed partial class SkillCastingService
         if (s.SkillCast is not { } action) return;
         action.Cancelled = true;
         s.SkillCast = null;
+        // One cast replaced by the next (Skill) lets the next cast decide the hold in StartCastAsync.
+        if (s.Combat.CastWalkLockUntilMs != 0 && cause != SkillInterruptedInfo.Types.SkillInterruptType.Skill)
+            await _buffs.HoldWalkForCastAsync(s, 0);
         // The client lets a move end a swing only from the show's m_fInterruptTime_move, well after its hit. Without this a
         // step or a 31124 right after the hit, and a new swing, hits faster than the attack speed allows. A swing that killed
         // its target gains nothing from this, and walking on to the next monster must not be refused.
@@ -1020,7 +1044,8 @@ public sealed partial class SkillCastingService
         // has moved: the client interrupts such a cast to walk, and the walk budget is held until the cast ends.
         if (Distance(cast.Origin, s.Position) <= 0.1f && !(s.WorldState.Walking && Now - cast.StartMs > ArrivalGraceMs)) return;
         // A cast that began in mid-walk: the client plays it and walks on with the key held, reporting steps and sending no
-        // 31124 (in-game 3.11), and it casts on reaching range and stops 1 ms later (in-game 11.10). Neither ends the cast;
+        // 31124 (in-game 3.11); a Lock skill's hold (WalkHoldMs) stops it first and the walk goes on once the hold clears
+        // (in-game 1.12). It also casts on reaching range and stops 1 ms later (in-game 11.10). Neither ends the cast;
         // the walk budget stays open for it, so the steps are still paced (inferred). A walk begun after a stop does end it,
         // and so does one that goes on past the arrival grace while a chant still runs (#645, inferred): the client keeps a
         // chanting cast from being interrupted and sends no 31124 for it (LC_Skill_RunTimeContext, Caster state), so the

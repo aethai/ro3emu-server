@@ -510,6 +510,35 @@ public sealed partial class BuffService : IGameTicker
         entity.ObjStagger = new AoiObjStaggerInfo { StaggerMask = p.Combat.StaggerBits };
     }
 
+    /// <summary>
+    /// Holds the caster in place until <paramref name="untilMs"/> (0 releases it), then lets go on its own unless a later
+    /// cast moved the hold on. The release clears the hold itself rather than trusting the clock: the timer runs on the
+    /// loop's monotonic time and the hold is compared with wall-clock NowMs, so an early tick must not leave it set.
+    /// </summary>
+    internal async Task HoldWalkForCastAsync(GameSession p, long untilMs)
+    {
+        p.Combat.CastWalkLockUntilMs = untilMs;
+        await RefreshControlAsync(p);
+        long left = untilMs - _loop.NowMs;
+        if (left <= 0) return;
+        _loop.ScheduleRuntimeFor(p, TimeSpan.FromMilliseconds(left), async () =>
+        {
+            if (p.Combat.CastWalkLockUntilMs != untilMs) return;
+            p.Combat.CastWalkLockUntilMs = 0;
+            await RefreshControlAsync(p);
+        });
+    }
+
+    /// <summary>Death, a scene change or a role switch ends a Lock skill's hold with the caster's skills; a loading scene
+    /// is refreshed on arrival.</summary>
+    internal Task EndCastHoldAsync(GameSession p)
+    {
+        if (p.Combat.CastWalkLockUntilMs == 0) return Task.CompletedTask;
+        if (!p.SceneLoading) return HoldWalkForCastAsync(p, 0);
+        p.Combat.CastWalkLockUntilMs = 0;
+        return Task.CompletedTask;
+    }
+
     public bool HasForbidden(GameSession p, int ordinal) => p.Combat.ForbiddenOrdinals.Contains(ordinal)
         || (p.Combat.ImmuneDeathOffer != null && ordinal == ForbiddenState.Damage)
         || (p.Combat.ImmuneRecoveryUntilMs > _loop.NowMs
@@ -555,6 +584,10 @@ public sealed partial class BuffService : IGameTicker
             status |= 1UL << 24; // Invincible(25) while the 31134 choice is pending (inferred).
             forbidden |= ForbiddenMask(9);
         }
+        // A Lock skill's hold: the client stops its own walk only on 2702's Walk bit (LC_Unit_Player.IsSkillBlockMove reads
+        // StatusForbidden; LC_Movement_Base.CheckMovementEnable). Sent, not added to ForbiddenOrdinals: the server's own
+        // walk checks keep their rules (inferred).
+        if (p.Combat.CastWalkLockUntilMs > _loop.NowMs) forbidden |= ForbiddenMask(3);
         if (p.Combat.ImmuneRecoveryUntilMs > _loop.NowMs)
         {
             status |= (1UL << 24) | (1UL << 8) | (1UL << 9); // Invincible/CanNotMove/CanNotSkill.

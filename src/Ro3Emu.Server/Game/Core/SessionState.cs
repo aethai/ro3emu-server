@@ -12,6 +12,8 @@ public sealed class SessionCombatState
     /// <summary>Buff-owned portions of 2701/2702/2711; 2701 also contains CombatService's fighting bit.</summary>
     public ulong BuffStatusBits { get; set; }
     public ulong ForbiddenBits { get; set; }
+    /// <summary>Until when a Lock skill (_bMovement 0) holds its caster in place: Walk is sent in 2702 meanwhile.</summary>
+    public long CastWalkLockUntilMs { get; set; }
     public ulong StaggerBits { get; set; }
     public HashSet<int> ForbiddenOrdinals { get; } = [];
     /// <summary>Transient configured energy meters; BuffService sends each change as 31334.</summary>

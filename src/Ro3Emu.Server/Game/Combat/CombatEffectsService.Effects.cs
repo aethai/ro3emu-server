@@ -1106,6 +1106,7 @@ public sealed partial class CombatEffectsService
         s.Attack = null;
         if (s.SkillCast is { } cast) cast.Cancelled = true;
         s.SkillCast = null;
+        await _buffs.EndCastHoldAsync(s);
         foreach (var unit in s.Combat.SkillObjects.ToArray()) await RemoveSkillObjectAsync(unit);
     }
 
