@@ -13,7 +13,8 @@ namespace Ro3Emu.Server.Game;
 /// Field Bonus Time: 5035 and the OnHook panel's 434xx requests (LC_DAL_OnHook).
 /// PublicParamConfig supplies the daily 60 minutes, 180 minute cap, 05:00 reset and ten-second kill monitor;
 /// Localization_en 10960000077 proves suspension, dungeon exclusion and MVP aggro exclusion.
-/// (inferred) AutoBattle is the activity switch; only ordinary field kills with granted drops renew the monitor.
+/// Bonus Time follows field kills, not the client's auto battle switch (10960000077: "After Enable Bonus Time, Killing Monsters in the Field");
+/// only ordinary field kills with granted drops renew the monitor.
 /// NPCConfig._iDrop uses environment 0 for reduced rewards and 1 for qualified Bonus Time (inferred);
 /// _iNormalDrop remains additive under its own configured conditions.
 /// No offline reward formula is present in the current schema; 43405 refuses without granting phantom loot.
@@ -246,7 +247,7 @@ public sealed partial class WildAfkService : IGameTicker
 
     private string InactiveReason(GameSession s, long now)
     {
-        if (!Unlocked(s) || !Field(s) || s.SceneLoading || s.Dead || !s.Combat.AutoBattle) return "";
+        if (!Unlocked(s) || !Field(s) || s.SceneLoading || s.Dead) return "";
         if (MvpAggro(s)) return "MvpHate"; // enum_OnHookSuspendReason, localized by LC_DAL_OnHook.
         if (s.Activities.WildAfk!.LastKillAtMs == 0 || now >= s.Activities.WildAfk.LastKillAtMs + MonitorMs) return "NoKillTimeout";
         return "active";
@@ -618,7 +619,7 @@ public sealed partial class WildAfkService : IGameTicker
         if (!Owns(s, state)) return false;
         await ReconcileAsync(s);
         if (!Owns(s, state)) return false; // The old role's kill is obsolete; RewardService also aborts its grant.
-        return s.Combat.AutoBattle && !s.Dead && !s.SceneLoading && !MvpAggro(s)
+        return !s.Dead && !s.SceneLoading && !MvpAggro(s)
             && state.Info.IsHighMagnification && state.Info.HighMultiplierTimeSeconds > 0;
     }
 
@@ -677,7 +678,7 @@ public sealed partial class WildAfkService : IGameTicker
             record.ItemDropCount[entry] = checked(record.ItemDropCount.GetValueOrDefault(entry) + count);
             next.TotalDrops[entry] = checked(next.TotalDrops.GetValueOrDefault(entry) + count);
         }
-        bool renewMonitor = drops.Length > 0 && s.Combat.AutoBattle && !MvpAggro(s);
+        bool renewMonitor = drops.Length > 0 && !MvpAggro(s);
         byte[] after = JsonSerializer.SerializeToUtf8Bytes(next);
         var priorEnlist = settlement.Enlist;
         var priorApplied = settlement.Applied;
@@ -728,7 +729,7 @@ public sealed partial class WildAfkService : IGameTicker
         await state.Gate.WaitAsync();
         try
         {
-            if (!Owns(s, state) || s.Dead || s.SceneLoading || !s.Combat.AutoBattle || MvpAggro(s)) return;
+            if (!Owns(s, state) || s.Dead || s.SceneLoading || MvpAggro(s)) return;
             long now = Now;
             await ReconcileCoreAsync(s, now); // the time before counts as it was (a lapsed monitor stays lapsed)
             state.LastKillAtMs = now;
@@ -772,7 +773,7 @@ public sealed partial class WildAfkService : IGameTicker
                 record.ItemDropCount[entry] = record.ItemDropCount.GetValueOrDefault(entry) + count;
                 state.TotalDrops[entry] = state.TotalDrops.GetValueOrDefault(entry) + count;
             }
-            if (drops.Any(d => d.Count > 0) && s.Combat.AutoBattle && !MvpAggro(s)) state.LastKillAtMs = now;
+            if (drops.Any(d => d.Count > 0) && !MvpAggro(s)) state.LastKillAtMs = now;
             await ReconcileCoreAsync(s, now);
         }
         finally { state.Gate.Release(); }
