@@ -362,6 +362,58 @@ public sealed partial class AuctionTests : AuctionTestsHost
     }
 
     [Fact]
+    public async Task APartyLotEndsWhenTheMembersStillInsidePassAndTheOthersLeftWithoutBidding()
+    {
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        await using var carol = await InWorld("Carol");
+        var row = Seed(AuctionType.Dungeon, alice, bob, carol);
+        await Service<GameLoop>().InvokeAsync(() =>
+        {
+            Session(alice).InstanceId = row.RunId;
+            Session(bob).InstanceId = row.RunId;
+            return Task.CompletedTask;
+        });
+
+        await alice.SendGameAsync(AuctionService.Quit, new QuitAuctionReq { AuctionId = row.Id });
+        Assert.Equal(0, (await Next(alice, AuctionService.Quit, QuitAuctionRes.Parser)).Result);
+        Assert.Equal(AuctionState.Bidding, Service<AuctionStore>().Get(row.Id)!.State);
+
+        await bob.SendGameAsync(AuctionService.Quit, new QuitAuctionReq { AuctionId = row.Id });
+        Assert.Equal(0, (await Next(bob, AuctionService.Quit, QuitAuctionRes.Parser)).Result);
+        await Next(alice, AuctionService.DungeonDone, DungeonAuctionDoneNtf.Parser);
+        var settled = Service<AuctionStore>().Get(row.Id)!;
+        Assert.Equal(AuctionState.Settled, settled.State);
+        Assert.Contains(settled.Winner, row.Eligible);
+    }
+
+    [Fact]
+    public async Task APartyLotWithABidFromAMemberWhoLeftDoesNotEndWhenInsideMembersPass()
+    {
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        await using var carol = await InWorld("Carol");
+        await Gm(carol, "!zeny 5000");
+        var row = Seed(AuctionType.Dungeon, alice, bob, carol);
+        Assert.Equal(0, (await Bid(carol, row.Id, row.Price, BiddingType.Manual)).Result);
+        await Service<GameLoop>().InvokeAsync(() =>
+        {
+            Session(alice).InstanceId = row.RunId;
+            Session(bob).InstanceId = row.RunId;
+            return Task.CompletedTask;
+        });
+
+        foreach (var bot in new[] { alice, bob })
+        {
+            await bot.SendGameAsync(AuctionService.Quit, new QuitAuctionReq { AuctionId = row.Id });
+            Assert.Equal(0, (await Next(bot, AuctionService.Quit, QuitAuctionRes.Parser)).Result);
+        }
+        var current = Service<AuctionStore>().Get(row.Id)!;
+        Assert.Equal(AuctionState.Bidding, current.State);
+        Assert.True(current.End > clock.GetUtcNow().ToUnixTimeSeconds());
+    }
+
+    [Fact]
     public async Task FailedReadyMarkerRetriesOnlyAfterCompletedProducerHandoff()
     {
         await using var alice = await InWorld("Alice");

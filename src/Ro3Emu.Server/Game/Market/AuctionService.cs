@@ -109,6 +109,19 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
 
     private GameSession? Online(long role) => sessions.ByRole(role) is { } s
         && s.Attachment?.Cancelled != true && ReferenceEquals(s.Owner?.Attachment, s.Attachment) ? s : null;
+    /// <summary>
+    /// A party lot is over once every member who may bid has passed. While members are still inside the run, one who
+    /// left it without bidding counts as passed: the client keeps the lot's panel open and the exit closed for those
+    /// inside until it settles, so a lot left to a member already in town held them for its whole time (reported
+    /// 2026-12-01).
+    /// </summary>
+    private bool EveryonePassed(AuctionStore.Item row)
+    {
+        bool Inside(long role) => row.RunId > 0 && Online(role)?.InstanceId == row.RunId;
+        bool anyoneInside = row.Eligible.Any(Inside);
+        return row.Eligible.All(role => row.GiveUp.Contains(role)
+            || anyoneInside && role != row.Owner && !row.Joined.Contains(role) && !Inside(role));
+    }
     private static DBAuction Personal(RoleStore roles, long role) =>
         roles.LoadAuction(role) is { } saved
             ? DBAuction.Parser.ParseFrom(saved) : new DBAuction();
