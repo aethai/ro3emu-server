@@ -45,9 +45,35 @@ public sealed class GainedEquipmentNoticeTests : MailTestsHost
         await app.Services.GetRequiredService<GameLoop>().InvokeAsync(() =>
             character.ExchangeAsync(session, [(Zeny, 10L)], [(Equipment, 1), (Potion, 2)]));
         var notice = await Notice(bot);
+        Assert.Equal([1], [.. notice.RewardType]);
         AssertBagPiece(notice, session);
         var potion = Assert.Single(notice.Rewards, r => r.ItemEntry == Potion);
         Assert.Equal((2, 0L), (potion.Stack, potion.ItemGuid));
+    }
+
+    [Fact]
+    public async Task MultiItemBoundExchangeSendsSingleFloatManifestType()
+    {
+        var (bot, role) = await InWorld("Miner");
+        await using var _ = bot;
+        var session = Session(role);
+        var character = app.Services.GetRequiredService<CharacterService>();
+        int beforePotion = session.Items.Where(i => i.Entry == Potion).Sum(i => i.Stack);
+        // Mirrors gathering (LifeJobService.CommitAsync): multiple BoundGoods rows with Popup = true.
+        await app.Services.GetRequiredService<GameLoop>().InvokeAsync(async () =>
+        {
+            using var gate = await CharacterService.Lock(session);
+            await character.ExchangeLockedAsync(session, new ExchangeRequest
+            {
+                BoundGoods = [(Potion, 1, 0), (Potion, 1, 0), (Potion, 1, 0), (Equipment, 1, 0)],
+                Popup = true,
+            });
+        });
+        var notice = await Notice(bot);
+        Assert.Equal([1], [.. notice.RewardType]);
+        Assert.Equal(3, notice.Rewards.Where(r => r.ItemEntry == Potion).Sum(r => r.Stack));
+        Assert.Equal(beforePotion + 3, session.Items.Where(i => i.Entry == Potion).Sum(i => i.Stack));
+        AssertBagPiece(notice, session);
     }
 
     [Fact]

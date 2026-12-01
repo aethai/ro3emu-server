@@ -322,7 +322,6 @@ public sealed partial class CharacterInventoryService
             s.Granted.AddRange(pieces);
             if (!currency) s.PostCommitHooks.Add((entry, count));
             s.Shown.Add(new ShownGood(entry, count, bind, IsEquipment(entry) ? pieces : []));
-            s.Reward.RewardType.Add(1);
         }
         foreach (var grant in request.AttributedGoods ?? [])
         {
@@ -477,6 +476,8 @@ public sealed partial class CharacterInventoryService
         // Built after commit: only then does a new piece carry the bag instance id the quick-equip offer needs.
         foreach (var good in s.Shown) s.Reward.Rewards.AddRange(GainedInfos(s.Granted, good));
         foreach (var (entry, amount) in request.CurrencyGoods ?? new Dictionary<int, long>()) AddVirtualReward(s.Reward, entry, amount);
+        // One ManifestTypeFloat per packet: LC_TipHelper.PopRewardTip dispatches _popRewardFloatWordTip(rewards) once
+        // for every entry in rewardType, so repeating it per item multiplied the floating notice (#787).
         if (s.Reward.Rewards.Count > 0 && s.Reward.RewardType.Count == 0) s.Reward.RewardType.Add(1);
         if (request.BaseExp > 0 || request.JobExp > 0)
         {

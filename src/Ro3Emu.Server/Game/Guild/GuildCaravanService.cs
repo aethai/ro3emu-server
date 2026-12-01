@@ -717,10 +717,8 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
         Copy(next, state);
         var notify = new GetRewardNotify { TargetUid = s.Role!.Id };
         foreach (var grant in plan.Grants.Where(g => g.Entry is not (100 or 101)))
-        {
             notify.Rewards.Add(new ItemBaseInfo { ItemEntry = grant.Entry, Stack = grant.Count });
-            notify.RewardType.Add(1);
-        }
+        if (notify.Rewards.Count > 0) notify.RewardType.Add(1);
         if (!deferResourceRefresh && !guildBooked && (funds > 0 || contribute > 0))
             await _guildService.RefreshCaravanResourcesAsync(guildId);
         return notify;
