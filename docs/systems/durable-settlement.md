@@ -3,7 +3,7 @@
 An activity that ends with rewards for several roles (a match, a boss kill, a raid) must never lose a payout and
 never pay one twice, whatever fails in between: a refused commit, a disconnect, a restart. The server does this with
 **payout obligations**: one row per (settlement, role), saved before anyone is told the result and paid on its own
-afterwards. `Game/RoleObligations.cs` owns the rules; `Accounts/Persistence/RoleObligationPlans.cs` holds the shared
+afterwards. `Game/Character/RoleObligations.cs` owns the rules; `Accounts/Persistence/RoleObligationPlans.cs` holds the shared
 plans.
 
 ## The rules
@@ -70,11 +70,14 @@ conflict.
   twice, but it is no longer answered with its old result, which only a retry within seconds of the commit needs.
   Kept forever, the child results and owner acknowledgements of monster kills grew a small realm by about 3 GB a week
   (issue #473). The ledger reader certifies a compacted receipt's sequence, legs and sources and counts it in
-  `CompactedReceipts` instead of re-checking its intent. `mail/*` receipts are never compacted: a delivery's payload
-  is read again when its delivery key comes back. Escrow receipts (auction, market) keep their child receipts. Each
+  `CompactedReceipts` instead of re-checking its intent. This step skips `mail/*` receipts: a delivery's payload is
+  read again when its delivery key comes back, so mail waits for its own step below. Escrow receipts (auction, market) keep their child receipts. Each
   run starts from the watermark `economy_meta.compacted_seq` and stops at the first receipt that is not due yet, so it
   walks only the receipts recorded since the last run instead of the whole history. Receipts compacted by a version
   that kept child results are walked once more, from `economy_meta.compacted_full_seq`, before new ones.
+- **Mail compaction** (`Accounts/Persistence/EconomyRetentionPlan.cs`, option `MailDays`, 2). A `mail/*` receipt's
+  replay key is copied into `mail_delivery_replay` first, then its payload is compacted like any other receipt;
+  `MailDeliveryReceiptReadPlan` answers a returning delivery key from that table.
 - **Ledger pruning** (`Accounts/Persistence/EconomyRetentionPlan.cs`, option `LedgerDays`, 3). Older legs roll into
   `economy_daily_aggregate` (day, asset, reason, leg kind) and `economy_owner_daily_aggregate` (the same per owner) in
   the transaction that deletes them. Panel totals, a character's totals and the suspicion window add these sums, so only
