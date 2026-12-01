@@ -38,14 +38,14 @@ public sealed partial class GuildCampfireService
     }
 
     /// <summary>Spends the carried coal and adds its CampFireSeed._iExp to the guild's fire.</summary>
-    private async Task<int> DeliverCoalAsync(GameSession session)
+    private async Task<int> DeliverCoalAsync(GameSession session, long roomId, Ownership.AttachmentLease? attachment)
     {
         if (GuildId(session) is not { } guild || session.Role is not { Id: var role }) return ErrorCodes.NotInGuild;
-        var attachment = session.Attachment;
         using var scope = await EnterWithGuildGateAsync("campfire/coal", guild, [role]);
         try
         {
-            if (!ReferenceEquals(session.Attachment, attachment) || session.Role?.Id != role || GuildId(session) != guild)
+            if (!ReferenceEquals(session.Attachment, attachment) || session.Role?.Id != role || GuildId(session) != guild
+                || RoomFor(session)?.Id != roomId)
                 return ErrorCodes.NotInGuild;
             if (!Open(session) || !Running(CurrentStage())) return ErrorCodes.FeatureUnavailable;
             var coal = session.Buffs.FirstOrDefault(b => b.ExpireMs > _loop.NowMs

@@ -430,16 +430,17 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
             {
                 // As a seed below: the guild gate is its own operation, answered when it runs.
                 var attachment = session.Attachment;
+                long fireRoom = room!.Id;
                 _loop.TrackRuntimeDetached("campfire coal", async () =>
                 {
-                    int coalResult = await DeliverCoalAsync(session);
+                    int coalResult = await DeliverCoalAsync(session, fireRoom, attachment);
                     if (ReferenceEquals(session.Attachment, attachment))
                         await session.SendGameAsync(SceneService.NpcInteraction,
                             new NpcInteractionRsp { Result = coalResult, Req = req });
                 });
                 return true;
             }
-            if (error == 0) error = await DeliverCoalAsync(session);
+            if (error == 0) error = await DeliverCoalAsync(session, room!.Id, session.Attachment);
         }
         else if (pointId == HostPointId)
             error = req.InteractionId != HostInteraction ? ErrorCodes.NpcParameter

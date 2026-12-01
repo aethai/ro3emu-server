@@ -172,6 +172,12 @@ public sealed class GuildCampfireTests : IAsyncLifetime
             (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
         // The seed is a Live Coal in hand (CampFireSeed._iBuffid 7020001, buff group 70200), not EXP yet (#785).
         Assert.Contains(Session(alice).Buffs, b => b.ConfigId == 7020001);
+        // One coal in hand at a time: another seed waits until this one is at the fire.
+        var other = ao.Bases.First(b => b.EntityTemplateID == 7020001 && b.Uuid != seed.Uuid);
+        await Move(alice, other.MovementInfo.Pos);
+        await alice.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq { NpcUid = (long)other.Uuid, InteractionId = 41002104 });
+        Assert.Equal(ErrorCodes.RewardClaimed, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
+        Assert.Single(Session(alice).Buffs, b => b.ConfigId == 7020001);
 
         await Move(alice, fire.MovementInfo.Pos);
         var deliver = new NpcInteractionReq { NpcUid = (long)fire.Uuid, InteractionId = GuildCampfireService.FireInteraction };
