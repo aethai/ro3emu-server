@@ -16,6 +16,12 @@ public sealed class AdventureTreasureCursor
     public long PendingMonsterUid { get; set; }
     public long PendingMonsterAward { get; set; }
     public int PendingMonsterId { get; set; }
+    /// <summary>The map and place the pending monster was dug up at: a monster lost to a restart comes back only there. 0
+    /// for a fight from before these fields, which comes back on a field or a cave, at its arrival point.</summary>
+    public long PendingMonsterScene { get; set; }
+    public float PendingMonsterX { get; set; }
+    public float PendingMonsterY { get; set; }
+    public float PendingMonsterZ { get; set; }
     /// <summary>The map is spent when the hunt is dug, not when it is read; false for a hunt started before that, whose
     /// map was spent on use.</summary>
     public bool MapOnDig { get; set; }
@@ -209,6 +215,10 @@ public sealed partial class AdventureActivityService
                 PendingMonsterUid = monster?.Uid ?? 0,
                 PendingMonsterAward = awardGroup,
                 PendingMonsterId = monsterId,
+                PendingMonsterScene = monster != null ? session.SceneEntry : 0,
+                PendingMonsterX = monster != null ? target.Position.X : 0,
+                PendingMonsterY = monster != null ? target.Position.Y : 0,
+                PendingMonsterZ = monster != null ? target.Position.Z : 0,
             };
             if (monster != null && assistGroup > 0) TrackTreasureHelpers(monster.Uid);
             AwardGrant[] counted = TreasureCounterItem(session) is var counter and > 0 ? [.. grants, new(counter, 1)] : grants;
@@ -417,9 +427,12 @@ public sealed partial class AdventureActivityService
         {
             cursor = session.Activities.ActivityRuntime.AdventureTreasure;
             if (cursor.PendingMonsterAward == 0 || cursor.PendingMonsterId <= 0
-                || _scene.HasTreasureMonster(cursor.PendingMonsterUid)) return;
-            // A world restart loses transient monsters; the durable fight cursor recreates the encounter.
-            var at = _scene.BornPoint(session.SceneEntry);
+                || _scene.HasTreasureMonster(cursor.PendingMonsterUid) || !TreasureMonsterReturnsHere(session, cursor)) return;
+            // A world restart loses transient monsters; the durable fight cursor recreates the encounter where it was dug
+            // up, never in a town (a dug-up Drake stood at Prontera's arrival point after a restart, #782).
+            var at = cursor.PendingMonsterScene != 0
+                ? new MapPoint(cursor.PendingMonsterX, cursor.PendingMonsterY, cursor.PendingMonsterZ, 0)
+                : _scene.BornPoint(session.SceneEntry);
             if (at == null) return;
             var monster = await _scene.SpawnTreasureMonsterAsync(session, cursor.PendingMonsterId, at.Value);
             if (monster == null) return;
@@ -432,4 +445,11 @@ public sealed partial class AdventureActivityService
         }
         finally { session.ActivityGate.Release(); }
     }
+
+    /// <summary>A lost treasure monster comes back on the open-world map it was dug up on; an older fight with no map, on a
+    /// field or a cave (MapConfig _iSceneType, enum_SceneType OutSide 1, Cave 6), never in a town.</summary>
+    private bool TreasureMonsterReturnsHere(GameSession session, AdventureTreasureCursor cursor) =>
+        session.InstanceId == 0 && (cursor.PendingMonsterScene != 0
+            ? cursor.PendingMonsterScene == session.SceneEntry
+            : Data.Config.MapConfig.Get(_data, session.SceneEntry)?.SceneType is 1 or 6);
 }

@@ -869,6 +869,47 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
         Assert.Equal(2, session.Items.Single(i => i.Guid == guid).Stack);
     }
 
+    /// <summary>A dug monster lost to a restart comes back only on its own map, where it was dug up: never in a town
+    /// (#782: a Drake stood at Prontera's arrival point).</summary>
+    [ClientDataFact]
+    public async Task ALostDugMonsterComesBackOnlyOnItsOwnMap()
+    {
+        await using var alice = await InWorld("Alice");
+        var adventure = _app.Services.GetRequiredService<AdventureActivityService>();
+        var scenes = _app.Services.GetRequiredService<SceneService>();
+        var world = _app.Services.GetRequiredService<Ro3Emu.Server.Maps.World>();
+        adventure.TreasureOutcomeForTest = 4; // TreasureHuntResultRateConfig 4: an elite
+        try
+        {
+            var (session, point) = await HuntAsync(alice, 1);
+            var target = scenes.TreasurePoint(point)!.Value;
+            await Gm("alice", $"!jump {target.Position.X.ToString(CultureInfo.InvariantCulture)} {target.Position.Z.ToString(CultureInfo.InvariantCulture)}");
+            await alice.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq
+            {
+                NpcUid = SceneService.TreasureUidPrefix | session.Role!.Id, InteractionId = 21070002,
+            });
+            await Next(alice, 83251, TreasureEventNotify.Parser, e => e.Type == ETreasureEventNum.Monster);
+            var cursor = session.Activities.ActivityRuntime.AdventureTreasure;
+            Assert.Equal(target.Scene, cursor.PendingMonsterScene);
+            var dug = world.AllUnits().OfType<Ro3Emu.Server.Maps.MonsterUnit>().Single(m => m.Uid == cursor.PendingMonsterUid);
+            await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() => scenes.RemoveTreasureMonsterAsync(dug)); // as a restart loses it
+
+            Ro3Emu.Server.Maps.MonsterUnit[] Again() => [.. world.AllUnits().OfType<Ro3Emu.Server.Maps.MonsterUnit>()
+                .Where(m => m.Template.NpcId == dug.Template.NpcId && m.Uid != dug.Uid && !m.Dead)];
+            await Gm("alice", "!warp 10100"); // Prontera: nothing comes back there
+            Assert.Empty(Again());
+            await Gm("alice", $"!warp {target.Scene}"); // its own map: it comes back where it was dug up
+            // Beside the dig spot (the warp lands at the map's arrival point, out of view), it is in sight.
+            await Gm("alice", $"!jump {target.Position.X.ToString(CultureInfo.InvariantCulture)} {target.Position.Z.ToString(CultureInfo.InvariantCulture)}");
+            await Next(alice, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser, view => view.Bases.Any(u => u.Uuid != (ulong)dug.Uid
+                && (long)u.Uuid == session.Activities.ActivityRuntime.AdventureTreasure.PendingMonsterUid));
+            var again = Assert.Single(Again());
+            Assert.Equal(target.Scene, again.WorldScene);
+            Assert.True(MonsterService.Distance(again.X, again.Z, target.Position.X, target.Position.Z) < 3);
+        }
+        finally { adventure.TreasureOutcomeForTest = null; }
+    }
+
     /// <summary>A dug elite carries its hunt point (custom data 105) and its kill answers ContinueDig.</summary>
     [ClientDataFact]
     public async Task ADugMonsterCarriesItsPointAndItsKillLetsTheHuntContinue()
