@@ -265,11 +265,7 @@ public sealed partial class SceneService(
     public async Task<bool> SceneLoadedAsync(GameSession s, SceneLoadedReq req)
     {
         log.LogInformation("{Account} loaded scene {Scene}", s.Account, req.SceneId);
-        if (RepeatedLoad(s, req))
-        {
-            await RepeatLoadAsync(s, req);
-            return true;
-        }
+        if (RepeatedLoad(s, req)) return await RepeatLoadAsync(s, req);
         // A reconnect's 1011 named the destination while it is still being prepared (its monsters, PlayerEntering), and
         // the client loaded it at once: the acknowledgment waits for the handoff to be ready (#812).
         if (s.Handoff is { Completing: false } early && !early.Prepared.Task.IsCompleted
@@ -402,13 +398,15 @@ public sealed partial class SceneService(
 
     /// <summary>Answers a repeated 30005 once, then sends the scene again as a reconnect does, under the same role and
     /// lifecycle reservations (inferred).</summary>
-    private async Task RepeatLoadAsync(GameSession s, SceneLoadedReq req)
+    private async Task<bool> RepeatLoadAsync(GameSession s, SceneLoadedReq req)
     {
         s.WorldState.ReloadGeneration = 0;
-        if (s.Role is not { } role) return;
+        if (s.Role is not { } role) return true;
         var lease = s.Attachment;
+        var channel = s.Channel;
         long generation = s.SceneGeneration;
         bool Current() => ReferenceEquals(s.Role, role) && ReferenceEquals(s.Attachment, lease) && lease?.Cancelled != true
+            && ReferenceEquals(s.Channel, channel)
             && s.SceneGeneration == generation && s.Handoff == null && !s.SceneLoading && !s.WorldState.SceneRecoveryRequired;
         await s.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedResp
         {
@@ -418,11 +416,12 @@ public sealed partial class SceneService(
             NameBoardMaxCount = req.NameBoardMaxCount,
             LodHighCount = req.LodHighCount,
         });
-        if (!Current()) return;
+        if (!Current()) return ReferenceEquals(s.Channel, channel);
         using var scope = s.Owners is { } owners
             ? await owners.EnterAsync("scene reload", Ownership.ReservationKey.Role(role.Id), Ownership.ReservationKey.Lifecycle(role.Id))
             : null;
         if (Current()) await ResyncAsync(s, Current);
+        return ReferenceEquals(s.Channel, channel); // a request of a connection that is gone publishes nothing
     }
 
     /// <summary>
