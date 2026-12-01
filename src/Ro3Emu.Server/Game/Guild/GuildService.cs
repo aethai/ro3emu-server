@@ -583,13 +583,8 @@ public sealed partial class GuildService(GameData data, GuildStore store, RoleSt
         return s.SendGameAsync(Recommend, resp);
     }
 
-    /// <summary>
-    /// An empty list that was only browsed (no search name) is answered as an empty success. The Join and Response tabs ask
-    /// for it as they open, so a guild-less player opening the Guild panel (the caravan's Go does) on a realm with no guild
-    /// to show got 464 "This guild no longer exists" beside the client's own "You have not joined a guild". The bridge
-    /// leaves the empty repeated field out and the DAL's ipairs over it only logs a Lua exception; AuctionService answers
-    /// an empty self list the same way. A search with no match keeps 464 (inferred).
-    /// </summary>
+    /// <summary>A browsed empty list (the Join and Response tabs ask as they open) succeeds empty, like AuctionService's self
+    /// list, instead of 464 "This guild no longer exists"; a search with no match keeps 464 (inferred).</summary>
     private static int EmptyListResult(int count, string searchName) =>
         count > 0 || searchName.Length == 0 ? 0 : ErrorCodes.GuildMissing;
 
