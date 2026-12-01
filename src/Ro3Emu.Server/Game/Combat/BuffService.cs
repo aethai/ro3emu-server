@@ -529,6 +529,16 @@ public sealed partial class BuffService : IGameTicker
         });
     }
 
+    /// <summary>Death, a scene change or a role switch ends a Lock skill's hold with the caster's skills; a loading scene
+    /// is refreshed on arrival.</summary>
+    internal Task EndCastHoldAsync(GameSession p)
+    {
+        if (p.Combat.CastWalkLockUntilMs == 0) return Task.CompletedTask;
+        if (!p.SceneLoading) return HoldWalkForCastAsync(p, 0);
+        p.Combat.CastWalkLockUntilMs = 0;
+        return Task.CompletedTask;
+    }
+
     public bool HasForbidden(GameSession p, int ordinal) => p.Combat.ForbiddenOrdinals.Contains(ordinal)
         || (p.Combat.ImmuneDeathOffer != null && ordinal == ForbiddenState.Damage)
         || (p.Combat.ImmuneRecoveryUntilMs > _loop.NowMs
