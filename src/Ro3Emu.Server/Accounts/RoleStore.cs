@@ -379,6 +379,10 @@ public sealed class RoleStore(AccountStore accounts)
     public Dictionary<long, byte[]> LoadTowerFirstPasses(long min, long max)
         => _accounts.ReadSync<Dictionary<long, byte[]>>(new TowerFirstPassReadPlan(min, max));
 
+    /// <summary>The same read off the loop: the 32807 query comes on every scene entry.</summary>
+    public Task<Dictionary<long, byte[]>> LoadTowerFirstPassesAsync(long min, long max)
+        => _accounts.ReadAsync<Dictionary<long, byte[]>>(new TowerFirstPassReadPlan(min, max));
+
     public byte[]? LoadSeasonTalent(long id) => LoadBlob(id, "season_talent");
 
     public byte[]? LoadSeasonPage(long id) => LoadBlob(id, "season_page");
