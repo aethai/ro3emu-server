@@ -84,13 +84,16 @@ public sealed class CoreMessages(
         }, runtimeOrigin: OwnedContinuation);
         routes.Map(MsgId.Heartbeat, "daily", RouteAdmission.Runtime, async session =>
         {
+            // The pong first: it answered only after the role's reservation and the realm-wide guild maintenance, so a
+            // player whose role was busy (or any guild member's) got no pong for seconds and the client dropped the
+            // connection ("Reconnecting to server").
+            await session.SendGameAsync(MsgId.Heartbeat, new Pong { ServerTimeMs = roleSessions.NowMs() });
             async Task OwnAsync() { await daily.ReconcileWindowsAsync(session); await dungeons.ReconcileAsync(session); }
             if (session.Owners is { } owners && session.Role is { } role)
                 await owners.RunSessionAsync("heartbeat",
                     [Ownership.ReservationKey.Role(role.Id), Ownership.ReservationKey.Lifecycle(role.Id)], session, OwnAsync);
             else await OwnAsync();
             await guilds.ReconcileOnHeartbeatAsync();
-            await session.SendGameAsync(MsgId.Heartbeat, new Pong { ServerTimeMs = roleSessions.NowMs() });
         }, runtimeOrigin: OwnedContinuation);
     }
 

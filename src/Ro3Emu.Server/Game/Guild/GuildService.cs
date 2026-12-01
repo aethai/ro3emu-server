@@ -1231,17 +1231,28 @@ public sealed partial class GuildService(GameData data, GuildStore store, RoleSt
 
     /// <summary>Persisted end times finish on login, heartbeat or next guild operation; restart does not lose progress.</summary>
     private long? _lastReconcileMs;
+    private bool _reconciling;
+    private const long ReconcileEveryMs = 5000;
 
-    /// <summary>The heartbeat trigger of <see cref="ReconcileAsync"/>, at most once per second realm-wide: every
-    /// player's ping ran the full scan of every guild (100 scans a second at 500 players).</summary>
+    /// <summary>The heartbeat trigger of <see cref="ReconcileAsync"/>, detached and at most every 5 seconds realm-wide:
+    /// every player's ping used to run the full scan of every guild (100 scans a second at 500 players).</summary>
     public Task ReconcileOnHeartbeatAsync()
     {
+        if (_reconciling || loop.Phase != GameLoopPhase.Accepting) return Task.CompletedTask;
         long nowMs = NowMs();
         // Null until the first heartbeat: the long.MinValue it used to start from overflowed nowMs - last into a
         // negative number, so the throttle skipped every heartbeat and finished buildings waited for a guild operation.
-        if (_lastReconcileMs is { } last && nowMs - last is >= 0 and < 1000) return Task.CompletedTask;
+        if (_lastReconcileMs is { } last && nowMs - last is >= 0 and < ReconcileEveryMs) return Task.CompletedTask;
         _lastReconcileMs = nowMs;
-        return ReconcileAsync();
+        // Detached: the maintenance reserves every guild and every member's role at once, so the heartbeat that
+        // triggered it waited for all of them; every 5 s is soon enough for applications, helpers and buildings.
+        loop.TrackRuntimeDetached("guild reconcile", async () =>
+        {
+            _reconciling = true;
+            try { await ReconcileAsync(); }
+            finally { _reconciling = false; }
+        });
+        return Task.CompletedTask;
     }
 
     /// <summary>Realm-wide guild maintenance: expired applications/helpers, finished buildings.</summary>
