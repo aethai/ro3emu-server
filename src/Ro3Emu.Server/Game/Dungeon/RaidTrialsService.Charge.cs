@@ -25,15 +25,6 @@ namespace Ro3Emu.Server.Game;
 /// </summary>
 public sealed partial class RaidTrialsService
 {
-    /// <summary>A charge down an open lane ends this far short of the marked player, and one a trial object blocks ends
-    /// this far in front of it (inferred: the boss's body).</summary>
-    private const float ChargeStopShort = 1.5f;
-    /// <summary>How far off the lane's line a trial object still stops the charge (inferred: the stone pillars' bodies).</summary>
-    private const float ChargeBlockerRadius = 1.5f;
-    /// <summary>The warning rectangle's length (EffectData 4391921 m_fLength 100): the farthest a charge goes.</summary>
-    private const float ChargeMaxLength = 100;
-    /// <summary>Slack at the lane's far end, so the marked player at its end is in it whatever the rounding.</summary>
-    private const float ChargeReachSlack = 0.25f;
     /// <summary>Custom data Battle_TwoTargetLine (Lua_CustomDataDefine): the lines a unit draws to others.</summary>
     internal const long TwoTargetLine = 64;
 
@@ -123,25 +114,6 @@ public sealed partial class RaidTrialsService
         await TrialOutcomeAsync(a, run, run.Trial.Fail with { Who = Who.Failing }, caught, fighters, 1);
     }
 
-    /// <summary>The lane from the boss toward (x, z): its direction and how far the boss runs, short of the player or of
-    /// the first trial object on the lane's line. Null when the player stands on the boss.</summary>
-    internal static (float Ux, float Uz, float Stop)? ChargeLane(IEnumerable<TrialUnit> objects, float bossX, float bossZ,
-        float x, float z)
-    {
-        float dx = x - bossX, dz = z - bossZ, length = MathF.Sqrt(dx * dx + dz * dz);
-        if (length < 0.5f) return null;
-        float ux = dx / length, uz = dz / length;
-        float stop = Math.Min(ChargeMaxLength, length) - ChargeStopShort;
-        foreach (var o in objects.Where(o => !o.Gone && !o.Pickup))
-        {
-            float ox = o.Unit.X - bossX, oz = o.Unit.Z - bossZ;
-            float along = ox * ux + oz * uz, across = MathF.Abs(ox * uz - oz * ux);
-            if (along > 0 && along - ChargeBlockerRadius < stop + ChargeStopShort && across <= ChargeBlockerRadius)
-                stop = Math.Min(stop, along - ChargeBlockerRadius - ChargeStopShort);
-        }
-        return (ux, uz, Math.Max(0, stop));
-    }
-
     // ---- objects that walk to the boss ----
 
     /// <summary>A walking object's template and orders: it never fights, and it walks to the boss at the pace that gets
@@ -204,8 +176,9 @@ public sealed partial class RaidTrialsService
         return shares;
     }
 
-    /// <summary>The boss's lines to its living walking objects (their <c>tether</c> effect), sent when they change; an
-    /// empty list (the trial over) takes them all away.</summary>
+    /// <summary>The boss's lines to its living walking objects (their <c>tether</c> effect) and between linked players
+    /// still up and here (keyed by the first's role), sent when they change; an empty list (the trial over) takes them all
+    /// away.</summary>
     internal async Task SyncTethersAsync(TrialRun run, bool clear = false)
     {
         var boss = run.Boss;
@@ -213,6 +186,13 @@ public sealed partial class RaidTrialsService
         if (!clear)
             foreach (var o in run.Objects.Where(o => !o.Gone && o.Spec.Tether > 0 && o.Unit is MonsterUnit { Dead: false, Hp: > 0 }))
                 lines.AddRange([o.Unit.Uid, o.Unit.Uid, o.Spec.Tether, boss.Uid]);
+        if (!clear && run.Trial.Link is { } link)
+            foreach (var pair in run.Pairs.Where(p => Linked(run, p)))
+            {
+                // A new key for the stretched line: the client redraws a line only when its key is new (ProcessLineData).
+                bool red = _loop.NowMs < pair.RedMs && link.Stretched > 0;
+                lines.AddRange([red ? -RoleOf(pair.A) : RoleOf(pair.A), RoleOf(pair.B), red ? link.Stretched : link.Line, RoleOf(pair.A)]);
+            }
         var held = boss.CustomData.FirstOrDefault(c => c.Id == TwoTargetLine);
         if (held == null && lines.Count == 0 || held != null && held.CustomParam.ListLongParam.SequenceEqual(lines)) return;
         var value = new CustomData

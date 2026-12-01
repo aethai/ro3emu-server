@@ -25,14 +25,6 @@ public sealed partial class RaidTrialsService
 {
     // ---- hunting objects ----
 
-    /// <summary>A hunting object's place now, on its walk under way (its velocity in metres per second of the server's
-    /// clock).</summary>
-    internal static (float X, float Z) HuntPosition(TrialUnit o, long now)
-    {
-        float ms = Math.Clamp(now, o.StartMs, o.EndMs) - o.StartMs;
-        return (o.FromX + o.DirX * ms / 1000, o.FromZ + o.DirZ * ms / 1000);
-    }
-
     /// <summary>Deals the hunting objects their players in turn and starts their first walk.</summary>
     private async Task StartHuntsAsync(Attempt a, TrialRun run, GameSession[] fighters)
     {
@@ -77,23 +69,6 @@ public sealed partial class RaidTrialsService
         o.Unit.Face = MonsterService.Angle(x, z, tx, tz);
         var move = HuntMove(o, now);
         await _world.MoveUnitAsync(o.Unit, new MovementChangeNtf { Uid = o.Unit.Uid, TransType = MovementTransitionType.MoveTransNormal, MovementInfo = move });
-    }
-
-    /// <summary>The rest of a hunting object's walk from where it is now (also what a viewer arriving now is sent).</summary>
-    private static MovementInfo HuntMove(TrialUnit o, long now)
-    {
-        var (x, z) = HuntPosition(o, now);
-        long left = Math.Max(0, o.EndMs - now);
-        float speed = MathF.Sqrt(o.DirX * o.DirX + o.DirZ * o.DirZ);
-        var move = new MovementInfo { Pos = new Vec3 { X = x, Y = o.Unit.Y, Z = z }, ServerTime = now, Face = o.Unit.Face };
-        if (left > 0 && speed > 0)
-        {
-            move.MoveType = MovementType.MoveTypeWalk;
-            move.MoveDuration = (int)left;
-            move.MovementWalk = new MovementWalk { Dir = o.Unit.Face, Speed = speed, Acc = 0, EndHeight = o.Unit.Y };
-        }
-        if (o.Unit is SceneActorUnit actor) actor.ActiveMove = move;
-        return move;
     }
 
     /// <summary>Each tick: the hunting objects move on (a new walk when their turn comes, unless the window is closing),

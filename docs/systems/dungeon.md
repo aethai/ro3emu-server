@@ -108,6 +108,11 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   or NPC 0: a point nobody sees) draws `lanes` `warnEffect` rectangles out of itself `warnMs` before `atMs`; at `atMs` it
   is gone and a flyer `npc` stands on each lane, judged as sweeping it (`length` x `width`) in `ms`; the objects burst `gapMs` apart in the order placed. A sweeping object's `waves` (`count`, `everyMs`, `crossMs`) draws its places again every `everyMs`, each wave sweeping across in `crossMs` and gone after. A sweep catches a player its body passed over (relative to the player) since the last
   tick, so a fast flyer cannot skip a player.
+  A trial's `pull` draws every player farther than `stopMetres` from the boss to that distance in front of it `atMs`
+  into the window, on the displacement `effect`. Its `link` ties the marked players in pairs as drawn (an odd one stays
+  free) with the `line` effect (custom data 64 Battle_TwoTargetLine, keyed by the first player); a pair farther apart
+  than `metres` is drawn together, each to `gap` from their midpoint on `effect`, the line shown as `stretched` (under a
+  new key: the client redraws a line only for a new key) for `stretchedMs`, and again only `againMs` after the pull.
 - Rules judged when the window closes: per player `stand` (inside an object, of your colour), `avoid` (outside every
   object's circle or lane), `shelter` (behind an object as seen from the boss), `guard` (a marked player with a carrier
   beside), `spread` (a marked player with nobody beside); for the party `occupy` (every object at once), `collect`
@@ -230,12 +235,15 @@ placement has its reason in the json (`why`, `evidence`, `guessed`).
   charge across in 8 s and the two zones burst 6 s apart; 50% to those caught. Inferred: all lanes, widths, timing, damage and the push's length.
 - Maya (five-player raid, Ant Hell 3120501; easy 4340005, normal 4340000): **Quicksand** (tip 5201 'Quicksand will strike
   in ${1} seconds! Hide behind a stone pillar', 10 s; guide 1050502): 35 s in and every 70 s Maya holds (New Ultimate
-  4342601) while one stone pillar 4340006 per player (two to four) rises at the diagonal points 32-35, 14 m out; a player
-  not in a pillar's shadow (2 m either side, 6 m deep, as seen from Maya) takes 50%. **Petrify Mist** (guide 1050503;
-  4342301): 55 s in and every 70 s a mist circle 4340015 lands under every player; still within 4 m after 4 s: 30% and
-  Petrify 4340301 (3 s). **Sandstorm meteors** (tips 5202 and 5203, 8 s): at 40% HP the same shelter with the pillars at
-  the row points 36, 37, 40, 41 (4343401). Inferred: timing, shadow size, damage; the pull to the centre and Silk Spit's
-  link (guide 1050501) are not reproduced: the link's pull is a server-side movement the client data does not describe.
+  4342601) while one stone pillar 4340006 per player (two to four) rises at the diagonal points 32-35, 14 m out; 1 s in
+  every player is drawn to 5 m from her (guide 'Maya first pulls players back to the center'; the displacement 4340810 of
+  her older quicksand show 43408); a player not in a pillar's shadow (2 m either side, 6 m deep, as seen from Maya) when
+  it ends takes 50%. **Petrify Mist** (guide 1050503; 4342301): 55 s in and every 70 s a mist circle 4340015 lands under
+  every player; still within 4 m after 4 s: 30% and Petrify 4340301 (3 s). **Silk Spit** (guide 1050501; 4340601): 70 s in
+  and every 80 s four random players (Player Link 4340201, only those tied) are tied in pairs for 20 s by the silk line 4349903; a pair
+  more than 8 m apart is drawn together on 4340810, its line red (4349904) for 0.4 s. **Sandstorm meteors** (tips 5202
+  and 5203, 8 s): at 40% HP the same pull and shelter with the pillars at the row points 36, 37, 40, 41 (4343401).
+  Inferred: timing, shadow size, damage, how close the pull stops, the link's distance and where a pair is drawn to.
 - Osiris (five-player raid, Pyramid 3120601; easy 4360004, normal 4360000): **Dark Pulse** (tip 5003 'Dark Pulse will be
   unleashed in ${1} seconds! Use Dark Pulse to destroy the Horongs!', 20 s; guide 1050601/1050602): 25 s in and every 60 s
   one Horong 4360006 per player (two to four) stands at random points of 58-63/65-73; every 4 s Osiris aims a Dark Pulse

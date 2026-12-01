@@ -235,7 +235,25 @@ public sealed partial class ReconstructedDungeons
 
         /// <summary>The boss takes no damage while the trial runs (Baphomet at 20% HP, 4314474).</summary>
         public bool Invulnerable { get; init; }
+
+        /// <summary>The boss draws the players in (Maya's Quicksand Storm, guide 1050502 "Maya first pulls players back to
+        /// the center").</summary>
+        public TrialPull? Pull { get; init; }
+
+        /// <summary>The marked players are tied together in pairs (Maya's Silk Spit, guide 1050501).</summary>
+        public TrialLink? Link { get; init; }
     }
+
+    /// <summary>A pull: <paramref name="AtMs"/> into the window every player farther than <paramref name="StopMetres"/>
+    /// from the boss is drawn to that distance in front of it, on the displacement <paramref name="Effect"/>.</summary>
+    public sealed record TrialPull(int AtMs, float StopMetres, int Effect);
+
+    /// <summary>A link: the marked players, in pairs as they were drawn, are joined by the line <paramref name="Line"/>
+    /// (custom data 64 Battle_TwoTargetLine) for the window. A pair farther apart than <paramref name="Metres"/> is drawn
+    /// together (each to <paramref name="Gap"/> m from their midpoint, on the displacement <paramref name="Effect"/>), its
+    /// line shown as <paramref name="Stretched"/> for <paramref name="StretchedMs"/>; again only <paramref name="AgainMs"/>
+    /// after the pull ends.</summary>
+    public sealed record TrialLink(float Metres, int Line, int Stretched, int StretchedMs, int Effect, float Gap, int AgainMs);
 
     /// <summary>
     /// A boss skill during a trial's window, every <paramref name="EveryMs"/> at a random player: cast from the boss's set,
@@ -356,6 +374,9 @@ public sealed partial class ReconstructedDungeons
             Charge = t.TryGetProperty("charge", out var charge) ? new TrialCharge(charge.GetProperty("skill").GetInt64(),
                 Int(charge, "warnEffect"), Int(charge, "aimMs"), Int(charge, "atMs"), Int(charge, "gapMs")) : null,
             Invulnerable = boss.ValueKind == JsonValueKind.Object && Bool(boss, "invulnerable"),
+            Pull = t.TryGetProperty("pull", out var pull) ? new TrialPull(Int(pull, "atMs"), Float(pull, "stopMetres"), Int(pull, "effect")) : null,
+            Link = t.TryGetProperty("link", out var link) ? new TrialLink(Float(link, "metres"), Int(link, "line"), Int(link, "stretched"),
+                Int(link, "stretchedMs"), Int(link, "effect"), Float(link, "gap"), Int(link, "againMs")) : null,
         };
         if (trial.WindowMs <= 0 || trial.FirstMs <= 0 && trial.Hp.Count == 0 || trial.EveryMs is > 0 and < 10000)
             throw new InvalidOperationException($"Raid trial '{trial.Name}' has no window or no start.");
@@ -374,6 +395,10 @@ public sealed partial class ReconstructedDungeons
             || charges.AimMs is < 0 || charges.AimMs > charges.AtMs || trial.Marks > 1 && charges.GapMs <= charges.AtMs
             || charges.AtMs + (trial.Marks - 1) * charges.GapMs >= trial.WindowMs))
             throw new InvalidOperationException($"Charge trial '{trial.Name}' needs marks, a width and charges inside its window.");
+        if (trial.Pull is { } pl && (pl.AtMs < 0 || pl.AtMs >= trial.WindowMs || pl.StopMetres <= 0 || pl.Effect <= 0)
+            || trial.Link is { } l && (trial.Marks < 2 || l.Metres <= 0 || l.Line <= 0 || l.Effect <= 0 || l.Gap <= 0 || l.Gap * 2 >= l.Metres
+                || l.AgainMs < 0 || l.StretchedMs < 0))
+            throw new InvalidOperationException($"Raid trial '{trial.Name}' pulls or links without a distance, an effect or two marks.");
         return trial;
     }
 

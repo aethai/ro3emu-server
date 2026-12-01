@@ -153,6 +153,15 @@ public sealed class RaidTrialTests : IAsyncLifetime
                         }
                         foreach (long skill in trial.Breakers.Concat(trial.Casts.Select(c => c.Skill)))
                             Assert.True(book?.Skills.Any(k => k.Id == skill) == true, $"{where}: {skill} is not in the boss's set");
+                        if (trial.Pull is { } pull) // a displacement, or the client moves nobody (LC_PerformEffect_Agent.SkillStartMove)
+                            Assert.True(CombatService.MovementEffectById(data, pull.Effect).Id == pull.Effect, $"{where}: pull effect {pull.Effect}");
+                        if (trial.Link is { } link)
+                        {
+                            Assert.True(CombatService.MovementEffectById(data, link.Effect).Id == link.Effect, $"{where}: link effect {link.Effect}");
+                            var lineEffects = data.SkillTemplateTable("Lua_Config_EffectData");
+                            Assert.All(new[] { link.Line, link.Stretched }.Where(e => e > 0),
+                                e => Assert.True(lineEffects.ContainsKey(e.ToString(CultureInfo.InvariantCulture)), $"{where}: link line {e}"));
+                        }
                         foreach (var o in trial.Objects)
                         {
                             Assert.True(o.Npcs.Count == 1 || o.Npcs.Count == trial.Colors.Count, $"{where}: one NPC per colour");
@@ -228,6 +237,28 @@ public sealed class RaidTrialTests : IAsyncLifetime
         var o = new TrialUnit { Unit = unit, Spec = flyer, SweepStartMs = 1000, SweepEndMs = 2000, Travelled = 17.5f };
         Assert.True(DungeonService.InTrialArea(o, 6, 17.5f, 1.9f)); // half way down its lane (90 degrees: +x)
         Assert.False(DungeonService.InTrialArea(o, 6, 17.5f, 2.1f));
+    }
+
+    // Silk Spit ties the marked players in pairs as drawn (an odd one free); a pair is stretched past the link's distance.
+    [Fact]
+    public void MarkedPlayersAreTiedInPairsAndAPairStretchesPastItsDistance()
+    {
+        GameSession At(float x, float z)
+        {
+            var p = new GameSession(null!, null!);
+            (p.Position.X, p.Position.Z) = (x, z);
+            return p;
+        }
+        GameSession[] five = [At(0, 0), At(3, 4), At(0, 0), At(0, 9), At(1, 1)];
+        var pairs = RaidTrialGeometry.PairUp(five);
+        Assert.Equal(2, pairs.Count); // the fifth stays free
+        Assert.Same(five[0], pairs[0].A);
+        Assert.Same(five[1], pairs[0].B);
+        Assert.Same(five[3], pairs[1].B);
+        Assert.Empty(RaidTrialGeometry.PairUp([five[0]]));
+        Assert.False(RaidTrialGeometry.Stretched(pairs[0], 5)); // 5 m apart: at the limit
+        Assert.True(RaidTrialGeometry.Stretched(pairs[0], 4.9f));
+        Assert.True(RaidTrialGeometry.Stretched(pairs[1], 8));
     }
 
     // A sweep catches a player its body passed over, not one who keeps behind it and steps onto ground it cleared.
@@ -309,23 +340,23 @@ public sealed class RaidTrialTests : IAsyncLifetime
             Spec = spec,
         };
         // Open lane: 20 m to the player, the boss stops 1.5 m short.
-        var (ux, uz, stop) = RaidTrialsService.ChargeLane([Pillar(10, 30)], 0, 0, 0, 20)!.Value;
+        var (ux, uz, stop) = RaidTrialGeometry.ChargeLane([Pillar(10, 30)], 0, 0, 0, 20)!.Value;
         Assert.Equal((0f, 1f), (ux, uz));
         Assert.Equal(18.5f, stop, 3);
         Assert.True(RaidTrialGeometry.InChargeLane(0, 0, ux, uz, stop + 1.5f, 6, 2.9f, 20)); // the player, and beside her
         Assert.False(RaidTrialGeometry.InChargeLane(0, 0, ux, uz, stop + 1.5f, 6, 3.1f, 20));
         Assert.False(RaidTrialGeometry.InChargeLane(0, 0, ux, uz, stop + 1.5f, 6, 0, -1)); // behind the boss
         // A pillar 12 m out on the lane's line (its body within 1.5 m of it): he stops 3 m in front of its centre.
-        Assert.Equal(9f, RaidTrialsService.ChargeLane([Pillar(0, 12)], 0, 0, 0, 20)!.Value.Stop, 3);
-        Assert.Equal(9f, RaidTrialsService.ChargeLane([Pillar(1.4f, 12), Pillar(-1, 16)], 0, 0, 0, 20)!.Value.Stop, 3);
+        Assert.Equal(9f, RaidTrialGeometry.ChargeLane([Pillar(0, 12)], 0, 0, 0, 20)!.Value.Stop, 3);
+        Assert.Equal(9f, RaidTrialGeometry.ChargeLane([Pillar(1.4f, 12), Pillar(-1, 16)], 0, 0, 0, 20)!.Value.Stop, 3);
         // Beyond the player, behind the boss, or beside the line (even inside the red lane's 6 m): no cover.
-        Assert.Equal(18.5f, RaidTrialsService.ChargeLane([Pillar(0, 25), Pillar(0, -5), Pillar(2, 10), Pillar(4.4f, 12)], 0, 0, 0, 20)!.Value.Stop, 3);
+        Assert.Equal(18.5f, RaidTrialGeometry.ChargeLane([Pillar(0, 25), Pillar(0, -5), Pillar(2, 10), Pillar(4.4f, 12)], 0, 0, 0, 20)!.Value.Stop, 3);
         // A player hiding 3 m behind the pillar is past where he stops.
-        var (_, _, blocked) = RaidTrialsService.ChargeLane([Pillar(0, 12)], 0, 0, 0, 15)!.Value;
+        var (_, _, blocked) = RaidTrialGeometry.ChargeLane([Pillar(0, 12)], 0, 0, 0, 15)!.Value;
         Assert.False(RaidTrialGeometry.InChargeLane(0, 0, 0, 1, blocked + 1.5f + 0.25f, 6, 0, 15));
-        Assert.Null(RaidTrialsService.ChargeLane([], 0, 0, 0.1f, 0.1f));
+        Assert.Null(RaidTrialGeometry.ChargeLane([], 0, 0, 0.1f, 0.1f));
         // A diagonal lane still takes in the player standing at its end (the reach's rounding slack).
-        var (dx, dz, diagonal) = RaidTrialsService.ChargeLane([], 0, 0, 3, 3)!.Value;
+        var (dx, dz, diagonal) = RaidTrialGeometry.ChargeLane([], 0, 0, 3, 3)!.Value;
         Assert.True(RaidTrialGeometry.InChargeLane(0, 0, dx, dz, diagonal + 1.5f + 0.25f, 6, 3, 3));
     }
 
@@ -953,9 +984,9 @@ public sealed class RaidTrialTests : IAsyncLifetime
             Unit = new SceneActorUnit { Uid = 1, SceneEntry = 1, X = 0, Z = 0, Face = 0, NpcId = 1, Point = 0, EntityType = 10, Camp = 0, Name = "" },
             Spec = spec, FromX = 10, FromZ = 20, DirX = 0, DirZ = 4, StartMs = 1000, EndMs = 3000,
         };
-        Assert.Equal((10f, 20f), RaidTrialsService.HuntPosition(spotlight, 500)); // not set out yet
-        Assert.Equal((10f, 24f), RaidTrialsService.HuntPosition(spotlight, 2000));
-        Assert.Equal((10f, 28f), RaidTrialsService.HuntPosition(spotlight, 9000)); // the walk is over: it waits there
+        Assert.Equal((10f, 20f), RaidTrialGeometry.HuntPosition(spotlight, 500)); // not set out yet
+        Assert.Equal((10f, 24f), RaidTrialGeometry.HuntPosition(spotlight, 2000));
+        Assert.Equal((10f, 28f), RaidTrialGeometry.HuntPosition(spotlight, 9000)); // the walk is over: it waits there
     }
 
     // Golden Thief Bug: a wormhole takes the player to the next one; a storm sweeps its lane and hits whom it reaches on the
@@ -1102,6 +1133,82 @@ public sealed class RaidTrialTests : IAsyncLifetime
         await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4330006, 4);
     }
 
+    // Maya's Silk Spit with five players: four are tied in two pairs by the silk line; a pair pulled apart is drawn together
+    // on 4340810 and its line turns red; the trial's end takes the lines away.
+    [ClientDataFact]
+    public async Task MayasSilkSpitTiesPairsAndDrawsAStretchedPairTogether()
+    {
+        var bots = new List<BotClient>(5);
+        try
+        {
+            foreach (string name in RaidNames.Take(5))
+            {
+                var bot = await InWorld(name);
+                await Gm(bot, "!lvl 99");
+                bots.Add(bot);
+            }
+            var alice = bots[0];
+            await alice.SendGameAsync(TeamService.TeamCreate, new TeamCreateReq { TeamType = TeamType.Five });
+            Assert.Equal(0, (await Next(alice, TeamService.TeamCreate, TeamCreateResp.Parser)).Result);
+            foreach (var member in bots.Skip(1))
+            {
+                await alice.SendGameAsync(TeamService.TeamInvite, new InviteIntoTeamReq { Guid = (long)member.Self!.Uuid });
+                Assert.Equal(0, (await Next(alice, TeamService.TeamInvite, InviteIntoTeamResp.Parser)).Result);
+                var invite = await Next(member, TeamService.TeamNotifyInvitee, NotifyInvitee.Parser);
+                await member.SendGameAsync(TeamService.TeamInviteeResp, new InviteeResp
+                { TeamId = invite.TeamTotalSimpleInfo.Info.TeamId, IsAgree = true, InviteGuid = (long)alice.Self!.Uuid });
+                Assert.Equal(0, (await Next(member, TeamService.TeamInviteeResp, InviteeRespResp.Parser)).Result);
+            }
+            await alice.SendGameAsync(DungeonService.Enter, Request(50102, 2, 3120501));
+            Assert.Equal(0, (await Next(alice, DungeonService.Enter, EnterDungeonRsp.Parser)).Result);
+            foreach (var member in bots.Skip(1))
+            {
+                await member.SendGameAsync(DungeonService.Confirm, new ConfirmTeamDungeonReq { IsAgree = true });
+                Assert.Equal(0, (await Next(member, DungeonService.Confirm, ConfirmTeamDungeonRsp.Parser)).Result);
+            }
+            long instance = await Load(alice, 3120501);
+            foreach (var member in bots.Skip(1)) await Load(member, 3120501);
+            var maya = await BossIn(instance, 4340005);
+            await OnLoop(async () =>
+            {
+                maya.Template = maya.Template with { Atk = 1, Matk = 1 };
+                foreach (var bot in bots)
+                    await Service<SceneService>().TeleportInMapAsync(Session(bot), new MapPoint(maya.X + 3, maya.Y, maya.Z, maya.Face));
+                Service<MonsterService>().Engage(maya, Session(alice));
+            });
+
+            await Gm(alice, "!raidtrial 2");
+            var tied = await Next(alice, WorldCoreService.CustomChange, CustomDataChange.Parser,
+                c => c.EntityId == maya.Uid && c.CustomDatas.Any(d => d.Id == 64 && d.CustomParam.ListLongParam.Count == 8));
+            var lines = tied.CustomDatas.Single(d => d.Id == 64).CustomParam.ListLongParam;
+            Assert.Equal([4349903L, 4349903L], [lines[2], lines[6]]); // two pairs, each a silk line
+            var pairs = await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Session(alice).DungeonAttempt!.Raid!.Active!.Pairs
+                .Select(p => (p.A, p.B)).ToArray()));
+            Assert.Equal(2, pairs.Length);
+
+            // One of the first pair walks 15 m off: both are drawn together, their line red for a moment.
+            var (a, b) = pairs[0];
+            float mx = b.Position.X + 7.5f, mz = b.Position.Z; // where they are drawn to: half way
+            await OnLoop(() => Service<SceneService>().TeleportInMapAsync(a, new MapPoint(mx + 7.5f, b.Position.Y, mz, 0)));
+            foreach (var who in new[] { a, b }) // both are drawn, each to 1 m from their midpoint
+            {
+                var drawn = await Next(alice, CombatService.SkillMove, SkillStartMoveNotify.Parser,
+                    m => m.EffectId == 4340810 && (long)m.EntityID == who.Role!.Id);
+                Assert.Equal(1, MonsterService.Distance(drawn.EndPos.X, drawn.EndPos.Z, mx, mz), 0.3);
+            }
+            await Next(alice, WorldCoreService.CustomChange, CustomDataChange.Parser,
+                c => c.EntityId == maya.Uid && c.CustomDatas.Any(d => d.Id == 64 && d.CustomParam.ListLongParam.Contains(4349904)));
+
+            await Gm(alice, "!raidtrial stop");
+            await Next(alice, WorldCoreService.CustomChange, CustomDataChange.Parser,
+                c => c.EntityId == maya.Uid && c.CustomDatas.Any(d => d.Id == 64 && d.CustomParam.ListLongParam.Count == 0));
+        }
+        finally
+        {
+            foreach (var bot in bots) await bot.DisposeAsync();
+        }
+    }
+
     /// <summary>Walks a player into an object's shadow: <paramref name="metres"/> past it as seen from the boss.</summary>
     private Task WalkBehind(BotClient bot, WorldUnit cover, MonsterUnit boss, float metres)
     {
@@ -1116,15 +1223,25 @@ public sealed class RaidTrialTests : IAsyncLifetime
         await using var alice = await InWorld("Alice");
         var (instance, maya) = await RaidFight(alice, 50102, 2, 3120501, 4340005);
         long max = MaxHp(alice);
+        // 15 m out, she is drawn back to 5 m from Maya first (4340810).
+        await OnLoop(() => Service<SceneService>().TeleportInMapAsync(Session(alice), new MapPoint(maya.X + 15, maya.Y, maya.Z, 0)));
         await Gm(alice, "!raidtrial 1");
         await Tip(alice, 5201);
+        var pulled = await Next(alice, CombatService.SkillMove, SkillStartMoveNotify.Parser, m => m.EntityID == (ulong)alice.Self!.Uuid);
+        Assert.Equal(4340810, pulled.EffectId);
+        Assert.Equal(5, MonsterService.Distance(pulled.EndPos.X, pulled.EndPos.Z, maya.X, maya.Z), 0.5);
         var pillars = await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4340006, 2);
         Assert.Equal(2, pillars.Length); // at least two
         await WalkBehind(alice, pillars[0], maya, 3);
         await UntilGone(instance, 4340006);
         NoHitOf(alice, 4342601);
 
+        // Silk Spit alone: skipped (skill 4340601 "When only 1 remains, this mechanic is skipped"), no trial starts.
         await Gm(alice, "!raidtrial 2");
+        Assert.Null(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Session(alice).DungeonAttempt!.Raid!.Active)));
+        Assert.Equal(0, await BuffOf(alice, [4340201]));
+
+        await Gm(alice, "!raidtrial 3");
         Assert.Single(await UntilInRoom<SceneActorUnit>(instance, u => u.NpcId == 4340015)); // under her
         Assert.Equal(max * 30 / 100, (await MechanicHit(alice, 4342301)).Dsts.Single().Damage);
         await UntilBuff(alice, 4340301); // Petrify

@@ -86,6 +86,7 @@ public sealed partial class RaidTrialsService
                 await TrialApproachesAsync(a, run);
                 await TrialHuntsAsync(a, run);
                 await TrialSpinsAsync(a, run);
+                await TrialLinksAsync(a, run);
                 return;
             }
             await NextTrialAsync(a, raid, boss, now);
@@ -133,6 +134,11 @@ public sealed partial class RaidTrialsService
             int threshold = trial.Hp.Where(h => AtOrBelow(boss, h) && !raid.HpFired.Contains((i, h))).DefaultIfEmpty(-1).Max();
             if (threshold < 0 && now < raid.NextDueMs[i]) continue;
             if (Fighters(a).Length == 0) return; // nobody to face it: tried again next tick
+            if (trial.Link != null && Fighters(a).Length < 2) // skipped alone (skill 4340601): the next one may go
+            {
+                raid.NextDueMs[i] = trial.EveryMs > 0 ? now + PacedMs(trial.EveryMs) : long.MaxValue;
+                continue;
+            }
             // A threshold passes every higher one of the same trial too: one big hit does not queue them up.
             foreach (int h in trial.Hp.Where(h => AtOrBelow(boss, h))) raid.HpFired.Add((i, h));
             await StartTrialAsync(a, raid, i, boss);
@@ -150,7 +156,7 @@ public sealed partial class RaidTrialsService
     {
         var trial = raid.Script.Trials[index];
         var fighters = Fighters(a);
-        if (fighters.Length == 0) return false;
+        if (fighters.Length == 0 || trial.Link != null && fighters.Length < 2) return false;
         long now = _loop.NowMs, window = PacedMs(trial.WindowMs);
         var run = new TrialRun { Trial = trial, Index = index, Boss = boss, StartedAtMs = now, EndsAtMs = now + window, Players = fighters.Length };
         raid.ReplayGeneration++;
@@ -173,14 +179,18 @@ public sealed partial class RaidTrialsService
                 await SetColorAsync(order[i], trial, color, (int)window + 2000, boss.Uid);
             }
         }
-        // Marks: random players (a trap, a target).
-        foreach (var marked in fighters.OrderBy(_ => Random.Shared.Next()).Take(Math.Min(trial.Marks, fighters.Length)))
+        // Marks: random players (a trap, a target); a link ties them in pairs as drawn and marks only the tied.
+        var drawn = fighters.OrderBy(_ => Random.Shared.Next()).Take(Math.Min(trial.Marks, fighters.Length)).ToArray();
+        if (trial.Link != null) drawn = [.. drawn.Take(drawn.Length / 2 * 2)];
+        foreach (var marked in drawn)
         {
             run.Marked.Add(marked.Role!.Id);
             if (trial.MarkBuff > 0) await _buffs.AddAsync(marked, trial.MarkBuff, (int)window + 1000, boss.Uid);
         }
+        if (trial.Link != null) run.Pairs.AddRange(PairUp(drawn));
         await PlaceTrialObjectsAsync(a, run, fighters, colorOf);
-        if (trial.Objects.Any(o => o.Tether > 0)) await SyncTethersAsync(run);
+        if (trial.Objects.Any(o => o.Tether > 0) || run.Pairs.Count > 0) await SyncTethersAsync(run);
+        if (trial.Pull is { } pull) TrialLater(a, pull.AtMs, () => PullInAsync(a, run, pull));
 
         int count = run.Objects.Count(o => !o.Pickup);
         var tips = trial.TipByCount.TryGetValue(count, out int byCount) ? [byCount] : trial.Tips;
@@ -343,26 +353,6 @@ public sealed partial class RaidTrialsService
             if (run.Trial.Rule == Rule.Compose && run.Trial.Replay is { Pool.Count: > 0 } composeReplay && a.Raid != null)
                 a.Raid.ReplayOffset = (replayOffset + drawn.Count) % composeReplay.Pool.Count;
         }
-    }
-
-    /// <summary>The places an object spec names, in the map's coordinates, each moved <c>Inward</c> toward the boss.</summary>
-    private static List<MapPoint> TrialPlaces(MapWorld map, ReconstructedDungeons.TrialPlace place, MonsterUnit boss,
-        GameSession[] fighters, HashSet<long> marked)
-    {
-        var raw = new List<MapPoint>();
-        foreach (long id in place.Points) if (map.Points.TryGetValue(id, out var p)) raw.Add(p);
-        foreach (long id in place.Regions) if (map.Regions.TryGetValue(id, out var r)) raw.Add(new MapPoint(r.X, r.Y, r.Z, r.Direction));
-        if (place.Group != 0 && map.DungeonGroups.TryGetValue(place.Group, out var group))
-            raw.AddRange(group.Select(p => new MapPoint(p.X, p.Y, p.Z, p.Face)));
-        if (place.AtBoss) raw.Add(new MapPoint(boss.X, boss.Y, boss.Z, boss.Face));
-        foreach (var p in fighters)
-            if (place.OnPlayers || place.OnMarked && marked.Contains(p.Role!.Id))
-            {
-                var (x, z) = Where(p); // under them now, not at their last walk report
-                raw.Add(new MapPoint(x, p.Position.Y, z, p.Face));
-            }
-        return place.Inward <= 0 ? raw
-            : [.. raw.Select(p => new MapPoint(p.X + (boss.X - p.X) * place.Inward, p.Y, p.Z + (boss.Z - p.Z) * place.Inward, p.Face))];
     }
 
     /// <summary>A place an object stands for without being shown (NPC 0, a burst's origin): never added to the room.</summary>
@@ -569,7 +559,7 @@ public sealed partial class RaidTrialsService
             boss.Invulnerable = false;
             if (bossFights) ArmGuard(raid, boss);
         }
-        if (trial.Objects.Any(o => o.Tether > 0)) await SyncTethersAsync(run, clear: true);
+        if (trial.Objects.Any(o => o.Tether > 0) || run.Pairs.Count > 0) await SyncTethersAsync(run, clear: true);
         foreach (var o in run.Objects)
         {
             if (o.Unit is MonsterUnit m) _trialMonsters.TryRemove(m.Uid, out _);
@@ -656,6 +646,7 @@ public sealed partial class RaidTrialsService
         }
         if (!int.TryParse(args[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) || n < 1 || n > raid.Script.Trials.Count)
             throw new ArgumentException($"list | 1-{raid.Script.Trials.Count} | stop");
+        if (raid.Script.Trials[n - 1].Link != null && Fighters(a).Length < 2) throw new ArgumentException("Silk Spit needs two players");
         if (raid.Active is { } previous) await EndTrialAsync(a, previous, judge: false);
         if (boss.Target == null) _monsters.Engage(boss, s);
         if (raid.EngagedAtMs == 0) Engaged(raid, boss, _loop.NowMs);
