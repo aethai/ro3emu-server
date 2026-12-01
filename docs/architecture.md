@@ -44,7 +44,8 @@ DLLs `Ro3Emu.ClientHooks` and `Ro3Emu.Loc`, the `Ro3Emu.ClientTools` CLI that bu
   verify it (`EconomyLedgerReader`, `EconomySnapshotReader`). The single write path, `EconomyLedgerWrite`, is in
   `Accounts/Persistence`.
 - `Http/`: SDK login and the server list, operator endpoints (`/ro3emu/gm`), gift codes, the panel backends.
-- `Diagnostics/`: metrics (`/ro3emu/metrics`, `/routes`, `/persistence`), the loop profile log.
+- `Diagnostics/`: metrics (`/ro3emu/metrics`, `/ro3emu/metrics/routes`, `/ro3emu/metrics/persistence`), the loop
+  profile log.
 - `Micro/`: the micro gate's services: login, cluster and name selection, friends, ranks, user data, platform proxy
   (`MicroServiceRouter`, one `IMicroService` each).
 - `Voice/`: the party voice relay and its tickets. `Updates/`: the server's self-update from GitHub releases.
@@ -77,20 +78,22 @@ DLLs `Ro3Emu.ClientHooks` and `Ro3Emu.Loc`, the `Ro3Emu.ClientTools` CLI that bu
 2. **Micro gate (port 20000).** The client logs in with the SDK ticket (`LoginService`), picks a server and gets an
    engine token (`MixedLoginToken`). Micro services run off the loop (`MicroAdmission.SelfManaged`) or on it under an
    account or realm reservation (`Account`, `Realm`; `Realm` is the default).
-3. **Game gate (port 33100).** `GameGateServer` creates a `GameSession` when the connection is accepted. The session
+3. **Game gate (port 33100).** `GameGateServer` creates a `GameSession` on the connection's first frame. The session
    signs in when the client's connect message carries a valid engine token (`AccountStore.ResolveEngineSign`). Framing,
    RC4 and zlib run on the connection's task (`PhonestChannel`).
 4. **Onto the loop.** The connection task parses the outer message and awaits `loop.InvokeAsync` for the whole handler,
    reservation waits and database commit included, before it reads the next frame. A connection has one message in
    flight; the loop interleaves connections at their `await`s.
 5. **`GameMessageHandler.HandleAsync`**, in order:
-   - the **stage** check: each id is allowed from `SessionStage.Connected`, `RoleScreen` or `World`
-     (`MessageRoutes.AllowFrom`); anything else is dropped;
+   - the **stage** check: an id is accepted from `SessionStage.World` unless `MessageRoutes.AllowFrom` declares an
+     earlier stage (`Connected`, `RoleScreen`); a message from an earlier stage is dropped;
    - the per-session **rate** budget;
    - **admission** (`MessageRoutes.Admit`): the route's `RouteAdmission` picks the reservation it runs under.
      `Economic` routes reserve for themselves, `Runtime` ones hold no keys, and the rest run under the session's
      `Account` or `Role` keys. A route that declares nothing gets the `Realm` key, which excludes everything else
-     while it runs. `Snapshots/dispatcher-admission.txt` pins the table;
+     while it runs. An id the client's message table does not know takes `Runtime` instead, so made-up ids cannot
+     serialize the realm; a known id with no route gets an empty reply of the right type, so the client's 10 s request
+     timeouts do not trip. `Snapshots/dispatcher-admission.txt` pins the table;
    - **dispatch** (`MessageRoutes.DispatchAsync`): interceptors, then the route. Typed `Map<TReq>` routes parse their
      payload here, inside the reservation.
 6. **Between systems.**
@@ -113,9 +116,9 @@ A tick:
 
 1. starts due timers, at most 64 or 10 ms (`TimerBudgetMs`);
 2. pulses the reservation coordinator;
-3. ticks every `IGameTicker` in registration order (`GameLoopTickers` in `CoreComposition`, then each `MapInstance` as
-   it is first used, the AOI rebalancer and the bots);
-4. scans for stuck work.
+3. ticks every `IGameTicker` in registration order (`GameLoopTickers` in `CoreComposition`, then the others as they
+   register: the bots at startup, each `MapInstance` when it is first used, the AOI rebalancer);
+4. scans for stuck work, at most every 5 s.
 
 New work is admitted with a `WorkPermit`, at most 4096 ordinary and 4096 cleanup permits (`TryAdmit`). Continuations
 of an open permit are always admitted; one that arrives after its permit closed runs as an "orphan" and is logged.
@@ -134,8 +137,22 @@ world event families (Festival, Mvp, Training, PronteraDefense, TimedEvent, Time
 TerritoryEscort) tick bare. Delayed work picks its scope: `PostOwned` (role keys, cancelled by a role switch),
 `PostRuntime`/`ScheduleRuntime` (no keys) or `PostLegacy`/`ScheduleLegacy` (`Realm`).
 
-There are also a few async gates: per-map AOI dispatch (`SceneDispatch.Gate`; a scene change takes both maps' gates in
-order), `GameSession.TaskLock`/`StateLock` and `WorldUnit.PresentationGate`.
+There are also a few async gates (`SemaphoreSlim`): per-map AOI dispatch (`SceneDispatch.Gate`; a scene change takes
+both maps' gates in order), `GameSession.TaskLock`, `AchievementLock` and `StateLock` (`AchievementLock` is taken
+before `StateLock`, never inside it) and `WorldUnit.PresentationGate`.
+
+Rules that follow from this:
+
+- **No expanding a reservation.** Once a request is admitted under keys, anything it calls that asks for a key outside
+  them throws. An operation that touches several roles or entities declares `Economic` or `Runtime` admission and
+  reserves its whole set in one `OwnerRegistry.EnterAsync`.
+- **Gates and keys together** go through `OwnerRegistry.EnterWithGateAsync`, which releases the gate before it waits
+  for keys; holding keys while waiting on a gate, or the reverse, can deadlock.
+- **Check again after an `await`.** The player may have switched roles or logged out meanwhile: re-check the attachment
+  lease or active role, and send late notices through `OwnerNotices`.
+- **An unknown outcome quarantines the role.** When a commit's result cannot be known (`OwnerOutcomeUnknownException`,
+  `EconomyOutcomeUnknownException`), the role is marked `RecoveryRequired` and its keys stay reserved until the server
+  restarts. A commit callback must not throw half way through applying memory.
 
 ### Maps
 
@@ -163,22 +180,28 @@ The loop's own budgets, the watchdog, the shutdown drain and realm priority use 
   loop.
 - **Bots:** `BotDirector` logs in-process bots in from a pool task in batches of 20, through the normal handlers.
   `BotBrain` is one ticker with a 2 ms budget per tick, and its path searches run on the thread pool (16 at most).
-  Bots are off by default (`SoloWorld:Bots`, up to 5000), sleep on maps without a real player and save nothing.
+  Bots are off by default (`SoloWorld:Bots`, up to 5000). Awake (a real player is on their map) they save like
+  players, through the same plans and receipts; asleep they do nothing and no plan may write them. They skip the lazy
+  role-part saves and the logout saves.
 - **Off-loop readers:** `SessionRegistry` keeps a copy-on-write snapshot so the panel and metrics can list sessions.
 
 ### Loop health
 
-Every queued item, timer and ticker is timed under a work name (the async method it resumes). Items of 10 ms or more
-count as slow; a queue over 200 items logs what it holds, at most every 5 s. Admitted work older than 30 s is logged
-once as "Game loop work stuck" with the reservations held. `LoopProfileLog` writes a profile every
+Every queued item and timer is timed under a work name (the async method it resumes) and every ticker under its type
+name. Items and timers of 10 ms or more count as slow; a queue over 200 items records what it holds as "queue burst"
+slow items, at most every 5 s. These show in `/ro3emu/metrics` and the loop profile. Admitted work older than 30 s
+(long-lived permits such as connections excepted) is logged once as "Game loop work stuck" with the reservations
+held. `LoopProfileLog` writes a profile every
 `LoopProfileLogMinutes` (10 by default; 0 turns it off). Synchronous database calls made on the loop are counted as
-loop waits (`DbAccessMetrics.LoopWaits`), per call site.
+loop waits (`DbAccessMetrics.LoopWaits`), per call site. For a test run, `RO3EMU_LOOPWAIT_DUMP=<file>` appends every
+server's loop waits to a file, and `RO3EMU_OWNER_AUDIT=<file>` lists each reservation a request tried to expand
+instead of throwing.
 
 ### Shutdown
 
 Hosted services stop in reverse order: bots, reconnects, then `GameLoopQuiesceService` closes admission and starts the
 drain, then the gates log everyone out and the loop drains. Logouts and drain share `ShutdownDrainSeconds` (120 by
-default), with 5 s more for the loop; the host's shutdown timeout is that budget plus 30 s.
+default); the loop always gets at least a last 5 s, and the host's shutdown timeout is the budget plus 30 s.
 
 ## 4. Persistence
 
@@ -188,15 +211,14 @@ default), with 5 s more for the loop; the host's shutdown timeout is that budget
 it, and `DatabaseRestore.ThrowIfUnfinished` refuses to open it during a half-done restore.
 
 At startup `AccountStore` runs `PRAGMA quick_check(5)` (`integrity_check(5)` with `StartupFullIntegrityCheck`),
-unless the last close was clean: `CleanShutdown` leaves a marker with the file's length, time and hash, and a matching
-file with an empty WAL skips the check (`StartupIntegrityCheckAfterCleanShutdown` forces it; `StartupIntegrityCheck`
+unless the last close was clean: `CleanShutdown` leaves a marker with the file's length, time and a hash of its first
+and last 64 KB, and a matching file with an empty WAL skips the check (`StartupIntegrityCheckAfterCleanShutdown` forces it; `StartupIntegrityCheck`
 turns it off). `DatabaseMigrations` then applies the `user_version` migrations (8 so far), one transaction each, and
 refuses a database from a newer version.
 
 ### The writer
 
-`DbWriter` owns the only write connection, on thread `ro3-db-writer`: `synchronous=FULL` (`RO3EMU_DB_SYNCHRONOUS=NORMAL`
-is for load tests), `cache_size` from `WriterCacheMegabytes` (256 MB), `temp_store=MEMORY`, and `DbWriteGuard`'s
+`DbWriter` owns the only write connection, on thread `ro3-db-writer`: `synchronous=FULL`, `cache_size` from `WriterCacheMegabytes` (256 MB), `temp_store=MEMORY`, and `DbWriteGuard`'s
 authorizer. It has three queues:
 
 - **durable** (`WriteAsync`, `WriteOwnedAsync`, `WriteSync`): 1024 jobs or 4 MiB;
@@ -208,14 +230,27 @@ A full queue refuses a job with `DbQueueFullException` before anything runs; cal
 wait and retry (50 ms doubling to 2 s between tries) until their own deadline. Durable and lazy jobs are
 committed in groups: up to 64 jobs or 25 ms of work in one transaction, each in its own savepoint, so one failing plan
 fails only its own job. Callers are released after the commit. Writer time is recorded per plan label
-(`/ro3emu/metrics/persistence`).
+(`database.routedAccess.writerByLabel` in `/ro3emu/metrics`, and in the loop profile).
 
 Errors: `SQLITE_BUSY` or `SQLITE_LOCKED` at `COMMIT` re-runs the group after 50, 150 and 300 ms. Any other failed
 commit, or a storage error that breaks the group (read-only, I/O, corrupt, full, cannot open, not a database), is
 terminal: the writer fails everything queued, refuses new work, and `AccountStore` stops the host.
 
-`WriteSync` still exists for a few small writes from the loop (`RoleStore.SavePosition`, `TouchLogin`, `SaveBlob`);
-those waits show up as loop waits.
+Some calls on the loop still wait synchronously: writes through `WriteSync` (offline buffs at logout, settings, a few
+blobs) and reads through `ReadSync` (the engine token at connect, revision vectors when an owner is first loaded).
+Those waits show up as loop waits; new code should not add any.
+
+### Writing a plan
+
+- A `DbPlan` carries values only: no references to live `GameSession` state or protobuf objects
+  (`PersistenceRoutingTests`).
+- A plan that writes role columns declares them in `RoleWrites` (and `RolePins`). After the commit the writer uses
+  them to drop stale `RoleSnapshots` and advance the in-memory revisions; a missing column means stale reads or
+  revision conflicts.
+- A plan that writes a table cached in memory calls `DbWriter.AfterJob(cache)` in `Execute`, rather than holding the
+  cache in a field (fields are part of its receipt fingerprint).
+- Commits from off the loop (HTTP, the panel, self-managed micro services) go through `AccountStore`, which marks the
+  in-memory revisions for a reload; calling `DbWriter` directly skips that.
 
 ### Reads
 
@@ -233,9 +268,9 @@ What is saved later instead:
 
 - role parts saved through `LazyRolePart`, as a compare-and-swap on the part's revision on the lazy queue: position
   within 5 s, settings within 1 s, Bonus Time (`wild_afk`) within 30 s, so a crash can give back up to 30 s of
-  Bonus Time. They wait while a kill is being settled (`KillStageHoldMs`);
-- the default data staged at role selection, committed right after the selection reply (and synchronously if that
-  fails);
+  Bonus Time. Bonus Time also waits while a kill is being settled (`KillStageHoldMs`, 10 s);
+- the default data staged at role selection, committed right after the selection reply (synchronously instead if the
+  selection fails first, or if another plan writes a staged column meanwhile);
 - private chat history, kept in `private-chat.jsonl` and rewritten about 5 s after a change.
 
 ### The economy ledger
@@ -249,9 +284,11 @@ renaming them breaks replay of old operations.
 
 `ReceiptRetention` first runs 3 minutes after start, then every `IntervalMinutes` (60), entirely on the background
 queue. Its batches size themselves to hold the writer about 20 ms (16 rows at first, up to `BatchSize` 500, never over
-1000) with at least 50 ms between them, and each phase stops after 600 batches or 15 minutes. The phases:
+1000) with at least 50 ms between them, and each phase stops after the rows of 600 full batches or 15 minutes. The
+phases:
 
-1. compact receipt payloads older than `Days` (1); mail and escrow receipts are left for later steps;
+1. compact receipt payloads older than `Days` (1), except mail; escrow receipts (auction, market) keep their child
+   receipts;
 2. compact `mail/*` receipts older than `MailDays` (2), keeping their replay keys in `mail_delivery_replay`, and roll
    `economy_entry` legs older than `LedgerDays` (3) into `economy_daily_aggregate` and
    `economy_owner_daily_aggregate`;
@@ -265,7 +302,8 @@ has the details.
 ### Backups
 
 `DatabaseBackup` copies the database with SQLite's online backup from a read-only connection, checks the copy with
-`quick_check` and renames it into place. It runs at startup and every `IntervalHours` (6), or once a day at `AtHour`.
+`quick_check` and renames it into place. It runs at startup and every `IntervalHours` (6), or once a day at `AtHour`
+(a database under `BigDatabaseMegabytes` still gets its startup copy).
 It keeps `Keep` (20) copies, gzips all but the newest `Uncompressed` (2), and respects `ReserveMegabytes` (1024) and
 `MaxTotalMegabytes` (0, no cap). From `BigDatabaseMegabytes` (4096) a restart skips a copy while the newest is younger
 than the interval, and scheduled copies run `quick_check` once per `BigDatabaseCheckHours` (24).

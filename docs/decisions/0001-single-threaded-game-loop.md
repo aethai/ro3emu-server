@@ -15,7 +15,7 @@ Gameplay interactions (combat, movement, buffs, quests, instances, guild events)
 
 ## Consequences
 
-- Gameplay handlers take no locks; consistency across awaits comes from reservations, which are cooperative and live on the same thread.
+- Gameplay handlers take no thread locks; consistency across awaits comes from reservations, which are cooperative and live on the same thread, plus a few async gates (`SemaphoreSlim`) for per-map dispatch and per-session state.
 - A request that declares no narrower reservation runs under `Realm` and holds back everything else while it runs, so routes should declare their admission.
 - Blocking I/O (including synchronous SQLite waits or logging sinks) on the loop stalls every player. The remaining synchronous database calls are counted per call site in `DbAccessMetrics.LoopWaits`.
 - Time-dependent tests (daily resets, DST boundaries, boss schedules, gathering timers) run deterministically without real-time sleeps.
