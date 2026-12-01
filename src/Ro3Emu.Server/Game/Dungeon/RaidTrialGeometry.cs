@@ -1,3 +1,5 @@
+using Romsg;
+
 namespace Ro3Emu.Server.Game;
 
 /// <summary>The raid trials' geometry: where an object's area, a lane, a shadow, a beam or a replay shape lies, in the
@@ -124,5 +126,75 @@ internal static class RaidTrialGeometry
         var (forward, side) = CombatService.FacingOffset(dx, dz, o.Unit.Face);
         if (Math.Abs(side) > lane.Width / 2) return false;
         return o.Spec.Sweep ? Math.Abs(forward - o.Travelled) <= lane.Width / 2 : forward >= -lane.Width / 2 && forward <= lane.Length;
+    }
+
+    /// <summary>A charge down an open lane ends this far short of the marked player, and one a trial object blocks ends
+    /// this far in front of it (inferred: the boss's body).</summary>
+    internal const float ChargeStopShort = 1.5f;
+
+    /// <summary>How far off the lane's line a trial object still stops the charge (inferred: the stone pillars' bodies).</summary>
+    internal const float ChargeBlockerRadius = 1.5f;
+
+    /// <summary>The warning rectangle's length (EffectData 4391921 m_fLength 100): the farthest a charge goes.</summary>
+    internal const float ChargeMaxLength = 100;
+
+    /// <summary>Slack at the lane's far end, so the marked player at its end is in it whatever the rounding.</summary>
+    internal const float ChargeReachSlack = 0.25f;
+
+    /// <summary>The lane from the boss toward (x, z): its direction and how far the boss runs, short of the player or of
+    /// the first trial object on the lane's line. Null when the player stands on the boss.</summary>
+    internal static (float Ux, float Uz, float Stop)? ChargeLane(IEnumerable<TrialUnit> objects, float bossX, float bossZ,
+        float x, float z)
+    {
+        float dx = x - bossX, dz = z - bossZ, length = MathF.Sqrt(dx * dx + dz * dz);
+        if (length < 0.5f) return null;
+        float ux = dx / length, uz = dz / length;
+        float stop = Math.Min(ChargeMaxLength, length) - ChargeStopShort;
+        foreach (var o in objects.Where(o => !o.Gone && !o.Pickup))
+        {
+            float ox = o.Unit.X - bossX, oz = o.Unit.Z - bossZ;
+            float along = ox * ux + oz * uz, across = MathF.Abs(ox * uz - oz * ux);
+            if (along > 0 && along - ChargeBlockerRadius < stop + ChargeStopShort && across <= ChargeBlockerRadius)
+                stop = Math.Min(stop, along - ChargeBlockerRadius - ChargeStopShort);
+        }
+        return (ux, uz, Math.Max(0, stop));
+    }
+
+    /// <summary>A hunting object's place now, on its walk under way (its velocity in metres per second of the server's
+    /// clock).</summary>
+    internal static (float X, float Z) HuntPosition(TrialUnit o, long now)
+    {
+        float ms = Math.Clamp(now, o.StartMs, o.EndMs) - o.StartMs;
+        return (o.FromX + o.DirX * ms / 1000, o.FromZ + o.DirZ * ms / 1000);
+    }
+
+    /// <summary>The rest of a hunting object's walk from where it is now (also what a viewer arriving now is sent).</summary>
+    internal static MovementInfo HuntMove(TrialUnit o, long now)
+    {
+        var (x, z) = HuntPosition(o, now);
+        long left = Math.Max(0, o.EndMs - now);
+        float speed = MathF.Sqrt(o.DirX * o.DirX + o.DirZ * o.DirZ);
+        var move = new MovementInfo { Pos = new Vec3 { X = x, Y = o.Unit.Y, Z = z }, ServerTime = now, Face = o.Unit.Face };
+        if (left > 0 && speed > 0)
+        {
+            move.MoveType = MovementType.MoveTypeWalk;
+            move.MoveDuration = (int)left;
+            move.MovementWalk = new MovementWalk { Dir = o.Unit.Face, Speed = speed, Acc = 0, EndHeight = o.Unit.Y };
+        }
+        if (o.Unit is SceneActorUnit actor) actor.ActiveMove = move;
+        return move;
+    }
+
+    /// <summary>The marked players tied in pairs as drawn; an odd one out stays free (skill 4340601: "When only 2 players
+    /// remain, the two players are linked. When only 1 remains, this mechanic is skipped").</summary>
+    internal static List<TrialPair> PairUp(IReadOnlyList<GameSession> drawn) =>
+        [.. drawn.Chunk(2).Where(c => c.Length == 2).Select(c => new TrialPair(c[0], c[1]))];
+
+    /// <summary>Whether a pair is farther apart than the link allows, each where they are now.</summary>
+    internal static bool Stretched(TrialPair pair, float metres)
+    {
+        var (ax, az) = RaidTrialsService.Where(pair.A);
+        var (bx, bz) = RaidTrialsService.Where(pair.B);
+        return MonsterService.Distance(ax, az, bx, bz) > metres;
     }
 }

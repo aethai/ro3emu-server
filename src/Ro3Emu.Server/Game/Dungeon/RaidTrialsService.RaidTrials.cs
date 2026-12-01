@@ -86,6 +86,7 @@ public sealed partial class RaidTrialsService
                 await TrialApproachesAsync(a, run);
                 await TrialHuntsAsync(a, run);
                 await TrialSpinsAsync(a, run);
+                await TrialLinksAsync(a, run);
                 return;
             }
             await NextTrialAsync(a, raid, boss, now);
@@ -173,14 +174,17 @@ public sealed partial class RaidTrialsService
                 await SetColorAsync(order[i], trial, color, (int)window + 2000, boss.Uid);
             }
         }
-        // Marks: random players (a trap, a target).
-        foreach (var marked in fighters.OrderBy(_ => Random.Shared.Next()).Take(Math.Min(trial.Marks, fighters.Length)))
+        // Marks: random players (a trap, a target); a link ties them in pairs as drawn.
+        var drawn = fighters.OrderBy(_ => Random.Shared.Next()).Take(Math.Min(trial.Marks, fighters.Length)).ToArray();
+        foreach (var marked in drawn)
         {
             run.Marked.Add(marked.Role!.Id);
             if (trial.MarkBuff > 0) await _buffs.AddAsync(marked, trial.MarkBuff, (int)window + 1000, boss.Uid);
         }
+        if (trial.Link != null) run.Pairs.AddRange(PairUp(drawn));
         await PlaceTrialObjectsAsync(a, run, fighters, colorOf);
-        if (trial.Objects.Any(o => o.Tether > 0)) await SyncTethersAsync(run);
+        if (trial.Objects.Any(o => o.Tether > 0) || run.Pairs.Count > 0) await SyncTethersAsync(run);
+        if (trial.Pull is { } pull) TrialLater(a, pull.AtMs, () => PullInAsync(a, run, pull));
 
         int count = run.Objects.Count(o => !o.Pickup);
         var tips = trial.TipByCount.TryGetValue(count, out int byCount) ? [byCount] : trial.Tips;
@@ -568,7 +572,7 @@ public sealed partial class RaidTrialsService
             boss.Invulnerable = false;
             if (bossFights) ArmGuard(raid, boss);
         }
-        if (trial.Objects.Any(o => o.Tether > 0)) await SyncTethersAsync(run, clear: true);
+        if (trial.Objects.Any(o => o.Tether > 0) || run.Pairs.Count > 0) await SyncTethersAsync(run, clear: true);
         foreach (var o in run.Objects)
         {
             if (o.Unit is MonsterUnit m) _trialMonsters.TryRemove(m.Uid, out _);

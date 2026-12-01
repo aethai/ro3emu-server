@@ -36,11 +36,22 @@ internal sealed class TrialRun
     public HashSet<GameSession> Swept { get; } = [];
     /// <summary>When a knocked-back player may be pushed again (<see cref="ReconstructedDungeons.TrialKnock"/>).</summary>
     public Dictionary<GameSession, long> KnockedUntilMs { get; } = [];
+    /// <summary>The linked pairs (<see cref="ReconstructedDungeons.TrialLink"/>), as they were marked; a pair may pull
+    /// again from <c>AgainMs</c> and shows its stretched line until <c>RedMs</c>.</summary>
+    public List<TrialPair> Pairs { get; } = [];
     /// <summary>True once two colliding objects of different colours have exploded in this trial.</summary>
     public bool Collided { get; set; }
     /// <summary>The walking objects that got to the boss in this trial (their shares are capped together).</summary>
     public int Arrived { get; set; }
     public bool Over { get; set; }
+}
+
+internal sealed class TrialPair(GameSession a, GameSession b)
+{
+    public GameSession A { get; } = a;
+    public GameSession B { get; } = b;
+    public long AgainMs { get; set; }
+    public long RedMs { get; set; }
 }
 
 internal sealed class TrialUnit
