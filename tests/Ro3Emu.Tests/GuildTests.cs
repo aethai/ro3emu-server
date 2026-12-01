@@ -234,17 +234,17 @@ public sealed partial class GuildTests : IAsyncLifetime
         await alice.SendGameAsync(GuildService.BuildUpgrade, new GuildBuildLevelUpReq { BuildingID = 1 });
         Assert.Equal(ErrorCodes.GuildBuildBusy, (await Next(alice, GuildService.BuildUpgrade, GuildBuildLevelUpResp.Parser, x => x.Result != 0)).Result);
         _clock.Freeze();
-        _clock.Advance(TimeSpan.FromSeconds(2)); // past the heartbeat throttle's last run
+        _clock.Advance(TimeSpan.FromSeconds(6)); // past the 5 s heartbeat throttle's last run
         guild = store.Get(id)!;
         guild.BuildingEndTimes[1] = _clock.GetUtcNow().ToUnixTimeMilliseconds() - 1;
         Assert.True(store.Save(guild));
-        await alice.HeartbeatAsync(); // GuildService.ReconcileOnHeartbeatAsync finishes it, no guild operation needed
+        await alice.HeartbeatAsync(); // GuildService.ReconcileOnHeartbeatAsync schedules maintenance detached
+        Assert.Equal(2, (await Next(alice, GuildService.BaseChange, GuildBaseInfoChangeNtf.Parser,
+            x => x.Build?.BuildingID == 1 && x.Build.Level == 2)).Build.Level);
         guild = store.Get(id)!;
         Assert.Equal(2, guild.Buildings[1]);
         Assert.Equal(2, guild.Level);
         Assert.False(guild.BuildingEndTimes.ContainsKey(1));
-        Assert.Equal(2, (await Next(alice, GuildService.BaseChange, GuildBaseInfoChangeNtf.Parser,
-            x => x.Build?.BuildingID == 1 && x.Build.Level == 2)).Build.Level);
     }
 
     [ClientDataFact]
