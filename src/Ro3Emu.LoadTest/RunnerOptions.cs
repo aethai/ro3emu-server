@@ -14,10 +14,14 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
     public int CastIntervalMs { get; init; }
     /// <summary>--disk-delay-ms: with --server-local, every database commit waits this long (a slow VPS disk; 0 = off).</summary>
     public int DiskDelayMs { get; init; }
+    /// <summary>--prefix: the bot account prefix (default: a fresh random one). The same prefix logs the same roles in again.</summary>
+    public string? Prefix { get; init; }
+    /// <summary>--age-items: S10, every farmer receives this many distinct items in setup (an aged account's bag).</summary>
+    public int AgeItems { get; init; }
     public static RunnerOptions Parse(string[] args)
     {
         if (args.Contains("--help") || args.Length == 0)
-            throw new ArgumentException("Usage: --scenario S1|S2|S3|S4|S5|S6|S7|S8|S9|S10 (--server-local | --server URL) [--pem PATH] [--operator-token-file PATH] [--bots N] [--duration-seconds N] [--walk-phase realistic|sync] [--snapshot-minutes N] [--cast-interval-ms N] [--disk-delay-ms N] [--output PREFIX]");
+            throw new ArgumentException("Usage: --scenario S1|S2|S3|S4|S5|S6|S7|S8|S9|S10 (--server-local | --server URL) [--pem PATH] [--operator-token-file PATH] [--bots N] [--duration-seconds N] [--walk-phase realistic|sync] [--snapshot-minutes N] [--cast-interval-ms N] [--disk-delay-ms N] [--prefix NAME] [--age-items N] [--output PREFIX]");
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool local = false;
         for (int i = 0; i < args.Length; i++)
@@ -48,6 +52,8 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
             SnapshotMinutes = values.TryGetValue("--snapshot-minutes", out var m) ? int.Parse(m, System.Globalization.CultureInfo.InvariantCulture) : scenario == "S10" ? 10 : 0,
             CastIntervalMs = values.TryGetValue("--cast-interval-ms", out var c) ? int.Parse(c, System.Globalization.CultureInfo.InvariantCulture) : 0,
             DiskDelayMs = values.TryGetValue("--disk-delay-ms", out var disk) ? int.Parse(disk, System.Globalization.CultureInfo.InvariantCulture) : 0,
+            Prefix = values.GetValueOrDefault("--prefix"),
+            AgeItems = values.TryGetValue("--age-items", out var age) ? int.Parse(age, System.Globalization.CultureInfo.InvariantCulture) : 0,
         };
     }
 

@@ -64,7 +64,7 @@ public sealed partial class ScenarioRunner(RunnerOptions options)
             if (token != null) _http.DefaultRequestHeaders.Add(Ro3Emu.Server.Http.OperatorToken.Header, token);
             _pem = options.PemPath != null ? await File.ReadAllTextAsync(options.PemPath, ct) :
                 await _http.GetStringAsync("/ro3emu/metrics/public-key", ct);
-            _prefix = "lt" + Guid.NewGuid().ToString("N")[..9];
+            _prefix = options.Prefix ?? "lt" + Guid.NewGuid().ToString("N")[..9];
             var gameOptions = Options.Create(new ServerOptions { GameDataDir = Path.Combine(options.RepositoryRoot, "data") });
             var data = new GameData(gameOptions, NullLogger<GameData>.Instance);
             _world = new WorldData(gameOptions, data, NullLogger<WorldData>.Instance);
