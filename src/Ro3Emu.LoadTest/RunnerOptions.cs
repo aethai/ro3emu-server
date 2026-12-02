@@ -16,7 +16,8 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
     public int DiskDelayMs { get; init; }
     /// <summary>--prefix: the bot account prefix (default: a fresh random one). The same prefix logs the same roles in again.</summary>
     public string? Prefix { get; init; }
-    /// <summary>--age-items: S10, every farmer receives this many distinct items in setup (an aged account's bag).</summary>
+    /// <summary>--age-items: S10, every farmer receives this many distinct items in setup (an aged account's bag), one GM
+    /// commit each: seed a few dozen roles once, then log them in again with --prefix.</summary>
     public int AgeItems { get; init; }
     /// <summary>--pass: with --server-local, the battle pass earns EXP from play (Pass:Play, Pass:FreePremium), so every kill
     /// pays the pass path an open pass costs on a real realm.</summary>
@@ -34,6 +35,9 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
             if (!args[i].StartsWith("--", StringComparison.Ordinal) || i + 1 >= args.Length) throw new ArgumentException($"Invalid argument {args[i]}");
             values[args[i]] = args[++i];
         }
+        if (pass && !local) throw new ArgumentException("--pass needs --server-local (a remote server sets Pass:Play itself)");
+        if (values.ContainsKey("--age-items") && values.ContainsKey("--prefix"))
+            throw new ArgumentException("--age-items seeds fresh roles once; a reused --prefix already has its items");
         string scenario = values.GetValueOrDefault("--scenario")?.ToUpperInvariant() ?? throw new ArgumentException("--scenario required");
         if (scenario is not ("S1" or "S2" or "S3" or "S4" or "S5" or "S6" or "S7" or "S8" or "S9" or "S10")) throw new ArgumentException("Unknown scenario");
         int target = scenario switch { "S1" or "S3" => 500, "S2" => 300, "S4" => 200, "S5" => 160, "S6" or "S7" or "S8" or "S9" => 100, "S10" => 11, _ => 0 };

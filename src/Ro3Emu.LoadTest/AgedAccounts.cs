@@ -13,6 +13,9 @@ namespace Ro3Emu.LoadTest;
 /// </summary>
 internal static class AgedAccounts
 {
+    /// <summary>ItemConfig _iType 1: a currency (RoleProgress.Currency), not a bag row.</summary>
+    private const int Currency = 1;
+
     /// <summary>Half unstackable equipment (one row each), half stackable goods, by item id, from ItemConfig.</summary>
     public static int[] ItemIds(string repositoryRoot, int count)
     {
@@ -21,7 +24,7 @@ internal static class AgedAccounts
         static int I(JsonElement row, string name) => row.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
         var equipment = rows.Where(r => I(r, "_iStackLimit") == 1 && I(r, "_iEquipPart") > 0 && I(r, "_iLevelNeed") <= 99)
             .Select(r => I(r, "_iID")).Where(id => id > 0).Order().Take(count / 2);
-        var goods = rows.Where(r => I(r, "_iStackLimit") > 1 && I(r, "_iIsUse") == 0)
+        var goods = rows.Where(r => I(r, "_iStackLimit") > 1 && I(r, "_iIsUse") == 0 && I(r, "_iType") != Currency)
             .Select(r => I(r, "_iID")).Where(id => id > 0).Order().Take(count - count / 2);
         return [.. equipment.Concat(goods)];
     }
@@ -47,7 +50,8 @@ internal static class AgedAccounts
         var cardRows = cardDoc.RootElement.ValueKind == JsonValueKind.Array
             ? cardDoc.RootElement.EnumerateArray().ToArray() : [.. cardDoc.RootElement.EnumerateObject().Select(p => p.Value)];
         int[] cardIds = [.. cardRows
-            .Where(r => r.TryGetProperty("_iShowLibrary", out var s) && s.GetInt32() == 1)
+            .Where(r => r.TryGetProperty("_iShowLibrary", out var s) && s.ValueKind == JsonValueKind.Number && s.GetInt32() == 1)
+            .Where(r => r.TryGetProperty("_iCardID", out var c) && c.ValueKind == JsonValueKind.Number)
             .Select(r => r.GetProperty("_iCardID").GetInt32()).Where(id => id > 0).Distinct().Order().Take(cards)];
 
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = db, Pooling = false }.ToString());
@@ -56,7 +60,8 @@ internal static class AgedAccounts
         using (var select = connection.CreateCommand())
         {
             select.CommandText = "SELECT id, library FROM role WHERE account LIKE $p ESCAPE '\\'";
-            select.Parameters.AddWithValue("$p", prefix.Replace("_", "\\_", StringComparison.Ordinal) + "%");
+            select.Parameters.AddWithValue("$p", prefix.Replace("\\", "\\\\", StringComparison.Ordinal)
+                .Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal) + "%");
             using var reader = select.ExecuteReader();
             while (reader.Read()) roles.Add((reader.GetInt64(0), reader.IsDBNull(1) ? null : (byte[])reader[1]));
         }

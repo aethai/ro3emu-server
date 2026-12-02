@@ -205,6 +205,10 @@ public sealed partial class RunReport
     public string? ServerDataDir { get; set; }
     /// <summary>--disk-delay-ms the local server ran with (every commit waits this long, a slow disk).</summary>
     public int DiskDelayMs { get; set; }
+    /// <summary>--pass, --age-items and --prefix of the run (aged accounts and an open battle pass change the kill cost).</summary>
+    public bool Pass { get; set; }
+    public int AgeItems { get; set; }
+    public string? Prefix { get; set; }
     /// <summary>The server's metrics, loop-wait and Realm tables were reset after setup, so they cover the scenario only.</summary>
     public bool MetricsResetBeforeScenario { get; set; }
     public string MeasurementPhase { get; set; } = "setup";
@@ -241,6 +245,8 @@ public sealed partial class RunReport
         foreach (var failure in BotFailures.OrderBy(x => x.Key)) lines.Add($"Bot {failure.Key}: {failure.Value}");
         lines.Add($"Build: {ServerVersion ?? "UNKNOWN"}; data: {ServerDataDir ?? "UNKNOWN"}.");
         if (DiskDelayMs > 0) lines.Add($"Slow disk: every database commit waited {DiskDelayMs} ms.");
+        if (Pass || AgeItems > 0 || Prefix != null)
+            lines.Add($"Accounts: battle pass {(Pass ? "open" : "closed")}, {AgeItems} aged items, prefix {Prefix ?? "fresh"}.");
         if (ServerDataDir != null) lines.Add($"Server log: [{Path.GetFileName(ServerDataDir)}.stdout.log]({Path.GetFileName(ServerDataDir)}.stdout.log).");
         if (UnsupportedBehaviours.Length > 0) lines.Add($"NOT RUN: {string.Join(", ", UnsupportedBehaviours)}");
         lines.AddRange(LineMarkdownLines());
