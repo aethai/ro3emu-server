@@ -72,16 +72,38 @@ namespace Ro3Emu.ClientHooks
         {
             foreach (var rect in UnityEngine.Object.FindObjectsOfType<UnityEngine.UI.ScrollRect>())
             {
-                if (!rect.isActiveAndEnabled) continue;
-                var canvas = rect.GetComponentInParent<Canvas>();
-                var camera = canvas == null || canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+                if (!rect.isActiveAndEnabled || !Shown(rect, out var camera)) continue;
                 var area = rect.viewport != null ? rect.viewport : (RectTransform)rect.transform;
-                if (RectTransformUtility.RectangleContainsScreenPoint(area, screen, camera))
-                {
-                    return true;
-                }
+                if (RectTransformUtility.RectangleContainsScreenPoint(area, screen, camera)) return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// Is the list on screen, and through which camera? The root canvas holds the camera (a nested one's worldCamera is
+        /// null); a world-space list is not HUD; a layer Lua_UIPanelBase.SetRenderVisible hides keeps its objects active and
+        /// moves its canvas to planeDistance -10000; a faded or click-through CanvasGroup hides a panel too.
+        /// </summary>
+        private static bool Shown(Component rect, out Camera camera)
+        {
+            camera = null;
+            var canvas = rect.GetComponentInParent<Canvas>();
+            if (canvas == null || !canvas.enabled) return false;
+            var root = canvas.rootCanvas;
+            if (!root.enabled || root.renderMode == RenderMode.WorldSpace) return false;
+            if (root.renderMode == RenderMode.ScreenSpaceCamera)
+            {
+                if (root.planeDistance < 0f) return false;
+                camera = root.worldCamera;
+            }
+            for (var t = rect.transform; t != null; t = t.parent)
+            {
+                var group = t.GetComponent<CanvasGroup>();
+                if (group == null) continue;
+                if (group.alpha <= 0f || !group.blocksRaycasts) return false;
+                if (group.ignoreParentGroups) break;
+            }
+            return true;
         }
 
         /// <summary>The same hit the input module sends the scroll event to; only asked on a frame with a wheel step.</summary>
