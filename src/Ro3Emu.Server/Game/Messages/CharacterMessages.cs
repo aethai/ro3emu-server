@@ -103,7 +103,7 @@ public sealed class CharacterMessages(
         routes.Map(AchievementService.UpdateHintLevel, "achievements", RouteAdmission.Role, achievements.HintSeenAsync);
         routes.Map<GetAchievementAllRewardReq>(AchievementService.GetAllReward, "achievements", RouteAdmission.Role, achievements.ClaimAllAsync);
         routes.Map<UpdateGuideReq>(GuideService.UpdateGuide, "guides", RouteAdmission.Default, guides.UpdateAsync);
-        routes.Map<ClientCompleteGuideReq>(GuideService.CompleteGuide, "guides", RouteAdmission.Default, async (session, guideReq) =>
+        routes.Map<ClientCompleteGuideReq>(GuideService.CompleteGuide, "guides", RouteAdmission.Role, async (session, guideReq) =>
         {
             await guides.CompleteAsync(session, guideReq);
             await tasks.OnGuideCompleteAsync(session, guideReq.GuildId);
