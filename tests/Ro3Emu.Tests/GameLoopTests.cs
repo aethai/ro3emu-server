@@ -233,6 +233,28 @@ public sealed class GameLoopTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AdvanceReturnsOnlyAfterTheTicksLeftoverTimersRan()
+    {
+        // Under a test clock, a step with more due timers than one tick starts returns once all of them ran, and a timer
+        // that schedules itself again at zero delay waits for the next step instead of running forever.
+        var fake = new FakeTimeProvider(new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero));
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance, time: fake);
+        await loop.StartAsync(default);
+        int ran = 0, again = 0;
+        await loop.InvokeAsync(() =>
+        {
+            for (int i = 0; i < GameLoop.TimersPerTick * 3; i++) loop.Schedule(TimeSpan.Zero, () => { ran++; return Task.CompletedTask; });
+            Task Repeat() { again++; loop.Schedule(TimeSpan.Zero, Repeat); return Task.CompletedTask; }
+            loop.Schedule(TimeSpan.Zero, Repeat);
+            return Task.CompletedTask;
+        });
+        await loop.AdvanceAsync(GameLoop.TickInterval, fake.Advance);
+        Assert.Equal(GameLoop.TimersPerTick * 3, await loop.InvokeAsync(() => Task.FromResult(ran)));
+        Assert.Equal(1, await loop.InvokeAsync(() => Task.FromResult(again)));
+        await loop.StopAsync(default);
+    }
+
+    [Fact]
     public async Task AVeryLongChainOfDetachedRunsReleasesWithoutOverflowingTheStack()
     {
         // Each run starts the next from its own continuation, so every permit is the parent of the next one and stays open

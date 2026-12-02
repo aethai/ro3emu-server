@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Ro3Emu.Server.Diagnostics;
 
@@ -44,7 +45,9 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     private readonly ServerMetrics? _metrics;
     private readonly List<IGameTicker> _tickers = [];
     private IGameTicker[] _tickersSnapshot = [];
-    private readonly PriorityQueue<Func<Task>, TimeSpan> _timers = new();
+    // Ordered by deadline, then by the order they were scheduled in (Seq).
+    private readonly PriorityQueue<Func<Task>, (TimeSpan Due, long Seq)> _timers = new();
+    private long _timerSeq;
     private readonly TimeProvider _time;
     private readonly ILogger<GameLoop> _log;
     private readonly Thread _thread;
@@ -75,6 +78,8 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     private TimeSpan _lastTick;
     /// <summary>The last tick's time: a timer due by then that the tick did not start is a leftover (Run).</summary>
     private TimeSpan _leftoverDueBy = TimeSpan.MinValue;
+    private long _leftoverSeq;
+    private bool _leftoversRefused;
     private TimeSpan _nextTick = TickInterval;
     private TimeSpan _nextStuckScan;
 
@@ -192,8 +197,8 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     public void Schedule(TimeSpan delay, Func<Task> work)
     {
         if (Phase != GameLoopPhase.Accepting) return;
-        if (IsOnLoop || !_thread.IsAlive) _timers.Enqueue(work, Now + delay);
-        else Post(() => { _timers.Enqueue(work, Now + delay); return Task.CompletedTask; });
+        if (IsOnLoop || !_thread.IsAlive) _timers.Enqueue(work, (Now + delay, ++_timerSeq));
+        else Post(() => { _timers.Enqueue(work, (Now + delay, ++_timerSeq)); return Task.CompletedTask; });
     }
 
     /// <summary>Queues work on the loop without waiting for it.</summary>
@@ -324,7 +329,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
             remaining -= step;
             advanceClock(step);
             while (Phase == GameLoopPhase.Accepting
-                && await InvokeAsync(() => Task.FromResult(Now >= _nextTick)).ConfigureAwait(false))
+                && await InvokeAsync(() => Task.FromResult(Now >= _nextTick || LeftoverDue(out _, out _))).ConfigureAwait(false))
             {
             }
             if (Phase == GameLoopPhase.Accepting)
@@ -563,10 +568,12 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                     // Independent deadlines cannot monopolize the tick: the rest of the due timers keep their deadline
                     // (the lateness metric exposes the debt) and take turns with queued work until the next tick.
                     int timers = 0;
+                    _leftoversRefused = false;
                     while (Phase == GameLoopPhase.Accepting && timers < TimersPerTick && Stopwatch.GetElapsedTime(tickStart).TotalMilliseconds < TimerBudgetMs &&
-                           _timers.TryPeek(out var timer, out var due) && due <= now && RunTimer(timer, due))
+                           _timers.TryPeek(out var timer, out var key) && key.Due <= now && RunTimer(timer, key.Due))
                         timers++;
                     _leftoverDueBy = now;
+                    _leftoverSeq = _timerSeq;
                     if (Phase != GameLoopPhase.Accepting) _timers.Clear();
                     var time = new GameTime(now, now - _lastTick);
                     _lastTick = now;
@@ -610,10 +617,13 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                 // A timer that was due at the last tick but did not fit in it runs now, one per turn, so a burst of
                 // deadlines (hits and impacts of many fighters) drains within the tick instead of over many ticks. A
                 // deadline that falls between ticks still waits for the next tick, as before.
-                long leftoverStart = Stopwatch.GetTimestamp();
-                bool ranLeftover = Phase == GameLoopPhase.Accepting && _timers.TryPeek(out var left, out var leftDue)
-                    && leftDue <= _leftoverDueBy && RunTimer(left, leftDue);
-                if (ranLeftover) itemTicks += Stopwatch.GetTimestamp() - leftoverStart; // loop busy counts it like queued work
+                bool ranLeftover = false;
+                if (LeftoverDue(out var left, out var leftDue))
+                {
+                    long leftoverStart = Stopwatch.GetTimestamp();
+                    ranLeftover = RunTimer(left, leftDue);
+                    if (ranLeftover) itemTicks += Stopwatch.GetTimestamp() - leftoverStart; // loop busy counts it like queued work
+                }
                 // Always give queued work one turn after a timer/ticker batch, even if that batch overran.
                 if (_queue.TryTake(out var item))
                 {
@@ -645,10 +655,27 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         }
     }
 
+    /// <summary>
+    /// A timer the last tick could not start: due by that tick and scheduled before it. One scheduled later (a zero
+    /// delay under a frozen test clock) waits for the next tick, so leftovers cannot feed themselves.
+    /// </summary>
+    private bool LeftoverDue([NotNullWhen(true)] out Func<Task>? timer, out TimeSpan due)
+    {
+        timer = null; due = default;
+        if (Phase != GameLoopPhase.Accepting || _leftoversRefused || !_timers.TryPeek(out var next, out var key)
+            || key.Due > _leftoverDueBy || key.Seq > _leftoverSeq) return false;
+        timer = next; due = key.Due;
+        return true;
+    }
+
     /// <summary>Starts one due timer under its own permit; false when ordinary admission refused it (it stays queued).</summary>
     private bool RunTimer(Func<Task> timer, TimeSpan due)
     {
-        if (!TryAdmit("timer", cleanup: false, out var permit)) return false;
+        if (!TryAdmit("timer", cleanup: false, out var permit))
+        {
+            _leftoversRefused = true; // admission is full: leftovers wait for the next tick instead of retrying every turn
+            return false;
+        }
         _timers.Dequeue();
         permit.Work = timer;
         long started = Stopwatch.GetTimestamp();
