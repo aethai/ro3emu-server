@@ -96,13 +96,17 @@ public sealed partial class ActivityPassService
         .Where(r => GameData.Int(r, "_iTaskType") == 1 && GameData.Int(r, "_iTaskID") is >= 10_100_000 and < 10_200_000)
         .Select(r => GameData.Int(r, "_iTaskID")).GroupBy(id => id / 1000).Select(g => g.Max())];
 
+    // Shared by every kill: PassEvent only reads them.
+    private static readonly (PassGoal Goal, long Count)[] SoloKillProgress = [(PassGoal.Kills, 1)];
+    private static readonly (PassGoal Goal, long Count)[] PartyKillProgress = [(PassGoal.Kills, 1), (PassGoal.PartyKills, 1)];
+
     private void InitializePassPlay(CombatService combat, DungeonService dungeons, MvpService mvps, TaskService tasks,
         ChatService chat)
     {
         combat.Killed.Subscribe((s, _) =>
         {
             bool party = _teams.MembersOf(s.Role!.Id).Count > 1;
-            PassEvent(s, party ? [(PassGoal.Kills, 1), (PassGoal.PartyKills, 1)] : [(PassGoal.Kills, 1)], kills: 1);
+            PassEvent(s, party ? PartyKillProgress : SoloKillProgress, kills: 1);
             return Task.CompletedTask;
         });
         dungeons.Completed.Subscribe((s, _, _) => { PassEvent(s, [(PassGoal.Dungeons, 1)], dungeons: 1); return Task.CompletedTask; });
@@ -171,6 +175,8 @@ public sealed partial class ActivityPassService
         long mvps = 0, long quest = 0)
     {
         if (!_passPlay || session.Role == null || !session.Activities.ActivitiesReady) return;
+        // Most kills after the daily cap change nothing: no clone, gate or detached task for them.
+        if (kills > 0 && dungeons == 0 && mvps == 0 && quest == 0 && KillChangesNothing(session, progress, kills)) return;
         // Detached: the event often fires inside another owned operation; the activity gate then admits the role and its
         // lifecycle itself once that operation is done.
         var role = session.Role;
@@ -180,6 +186,33 @@ public sealed partial class ActivityPassService
             try { await PassEventAsync(session, progress, kills, dungeons, mvps, quest); }
             catch (OperationCanceledException) { } // the role left meanwhile
         });
+    }
+
+    /// <summary>
+    /// Whether PassProgressCoreAsync would leave the pass play state of a kill-only event as it is: the day and week are
+    /// already rolled, no daily activity was gained, the daily kill EXP is capped, every challenge the kill counts for is
+    /// done (or not today's), and no earlier progress waits to be saved (Unsaved). Read on the loop without the gate: a
+    /// wrong "changes" only takes the full path.
+    /// </summary>
+    private bool KillChangesNothing(GameSession session, (PassGoal Goal, long Count)[] progress, long kills)
+    {
+        if (session.Activities.ActivityRuntime?.PassPlay is not { } play || play.Unsaved > 0 || session.Progress == null) return false;
+        var (day, week) = PassPeriod(_clock.GetLocalNow());
+        if (play.Day != day || play.Week != week || play.LastPlayedDay != day) return false;
+        if (session.Progress.Currency.GetValueOrDefault(Liveness) != play.LivenessSeen) return false;
+        if (kills > 0 && play.KillExpToday < KillExpDailyCap) return false;
+        // Plain loops: this runs on every kill after the cap.
+        foreach (var (goal, _) in progress)
+        {
+            foreach (var c in DailyChallenges)
+                if (c.Goal == goal && play.Daily.Contains(c.Id) && !play.DailyDone.Contains(c.Id)) return false;
+            foreach (var c in WeeklyChallenges)
+                if (c.Goal == goal && !play.WeeklyDone.Contains(c.Id)) return false;
+        }
+        foreach (var c in WeeklyChallenges)
+            if (c.Goal == PassGoal.LoginDays && !play.WeeklyDone.Contains(c.Id) && play.WeeklyProgress.GetValueOrDefault(c.Id) >= c.Target)
+                return false;
+        return true;
     }
 
     private async Task PassEventAsync(GameSession session, (PassGoal Goal, long Count)[] progress, long kills, long dungeons,
@@ -239,10 +272,13 @@ public sealed partial class ActivityPassService
         long challengeExp = 0;
         foreach (var (goal, count) in progress)
         {
-            dirty = true;
+            // Only a challenge that moves makes the state dirty: once the kill challenges are done a kill changes nothing
+            // (and KillChangesNothing then skips the event before it gets here).
             foreach (var c in DailyChallenges.Where(c => c.Goal == goal && play.Daily.Contains(c.Id) && !play.DailyDone.Contains(c.Id)))
             {
-                long now = play.DailyProgress[c.Id] = Math.Min(c.Target, play.DailyProgress.GetValueOrDefault(c.Id) + count);
+                long was = play.DailyProgress.GetValueOrDefault(c.Id);
+                long now = play.DailyProgress[c.Id] = Math.Min(c.Target, was + count);
+                dirty |= now != was;
                 if (now < c.Target) continue;
                 play.DailyDone.Add(c.Id);
                 challengeExp += PassDailyReward;
@@ -250,7 +286,9 @@ public sealed partial class ActivityPassService
             }
             foreach (var c in WeeklyChallenges.Where(c => c.Goal == goal && !play.WeeklyDone.Contains(c.Id)))
             {
-                long now = play.WeeklyProgress[c.Id] = Math.Min(c.Target, play.WeeklyProgress.GetValueOrDefault(c.Id) + count);
+                long was = play.WeeklyProgress.GetValueOrDefault(c.Id);
+                long now = play.WeeklyProgress[c.Id] = Math.Min(c.Target, was + count);
+                dirty |= now != was;
                 if (now < c.Target) continue;
                 play.WeeklyDone.Add(c.Id);
                 challengeExp += PassWeeklyReward;
@@ -312,7 +350,10 @@ public sealed partial class ActivityPassService
         play.Sequence++;
         // The Pass EXP of a kill alone waits with the kill's own held bag sync (KillBagSync, #708).
         bool killOnly = kills > 0 && challengeExp == 0 && grants.All(g => g.Entry == PassExpCurrency);
-        int result = await _activities.CommitAsync(session, session.Activities.NewActivities!.Clone(), extra: grants, runtime: runtime,
+        // The levels the EXP reaches go into this commit; ReconcilePassAsync below then has nothing left to write (2 commits, not 3).
+        var next = session.Activities.NewActivities!.Clone();
+        FoldPassLevels(session, next, runtime, grants);
+        int result = await _activities.CommitAsync(session, next, extra: grants, runtime: runtime,
             source: string.Create(CultureInfo.InvariantCulture, $"pass/play/{role}/{play.Day}/{play.Sequence}"),
             holdKillBagSync: killOnly);
         if (result != 0) { _log.LogWarning("Pass progress for role {Role} not saved: {Result}", role, result); return; }

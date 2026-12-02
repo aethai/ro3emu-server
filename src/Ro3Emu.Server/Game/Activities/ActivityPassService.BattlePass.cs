@@ -212,58 +212,91 @@ public sealed partial class ActivityPassService
         if (session.Activities.NewActivities == null || session.Activities.ActivityRuntime == null) return;
         foreach (long activityId in PassIds)
         {
-            if (ActivityError(session, activityId, 23, allowInitializing: true) != 0 || PassConfig(activityId) is not { } config) continue;
-            var info = session.Activities.NewActivities.ActivityInfo[activityId];
-            var current = info.ActivityParam.BattlePass;
-            var runtime = session.Activities.ActivityRuntime.PassProgress.GetValueOrDefault(activityId) ?? new PassProgressRuntime();
-            bool reset = runtime.Initialized && runtime.ActivityInstance != info.ActivityInstance;
-            int expItem = checked((int)GameData.Int(config, "_iExpCurrencyId"));
-            long balance = Owned(session, expItem);
-            // A following pass starts from the balance it opens with: that EXP already went into the pass before it.
-            long earned = reset ? 0 : runtime.Initialized ? Math.Max(0, balance - runtime.LastBalance)
-                : _passPlay && PassBefore(activityId) != null ? 0 : balance;
-            bool changed = reset || !runtime.Initialized || runtime.LastBalance != balance;
-            int max = checked((int)GameData.Int(config, "_iMaxLevel"));
-            int level = reset ? 0 : current.Level, exp = reset ? 0 : current.Exp;
-            if (earned > 0 && level < max)
-            {
-                long sum = (long)exp + earned;
-                while (level < max && PassReward(activityId, level + 1) is { } reward)
-                {
-                    long required = GameData.Int(reward, "_iExpRequired");
-                    if (required <= 0 || sum < required) break;
-                    sum -= required;
-                    level++;
-                }
-                exp = level == max ? 0 : checked((int)Math.Min(sum, int.MaxValue));
-                changed |= level != current.Level || exp != current.Exp;
-            }
-            int premiumItem = checked((int)GameData.Int(config, "_iPremiumItemId"));
-            // Ro3Emu:Pass:FreePremium: the premium track opens without spending the item.
-            bool owned = Owned(session, premiumItem) > 0;
-            bool activate = (reset || !current.Premium) && (_freePremiumPass || owned);
-            changed |= activate;
-            if (!changed) continue;
+            if (PlanPassLevel(session, activityId, 0) is not { } plan) continue;
             var next = session.Activities.NewActivities.Clone();
-            if (reset) next.ActivityInfo[activityId].ActivityParam.BattlePass = new PlayerActivityBattlePass();
-            var updated = next.ActivityInfo[activityId].ActivityParam.BattlePass;
-            updated.Level = level;
-            updated.Exp = exp;
-            if (activate)
-            {
-                updated.Premium = true;
-                updated.PremiumTime = Now;
-                // The privileges they hold apply while the pass is open (PassPrivileges).
-                foreach (long privilege in new BattlePassConfig(config).PrivilegeIds)
-                    if (privilege is > 0 and <= int.MaxValue) updated.ActivatedPrivilegeIds.Add((int)privilege);
-            }
             var nextRuntime = CloneRuntime(session);
-            nextRuntime.PassProgress[activityId] = new PassProgressRuntime
-            { Initialized = true, LastBalance = balance, ActivityInstance = info.ActivityInstance };
-            var costs = activate && !_freePremiumPass ? new[] { (Entry: premiumItem, Count: 1) } : [];
-            if (await _activities.CommitAsync(session, next, costs: costs, runtime: nextRuntime,
-                source: $"pass/activate/{activityId}/{info.ActivityInstance}/{premiumItem}") != 0) return;
+            Apply(plan, next, nextRuntime);
+            if (await _activities.CommitAsync(session, next, costs: plan.Costs, runtime: nextRuntime,
+                source: $"pass/activate/{activityId}/{plan.ActivityInstance}/{plan.PremiumItem}") != 0) return;
         }
+    }
+
+    /// <summary>
+    /// The pass levels a grant of pass EXP reaches, written into the grant's own commit (<paramref name="next"/>,
+    /// <paramref name="runtime"/>) instead of a second one after it. A pass whose activation costs an item is left to
+    /// ReconcilePassAsync, which runs after the grant either way and then finds nothing left to change.
+    /// </summary>
+    private void FoldPassLevels(GameSession session, DBNewActivityInfo next, ActivityRuntimeState runtime, IReadOnlyList<AwardGrant> grants)
+    {
+        foreach (long activityId in PassIds)
+        {
+            if (PassConfig(activityId) is not { } config) continue;
+            int expItem = checked((int)new BattlePassConfig(config).ExpCurrencyId);
+            long granted = grants.Where(g => g.Entry == expItem).Sum(g => (long)g.Count);
+            if (granted > 0 && PlanPassLevel(session, activityId, granted) is { Costs.Length: 0 } plan) Apply(plan, next, runtime);
+        }
+    }
+
+    private sealed record PassLevelPlan(long ActivityId, bool Reset, int Level, int Exp, bool Activate, long Balance,
+        long ActivityInstance, int PremiumItem, (int Entry, int Count)[] Costs, long[] Privileges);
+
+    /// <summary>What the pass should look like for the balance the role holds plus <paramref name="pendingBalance"/> (EXP a
+    /// commit is about to grant); null when nothing changes.</summary>
+    private PassLevelPlan? PlanPassLevel(GameSession session, long activityId, long pendingBalance)
+    {
+        if (ActivityError(session, activityId, 23, allowInitializing: true) != 0 || PassConfig(activityId) is not { } config) return null;
+        var info = session.Activities.NewActivities!.ActivityInfo[activityId];
+        var current = info.ActivityParam.BattlePass;
+        var runtime = session.Activities.ActivityRuntime!.PassProgress.GetValueOrDefault(activityId) ?? new PassProgressRuntime();
+        bool reset = runtime.Initialized && runtime.ActivityInstance != info.ActivityInstance;
+        int expItem = checked((int)GameData.Int(config, "_iExpCurrencyId"));
+        long balance = Owned(session, expItem) + pendingBalance;
+        // A following pass starts from the balance it opens with: that EXP already went into the pass before it.
+        long earned = reset ? 0 : runtime.Initialized ? Math.Max(0, balance - runtime.LastBalance)
+            : _passPlay && PassBefore(activityId) != null ? 0 : balance;
+        bool changed = reset || !runtime.Initialized || runtime.LastBalance != balance;
+        int max = checked((int)GameData.Int(config, "_iMaxLevel"));
+        int level = reset ? 0 : current.Level, exp = reset ? 0 : current.Exp;
+        if (earned > 0 && level < max)
+        {
+            long sum = (long)exp + earned;
+            while (level < max && PassReward(activityId, level + 1) is { } reward)
+            {
+                long required = GameData.Int(reward, "_iExpRequired");
+                if (required <= 0 || sum < required) break;
+                sum -= required;
+                level++;
+            }
+            exp = level == max ? 0 : checked((int)Math.Min(sum, int.MaxValue));
+            changed |= level != current.Level || exp != current.Exp;
+        }
+        int premiumItem = checked((int)GameData.Int(config, "_iPremiumItemId"));
+        // Ro3Emu:Pass:FreePremium: the premium track opens without spending the item.
+        bool owned = Owned(session, premiumItem) > 0;
+        bool activate = (reset || !current.Premium) && (_freePremiumPass || owned);
+        changed |= activate;
+        if (!changed) return null;
+        (int Entry, int Count)[] costs = activate && !_freePremiumPass ? [(premiumItem, 1)] : [];
+        return new PassLevelPlan(activityId, reset, level, exp, activate, balance, info.ActivityInstance, premiumItem, costs,
+            [.. new BattlePassConfig(config).PrivilegeIds]);
+    }
+
+    private void Apply(PassLevelPlan plan, DBNewActivityInfo next, ActivityRuntimeState runtime)
+    {
+        if (plan.Reset) next.ActivityInfo[plan.ActivityId].ActivityParam.BattlePass = new PlayerActivityBattlePass();
+        var updated = next.ActivityInfo[plan.ActivityId].ActivityParam.BattlePass;
+        updated.Level = plan.Level;
+        updated.Exp = plan.Exp;
+        if (plan.Activate)
+        {
+            updated.Premium = true;
+            updated.PremiumTime = Now;
+            // The privileges they hold apply while the pass is open (PassPrivileges).
+            foreach (long privilege in plan.Privileges)
+                if (privilege is > 0 and <= int.MaxValue) updated.ActivatedPrivilegeIds.Add((int)privilege);
+        }
+        runtime.PassProgress[plan.ActivityId] = new PassProgressRuntime
+        { Initialized = true, LastBalance = plan.Balance, ActivityInstance = plan.ActivityInstance };
     }
 
     private static long Owned(GameSession session, int entry) => entry > 0
