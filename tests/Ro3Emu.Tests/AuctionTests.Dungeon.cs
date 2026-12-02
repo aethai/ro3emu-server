@@ -66,10 +66,15 @@ public sealed partial class AuctionContentTests : AuctionTestsHost
         clock.Advance(TimeSpan.FromDays(1));
         await Service<AuctionService>().SettleAsync(sold.Id);
         Assert.Equal(AuctionState.Settled, Service<AuctionStore>().Get(sold.Id)!.State);
+        int mark = alice.Inbox.Snapshot().Count;
         await alice.SendGameAsync(AuctionService.Self, new QuerySelfAuctionReq { AuctionType = AuctionType.Dungeon });
-        var after = await Next(alice, AuctionService.Self, QuerySelfAuctionRes.Parser);
-        Assert.DoesNotContain(after.SelfAuctions, r => r.AuctionId == sold.Id);
-        Assert.Equal(rows.Count - 1, after.SelfAuctions.Count(r => rows.Any(row => row.Id == r.AuctionId)));
+        await alice.SendGameAsync(AuctionService.Self, new QuerySelfAuctionReq { AuctionType = AuctionType.World });
+        await Next(alice, AuctionService.Self, QuerySelfAuctionRes.Parser, r => r.AuctionType == AuctionType.World);
+        var after = alice.Inbox.Snapshot().Skip(mark).Where(e => e.IsGame(AuctionService.Self))
+            .Select(e => QuerySelfAuctionRes.Parser.ParseFrom(e.Body)).Where(r => r.AuctionType == AuctionType.Dungeon)
+            .SelectMany(r => r.SelfAuctions).ToArray(); // none, and no reply, once the last lot has settled
+        Assert.DoesNotContain(after, r => r.AuctionId == sold.Id);
+        Assert.Equal(rows.Count - 1, after.Count(r => rows.Any(row => row.Id == r.AuctionId)));
     }
 
     [ClientDataFact]
