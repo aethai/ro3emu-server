@@ -42,7 +42,12 @@ public sealed partial class ScenarioRunner
             int[] swings = job != null && attacks.TryGetValue(long.Parse(job[1], System.Globalization.CultureInfo.InvariantCulture), out var a) ? a : [];
             if (bar.Length > 0) kits.Add(new(int.Parse(row.Name, System.Globalization.CultureInfo.InvariantCulture), bar, swings));
         }
-        if (options.Kits is { Length: > 0 } only) kits.RemoveAll(k => !only.Contains(k.Preset));
+        if (options.Kits is { Length: > 0 } only)
+        {
+            if (only.Except(kits.Select(k => k.Preset)).FirstOrDefault() is int unknown and not 0)
+                throw new ArgumentException($"--kits: {unknown} is not a level 99 GM preset with a skill bar");
+            kits.RemoveAll(k => !only.Contains(k.Preset));
+        }
         return kits.Count > 0 ? [.. kits] : throw new InvalidOperationException("No level 99 GM preset with a skill bar");
     }
 

@@ -54,7 +54,7 @@ public sealed partial class ScenarioRunner(RunnerOptions options)
                 Path.GetDirectoryName(options.OutputPrefix)!, options.DiskDelayMs, options.Pass, ct);
             report.DiskDelayMs = options.DiskDelayMs;
             (report.Pass, report.AgeItems, report.Prefix, report.DenseMap) = (options.Pass, options.AgeItems, options.Prefix, options.DenseMap);
-            (report.AllFarmers, report.PartySize) = (options.AllFarmers, options.PartySize);
+            (report.AllFarmers, report.PartySize, report.Kits) = (options.AllFarmers, options.PartySize, options.Kits);
             var url = server?.Url ?? options.ServerUrl!;
             report.ServerUrl = url;
             report.ServerDataDir = server?.DataDir;
