@@ -299,9 +299,13 @@ public sealed partial class AdventureActivityService
             if (scope == null) await owner.ActivityGate.WaitAsync();
             try
             {
-                if (!ReferenceEquals(owner.Role, role) || !ReferenceEquals(owner.Attachment, attachment)) return;
                 var cursor = owner.Activities.ActivityRuntime.AdventureTreasure;
-                if (cursor.PendingMonsterUid != dead.Uid || cursor.PendingMonsterAward <= 0) return;
+                if (!ReferenceEquals(owner.Role, role) || !ReferenceEquals(owner.Attachment, attachment)
+                    || cursor.PendingMonsterUid != dead.Uid || cursor.PendingMonsterAward <= 0)
+                {
+                    _treasureHelpers.TryRemove(dead.Uid, out _);
+                    return;
+                }
                 var runtime = CloneRuntime(owner);
                 runtime.AdventureTreasure = new AdventureTreasureCursor { GroupId = cursor.GroupId };
                 // MailConfig 11603 (boss) / 1095 (elite): "Dig Rewards", claimed from the attachment.
@@ -321,6 +325,7 @@ public sealed partial class AdventureActivityService
         }
         // The finder's award commits first, under its own gate; helpers settle afterwards, one gate at a time.
         if (assist > 0 && role != null) await AwardTreasureHelpersAsync(role.Id, dead.Uid, assist);
+        else _treasureHelpers.TryRemove(dead.Uid, out _); // no award, so nobody settles the helpers of this dead monster
     }
 
     /// <summary>The TreasureHuntMonsterRewardConfig row a pending fight came from, found by its kill award.</summary>
@@ -442,7 +447,11 @@ public sealed partial class AdventureActivityService
             var runtime = CloneRuntime(session);
             runtime.AdventureTreasure.PendingMonsterUid = monster.Uid;
             int result = await CommitAdventureAsync(session, session.Activities.NewActivities!.Clone(), runtime: runtime);
-            if (result != 0) await _scene.RemoveTreasureMonsterAsync(monster);
+            if (result != 0)
+            {
+                _treasureHelpers.TryRemove(monster.Uid, out _);
+                await _scene.RemoveTreasureMonsterAsync(monster);
+            }
         }
         finally { session.ActivityGate.Release(); }
     }
