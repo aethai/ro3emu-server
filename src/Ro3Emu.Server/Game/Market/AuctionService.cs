@@ -98,6 +98,8 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
             builder.WithEscrowEconomy(AuctionIntent("auction/login-prebuy", s.Role!.Id, s.Account ?? "")
                 .Evidence(new { Orders = pending.Select(p => new { p.Id, p.UnitPrice, p.Currency }).ToArray() }));
             roles.Commit(builder, "auction/login-prebuy");
+            foreach (long lot in pending.Select(p => p.RequestedId).Distinct()) // paused, so they hold no lot open
+                loop.PostRuntime(() => EndIfReservationReleasedAsync(lot));
         }
         s.Social.Auction = roles.LoadAuction(s.Role!.Id) is { } saved ? DBAuction.Parser.ParseFrom(saved) : new DBAuction();
         await CharacterService.SyncAsync(s, Sync, s.Social.Auction.Clone());

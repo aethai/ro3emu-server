@@ -262,6 +262,7 @@ public sealed partial class AuctionService
             if (syncPersonal && AuctionRequestCurrent(s, requestRole, requestLease))
                 await SyncPersonalAsync(requestRole);
             if (changed != null) await ChangedAsync(changed);
+            if (syncPersonal && !quit) await EndIfReservationReleasedAsync(id); // a cancelled reservation holds no lot open
             return (0, entry);
         }
         catch (Exception e)
