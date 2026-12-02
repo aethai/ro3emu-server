@@ -274,6 +274,14 @@ public sealed partial class TradeTests : IAsyncLifetime
         await buyer.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
         { ItemId = 2030550, SkuId = listing.SkuId, Price = 6000, TotalPrice = 6000, TotalQuantity = 1 });
         int result = (await Next(buyer, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result;
+        if (appraised)
+        {
+            Assert.Equal(ErrorCodes.TradePublicity, result);
+            _clock.Advance(TimeSpan.FromSeconds(1801));
+            await buyer.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
+            { ItemId = 2030550, SkuId = listing.SkuId, Price = 6000, TotalPrice = 6000, TotalQuantity = 1 });
+            result = (await Next(buyer, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result;
+        }
         var delivered = (await Mail(buyer, (long)buyer.Self!.Uuid)).Where(m => m.Template == 1064).ToArray();
         if (!appraised)
         {
@@ -322,6 +330,7 @@ public sealed partial class TradeTests : IAsyncLifetime
         Assert.Equal(0, (await Next(buyer, TradeService.BuyNormal, TradeBuyNormalItemsResp.Parser)).Result);
         var plain = Assert.Single((await Mail(buyer, (long)buyer.Self!.Uuid)), m => m.Template == 1064).Goods.Items[0];
         Assert.False(plain.ItemInfos.ContainsKey(3) && plain.ItemInfos[3].LongVal == 1);
+        _clock.Advance(TimeSpan.FromSeconds(1801));
         await buyer.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
         { ItemId = 2030550, SkuId = skus[0], Price = 6000, TotalPrice = 6000, TotalQuantity = 1 });
         Assert.Equal(0, (await Next(buyer, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result);
@@ -549,7 +558,36 @@ public sealed partial class TradeTests : IAsyncLifetime
         });
         await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
         { ItemGuid = guid, ItemPrice = 5000, CurrencyType = 1, Quantity = 1 });
-        Assert.Equal(rare ? 0 : ErrorCodes.TradeAppraised, (await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser)).Result);
+        var listed = await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser);
+        Assert.Equal(rare ? 0 : ErrorCodes.TradeAppraised, listed.Result);
+        if (rare) Assert.Equal(0, Assert.Single(listed.BoothInfos).PublicityTime); // the Showing pages have no totem tab
+    }
+
+    /// <summary>TradeTabTypeConfig class 4 (Showing) has a tab for Flash cards: their _iTradeType 2 copies are public first, plain ones
+    /// are not.</summary>
+    [ClientDataTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyAFlashCardOfPooledStockIsPublicFirst(bool flash)
+    {
+        await using var seller = await InWorld("Seller");
+        await Gm("seller", "!lvl 60");
+        await Gm("seller", "!item 1430100 1"); await Gm("seller", "!item 2 50000");
+        long guid = Assert.Single(Items(seller), i => i.Entry == 1430100).Guid;
+        await Stage(seller, p =>
+        {
+            var item = p.Items.Single(i => i.Guid == guid);
+            item.BindType = 0;
+            item.Attrs = flash ? new() { [530] = 1 } : null;
+        });
+        await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
+        { ItemGuid = guid, ItemPrice = 5000, CurrencyType = 1, Quantity = 1 });
+        var listed = await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser);
+        Assert.Equal(0, listed.Result);
+        long until = Assert.Single(listed.BoothInfos).PublicityTime;
+        long now = _clock.GetUtcNow().ToUnixTimeSeconds();
+        if (flash) Assert.InRange(until, now + 1790, now + 1800);
+        else Assert.Equal(0, until);
     }
 
     [ClientDataFact]

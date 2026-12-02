@@ -46,11 +46,13 @@ public sealed partial class TradeService
             else item.Stack -= req.Quantity;
             string sku = NewId();
             long now = NowMs;
-            // (inferred) Top class is public for TradeItemHideTime minimum 1800 s; the config
-            // has a 1800..5400 range but no recovered selection algorithm.
-            long publicity = GameData.Int(row, "_iTradeType") == 1 ? now + HideSeconds() * 1000 : 0;
+            // (inferred) Public for TradeItemHideTime's minimum, 1800 s: the config has a 1800..5400 range but no recovered
+            // selection algorithm. UIWord 21058: "Rare items have a public listing period."
+            bool top = GameData.Int(row, "_iTradeType") == 1;
+            int specialType = SpecialTypeOf(item);
+            long publicity = top || RareWithShowingTab(item.Entry, specialType) ? now + HideSeconds() * 1000 : 0;
             var pp = Data.Config.PublicParams.Of(data);
-            long showHours = publicity > 0 ? pp.TradeListingsTopShowTime ?? 168 : pp.TradeListingsGeneralShowTime ?? 24;
+            long showHours = top ? pp.TradeListingsTopShowTime ?? 168 : pp.TradeListingsGeneralShowTime ?? 24;
             created = new Listing
             {
                 Sku = sku, Spu = Spu(item.Entry), SellerId = owner.RoleId, Entry = item.Entry,
@@ -58,7 +60,7 @@ public sealed partial class TradeService
                 SaleTimeMs = now, PublicUntilMs = publicity,
                 ExpiresAtMs = now + Math.Max(1, showHours) * 3_600_000, // (inferred) config display times are hours.
                 Item = escrow,
-                SpecialType = SpecialTypeOf(item),
+                SpecialType = specialType,
             };
             tx.Put(Listings, sku, created);
             // (inferred) tradeTimes counts successful listed units by entry. No reset period is
@@ -79,6 +81,16 @@ public sealed partial class TradeService
         }
         await s.SendGameAsync(PutOn, response);
     }
+
+    /// <summary>(inferred) A rare piece of pooled stock (_iTradeType 2) with a publicity page of its own: TradeTabTypeConfig
+    /// class 4 (enum_MainTradeSection.Showing) has tabs for appraised equipment, which no _iTradeType 1 row could fill, and
+    /// for Flash cards, but none for totems, which a publicity period would hide from every page.</summary>
+    private bool RareWithShowingTab(int entry, int specialType) => Data.Config.ItemConfig.Get(data, entry)?.Type switch
+    {
+        5 => specialType == (int)ETradeItemSpecialType.Appraisal,
+        4 => specialType == (int)ETradeItemSpecialType.Collection,
+        _ => false,
+    };
 
     private long HideSeconds()
     {
