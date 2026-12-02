@@ -18,15 +18,19 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
     public string? Prefix { get; init; }
     /// <summary>--age-items: S10, every farmer receives this many distinct items in setup (an aged account's bag).</summary>
     public int AgeItems { get; init; }
+    /// <summary>--pass: with --server-local, the battle pass earns EXP from play (Pass:Play, Pass:FreePremium), so every kill
+    /// pays the pass path an open pass costs on a real realm.</summary>
+    public bool Pass { get; init; }
     public static RunnerOptions Parse(string[] args)
     {
         if (args.Contains("--help") || args.Length == 0)
-            throw new ArgumentException("Usage: --scenario S1|S2|S3|S4|S5|S6|S7|S8|S9|S10 (--server-local | --server URL) [--pem PATH] [--operator-token-file PATH] [--bots N] [--duration-seconds N] [--walk-phase realistic|sync] [--snapshot-minutes N] [--cast-interval-ms N] [--disk-delay-ms N] [--prefix NAME] [--age-items N] [--output PREFIX]");
+            throw new ArgumentException("Usage: --scenario S1|S2|S3|S4|S5|S6|S7|S8|S9|S10 (--server-local | --server URL) [--pem PATH] [--operator-token-file PATH] [--bots N] [--duration-seconds N] [--walk-phase realistic|sync] [--snapshot-minutes N] [--cast-interval-ms N] [--disk-delay-ms N] [--prefix NAME] [--age-items N] [--pass] [--output PREFIX]");
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        bool local = false;
+        bool local = false, pass = false;
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i] == "--server-local") { local = true; continue; }
+            if (args[i] == "--pass") { pass = true; continue; }
             if (!args[i].StartsWith("--", StringComparison.Ordinal) || i + 1 >= args.Length) throw new ArgumentException($"Invalid argument {args[i]}");
             values[args[i]] = args[++i];
         }
@@ -53,6 +57,7 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
             CastIntervalMs = values.TryGetValue("--cast-interval-ms", out var c) ? int.Parse(c, System.Globalization.CultureInfo.InvariantCulture) : 0,
             DiskDelayMs = values.TryGetValue("--disk-delay-ms", out var disk) ? int.Parse(disk, System.Globalization.CultureInfo.InvariantCulture) : 0,
             Prefix = values.GetValueOrDefault("--prefix"),
+            Pass = pass,
             AgeItems = values.TryGetValue("--age-items", out var age) ? int.Parse(age, System.Globalization.CultureInfo.InvariantCulture) : 0,
         };
     }

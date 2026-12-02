@@ -51,7 +51,7 @@ public sealed partial class ScenarioRunner(RunnerOptions options)
         try
         {
             if (options.ServerLocal) server = await LocalServer.StartAsync(options.RepositoryRoot,
-                Path.GetDirectoryName(options.OutputPrefix)!, options.DiskDelayMs, ct);
+                Path.GetDirectoryName(options.OutputPrefix)!, options.DiskDelayMs, options.Pass, ct);
             report.DiskDelayMs = options.DiskDelayMs;
             var url = server?.Url ?? options.ServerUrl!;
             report.ServerUrl = url;
