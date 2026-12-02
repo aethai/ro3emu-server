@@ -33,6 +33,7 @@ public sealed partial class ScenarioRunner
         }));
         foreach (var party in parties)
             foreach (var member in party) _leaders[member] = party[0];
+        if (!_failures.IsEmpty) throw new InvalidOperationException($"Party setup failed for {_failures.Count} parties: {_failures.First().Value}");
     }
 
     private static async Task FormPartyAsync(BotActor[] party, CancellationToken ct)

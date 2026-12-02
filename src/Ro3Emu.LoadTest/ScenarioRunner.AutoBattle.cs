@@ -42,6 +42,7 @@ public sealed partial class ScenarioRunner
             int[] swings = job != null && attacks.TryGetValue(long.Parse(job[1], System.Globalization.CultureInfo.InvariantCulture), out var a) ? a : [];
             if (bar.Length > 0) kits.Add(new(int.Parse(row.Name, System.Globalization.CultureInfo.InvariantCulture), bar, swings));
         }
+        if (options.Kits is { Length: > 0 } only) kits.RemoveAll(k => !only.Contains(k.Preset));
         return kits.Count > 0 ? [.. kits] : throw new InvalidOperationException("No level 99 GM preset with a skill bar");
     }
 
@@ -61,7 +62,7 @@ public sealed partial class ScenarioRunner
         var kits = AutoBattleKits();
         var maps = AutoBattleMaps();
         using var gate = new SemaphoreSlim(12);
-        await Task.WhenAll(_actors.Select(async (actor, i) =>
+        await Task.WhenAll(ProductionOrder().Select(async (actor, i) =>
         {
             await gate.WaitAsync(ct);
             try
@@ -147,14 +148,16 @@ public sealed partial class ScenarioRunner
                 }
                 Count("farm-cast");
                 var reply = actor.Bot.Inbox.Expect(e => e.IsGame(CombatService.UseSkill));
+                using var timeline = actor.Bot.Inbox.Expect(e => OwnTimeline(e, actor.RoleId));
                 await actor.Sender!.SendAsync(() => actor.Bot.SendGameAsync(CombatService.UseSkill,
                     new CastSkillReq { SkillId = skill, TargetId = (long)target.Uuid, TargetPos = target.MovementInfo.Pos }), ct);
                 // The client's auto battle waits for the cast's answer and, once accepted, for its chant and action before the
                 // next skill (LC_AutoAttack_AttackSubState, IsSkillCasterNow); a refusal is retried on the next turn.
                 if (await TallyCastAsync(actor, reply, ct, skill) == 0)
                 {
-                    nextCast = Math.Max(nextCast, clock.Elapsed.TotalMilliseconds + BusyMsOf(skill));
-                    actor.HoldUntil = Environment.TickCount64 + BusyMsOf(skill); // the server holds the walk meanwhile
+                    int busy = await ServerBusyMsAsync(timeline, ct) ?? BusyMsOf(skill);
+                    nextCast = Math.Max(nextCast, clock.Elapsed.TotalMilliseconds + busy);
+                    actor.HoldUntil = Environment.TickCount64 + busy; // the server holds the walk meanwhile
                 }
             }
         }
@@ -229,6 +232,25 @@ public sealed partial class ScenarioRunner
 
     /// <summary>The cast's 31102 answer by result code (farm-cast-0 = accepted), waited for at most the client's 0.5 s
     /// (LC_AutoAttack_Config CastSkillRspWaitTime); -1 when unanswered.</summary>
+    /// <summary>The caster's own 31100 timeline (or its high-level route), which carries the chant and action time the
+    /// server scaled by ASPD and cast speed, the time the client's auto battle really waits.</summary>
+    private static bool OwnTimeline(BotEvent e, long roleId) =>
+        (e.IsGame(CombatService.UseInSkill) || e.IsGame(CombatService.UseInSkillHigh))
+        && UseInSkillInfo.Parser.ParseFrom(e.Body).SrcID == roleId;
+
+    /// <summary>ChantMs + SkillMs of the accepted cast from the server's timeline; null when it did not come in 200 ms (the
+    /// skill table's unscaled time is used then).</summary>
+    private async Task<int?> ServerBusyMsAsync(BotExpectation timeline, CancellationToken ct)
+    {
+        try
+        {
+            var info = UseInSkillInfo.Parser.ParseFrom((await timeline.WaitAsync(TimeSpan.FromMilliseconds(200), ct)).Body);
+            Count("farm-cast-timed");
+            return Math.Max(0, info.ChantMs + info.SkillMs);
+        }
+        catch (TimeoutException) { Count("farm-cast-untimed"); return null; }
+    }
+
     private async Task<int> TallyCastAsync(BotActor actor, BotExpectation reply, CancellationToken ct, int skill = 0)
     {
         using (reply)

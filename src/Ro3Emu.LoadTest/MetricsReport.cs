@@ -210,6 +210,8 @@ public sealed partial class RunReport
     public int AgeItems { get; set; }
     public string? Prefix { get; set; }
     public long? DenseMap { get; set; }
+    public bool AllFarmers { get; set; }
+    public int PartySize { get; set; }
     /// <summary>The server's metrics, loop-wait and Realm tables were reset after setup, so they cover the scenario only.</summary>
     public bool MetricsResetBeforeScenario { get; set; }
     public string MeasurementPhase { get; set; } = "setup";
@@ -246,7 +248,7 @@ public sealed partial class RunReport
         foreach (var failure in BotFailures.OrderBy(x => x.Key)) lines.Add($"Bot {failure.Key}: {failure.Value}");
         lines.Add($"Build: {ServerVersion ?? "UNKNOWN"}; data: {ServerDataDir ?? "UNKNOWN"}.");
         if (DiskDelayMs > 0) lines.Add($"Slow disk: every database commit waited {DiskDelayMs} ms.");
-        if (DenseMap is { } dense) lines.Add($"Dense: every farmer on map {dense}.");
+        if (DenseMap is { } dense) lines.Add($"Dense: every farmer on map {dense}{(AllFarmers ? ", no town walkers" : "")}{(PartySize > 1 ? $", parties of {PartySize}" : "")}.");
         if (Pass || AgeItems > 0 || Prefix != null)
             lines.Add($"Accounts: battle pass {(Pass ? "open" : "closed")}, {AgeItems} aged items, prefix {Prefix ?? "fresh"}.");
         if (ServerDataDir != null) lines.Add($"Server log: [{Path.GetFileName(ServerDataDir)}.stdout.log]({Path.GetFileName(ServerDataDir)}.stdout.log).");

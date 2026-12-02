@@ -28,10 +28,13 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
     public bool AllFarmers { get; init; }
     /// <summary>--party-size: S10, the farmers form parties of this size (2-5, the client's TeamType.Five) after setup.</summary>
     public int PartySize { get; init; }
+    /// <summary>--kits: S9/S10, only these level 99 GM presets (GMCombinationConfig ids), e.g. the fast ranged 3402,5401,5402
+    /// for a high cast rate; all presets when absent.</summary>
+    public int[]? Kits { get; init; }
     public static RunnerOptions Parse(string[] args)
     {
         if (args.Contains("--help") || args.Length == 0)
-            throw new ArgumentException("Usage: --scenario S1|S2|S3|S4|S5|S6|S7|S8|S9|S10 (--server-local | --server URL) [--pem PATH] [--operator-token-file PATH] [--bots N] [--duration-seconds N] [--walk-phase realistic|sync] [--snapshot-minutes N] [--cast-interval-ms N] [--disk-delay-ms N] [--prefix NAME] [--age-items N] [--pass] [--dense-map ID] [--all-farmers] [--party-size N] [--output PREFIX]");
+            throw new ArgumentException("Usage: --scenario S1|S2|S3|S4|S5|S6|S7|S8|S9|S10 (--server-local | --server URL) [--pem PATH] [--operator-token-file PATH] [--bots N] [--duration-seconds N] [--walk-phase realistic|sync] [--snapshot-minutes N] [--cast-interval-ms N] [--disk-delay-ms N] [--prefix NAME] [--age-items N] [--pass] [--dense-map ID] [--all-farmers] [--party-size N] [--kits ID,ID] [--output PREFIX]");
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool local = false, pass = false, allFarmers = false;
         for (int i = 0; i < args.Length; i++)
@@ -44,6 +47,8 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
         }
         if (values.TryGetValue("--party-size", out var ps) && ps is not ("2" or "3" or "4" or "5"))
             throw new ArgumentException("--party-size is 2-5 (TeamType.Five)");
+        if (values.ContainsKey("--party-size") && (!allFarmers || !values.ContainsKey("--dense-map")))
+            throw new ArgumentException("--party-size needs --all-farmers and --dense-map (a party farms one map together)");
         if (pass && !local) throw new ArgumentException("--pass needs --server-local (a remote server sets Pass:Play itself)");
         if (values.ContainsKey("--age-items") && values.ContainsKey("--prefix"))
             throw new ArgumentException("--age-items seeds fresh roles once; a reused --prefix already has its items");
@@ -72,6 +77,8 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
             Prefix = values.GetValueOrDefault("--prefix"),
             Pass = pass,
             AllFarmers = allFarmers,
+            Kits = values.TryGetValue("--kits", out var kitList)
+                ? [.. kitList.Split(',').Select(k => int.Parse(k, System.Globalization.CultureInfo.InvariantCulture))] : null,
             PartySize = values.TryGetValue("--party-size", out var size) ? int.Parse(size, System.Globalization.CultureInfo.InvariantCulture) : 0,
             DenseMap = values.TryGetValue("--dense-map", out var dense) ? long.Parse(dense, System.Globalization.CultureInfo.InvariantCulture) : null,
             AgeItems = values.TryGetValue("--age-items", out var age) ? int.Parse(age, System.Globalization.CultureInfo.InvariantCulture) : 0,
