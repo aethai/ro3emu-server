@@ -349,14 +349,16 @@ public sealed partial class TradeTests : IAsyncLifetime
         { SkuId = listing.SkuId, SpuId = listing.SpuId, ItemId = 1450100, Price = 2000000, TotalPrice = 2000000, TotalQuantity = 1 });
         Assert.Equal(0, (await Next(first, TradeService.Preorder, CPreTradeTopResponse.Parser)).Result);
 
-        // A maintenance pass settles at most 256 listings, earliest first: these matured before the real one.
+        // A maintenance pass settles at most 256 listings, earliest first: these matured before the real one. There are enough
+        // of them that a pass of the one-second stall timer in between does not reach it.
+        const int Early = 1024;
         long nowMs = _clock.GetUtcNow().ToUnixTimeMilliseconds(), sellerId = (long)seller.Self!.Uuid;
         var loop = _app.Services.GetRequiredService<GameLoop>();
         var market = _app.Services.GetRequiredService<MarketStore>();
         await loop.InvokeAsync(async () => Assert.Equal(0, await market.RunMaintenanceAsync(tx =>
         {
-            tx.Economy.Source(new(EconomyAssetKind.Item, 1254013), 256, EconomyReason.GmGrant);
-            for (int i = 0; i < 256; i++)
+            tx.Economy.Source(new(EconomyAssetKind.Item, 1254013), Early, EconomyReason.GmGrant);
+            for (int i = 0; i < Early; i++)
                 tx.Put("trade_listing", $"early-{i}", new TradeService.Listing
                 {
                     Sku = $"early-{i}", Spu = "spu-1254013", SellerId = sellerId, Entry = 1254013, Currency = 1, UnitPrice = 600,
@@ -369,9 +371,14 @@ public sealed partial class TradeTests : IAsyncLifetime
         await second.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
         { ItemId = 1450100, SkuId = listing.SkuId, Price = 2000000, TotalPrice = 2000000, TotalQuantity = 1 });
         Assert.Equal(ErrorCodes.TradePublicity, (await Next(second, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result);
-        await second.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
-        { ItemId = 1450100, SkuId = listing.SkuId, Price = 2000000, TotalPrice = 2000000, TotalQuantity = 1 });
-        Assert.NotEqual(0, (await Next(second, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result); // settled meanwhile
+        int result;
+        do // every trade message runs a maintenance pass; the listing is refused until its preorder is settled
+        {
+            await second.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
+            { ItemId = 1450100, SkuId = listing.SkuId, Price = 2000000, TotalPrice = 2000000, TotalQuantity = 1 });
+            result = (await Next(second, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result;
+        } while (result == ErrorCodes.TradePublicity);
+        Assert.Equal(ErrorCodes.TradeBuyFailed, result);
         Assert.Equal(1450100, Assert.Single(await Mail(first, (long)first.Self!.Uuid), m => m.Template == 1064).Goods.Items[0].ItemEntry);
     }
 
