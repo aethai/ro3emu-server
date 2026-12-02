@@ -197,7 +197,7 @@ public sealed partial class AuctionService
                     if (quit)
                     {
                         row.GiveUp.Add(s.Role.Id);
-                        if (row.Type == AuctionType.Dungeon && EveryonePassed(row)) row.End = Now;
+                        EndIfEveryonePassed(row);
                         store.EnlistSave(row, transaction);
                         changed = row;
                     }
@@ -235,7 +235,7 @@ public sealed partial class AuctionService
                     if (quit)
                     {
                         row.GiveUp.Add(s.Role.Id);
-                        if (row.Type == AuctionType.Dungeon && EveryonePassed(row)) row.End = Now;
+                        EndIfEveryonePassed(row);
                     }
                     store.EnlistSave(row, transaction);
                     transaction.WithEscrowEconomy(AuctionIntent("auction/cancel", s.Role.Id, s.Account ?? "")

@@ -488,6 +488,34 @@ public sealed partial class AuctionTests : AuctionTestsHost
             && m.DeliveryKey.EndsWith(":cancel", StringComparison.Ordinal));
     }
 
+    /// <summary>#833: the only party member abandons a lot in its countdown. The lot opens and ends at once instead of ending
+    /// before its start, its settlement removes it on the client (82013 isFix), and a later 82005 gets no empty party list.</summary>
+    [Fact]
+    public async Task AbandoningALotInItsCountdownEndsItAndSendsNoEmptyPartyList()
+    {
+        await using var alice = await InWorld("Alice");
+        var row = Seed(AuctionType.Dungeon, alice);
+        long now = clock.GetUtcNow().ToUnixTimeSeconds();
+        row.State = AuctionState.Public;
+        row.Start = now + 30;
+        row.End = now + 150;
+        SaveRows(row);
+        await alice.SendGameAsync(AuctionService.Quit, new QuitAuctionReq { AuctionId = row.Id });
+        Assert.Equal(0, (await Next(alice, AuctionService.Quit, QuitAuctionRes.Parser)).Result);
+        var passed = Service<AuctionStore>().Get(row.Id)!;
+        Assert.True(passed.Start <= passed.End && passed.End <= clock.GetUtcNow().ToUnixTimeSeconds());
+        Assert.NotEqual(AuctionState.Public, passed.State);
+
+        await Service<AuctionService>().SettleAsync(row.Id);
+        Assert.Equal(AuctionState.Settled, Service<AuctionStore>().Get(row.Id)!.State);
+        Assert.Equal(row.Id, (await Next(alice, AuctionService.DungeonChanged, DungeonAuctionItemChangeNotify.Parser, n => n.IsFix)).AuctionId);
+        int mark = alice.Inbox.Snapshot().Count;
+        await alice.SendGameAsync(AuctionService.Self, new QuerySelfAuctionReq { AuctionType = AuctionType.Dungeon });
+        await alice.SendGameAsync(AuctionService.Self, new QuerySelfAuctionReq { AuctionType = AuctionType.World });
+        Assert.Equal(AuctionType.World, (await Next(alice, AuctionService.Self, QuerySelfAuctionRes.Parser)).AuctionType);
+        Assert.Single(alice.Inbox.Snapshot().Skip(mark), e => e.IsGame(AuctionService.Self));
+    }
+
     [Fact]
     public async Task QueuedOnlyRestartPausesUntilResumeWithoutSecondDebit()
     {

@@ -122,6 +122,17 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
         return row.Eligible.All(role => row.GiveUp.Contains(role)
             || anyoneInside && role != row.Owner && !row.Joined.Contains(role) && !Inside(role));
     }
+
+    /// <summary>A party lot everyone passed ends now. One still counting down to its start opens first, so no row ends before
+    /// it starts and the client is not told a start that never comes (82013 endTime of a Public row is its start).</summary>
+    private void EndIfEveryonePassed(AuctionStore.Item row)
+    {
+        if (row.Type != AuctionType.Dungeon || !EveryonePassed(row)) return;
+        row.End = Now;
+        row.Start = Math.Min(row.Start, row.End);
+        if (row.State == AuctionState.Public) row.State = AuctionState.Bidding;
+    }
+
     private static DBAuction Personal(RoleStore roles, long role) =>
         roles.LoadAuction(role) is { } saved
             ? DBAuction.Parser.ParseFrom(saved) : new DBAuction();
@@ -367,6 +378,9 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
         }
         // The recovered no_decode_default_array client Lua iterates nil for a truly empty repeated field.
         // No valid server-side encoding can force a zero-length repeated field to be present; never mint a dummy row.
+        // An empty party list raises in LC_DAL_Auction._updateDungeonAuctionInfo (ipairs(nil)) and changes nothing there, and
+        // the client waits for no reply: 82013 isFix already removed the settled lots.
+        if (req.AuctionType == AuctionType.Dungeon && res.SelfAuctions.Count == 0) return;
         await SendSessionAuctionAsync(s, requestRole, requestLease, Self, res);
     }
 
