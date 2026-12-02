@@ -80,7 +80,11 @@ public sealed partial class ScenarioRunner(RunnerOptions options)
             if (options.Scenario == "S8") await PreparePartiesAsync(ct);
             if (options.Scenario == "S9") await PrepareAutoBattleAsync(ct);
             if (options.Scenario == "S10") await PrepareProductionAsync(ct);
-            if (server != null) { await ResetLocalMetricsAsync(ct); report.MetricsResetBeforeScenario = true; }
+            if (options.Scenario == "S10" && options.PartySize > 1)
+                await PreparePartiesAsync(ProductionOrder().Where((_, i) => ProductionFarmer(i)), options.PartySize, ct);
+            // A remote server with the operator token is reset too, so max/peak values do not carry over from setup or an
+            // earlier run on the same instance.
+            if (server != null || options.OperatorTokenPath != null) { await ResetLocalMetricsAsync(ct); report.MetricsResetBeforeScenario = true; }
             report.ServerBefore = await SnapshotAsync(ct);
             foreach (var actor in _actors) actor.BeginMeasurement();
             _measureOffers = true;

@@ -87,7 +87,8 @@ public sealed partial class ScenarioRunner
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         stop.CancelAfter(TimeSpan.FromSeconds(seconds));
-        await Task.WhenAll(actors.Select((actor, index) => FarmAsync(actor, index, stop.Token)));
+        int castIntervalMs = options.CastIntervalMs > 0 ? options.CastIntervalMs : CastIntervalMs;
+        await Task.WhenAll(actors.Select((actor, index) => FarmAsync(actor, index, stop.Token, castIntervalMs)));
     }
 
     /// <summary>One farming player: a cast every 205 ms (walking up first when the target is out of reach), its own

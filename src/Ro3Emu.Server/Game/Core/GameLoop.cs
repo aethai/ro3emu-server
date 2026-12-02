@@ -565,6 +565,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                 if (now >= _nextTick)
                 {
                     long tickStart = Stopwatch.GetTimestamp();
+                    _metrics?.RecordTickStart((now - _nextTick).TotalMilliseconds);
                     // Independent deadlines cannot monopolize the tick: the rest of the due timers keep their deadline
                     // (the lateness metric exposes the debt) and take turns with queued work until the next tick.
                     int timers = 0;
@@ -612,7 +613,11 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                     _nextTick += TickInterval;
                     var after = Now;
                     if (_nextTick <= after)
-                        _nextTick += TimeSpan.FromTicks(((after - _nextTick).Ticks / TickInterval.Ticks + 1) * TickInterval.Ticks);
+                    {
+                        long skipped = (after - _nextTick).Ticks / TickInterval.Ticks + 1;
+                        _nextTick += TimeSpan.FromTicks(skipped * TickInterval.Ticks);
+                        _metrics?.RecordSkippedTicks(skipped);
+                    }
                 }
                 // A timer that was due at the last tick but did not fit in it runs now, one per turn, so a burst of
                 // deadlines (hits and impacts of many fighters) drains within the tick instead of over many ticks. A

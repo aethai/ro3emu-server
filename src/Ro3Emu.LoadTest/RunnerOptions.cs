@@ -10,7 +10,7 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
 
     /// <summary>--snapshot-minutes: also save the server's cumulative metrics every N minutes of the run (0 = off).</summary>
     public int SnapshotMinutes { get; init; }
-    /// <summary>--cast-interval-ms: S10, the time between one farmer's casts (0 = the capture's 690 ms).</summary>
+    /// <summary>--cast-interval-ms: S9/S10, the time between one farmer's casts (0 = 205 ms for S9, the capture's 690 ms for S10).</summary>
     public int CastIntervalMs { get; init; }
     /// <summary>--disk-delay-ms: with --server-local, every database commit waits this long (a slow VPS disk; 0 = off).</summary>
     public int DiskDelayMs { get; init; }
@@ -24,19 +24,26 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
     public bool Pass { get; init; }
     /// <summary>--dense-map: S9/S10, every farmer goes to this one map (a crowd in one AOI) instead of spreading out.</summary>
     public long? DenseMap { get; init; }
+    /// <summary>--all-farmers: S10, every bot farms (no town walkers), for a crowd of fighters on one line.</summary>
+    public bool AllFarmers { get; init; }
+    /// <summary>--party-size: S10, the farmers form parties of this size (2-5, the client's TeamType.Five) after setup.</summary>
+    public int PartySize { get; init; }
     public static RunnerOptions Parse(string[] args)
     {
         if (args.Contains("--help") || args.Length == 0)
-            throw new ArgumentException("Usage: --scenario S1|S2|S3|S4|S5|S6|S7|S8|S9|S10 (--server-local | --server URL) [--pem PATH] [--operator-token-file PATH] [--bots N] [--duration-seconds N] [--walk-phase realistic|sync] [--snapshot-minutes N] [--cast-interval-ms N] [--disk-delay-ms N] [--prefix NAME] [--age-items N] [--pass] [--dense-map ID] [--output PREFIX]");
+            throw new ArgumentException("Usage: --scenario S1|S2|S3|S4|S5|S6|S7|S8|S9|S10 (--server-local | --server URL) [--pem PATH] [--operator-token-file PATH] [--bots N] [--duration-seconds N] [--walk-phase realistic|sync] [--snapshot-minutes N] [--cast-interval-ms N] [--disk-delay-ms N] [--prefix NAME] [--age-items N] [--pass] [--dense-map ID] [--all-farmers] [--party-size N] [--output PREFIX]");
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        bool local = false, pass = false;
+        bool local = false, pass = false, allFarmers = false;
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i] == "--server-local") { local = true; continue; }
             if (args[i] == "--pass") { pass = true; continue; }
+            if (args[i] == "--all-farmers") { allFarmers = true; continue; }
             if (!args[i].StartsWith("--", StringComparison.Ordinal) || i + 1 >= args.Length) throw new ArgumentException($"Invalid argument {args[i]}");
             values[args[i]] = args[++i];
         }
+        if (values.TryGetValue("--party-size", out var ps) && ps is not ("2" or "3" or "4" or "5"))
+            throw new ArgumentException("--party-size is 2-5 (TeamType.Five)");
         if (pass && !local) throw new ArgumentException("--pass needs --server-local (a remote server sets Pass:Play itself)");
         if (values.ContainsKey("--age-items") && values.ContainsKey("--prefix"))
             throw new ArgumentException("--age-items seeds fresh roles once; a reused --prefix already has its items");
@@ -64,6 +71,8 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
             DiskDelayMs = values.TryGetValue("--disk-delay-ms", out var disk) ? int.Parse(disk, System.Globalization.CultureInfo.InvariantCulture) : 0,
             Prefix = values.GetValueOrDefault("--prefix"),
             Pass = pass,
+            AllFarmers = allFarmers,
+            PartySize = values.TryGetValue("--party-size", out var size) ? int.Parse(size, System.Globalization.CultureInfo.InvariantCulture) : 0,
             DenseMap = values.TryGetValue("--dense-map", out var dense) ? long.Parse(dense, System.Globalization.CultureInfo.InvariantCulture) : null,
             AgeItems = values.TryGetValue("--age-items", out var age) ? int.Parse(age, System.Globalization.CultureInfo.InvariantCulture) : 0,
         };

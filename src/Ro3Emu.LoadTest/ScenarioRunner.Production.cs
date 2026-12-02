@@ -18,7 +18,10 @@ public sealed partial class ScenarioRunner
     private const long ProductionTown = 10100;
     private const uint SetAutoBattle = 31054; // ActivitiesMessages: 31054 SetAutoBattleReq, no reply
 
-    private static bool ProductionFarmer(int index) => index % 11 < 6;
+    private bool ProductionFarmer(int index) => options.AllFarmers || index % 11 < 6;
+
+    /// <summary>The actors in account order: with a reused --prefix the same accounts farm (and party) in every run.</summary>
+    private BotActor[] ProductionOrder() => [.. _actors.OrderBy(a => a.Account, StringComparer.Ordinal)];
 
     private async Task PrepareProductionAsync(CancellationToken ct)
     {
@@ -26,7 +29,7 @@ public sealed partial class ScenarioRunner
         var fieldMaps = AutoBattleMaps();
         int[] agedItems = options.AgeItems > 0 ? AgedAccounts.ItemIds(options.RepositoryRoot, options.AgeItems) : [];
         using var gate = new SemaphoreSlim(12);
-        await Task.WhenAll(_actors.Select(async (actor, i) =>
+        await Task.WhenAll(ProductionOrder().Select(async (actor, i) =>
         {
             await gate.WaitAsync(ct);
             try
@@ -74,7 +77,7 @@ public sealed partial class ScenarioRunner
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         stop.CancelAfter(TimeSpan.FromSeconds(seconds));
-        var bots = _actors.Select((actor, i) => ProductionFarmer(i)
+        var bots = ProductionOrder().Select((actor, i) => ProductionFarmer(i)
             ? FarmAsync(actor, i, stop.Token, options.CastIntervalMs > 0 ? options.CastIntervalMs : ProductionCastIntervalMs, ProductionAuctionReadIntervalMs)
             : TownIdleAsync(actor, i, stop.Token));
         await Task.WhenAll(bots.Append(SnapshotLoopAsync(stop.Token)));
