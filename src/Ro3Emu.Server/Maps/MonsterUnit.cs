@@ -119,7 +119,10 @@ public class MonsterUnit : WorldUnit
     public (float X, float Z) DetourGoal { get; set; }
     public bool Returning { get; set; }
     /// <summary>A treasure dig spawned it (SceneService.SpawnTreasureMonsterAsync): only its death looks for a waiting owner.</summary>
-    public bool TreasureDig { get; init; }
+    public bool TreasureDig => TreasureOwner != 0;
+    /// <summary>The role whose dig spawned it; 0: no dig did. Uids restart with the process, so a saved pending uid can belong
+    /// to another player's dug monster: the fight is the owner's, not whoever has the uid.</summary>
+    public long TreasureOwner { get; init; }
     /// <summary>Back home it keeps its damage instead of healing to full (the siege castle, TerritoryWarsService.SiegeObjects).</summary>
     public bool KeepsDamage { get; set; }
     /// <summary>It never takes a target, so it neither locks nor chases anybody (the siege castle's AIConfig _iCanInBattle 0).</summary>

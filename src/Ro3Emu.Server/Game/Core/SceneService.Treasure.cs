@@ -68,14 +68,15 @@ public sealed partial class SceneService
     /// <see cref="MonsterUnit.TreasureDig"/>, the dig's and the restored fight's spawn alike.</summary>
     internal Task<MonsterUnit?> SpawnTreasureMonsterAsync(GameSession session, int npcId, MapPoint at, long pointId = 0) =>
         lines.IsOpen(session.RuntimeMap)
-            ? monsters.SpawnSingleAsync(session.RuntimeMap, npcId, at, customData: pointId > 0 ? [ScenePointData(pointId)] : null, treasureDig: true)
+            ? monsters.SpawnSingleAsync(session.RuntimeMap, npcId, at, customData: pointId > 0 ? [ScenePointData(pointId)] : null, treasureOwner: session.Role?.Id ?? 0)
             : Task.FromResult<MonsterUnit?>(null);
 
     internal Task RemoveTreasureMonsterAsync(MonsterUnit monster) => world.RemoveUnitAsync(monster);
 
     /// <summary>A dug monster with this uid still stands. Uids restart with the process, so after a restart a saved pending uid
-    /// can belong to an ordinary field monster: only a <see cref="MonsterUnit.TreasureDig"/> one counts.</summary>
-    internal bool HasTreasureMonster(long uid) => world.AllUnits().Any(u => u.Uid == uid && u is MonsterUnit { Dead: false, TreasureDig: true });
+    /// can belong to an ordinary field monster or to another player's dig: only the role's own one counts.</summary>
+    internal bool HasTreasureMonster(GameSession session, long uid) => session.Role is { } role
+        && world.AllUnits().Any(u => u.Uid == uid && u is MonsterUnit { Dead: false } m && m.TreasureOwner == role.Id);
 
     /// <summary>The dig: the client sends the NPC's own NPCConfig._iInteractID. Only the owner's dynamic UID takes this
     /// branch, so the same interaction on a static NPC keeps its normal route.</summary>

@@ -286,8 +286,8 @@ public sealed partial class AdventureActivityService
     {
         if (!dead.TreasureDig) return; // a field kill: no dig spawned it, so no session can be waiting for it
         // Any participant may land the final blow; the owner of this one-off spawn receives the configured award.
-        var owner = _sessions.All().FirstOrDefault(s => s.Activities.ActivityRuntime.AdventureTreasure.PendingMonsterUid == dead.Uid);
-        if (owner == null) { _treasureHelpers.TryRemove(dead.Uid, out _); return; }
+        var owner = _sessions.ByRole(dead.TreasureOwner);
+        if (owner?.Activities.ActivityRuntime.AdventureTreasure.PendingMonsterUid != dead.Uid) { _treasureHelpers.TryRemove(dead.Uid, out _); return; }
         var role = owner.Role;
         var attachment = owner.Attachment;
         long assist = 0;
@@ -428,7 +428,7 @@ public sealed partial class AdventureActivityService
         {
             cursor = session.Activities.ActivityRuntime.AdventureTreasure;
             if (cursor.PendingMonsterAward == 0 || cursor.PendingMonsterId <= 0
-                || _scene.HasTreasureMonster(cursor.PendingMonsterUid) || !TreasureMonsterReturnsHere(session, cursor)) return;
+                || _scene.HasTreasureMonster(session, cursor.PendingMonsterUid) || !TreasureMonsterReturnsHere(session, cursor)) return;
             // A world restart loses transient monsters; the durable fight cursor recreates the encounter where it was dug
             // up, never in a town (a dug-up Drake stood at Prontera's arrival point after a restart, #782).
             var at = cursor.PendingMonsterScene != 0
