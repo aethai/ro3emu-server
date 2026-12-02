@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/hero.svg" alt="RO3Emu: play Ragnarok Online 3 on your own server" width="100%">
+  <img src="docs/assets/cover.jpg" alt="RO3Emu: Ragnarok Online 3, on your own server" width="100%">
 </p>
 
 <p align="center">
@@ -11,39 +11,23 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/aethai/ro3emu-server/releases/latest"><img src="https://img.shields.io/github/v/release/aethai/ro3emu-server?label=latest&color=d8b46a&labelColor=1b2740" alt="Latest release"></a>
-  <a href="https://github.com/aethai/ro3emu-server/actions/workflows/tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/aethai/ro3emu-server/tests.yml?branch=main&label=tests&labelColor=1b2740" alt="Tests"></a>
-  <img src="https://img.shields.io/badge/client-Genesis%202026.11.24.1-3fb950?labelColor=1b2740" alt="Works with the Genesis client 2026.11.24.1">
-  <img src="https://img.shields.io/badge/license-GPL--3.0-8b949e?labelColor=1b2740" alt="GPL-3.0">
-  <a href="https://discord.gg/vVkcvMFKy3"><img src="https://img.shields.io/badge/discord-join-5865f2?logo=discord&logoColor=white&labelColor=1b2740" alt="Join the Discord"></a>
+  <a href="https://github.com/aethai/ro3emu-server/releases/latest"><img src="https://img.shields.io/github/v/release/aethai/ro3emu-server?label=latest&color=f2c14e&labelColor=0a0f1c" alt="Latest release"></a>
+  <a href="https://github.com/aethai/ro3emu-server/actions/workflows/tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/aethai/ro3emu-server/tests.yml?branch=main&label=tests&labelColor=0a0f1c" alt="Tests"></a>
+  <img src="https://img.shields.io/badge/client-Genesis%202026.11.24.1-3fb950?labelColor=0a0f1c" alt="Works with the Genesis client 2026.11.24.1">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-8b949e?labelColor=0a0f1c" alt="GPL-3.0">
+  <a href="https://discord.gg/vVkcvMFKy3"><img src="https://img.shields.io/badge/discord-join-5865f2?logo=discord&logoColor=white&labelColor=0a0f1c" alt="Join the Discord"></a>
 </p>
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/screens/world.jpg" alt="Prontera South Gate by the sea"><br><sub>Explore the world: maps, monsters and MVPs</sub></td>
-    <td width="50%"><img src="docs/assets/screens/guild.jpg" alt="The guild home"><br><sub>Build a guild and its home</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/assets/screens/town.jpg" alt="Izlude, a town full of NPCs and merchants"><br><sub>Towns full of NPCs, merchants and quests</sub></td>
-    <td width="50%"><img src="docs/assets/screens/merge.jpg" alt="Merging two guilds"><br><sub>Every window of the original client works</sub></td>
+    <td width="33%"><img src="docs/assets/screens/town.jpg" alt="Izlude, a town full of NPCs and merchants"><br><sub>Towns full of NPCs, merchants and quests</sub></td>
+    <td width="33%"><img src="docs/assets/screens/guild.jpg" alt="The guild home"><br><sub>Build a guild and its home</sub></td>
+    <td width="33%"><img src="docs/assets/screens/merge.jpg" alt="Merging two guilds"><br><sub>Every window of the original client works</sub></td>
   </tr>
 </table>
-<p align="center"><sub>Screenshots: the unmodified game client on an RO3Emu server.</sub></p>
+<p align="center"><sub>Every picture on this page is the unmodified game client on an RO3Emu server.</sub></p>
 
-## Why RO3Emu
-
-<table>
-  <tr>
-    <td width="50%" valign="top"><b>The original game, faithfully</b><br>The server answers the client the way the original did. Where nobody knows how something worked, it is a best guess, and marked as one.</td>
-    <td width="50%" valign="top"><b>One click to play</b><br>A single <code>RO3Emu.exe</code>, nothing to install. It finds your game, prepares it and starts both the server and the game.</td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top"><b>Your own game files</b><br>We never host the game. No game yet? RO3Emu downloads it from Genesis' update servers and checks every file's signature.</td>
-    <td width="50%" valign="top"><b>Play together</b><br>Host for your friends from Windows or a Linux box, with party voice chat. Built for hundreds of players on two cores.</td>
-  </tr>
-</table>
-
-## Start in three steps
+## Play in three steps
 
 | | |
 |:---:|---|
@@ -70,6 +54,19 @@ Hosting on Linux, a VPS or a home server? One script, nothing to install: see [h
 
 Everything the client can show is playable from day one, without season gates. The full list is in
 [What works](docs/features.md), and each release lists what is new in its [release notes](https://github.com/aethai/ro3emu-server/releases).
+
+## Why RO3Emu
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><b>The original game, faithfully</b><br>The server answers the client the way the original did. Where nobody knows how something worked, it is a best guess, and marked as one.</td>
+    <td width="50%" valign="top"><b>One click to play</b><br>A single <code>RO3Emu.exe</code>, nothing to install. It finds your game, prepares it and starts both the server and the game.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>Your own game files</b><br>We never host the game. No game yet? RO3Emu downloads it from Genesis' update servers and checks every file's signature.</td>
+    <td width="50%" valign="top"><b>Play together</b><br>Host for your friends from Windows or a Linux box, with party voice chat. Built for hundreds of players on two cores.</td>
+  </tr>
+</table>
 
 ## Community
 
