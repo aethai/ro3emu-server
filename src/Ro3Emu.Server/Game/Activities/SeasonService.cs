@@ -41,7 +41,6 @@ public sealed partial class SeasonService : IGameTicker
     private readonly GameLoop _loop;
     private readonly SessionRegistry _sessions;
     private readonly ILogger<SeasonService> _log;
-    private SeasonTimeInfoNotify? _timing;
     // The clock of a playbook is a pure function of the season start and the tables, yet logins and activity
     // windows rebuilt it each time (290 MB per 500 logins). Shared and read-only; cleared with timing.
     // Read without a lock (the loop asks for it on every activity window; the panel and HTTP threads contended for the old
@@ -69,7 +68,6 @@ public sealed partial class SeasonService : IGameTicker
 
     private void ResetClocks()
     {
-        _timing = null;
         _clocks = new ClockSet(Start, _clocks.Generation + 1);
     }
     private SeasonTimeInfoNotify Shared(int book) => book == 101 ? Clock(101) : Empty;
@@ -137,8 +135,9 @@ public sealed partial class SeasonService : IGameTicker
     /// <summary>Only playbook 101's stage semantics are qualified by this implementation.</summary>
     public SeasonTimeInfoNotify Times() => Times(_playBook);
 
-    private SeasonTimeInfoNotify Times(int book) => book == 101
-        ? (_timing ??= new SeasonClock(_data, Start, book, Zone).Build()).Clone() : new SeasonTimeInfoNotify();
+    // From the same clock set as Clock: a separate lazily built copy could be built from the old start during a reset and
+    // published after it, so logins would get the old stage dates while StageAt used the new ones.
+    private SeasonTimeInfoNotify Times(int book) => book == 101 ? Clock(book).Clone() : new SeasonTimeInfoNotify();
 
     public long StageId => StageAt(_clock.GetUtcNow().ToUnixTimeSeconds(), _playBook);
 
