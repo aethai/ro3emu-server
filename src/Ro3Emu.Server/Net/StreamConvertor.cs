@@ -25,7 +25,7 @@ public sealed class StreamConvertor
         _decrypt = new Rc4(sessionKey);
         _encrypt = new Rc4(sessionKey);
         _inflater = new ZLibStream(_compressedIn, CompressionMode.Decompress, leaveOpen: true);
-        _deflater = new ZLibStream(_packed, CompressionLevel.Optimal, leaveOpen: true);
+        _deflater = new ZLibStream(_packed, CompressionLevel.Fastest, leaveOpen: true);
     }
 
     /// <summary>Decrypts and inflates a chunk of received bytes; returns the plain frame bytes it yields (possibly none).</summary>
