@@ -57,7 +57,8 @@ public sealed class ActivityClock(GameData data, SeasonService seasons, TimeProv
         if (_segments.TryGetValue((timeLimitId, playbook), out var cached) && cached.Now == now && cached.Open == open
             && cached.Generation == generation && cached.Rows == rows) return cached.Windows;
         var computed = Compute(timeLimitId, now, playbook);
-        _segments[(timeLimitId, playbook)] = new(now, open, generation, rows, computed);
+        // Not kept when the clocks were reset meanwhile: the next caller computes against the new ones.
+        if (seasons.ClockGeneration == generation) _segments[(timeLimitId, playbook)] = new(now, open, generation, rows, computed);
         return computed;
     }
 

@@ -44,22 +44,33 @@ public sealed partial class SeasonService : IGameTicker
     private SeasonTimeInfoNotify? _timing;
     // The clock of a playbook is a pure function of the season start and the tables, yet logins and activity
     // windows rebuilt it each time (290 MB per 500 logins). Shared and read-only; cleared with timing.
-    // Read without a lock: the loop asks for it on every activity window, and the panel and HTTP threads contended with it.
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, SeasonTimeInfoNotify> _clocks = new();
-    private int _clockGeneration;
+    // Read without a lock (the loop asks for it on every activity window; the panel and HTTP threads contended for the old
+    // one). A reset swaps in a new set built for the new start, so a clock still being built for the old start lands in the
+    // discarded set and never outlives the reset.
+    private sealed class ClockSet(DateTime start, int generation)
+    {
+        public readonly DateTime Start = start;
+        public readonly int Generation = generation;
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<int, SeasonTimeInfoNotify> Books = new();
+    }
+    private volatile ClockSet _clocks;
 
     /// <summary>The playbook's stage clock for the current season start. Shared: callers must not modify it.</summary>
-    internal SeasonTimeInfoNotify Clock(int book) => _clocks.GetOrAdd(book, b => new SeasonClock(_data, Start, b, Zone).Build());
+    internal SeasonTimeInfoNotify Clock(int book)
+    {
+        var set = _clocks;
+        return set.Books.GetOrAdd(book, static (b, state) => new SeasonClock(state.Data, state.Start, b, state.Zone).Build(),
+            (Data: _data, set.Start, Zone));
+    }
 
     /// <summary>Changes whenever the stage clocks are rebuilt (season start or playbook changed), so a cache of anything
     /// derived from them (ActivityClock.Segments) knows when it is stale.</summary>
-    internal int ClockGeneration => Volatile.Read(ref _clockGeneration);
+    internal int ClockGeneration => _clocks.Generation;
 
     private void ResetClocks()
     {
         _timing = null;
-        _clocks.Clear();
-        Interlocked.Increment(ref _clockGeneration);
+        _clocks = new ClockSet(Start, _clocks.Generation + 1);
     }
     private SeasonTimeInfoNotify Shared(int book) => book == 101 ? Clock(101) : Empty;
     private static readonly SeasonTimeInfoNotify Empty = new();
@@ -87,6 +98,7 @@ public sealed partial class SeasonService : IGameTicker
             DateTimeStyles.None, out var rolled) ? rolled : options.Value.SeasonStart is { Length: > 0 } configured
             ? DateTime.ParseExact(configured, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None)
             : FirstStart();
+        _clocks = new ClockSet(Start, 0);
     }
 
     /// <summary>
