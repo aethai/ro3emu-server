@@ -264,6 +264,7 @@ public readonly partial record struct PublicParams(IReadOnlyDictionary<string, J
     [ConfigConstant("TotemAttrLimits")] public partial long[][]? TotemAttrLimits { get; }
     [ConfigConstant("TotemComposeAttrRange")] public partial long[]? TotemComposeAttrRange { get; }
     [ConfigConstant("TotemCurrencyExp")] public partial long[][]? TotemCurrencyExp { get; }
+    [ConfigConstant("TotemIfGem")] public partial long[][]? TotemIfGem { get; }
     [ConfigConstant("TotemHoleUnlockLv")] public partial long[]? TotemHoleUnlockLv { get; }
     [ConfigConstant("TotemQualityExp")] public partial long[][]? TotemQualityExp { get; }
     [ConfigConstant("TotemReAttrItem")] public partial long[][]? TotemReAttrItem { get; }

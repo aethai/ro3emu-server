@@ -230,9 +230,8 @@ public sealed partial class TradeService(
         }
         if (type == 7 && (item.Attrs?.GetValueOrDefault(3) ?? 0) > 0)
         {
-            // (inferred) Server currently lacks a full totem talent-skill classifier. Require
-            // an explicit skill roll rather than letting an ordinary appraised totem through.
-            if (item.Attrs!.All(a => a.Key is < 240 or > 249 || a.Value == 0)) return ErrorCodes.TradeRequest;
+            // LC_TradeHelper.CheckCanTransactionByItem: an appraised totem is traded only when LC_TotemHelper.IsTotemRare.
+            if (!RareTotem(item)) return ErrorCodes.TradeAppraised;
         }
         return 0;
     }

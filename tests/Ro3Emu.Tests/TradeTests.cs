@@ -245,6 +245,90 @@ public sealed partial class TradeTests : IAsyncLifetime
         Assert.Contains(Items(buyer), i => i.Entry == 1450100);
     }
 
+    /// <summary>#835: TradeConfig lists 2030550 as pooled stock (_iTradeType 2), but the client buys an appraised piece by its
+    /// SKU through 32612 (LC_TradeHelper.IsTopItem). A plain piece keeps the normal route only.</summary>
+    [ClientDataTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyAnAppraisedPieceOfPooledStockIsBoughtByItsSku(bool appraised)
+    {
+        await using var seller = await InWorld("Seller");
+        await using var buyer = await InWorld("Buyer");
+        await Gm("seller", "!lvl 60"); await Gm("buyer", "!lvl 60");
+        await Gm("seller", "!item 2030550 1"); await Gm("seller", "!item 2 50000");
+        await Gm("buyer", "!item 1 6000");
+        long guid = Assert.Single(Items(seller), i => i.Entry == 2030550).Guid;
+        await Stage(seller, p =>
+        {
+            var item = p.Items.Single(i => i.Guid == guid);
+            item.BindType = 0;
+            item.Attrs = appraised ? new() { [3] = 1, [100] = 1, [101] = 1 } : null; // two rolled entries: a listable appraisal
+        });
+        await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
+        { ItemGuid = guid, ItemPrice = 6000, CurrencyType = 1, Quantity = 1 });
+        var listed = await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser);
+        Assert.Equal(0, listed.Result);
+        var listing = Assert.Single(listed.BoothInfos);
+
+        await buyer.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
+        { ItemId = 2030550, SkuId = listing.SkuId, Price = 6000, TotalPrice = 6000, TotalQuantity = 1 });
+        int result = (await Next(buyer, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result;
+        var delivered = (await Mail(buyer, (long)buyer.Self!.Uuid)).Where(m => m.Template == 1064).ToArray();
+        if (!appraised)
+        {
+            Assert.Equal(ErrorCodes.TradeRequest, result);
+            Assert.Empty(delivered);
+            return;
+        }
+        Assert.Equal(0, result);
+        var goods = Assert.Single(Assert.Single(delivered).Goods.Items);
+        Assert.Equal(2030550, goods.ItemEntry);
+        Assert.Equal(1, goods.ItemInfos[3].LongVal);
+    }
+
+    /// <summary>Plain and appraised copies share the entry's SPU: a pool purchase at the same price must leave the older appraised
+    /// listing alone, and the appraised one is then sold through 32612.</summary>
+    [ClientDataFact]
+    public async Task APoolPurchaseNeverTakesTheAppraisedCopy()
+    {
+        await using var seller = await InWorld("Seller");
+        await using var buyer = await InWorld("Buyer");
+        await Gm("seller", "!lvl 60"); await Gm("buyer", "!lvl 60");
+        await Gm("seller", "!item 2030550 2"); await Gm("seller", "!item 2 50000");
+        await Gm("buyer", "!item 1 12000");
+        long[] guids = [.. Items(seller).Where(i => i.Entry == 2030550).Select(i => i.Guid)];
+        Assert.Equal(2, guids.Length);
+        await Stage(seller, p =>
+        {
+            foreach (var item in p.Items.Where(i => i.Entry == 2030550)) item.BindType = 0;
+            p.Items.Single(i => i.Guid == guids[0]).Attrs = new() { [3] = 1, [100] = 1, [101] = 1 };
+            p.Items.Single(i => i.Guid == guids[1]).Attrs = null;
+        });
+        var skus = new List<string>();
+        foreach (long guid in guids) // the appraised copy is older
+        {
+            await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
+            { ItemGuid = guid, ItemPrice = 6000, CurrencyType = 1, Quantity = 1 });
+            var listed = await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser);
+            Assert.Equal(0, listed.Result);
+            skus.Add(listed.BoothInfos.Select(b => b.SkuId).Single(id => !skus.Contains(id)));
+        }
+        await buyer.SendGameAsync(TradeService.BuyNormal, new TradeBuyNormalItemsReq
+        { ItemId = 2030550, SpuId = "spu-2030550", Price = 6000, TotalPrice = 12000, TotalQuantity = 2 });
+        Assert.Equal(ErrorCodes.TradeBuyFailed, (await Next(buyer, TradeService.BuyNormal, TradeBuyNormalItemsResp.Parser)).Result);
+        await buyer.SendGameAsync(TradeService.BuyNormal, new TradeBuyNormalItemsReq
+        { ItemId = 2030550, SpuId = "spu-2030550", Price = 6000, TotalPrice = 6000, TotalQuantity = 1 });
+        Assert.Equal(0, (await Next(buyer, TradeService.BuyNormal, TradeBuyNormalItemsResp.Parser)).Result);
+        var plain = Assert.Single((await Mail(buyer, (long)buyer.Self!.Uuid)), m => m.Template == 1064).Goods.Items[0];
+        Assert.False(plain.ItemInfos.ContainsKey(3) && plain.ItemInfos[3].LongVal == 1);
+        await buyer.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
+        { ItemId = 2030550, SkuId = skus[0], Price = 6000, TotalPrice = 6000, TotalQuantity = 1 });
+        Assert.Equal(0, (await Next(buyer, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result);
+        await buyer.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
+        { ItemId = 2030550, SkuId = skus[0], Price = 6000, TotalPrice = 6000, TotalQuantity = 1 });
+        Assert.Equal(ErrorCodes.TradeBuyFailed, (await Next(buyer, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result); // sold
+    }
+
     [ClientDataFact]
     public async Task PublicityPreordersSettleOnceInReservationOrderAndRefundLoser()
     {
@@ -386,6 +470,33 @@ public sealed partial class TradeTests : IAsyncLifetime
         await loop.InvokeAsync(() => { market.CommittedForTest(); return Task.CompletedTask; });
         await loop.InvokeAsync(() => trade.TickMaintenanceAsync());
         Assert.Equal(passes + 1, trade.MaintenancePasses); // a market commit since the last pass
+    }
+
+    /// <summary>LC_TradeHelper.CheckCanTransactionByItem takes an appraised totem only when it is rare: PublicParam.TotemIfGem
+    /// [[8,0],[6,1],[4,2]] counts skills and talent skills (TotemSkillConfig._iIsTalentSkill).</summary>
+    [ClientDataTheory]
+    [InlineData(1, 1, false)]
+    [InlineData(4, 1, false)]
+    [InlineData(4, 2, true)]
+    [InlineData(8, 0, true)]
+    public async Task AnAppraisedTotemIsListedOnlyWhenRare(int skills, int talents, bool rare)
+    {
+        await using var seller = await InWorld("Seller");
+        await Gm("seller", "!lvl 60");
+        await Gm("seller", "!item 17500101 1"); await Gm("seller", "!item 2 50000");
+        long guid = Assert.Single(Items(seller), i => i.Entry == 17500101).Guid;
+        int[] talent = [10051001, 10051002], plain = [10052014, 10052015, 10052017, 10052018, 10052019, 10052020, 10052022, 10052023];
+        int[] rolled = [.. talent.Take(talents), .. plain.Take(skills - talents)];
+        await Stage(seller, p =>
+        {
+            var item = p.Items.Single(i => i.Guid == guid);
+            item.BindType = 0;
+            item.Attrs = new() { [3] = 1 };
+            for (int i = 0; i < rolled.Length; i++) item.Attrs[240 + i] = rolled[i];
+        });
+        await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
+        { ItemGuid = guid, ItemPrice = 5000, CurrencyType = 1, Quantity = 1 });
+        Assert.Equal(rare ? 0 : ErrorCodes.TradeAppraised, (await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser)).Result);
     }
 
     [ClientDataFact]

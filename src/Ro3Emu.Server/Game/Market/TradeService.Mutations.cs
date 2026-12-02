@@ -97,6 +97,22 @@ public sealed partial class TradeService
     /// <summary>After a committed purchase (quest target 103002, TaskService.MiscTargets.cs).</summary>
     public SyncHook<GameSession> Bought { get; } = new("TradeService.Bought");
 
+    /// <summary>LC_TradeHelper.IsTopItem beyond TradeConfig class 1: appraised equipment, a Flash card or a rare totem is bought
+    /// by its SKU through 32612 even when its row is pooled stock, and never through the pool; the rest has only the pool.</summary>
+    private bool OneOfAKind(Listing listing) => Data.Config.ItemConfig.Get(data, listing.Entry)?.Type switch
+    {
+        7 => RareTotem(listing.Item),
+        _ => listing.SpecialType is (int)ETradeItemSpecialType.Appraisal or (int)ETradeItemSpecialType.Collection,
+    };
+
+    /// <summary>LC_TotemHelper.IsTotemRare: a PublicParam.TotemIfGem pair [skills, talent skills] the totem reaches.</summary>
+    private bool RareTotem(InvItem item)
+    {
+        int[] skills = [.. TotemService.Skills(item)];
+        int talents = skills.Count(id => Data.Config.TotemSkillConfig.Get(data, id)?.IsTalentSkill == 1);
+        return (Data.Config.PublicParams.Of(data).TotemIfGem ?? []).Any(pair => pair is [var all, var talent] && skills.Length >= all && talents >= talent);
+    }
+
     private async Task Purchase(GameSession s, int entry, string spu, string sku, int quantity, int quote, int total, bool premium)
     {
         uint id = premium ? BuyTop : BuyNormal;
@@ -107,20 +123,23 @@ public sealed partial class TradeService
             if (config == null || !functions.IsOpen(s, Function)) return ErrorCodes.TradeRequest;
             // TradeConfig class 1 is the individually addressed premium route; class 2 is
             // ordinary pooled stock. Keep the opcode from bypassing publicity or queue rules.
-            if (GameData.Int(config.Value, "_iTradeType") != (premium ? 1 : 2)) return ErrorCodes.TradeRequest;
+            long tradeType = GameData.Int(config.Value, "_iTradeType");
+            bool pooled = tradeType == 2;
+            if (!pooled && !(premium && tradeType == 1)) return ErrorCodes.TradeRequest;
             if (quantity > GameData.Int(config.Value, "_iBuyLimit")) return ErrorCodes.TradeQuantity;
             List<Listing> candidates;
             if (premium)
             {
                 if (string.IsNullOrEmpty(sku)) return ErrorCodes.TradeRequest;
                 var single = tx.Get<Listing>(Listings, sku);
+                if (pooled && single != null && !OneOfAKind(single)) return ErrorCodes.TradeRequest; // sold or delisted: TradeBuyFailed
                 candidates = single is { Quantity: > 0 } && single.Entry == entry && single.UnitPrice == quote
                     ? [single] : [];
             }
             else
             {
                 if (string.IsNullOrEmpty(spu)) return ErrorCodes.TradeRequest;
-                candidates = [.. tx.ListingsBySpu(spu, quote).Where(l => l.Entry == entry)];
+                candidates = [.. tx.ListingsBySpu(spu, quote).Where(l => l.Entry == entry && !OneOfAKind(l))];
             }
             if (candidates.Count == 0) return ErrorCodes.TradeBuyFailed;
             if (candidates.All(l => l.SellerId == s.Role!.Id)) return ErrorCodes.TradeOwnListing;
