@@ -297,8 +297,9 @@ public sealed partial class SeasonRefineService
         foreach (var (part, equip) in session.Season.SeasonRefine.EquipParts)
             foreach (var (slotId, slot) in equip.RefineSlots)
             {
+                if (slot.ActiveAttr <= 0) continue; // most slots: this runs on every sheet build
                 var (row, error) = Validate(session, part, slotId);
-                if (slot.ActiveAttr <= 0 || error != 0 || row is not { } configured
+                if (error != 0 || row is not { } configured
                     || !GameData.Pairs(configured, "_kAttrsId").Any(p => p.Id == slot.ActiveAttr)
                     || _data.Row("RefiningSeasonAttrConfig", slot.ActiveAttr) is not { } group) continue;
                 yield return (slot.ActiveAttr, group);
