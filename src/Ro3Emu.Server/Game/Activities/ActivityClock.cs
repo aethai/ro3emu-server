@@ -50,6 +50,23 @@ public sealed class ActivityClock(GameData data, SeasonService seasons, TimeProv
     {
         if (!TestWindows.IsEmpty && TestWindows.TryGetValue(timeLimitId, out var test)) return [test];
         if (testing is { AlwaysOpen: true } && Repeated(timeLimitId, now) is { } repeated) return repeated;
+        // A pure function of these inputs: many callers ask for the same id within one second (every kill's activity
+        // reconcile, deadlines, To-Do schedules), so the last answer per id is kept while none of them changed.
+        long open = ServerOpen;
+        int generation = seasons.ClockGeneration, rows = data.Table("TimeLimitConfig").Count;
+        if (_segments.TryGetValue((timeLimitId, playbook), out var cached) && cached.Now == now && cached.Open == open
+            && cached.Generation == generation && cached.Rows == rows) return cached.Windows;
+        var computed = Compute(timeLimitId, now, playbook);
+        _segments[(timeLimitId, playbook)] = new(now, open, generation, rows, computed);
+        return computed;
+    }
+
+    private sealed record CachedSegments(long Now, long Open, int Generation, int Rows, Window[] Windows);
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(long Id, int Playbook), CachedSegments> _segments = new();
+
+    private Window[] Compute(long timeLimitId, long now, int playbook)
+    {
         var windows = new List<Window>();
         foreach (var row in LimitRows(timeLimitId))
         {

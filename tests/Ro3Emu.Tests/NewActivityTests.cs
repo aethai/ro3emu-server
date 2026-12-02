@@ -235,6 +235,23 @@ public sealed partial class NewActivityTests : IAsyncLifetime
         Assert.Equal("Ready", calendar.Segments(1083, friday).Single(w => w.Contains(friday)).State);
     }
 
+    [ClientDataFact]
+    public void SegmentsAreReusedWithinASecondAndRebuiltWhenTheSeasonClockChanges()
+    {
+        var calendar = Service<ActivityClock>();
+        var seasons = Service<SeasonService>();
+        long now = calendar.UtcNow.ToUnixTimeSeconds();
+        var first = calendar.Segments(1083, now);
+        Assert.Same(first, calendar.Segments(1083, now));
+        Assert.NotSame(first, calendar.Segments(1083, now + 1)); // another second is computed afresh
+        var again = calendar.Segments(1083, now);
+        Assert.Equal(first, again);
+        seasons.SetPlayBook(seasons.Current().PlayBook); // rebuilds the stage clocks the windows may depend on
+        var rebuilt = calendar.Segments(1083, now);
+        Assert.NotSame(again, rebuilt);
+        Assert.Equal(again, rebuilt);
+    }
+
     private sealed class ZonedClock(DateTimeOffset now, TimeZoneInfo zone) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;

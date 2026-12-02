@@ -44,16 +44,22 @@ public sealed partial class SeasonService : IGameTicker
     private SeasonTimeInfoNotify? _timing;
     // The clock of a playbook is a pure function of the season start and the tables, yet logins and activity
     // windows rebuilt it each time (290 MB per 500 logins). Shared and read-only; cleared with timing.
-    private readonly Dictionary<int, SeasonTimeInfoNotify> _clocks = [];
+    // Read without a lock: the loop asks for it on every activity window, and the panel and HTTP threads contended with it.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, SeasonTimeInfoNotify> _clocks = new();
+    private int _clockGeneration;
 
     /// <summary>The playbook's stage clock for the current season start. Shared: callers must not modify it.</summary>
-    internal SeasonTimeInfoNotify Clock(int book)
+    internal SeasonTimeInfoNotify Clock(int book) => _clocks.GetOrAdd(book, b => new SeasonClock(_data, Start, b, Zone).Build());
+
+    /// <summary>Changes whenever the stage clocks are rebuilt (season start or playbook changed), so a cache of anything
+    /// derived from them (ActivityClock.Segments) knows when it is stale.</summary>
+    internal int ClockGeneration => Volatile.Read(ref _clockGeneration);
+
+    private void ResetClocks()
     {
-        lock (_clocks)
-        {
-            if (!_clocks.TryGetValue(book, out var built)) _clocks[book] = built = new SeasonClock(_data, Start, book, Zone).Build();
-            return built;
-        }
+        _timing = null;
+        _clocks.Clear();
+        Interlocked.Increment(ref _clockGeneration);
     }
     private SeasonTimeInfoNotify Shared(int book) => book == 101 ? Clock(101) : Empty;
     private static readonly SeasonTimeInfoNotify Empty = new();
@@ -138,7 +144,7 @@ public sealed partial class SeasonService : IGameTicker
     {
         if (!PlayBooks.Contains(value)) return $"No playbook {value}; the client knows {string.Join(", ", PlayBooks)}.";
         _playBook = value;
-        _timing = null; lock (_clocks) _clocks.Clear();
+        ResetClocks();
         Set("playbook", value.ToString(CultureInfo.InvariantCulture));
         foreach (var changed in ScheduleChanged.Handlers) changed();
         return $"Playbook {value} from the next login.";
@@ -156,7 +162,7 @@ public sealed partial class SeasonService : IGameTicker
         await transaction.CommitAsync(_accounts, "season/set-playbook", _ =>
         {
             _playBook = value;
-            _timing = null; lock (_clocks) _clocks.Clear();
+            ResetClocks();
             foreach (var changed in ScheduleChanged.Handlers) changed();
         });
         return $"Playbook {value} from the next login.";
@@ -194,7 +200,7 @@ public sealed partial class SeasonService : IGameTicker
         _seasonId++;
         _playBook = book;
         Start = start;
-        _timing = null; lock (_clocks) _clocks.Clear();
+        ResetClocks();
         foreach (var changed in ScheduleChanged.Handlers) changed();
         return $"Season {_seasonId}, playbook {book}, from next login.";
     }
@@ -230,7 +236,7 @@ public sealed partial class SeasonService : IGameTicker
             _seasonId++;
             _playBook = book;
             Start = start;
-            _timing = null; lock (_clocks) _clocks.Clear();
+            ResetClocks();
             foreach (var changed in ScheduleChanged.Handlers) changed();
         });
         return $"Season {_seasonId}, playbook {book}, from next login.";
