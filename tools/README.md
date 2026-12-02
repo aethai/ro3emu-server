@@ -1,7 +1,7 @@
 # Tools
 
 Everything here works on files from your own client (`RO3_CLIENT_DIR`, the `ROO_PC` folder) and writes into the
-ignored `data/` and `re/` folders. The main [README](../README.md#1-export-the-game-data) has the export recipe.
+ignored `data/` and `re/` folders. The [developer guide](../docs/development.md#running-from-source) has the export recipe.
 
 | Tool | What it does |
 |---|---|

@@ -21,7 +21,7 @@ The full solution includes `Ro3Emu.ClientHooks` and `Ro3Emu.Loc`, which compile 
 client. The release ships their build from `prebuilt/client`, and CI fails when it no longer matches their sources: a
 change to either project also refreshes it with `pwsh tools/release/pack.ps1 -UpdatePrebuiltClientDlls` on a machine
 with the client. The server tests run without the client: tests of rules use an invented data set, and tests of real content
-are skipped unless you have [exported game data](README.md#running-from-source) ([testing guide](docs/guide/testing.md)):
+are skipped unless you have [exported game data](docs/development.md#running-from-source) ([testing guide](docs/guide/testing.md)):
 
 ```powershell
 dotnet test tests/Ro3Emu.Tests/Ro3Emu.Tests.csproj -c Release --filter "Category!=Slow"

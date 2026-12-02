@@ -28,10 +28,10 @@
   <tr>
     <td width="33%"><img src="docs/assets/screens/town.jpg" alt="Izlude, a town full of NPCs and merchants"><br><sub>Towns full of NPCs, merchants and quests</sub></td>
     <td width="33%"><img src="docs/assets/screens/guild.jpg" alt="The guild home"><br><sub>Build a guild and its home</sub></td>
-    <td width="33%"><img src="docs/assets/screens/merge.jpg" alt="Merging two guilds"><br><sub>Every window of the original client works</sub></td>
+    <td width="33%"><img src="docs/assets/screens/merge.jpg" alt="Merging two guilds"><br><sub>The client's own windows, answered by the server</sub></td>
   </tr>
 </table>
-<p align="center"><sub>Every picture on this page is the unmodified game client on an RO3Emu server.</sub></p>
+<p align="center"><sub>Cover and screenshots: the unmodified game client running on an RO3Emu server.</sub></p>
 
 <a name="play-in-three-steps"></a>
 <p align="center">
@@ -141,5 +141,6 @@ And to everyone who reported bugs and tested on their own servers. [All contribu
 
 <sub>RO3Emu is free software under the [GNU General Public License v3.0](LICENSE). It is an independent research and
 interoperability project, not affiliated with or endorsed by Gravity or any publisher of Ragnarok Online. It does not
-include or distribute the game client, its data or its art; you need your own copy, and you are responsible for using it
-in line with the applicable laws and license terms. Ragnarok Online is a trademark of Gravity Co., Ltd.</sub>
+include or distribute the game client or its data; you need your own copy, and you are responsible for using it
+in line with the applicable laws and license terms. The screenshots on this page show the game only to document the
+emulator; the game's art belongs to its owners and is not covered by this license. Ragnarok Online is a trademark of Gravity Co., Ltd.</sub>
