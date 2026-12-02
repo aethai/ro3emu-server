@@ -97,6 +97,11 @@ public sealed partial class TradeService
     /// <summary>After a committed purchase (quest target 103002, TaskService.MiscTargets.cs).</summary>
     public SyncHook<GameSession> Bought { get; } = new("TradeService.Bought");
 
+    /// <summary>LC_TradeHelper.IsTopItem: an appraised piece or a Flash card is bought by its SKU through 32612 even when its
+    /// TradeConfig row is pooled stock; a plain piece of pooled stock has only the normal route.</summary>
+    private static bool OneOfAKind(Listing? listing) =>
+        listing?.SpecialType is (int)ETradeItemSpecialType.Appraisal or (int)ETradeItemSpecialType.Collection;
+
     private async Task Purchase(GameSession s, int entry, string spu, string sku, int quantity, int quote, int total, bool premium)
     {
         uint id = premium ? BuyTop : BuyNormal;
@@ -107,13 +112,15 @@ public sealed partial class TradeService
             if (config == null || !functions.IsOpen(s, Function)) return ErrorCodes.TradeRequest;
             // TradeConfig class 1 is the individually addressed premium route; class 2 is
             // ordinary pooled stock. Keep the opcode from bypassing publicity or queue rules.
-            if (GameData.Int(config.Value, "_iTradeType") != (premium ? 1 : 2)) return ErrorCodes.TradeRequest;
+            bool pooled = GameData.Int(config.Value, "_iTradeType") == 2;
+            if (!premium && !pooled) return ErrorCodes.TradeRequest;
             if (quantity > GameData.Int(config.Value, "_iBuyLimit")) return ErrorCodes.TradeQuantity;
             List<Listing> candidates;
             if (premium)
             {
                 if (string.IsNullOrEmpty(sku)) return ErrorCodes.TradeRequest;
                 var single = tx.Get<Listing>(Listings, sku);
+                if (pooled && !OneOfAKind(single)) return ErrorCodes.TradeRequest;
                 candidates = single is { Quantity: > 0 } && single.Entry == entry && single.UnitPrice == quote
                     ? [single] : [];
             }

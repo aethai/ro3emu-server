@@ -245,6 +245,47 @@ public sealed partial class TradeTests : IAsyncLifetime
         Assert.Contains(Items(buyer), i => i.Entry == 1450100);
     }
 
+    /// <summary>#835: TradeConfig lists 2030550 as pooled stock (_iTradeType 2), but the client buys an appraised piece by its
+    /// SKU through 32612 (LC_TradeHelper.IsTopItem). A plain piece keeps the normal route only.</summary>
+    [ClientDataTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyAnAppraisedPieceOfPooledStockIsBoughtByItsSku(bool appraised)
+    {
+        await using var seller = await InWorld("Seller");
+        await using var buyer = await InWorld("Buyer");
+        await Gm("seller", "!lvl 60"); await Gm("buyer", "!lvl 60");
+        await Gm("seller", "!item 2030550 1"); await Gm("seller", "!item 2 50000");
+        await Gm("buyer", "!item 1 6000");
+        long guid = Assert.Single(Items(seller), i => i.Entry == 2030550).Guid;
+        await Stage(seller, p =>
+        {
+            var item = p.Items.Single(i => i.Guid == guid);
+            item.BindType = 0;
+            item.Attrs = appraised ? new() { [3] = 1, [100] = 1, [101] = 1 } : null; // two rolled entries: a listable appraisal
+        });
+        await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
+        { ItemGuid = guid, ItemPrice = 6000, CurrencyType = 1, Quantity = 1 });
+        var listed = await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser);
+        Assert.Equal(0, listed.Result);
+        var listing = Assert.Single(listed.BoothInfos);
+
+        await buyer.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
+        { ItemId = 2030550, SkuId = listing.SkuId, Price = 6000, TotalPrice = 6000, TotalQuantity = 1 });
+        int result = (await Next(buyer, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result;
+        var delivered = (await Mail(buyer, (long)buyer.Self!.Uuid)).Where(m => m.Template == 1064).ToArray();
+        if (!appraised)
+        {
+            Assert.Equal(ErrorCodes.TradeRequest, result);
+            Assert.Empty(delivered);
+            return;
+        }
+        Assert.Equal(0, result);
+        var goods = Assert.Single(Assert.Single(delivered).Goods.Items);
+        Assert.Equal(2030550, goods.ItemEntry);
+        Assert.Equal(1, goods.ItemInfos[3].LongVal);
+    }
+
     [ClientDataFact]
     public async Task PublicityPreordersSettleOnceInReservationOrderAndRefundLoser()
     {
