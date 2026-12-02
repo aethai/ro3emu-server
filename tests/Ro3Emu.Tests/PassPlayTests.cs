@@ -149,6 +149,56 @@ public sealed class PassPlayTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task KillPassExpAndThePassItReachesGoInOneCommit()
+    {
+        await using var alice = await InWorld("Alice");
+        await Service<NewActivityService>().ReconcileAsync(Session(alice));
+        await Event(alice, []);
+        await OnLoop(() => 0);
+        long before = AwardStateWrites();
+
+        await Event(alice, [(ActivityPassService.PassGoal.Kills, 10)], kills: 10);
+        long balance = await Currency(alice, NewActivityService.PassExpCurrency);
+        Assert.True(balance > 0);
+        await Until(async () => await OnLoop(() => Session(alice).Activities.ActivityRuntime!.PassProgress[200].LastBalance) == balance,
+            "the pass saw the balance");
+        // ReconcilePassAsync runs after the grant inside the same activity gate: once the gate is free, it is done.
+        await Service<GameLoop>().InvokeAsync(async () =>
+        {
+            await Session(alice).ActivityGate.WaitAsync();
+            Session(alice).ActivityGate.Release();
+        });
+        var pass = await Pass(alice);
+        Assert.Equal(balance, pass.Level * 2000L + pass.Exp); // below the first level's 2000 EXP
+        // The grant's commit carried the pass's level, EXP and balance, so ReconcilePassAsync wrote no award state after it.
+        Assert.Equal(before, AwardStateWrites());
+    }
+
+    private long AwardStateWrites() => Service<Ro3Emu.Server.Accounts.AccountStore>().AccessMetrics.LabelTotals().Writer
+        .Where(x => x.Key.StartsWith("role/award", StringComparison.Ordinal)).Sum(x => x.Value.Count);
+
+    [ClientDataFact]
+    public async Task KillThatChangesNothingSkipsThePassPath()
+    {
+        await using var alice = await InWorld("Alice");
+        await Service<NewActivityService>().ReconcileAsync(Session(alice));
+        await Event(alice, []);
+        // The day's kill EXP is capped and the kill challenges (the daily one if drawn, the weekly 1000) are done.
+        await Event(alice, [(ActivityPassService.PassGoal.Kills, 1000)], kills: 1000);
+        var done = await Play(alice);
+        Assert.Contains("w.kills", done.WeeklyDone);
+        Assert.Equal(0, done.Unsaved);
+        var runtime = await OnLoop(() => Session(alice).Activities.ActivityRuntime);
+
+        await OnLoop(() => { Service<NewActivityService>().PassEvent(Session(alice), [(ActivityPassService.PassGoal.Kills, 1)], kills: 1); return 0; });
+        await OnLoop(() => 0);
+        await OnLoop(() => 0);
+        // No clone replaced the runtime and nothing counts towards the tenth-kill save.
+        Assert.Same(runtime, await OnLoop(() => Session(alice).Activities.ActivityRuntime));
+        Assert.Equal(0, (await Play(alice)).Unsaved);
+    }
+
+    [ClientDataFact]
     public async Task ChallengesCapsChaptersAndPeriodsFollowTheDesign()
     {
         await using var alice = await InWorld("Alice");
