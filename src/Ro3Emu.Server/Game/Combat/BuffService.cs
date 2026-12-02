@@ -231,7 +231,7 @@ public sealed partial class BuffService : IGameTicker
         p.Buffs.Add(buff);
         TrackPeriodic(p, null, buff);
         TrackHalo(p, buff);
-        _log.LogInformation("{Name} gets buff {Buff} x{Pile} for {Ms} ms", p.Role.Name, configId, pile, durationMs);
+        if (_log.IsEnabled(LogLevel.Debug)) _log.LogDebug("{Name} gets buff {Buff} x{Pile} for {Ms} ms", p.Role.Name, configId, pile, durationMs);
         var info = Wire(buff);
         await ToPlayerAndViewersAsync(p, BuffUpdate, new BuffUpdateNotify { UnitId = p.Role.Id, Buffs = { info } });
         await ToPlayerAndViewersAsync(p, AoiAttrChange, new AOIAttrChange

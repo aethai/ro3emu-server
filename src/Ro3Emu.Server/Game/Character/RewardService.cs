@@ -372,8 +372,9 @@ public sealed class RewardService
             if (!ReferenceEquals(player.Role, role) || player.Attachment?.Cancelled == true) return;
             await handler(player, monster, granted);
         }
-        _log.LogInformation("{Name} durable loot from {Npc}: exp {Exp}, source {Source}",
-            role.Name, monster.Template.NpcId, outcome.BaseExp, monster.RewardSource!.Key);
+        if (_log.IsEnabled(LogLevel.Debug))
+            _log.LogDebug("{Name} durable loot from {Npc}: exp {Exp}, source {Source}",
+                role.Name, monster.Template.NpcId, outcome.BaseExp, monster.RewardSource!.Key);
     }
     /// <summary>
     /// The 31322 drop notice's entries for one looted row. The client keeps these infos for the pickup float and passes them to

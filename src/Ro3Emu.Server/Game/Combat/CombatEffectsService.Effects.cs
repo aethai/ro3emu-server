@@ -515,7 +515,7 @@ public sealed partial class CombatEffectsService
         {
             if (!damage) continue;
             if (target.Hp == 0 && !target.DeathDurable) continue; // another cast is still committing that death
-            await _world.ToUnitViewersAsync(target, AoiAttrChange, MonsterService.Hp(target));
+            if (target.Hp > 0) await _world.ToUnitViewersAsync(target, AoiAttrChange, MonsterService.Hp(target)); // HP 0: KillAsync
             await FightingAsync(target);
             if (target.Hp > 0 && ctx.CurrentCaster()) _monsters.AddHatred(target, s, ctx.Dealt.GetValueOrDefault(target));
         }
@@ -528,9 +528,9 @@ public sealed partial class CombatEffectsService
         {
             if (includeInterrupts)
             {
-                _log.LogInformation("{Name} killed {Monster} ({Npc})", ctx.CastingRole.Name, target.Uid, target.Template.NpcId);
+                if (_log.IsEnabled(LogLevel.Debug)) _log.LogDebug("{Name} killed {Monster} ({Npc})", ctx.CastingRole.Name, target.Uid, target.Template.NpcId);
                 await _monsters.KillAsync(target);
-                foreach (var other in _sessions.All().Where(o => o.Attack?.Target == target))
+                foreach (var other in _sessions.AttackersOf(target))
                 {
                     other.Attack = null;
                     await other.SendGameAsync(SkillEnd, new SkillEndNotify

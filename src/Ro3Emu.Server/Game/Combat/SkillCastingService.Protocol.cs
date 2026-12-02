@@ -564,10 +564,21 @@ public sealed partial class SkillCastingService
         if (source.Role == null || (entry.DamageSourceId != source.Role.Id
             && !OwnsActiveSkillSource(source, entry.DamageSourceId)) || entry.SkillId == 0 && entry.BuffId == 0) return;
         var notification = new DamageStatisticsNotify { Damages = { entry } };
-        foreach (var viewer in _world.Viewers(source).Prepend(source).Distinct())
-            if (viewer.Role != null && !viewer.Combat.SkillProtocol.TrainingPaused)
-                await viewer.SendGameAsync(DamageStatistics, notification);
+        var viewers = _world.Viewers(source);
+        if (viewers.Count == 0)
+        {
+            if (ShowsDamageStatistics(source)) await source.SendGameAsync(DamageStatistics, notification);
+            return;
+        }
+        // Every hit and DoT tick reaches the whole AOI: serialized once, not once per viewer.
+        var prepared = new PreparedMessage(DamageStatistics, notification);
+        if (ShowsDamageStatistics(source)) await source.SendPreparedAsync(prepared);
+        foreach (var viewer in viewers)
+            if (!ReferenceEquals(viewer, source) && ShowsDamageStatistics(viewer)) await viewer.SendPreparedAsync(prepared);
     }
+
+    private static bool ShowsDamageStatistics(GameSession viewer) =>
+        viewer.Role != null && !viewer.Combat.SkillProtocol.TrainingPaused;
 
     /// <summary>31133 toggles whether 31129 reaches this viewer; numeric 2 is Lua Resume/proto CancelPause.</summary>
     public async Task TrainingOperationAsync(GameSession session, BattleTrainingGroundOpReq request)
