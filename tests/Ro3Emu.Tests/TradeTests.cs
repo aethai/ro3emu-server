@@ -472,6 +472,33 @@ public sealed partial class TradeTests : IAsyncLifetime
         Assert.Equal(passes + 1, trade.MaintenancePasses); // a market commit since the last pass
     }
 
+    /// <summary>LC_TradeHelper.CheckCanTransactionByItem takes an appraised totem only when it is rare: PublicParam.TotemIfGem
+    /// [[8,0],[6,1],[4,2]] counts skills and talent skills (TotemSkillConfig._iIsTalentSkill).</summary>
+    [ClientDataTheory]
+    [InlineData(1, 1, false)]
+    [InlineData(4, 1, false)]
+    [InlineData(4, 2, true)]
+    [InlineData(8, 0, true)]
+    public async Task AnAppraisedTotemIsListedOnlyWhenRare(int skills, int talents, bool rare)
+    {
+        await using var seller = await InWorld("Seller");
+        await Gm("seller", "!lvl 60");
+        await Gm("seller", "!item 17500101 1"); await Gm("seller", "!item 2 50000");
+        long guid = Assert.Single(Items(seller), i => i.Entry == 17500101).Guid;
+        int[] talent = [10051001, 10051002], plain = [10052014, 10052015, 10052017, 10052018, 10052019, 10052020, 10052022, 10052023];
+        int[] rolled = [.. talent.Take(talents), .. plain.Take(skills - talents)];
+        await Stage(seller, p =>
+        {
+            var item = p.Items.Single(i => i.Guid == guid);
+            item.BindType = 0;
+            item.Attrs = new() { [3] = 1 };
+            for (int i = 0; i < rolled.Length; i++) item.Attrs[240 + i] = rolled[i];
+        });
+        await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
+        { ItemGuid = guid, ItemPrice = 5000, CurrencyType = 1, Quantity = 1 });
+        Assert.Equal(rare ? 0 : ErrorCodes.TradeRequest, (await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser)).Result);
+    }
+
     [ClientDataFact]
     public async Task SellerCanDelistUsingBaseSkuIdAndAllInventoryFindsDivineTotems()
     {
