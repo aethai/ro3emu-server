@@ -190,9 +190,9 @@ public sealed partial class CombatEffectsService
                 return;
             }
             if (!lethal) return;
-            _log.LogInformation("{Name} killed {Monster} ({Npc}) with {Buff}", role.Name, m.Uid, m.Template.NpcId, buff.ConfigId);
+            if (_log.IsEnabled(LogLevel.Debug)) _log.LogDebug("{Name} killed {Monster} ({Npc}) with {Buff}", role.Name, m.Uid, m.Template.NpcId, buff.ConfigId);
             await _monsters.KillAsync(m);
-            foreach (var other in _sessions.All().Where(o => o.Attack?.Target == m))
+            foreach (var other in _sessions.AttackersOf(m))
             {
                 other.Attack = null;
                 await other.SendGameAsync(SkillEnd, new SkillEndNotify

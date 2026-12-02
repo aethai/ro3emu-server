@@ -109,4 +109,39 @@ public sealed class CombatRuleTests
         // Override restores the original DI-bound rules on dispose.
         Assert.Equal(6, combat.Rules.Length);
     }
+
+    [Fact]
+    public async Task KillFindsItsAttackersThroughTheMonsterNotEverySession()
+    {
+        static MonsterUnit Monster(long uid) => new()
+        {
+            Uid = uid,
+            Template = new MonsterTemplate(10001, 1, 10, 0, 1, 1, 0, 0, 1, 0, 0, 100, 1, 1, 1, 1,
+                false, 0, 1000, 5, 10, 0, 1000, 0.1f, 1000, 1, 500),
+            Group = new SpawnGroup(-1, false, 1, 0, [], []),
+            Home = new SpawnPoint(-1, 0, 0, 0, 0, 10001),
+            Hp = 10,
+        };
+        static GameSession Player(int id) => new(null!, null!)
+        {
+            Account = "a" + id, Role = new Ro3Emu.Server.Accounts.Role(id, "a" + id, 1, $"role{id}", 1, 1000, 1, 1, 0, 0, 10100, 0, 0, 0, 0),
+        };
+        var registry = new SessionRegistry(Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionRegistry>.Instance);
+        var (first, second) = (Monster(1), Monster(2));
+        var (a, b, c, gone) = (Player(1), Player(2), Player(3), Player(4));
+        foreach (var s in new[] { a, b, c }) await registry.RegisterAsync(s);
+
+        a.Attack = new AttackLoop { Target = first, SkillId = 1 };
+        b.Attack = new AttackLoop { Target = first, SkillId = 1 };
+        b.Attack = new AttackLoop { Target = second, SkillId = 1 }; // switched target
+        c.Attack = new AttackLoop { Target = first, SkillId = 1 };
+        c.Attack = null; // stopped
+        gone.Attack = new AttackLoop { Target = first, SkillId = 1 }; // never registered (left with its loop set)
+
+        Assert.Equal([a], registry.AttackersOf(first));
+        Assert.Equal([b], registry.AttackersOf(second));
+        Assert.DoesNotContain(gone, first.Attackers); // dropped once seen
+        a.Attack = null;
+        Assert.Empty(registry.AttackersOf(first));
+    }
 }

@@ -236,7 +236,7 @@ public sealed partial class PetCombatService
                     }
                     if (!killed.Contains(monster)) continue; // a concurrent player/pet owns that lethal resolution
                     await _monsters.KillAsync(monster);
-                    foreach (var other in _sessions.All().Where(o => o.Attack?.Target == monster))
+                    foreach (var other in _sessions.AttackersOf(monster))
                     {
                         other.Attack = null;
                         await other.SendGameAsync(SkillEnd, new SkillEndNotify

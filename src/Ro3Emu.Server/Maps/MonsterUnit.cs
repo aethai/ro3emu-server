@@ -62,6 +62,8 @@ public class MonsterUnit : WorldUnit
     /// <summary>The players who have engaged it since it last left combat, with their hatred: the one source of truth
     /// for whom it fights next when it loses its target (MonsterService.Hatred).</summary>
     public Dictionary<Game.GameSession, ThreatRecord> ThreatTable { get; } = [];
+    /// <summary>The sessions whose auto-attack (GameSession.Attack) targets it, kept by that property's setter.</summary>
+    internal HashSet<Game.GameSession> Attackers { get; } = [];
     /// <summary>Its kind's stats; GmSetEntityAttr swaps in a changed copy for this one unit.</summary>
     public required MonsterTemplate Template { get; set; }
     /// <summary>Instance-specific final outgoing damage rate; 10000 leaves field and dungeon monsters unchanged.</summary>

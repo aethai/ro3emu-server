@@ -82,7 +82,7 @@ public sealed partial class PetCombatService
         try
         {
             await _monsters.KillAsync(target);
-            foreach (var other in _sessions.All().Where(o => o.Attack?.Target == target))
+            foreach (var other in _sessions.AttackersOf(target))
             {
                 other.Attack = null;
                 await other.SendGameAsync(SkillEnd, new SkillEndNotify

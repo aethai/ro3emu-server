@@ -194,8 +194,22 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     /// <summary>One process run and dead-to-alive cycle identify retries of the same paid revival.</summary>
     internal string? ReviveDeathSource { get; set; }
 
-    /// <summary>The running auto-attack (CombatService).</summary>
-    public AttackLoop? Attack { get; set; }
+    /// <summary>The running auto-attack (CombatService). Its target lists this session in MonsterUnit.Attackers, so a kill
+    /// ends the loops aimed at it without scanning every session (SessionRegistry.AttackersOf).</summary>
+    public AttackLoop? Attack
+    {
+        get => _attack;
+        set
+        {
+            if (!ReferenceEquals(_attack?.Target, value?.Target))
+            {
+                _attack?.Target.Attackers.Remove(this);
+                value?.Target.Attackers.Add(this);
+            }
+            _attack = value;
+        }
+    }
+    private AttackLoop? _attack;
 
     /// <summary>Authoritative cast generation; delayed effects cannot outlive an interrupted/replaced cast.</summary>
     public ActiveSkillCast? SkillCast { get; set; }
