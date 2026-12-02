@@ -92,7 +92,7 @@ public sealed partial class CardService
         if (!session.Profile.CardPlans.StoragePlans.ContainsKey(session.Profile.CardPlans.CurrentPlan)) session.Profile.CardPlans.CurrentPlan = 1;
         await SyncPlans(session);
         if (session.Profile.Library.Cards.Count > 0 || session.Profile.Library.Monsters.Count > 0 || session.Profile.Library.Pages.Count > 0)
-            await CharacterService.SyncAsync(session, LibrarySync, session.Profile.Library.Clone());
+            await CharacterService.SyncAsync(session, LibrarySync, session.Profile.Library);
         QueueCollection(session); // entries a crash, or an older server, left locked
     }
 
@@ -655,7 +655,7 @@ public sealed partial class CardService
             tier++;
             await _character.ItemsChangedAsync(session, stats: card.Grid < 0);
             if (nextPlans != null) await CharacterService.SyncAsync(session, StorageHoleSync, nextPlans.Clone());
-            if (nextLibrary != null) await CharacterService.SyncAsync(session, LibrarySync, session.Profile.Library!.Clone());
+            if (nextLibrary != null) await CharacterService.SyncAsync(session, LibrarySync, session.Profile.Library!);
             if (card.Grid < 0) await NotifySocketsChangedAsync(session);
         }
         if (!replyBeforeSync) await session.SendGameAsync(StarUp, response);
@@ -781,7 +781,7 @@ public sealed partial class CardService
             // Codex kill would otherwise queue one realm waiter behind unrelated role work.
             _loop.TrackRuntimeDetached("card library sync", () =>
                 attachment?.Cancelled == true || !ReferenceEquals(session.Attachment, attachment)
-                    ? Task.CompletedTask : CharacterService.SyncAsync(session, LibrarySync, session.Profile.Library.Clone()));
+                    ? Task.CompletedTask : CharacterService.SyncAsync(session, LibrarySync, session.Profile.Library));
         }
         QueueCollection(session);
     }
@@ -822,7 +822,7 @@ public sealed partial class CardService
                 if (attachment?.Cancelled != true && ReferenceEquals(session.Attachment, attachment))
                     _loop.TrackRuntimeDetached("card library sync", () =>
                         attachment?.Cancelled == true || !ReferenceEquals(session.Attachment, attachment)
-                            ? Task.CompletedTask : CharacterService.SyncAsync(session, LibrarySync, session.Profile.Library!.Clone()));
+                            ? Task.CompletedTask : CharacterService.SyncAsync(session, LibrarySync, session.Profile.Library!));
             });
     }
 
@@ -896,7 +896,7 @@ public sealed partial class CardService
     private async Task PublishUnlockAsync(GameSession session, OwnerContext context, AttachmentLease? attachment)
     {
         if (attachment?.Cancelled != true && ReferenceEquals(session.Attachment, attachment))
-            await CharacterService.SyncAsync(session, LibrarySync, session.Profile.Library!.Clone());
+            await CharacterService.SyncAsync(session, LibrarySync, session.Profile.Library!);
         if (RequiredCollectionRefresh is { } refresh)
             try { await refresh(session, context); }
             catch (Exception e) { _log.LogError(e, "Mandatory card quest refresh remains pending for role {Role}", session.Role!.Id); }
@@ -949,7 +949,7 @@ public sealed partial class CardService
                     code = ErrorCodes.Unknown;
                 }
                 if (code == 0)
-                    await CharacterService.SyncAsync(session, LibrarySync, session.Profile.Library.Clone());
+                    await CharacterService.SyncAsync(session, LibrarySync, session.Profile.Library);
             }
         }
         await session.SendGameAsync(LibrarySwitchTheme, new LibrarySwitchThemeResp { Result = code, ThemeId = code == 0 ? req.ThemeId : session.Profile.Library?.OverviewTheme ?? 0 });

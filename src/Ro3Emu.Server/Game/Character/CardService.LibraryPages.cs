@@ -34,7 +34,7 @@ public sealed partial class CardService
         byte[] saved = next.ToByteArray();
         if (!await _character.CommitItemActionAsync(use, tx => tx.RoleBlob(s.Role!.Id, "library", saved), () => s.Profile.Library = next,
             new { Pages = pages })) return ErrorCodes.ItemsShort;
-        await CharacterService.SyncAsync(s, LibrarySync, s.Profile.Library.Clone());
+        await CharacterService.SyncAsync(s, LibrarySync, s.Profile.Library);
         return 0;
     }
 }

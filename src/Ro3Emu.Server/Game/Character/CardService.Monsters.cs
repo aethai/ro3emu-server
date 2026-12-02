@@ -47,7 +47,7 @@ public sealed partial class CardService
                 : entry.Unlock ? ErrorCodes.AlreadyUnlocked
                 : await CommitMonsterUnlockAsync(session, (int)req.MonsterId);
         }
-        if (result == 0) await CharacterService.SyncAsync(session, LibrarySync, session.Profile.Library!.Clone());
+        if (result == 0) await CharacterService.SyncAsync(session, LibrarySync, session.Profile.Library!);
         await session.SendGameAsync(LibraryMonsterUnlock, new LibraryMonsterUnlockResp { Result = result });
     }
 
