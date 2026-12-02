@@ -897,12 +897,15 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
             {
                 await scenes.RemoveTreasureMonsterAsync(dug); // as a restart loses it
                 // and gives its uid to an ordinary monster: that one does not stand in for the dug one
-                namesake = world.Map(session.WorldScene).Units.OfType<MonsterUnit>().First(m => !m.TreasureDig && !m.Dead).Uid;
+                var ordinary = await _app.Services.GetRequiredService<MonsterService>().SpawnSingleAsync(session.SceneEntry,
+                    dug.Template.NpcId, new MapPoint(dug.X, dug.Y, dug.Z, 0));
+                Assert.NotNull(ordinary);
+                namesake = ordinary.Uid;
                 session.Activities.ActivityRuntime.AdventureTreasure.PendingMonsterUid = namesake;
             });
 
             Ro3Emu.Server.Maps.MonsterUnit[] Again() => [.. world.AllUnits().OfType<Ro3Emu.Server.Maps.MonsterUnit>()
-                .Where(m => m.Template.NpcId == dug.Template.NpcId && m.Uid != dug.Uid && !m.Dead)];
+                .Where(m => m.Template.NpcId == dug.Template.NpcId && m.Uid != dug.Uid && m.Uid != namesake && !m.Dead)];
             await Gm("alice", "!warp 10100"); // Prontera: nothing comes back there
             Assert.Empty(Again());
             await Gm("alice", $"!warp {target.Scene}"); // its own map: it comes back where it was dug up
