@@ -54,7 +54,7 @@ public sealed partial class ScenarioRunner
                 }
                 // The first 11 bots farm the capture's maps; further groups spread over every open field map with spawns,
                 // a few farmers on each, so a scaled run is not capped by one map's monster supply.
-                long map = i < 11 ? ProductionFarmMaps[i % 11 % ProductionFarmMaps.Length] : fieldMaps[(i / 11 * 6 + i % 11) % fieldMaps.Length];
+                long map = options.DenseMap is { } dense ? dense : i < 11 ? ProductionFarmMaps[i % 11 % ProductionFarmMaps.Length] : fieldMaps[(i / 11 * 6 + i % 11) % fieldMaps.Length];
                 try { await TravelAsync(actor, map, "setup-farm-map", ct); }
                 catch (InvalidOperationException) when (i >= 11) { } // a map the role cannot reach: it farms where it stands
                 await actor.Bot.SendGameAsync(SetAutoBattle, new SetAutoBattleReq { IsAutoBattle = true });

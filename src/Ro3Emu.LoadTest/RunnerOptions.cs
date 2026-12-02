@@ -22,10 +22,12 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
     /// <summary>--pass: with --server-local, the battle pass earns EXP from play (Pass:Play, Pass:FreePremium), so every kill
     /// pays the pass path an open pass costs on a real realm.</summary>
     public bool Pass { get; init; }
+    /// <summary>--dense-map: S9/S10, every farmer goes to this one map (a crowd in one AOI) instead of spreading out.</summary>
+    public long? DenseMap { get; init; }
     public static RunnerOptions Parse(string[] args)
     {
         if (args.Contains("--help") || args.Length == 0)
-            throw new ArgumentException("Usage: --scenario S1|S2|S3|S4|S5|S6|S7|S8|S9|S10 (--server-local | --server URL) [--pem PATH] [--operator-token-file PATH] [--bots N] [--duration-seconds N] [--walk-phase realistic|sync] [--snapshot-minutes N] [--cast-interval-ms N] [--disk-delay-ms N] [--prefix NAME] [--age-items N] [--pass] [--output PREFIX]");
+            throw new ArgumentException("Usage: --scenario S1|S2|S3|S4|S5|S6|S7|S8|S9|S10 (--server-local | --server URL) [--pem PATH] [--operator-token-file PATH] [--bots N] [--duration-seconds N] [--walk-phase realistic|sync] [--snapshot-minutes N] [--cast-interval-ms N] [--disk-delay-ms N] [--prefix NAME] [--age-items N] [--pass] [--dense-map ID] [--output PREFIX]");
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool local = false, pass = false;
         for (int i = 0; i < args.Length; i++)
@@ -62,6 +64,7 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
             DiskDelayMs = values.TryGetValue("--disk-delay-ms", out var disk) ? int.Parse(disk, System.Globalization.CultureInfo.InvariantCulture) : 0,
             Prefix = values.GetValueOrDefault("--prefix"),
             Pass = pass,
+            DenseMap = values.TryGetValue("--dense-map", out var dense) ? long.Parse(dense, System.Globalization.CultureInfo.InvariantCulture) : null,
             AgeItems = values.TryGetValue("--age-items", out var age) ? int.Parse(age, System.Globalization.CultureInfo.InvariantCulture) : 0,
         };
     }

@@ -73,7 +73,7 @@ public sealed partial class ScenarioRunner
                 var answer = GeneralGMProcRsp.Parser.ParseFrom((await applied.WaitAsync(TimeSpan.FromSeconds(60), ct)).Body);
                 if (answer.ErrInfo.Contains("not enabled", StringComparison.Ordinal))
                     throw new InvalidOperationException($"GM preset {kit.Preset} refused: {answer.ErrInfo}");
-                long map = maps[i % maps.Length];
+                long map = options.DenseMap ?? maps[i % maps.Length];
                 try { await TravelAsync(actor, map, "setup-farm-map", ct); }
                 catch (InvalidOperationException) { } // a map the role cannot reach: it farms where it stands
             }
