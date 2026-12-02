@@ -64,9 +64,12 @@ public sealed partial class SceneService
     /// <summary>A dig's elite or boss, tagged with its hunt point as the dig NPC is: a client that follows a hunt finds
     /// the units it dug up by ScenePointId (the Genesis client's treasure Auto Hunt does when its rate group is not
     /// configured, Rare Treasure Map 1112002). 0 when the point is no longer known (a respawn after a restart).
-    /// Marked <see cref="MonsterUnit.TreasureDig"/>, the dig's and the restored fight's spawn alike.</summary>
+    /// On the player's own public line while it still takes players (nobody cleans up a retired line's map). Marked
+    /// <see cref="MonsterUnit.TreasureDig"/>, the dig's and the restored fight's spawn alike.</summary>
     internal Task<MonsterUnit?> SpawnTreasureMonsterAsync(GameSession session, int npcId, MapPoint at, long pointId = 0) =>
-        monsters.SpawnSingleAsync(session.SceneEntry, npcId, at, customData: pointId > 0 ? [ScenePointData(pointId)] : null, treasureDig: true);
+        lines.IsOpen(session.RuntimeMap)
+            ? monsters.SpawnSingleAsync(session.RuntimeMap, npcId, at, customData: pointId > 0 ? [ScenePointData(pointId)] : null, treasureDig: true)
+            : Task.FromResult<MonsterUnit?>(null);
 
     internal Task RemoveTreasureMonsterAsync(MonsterUnit monster) => world.RemoveUnitAsync(monster);
 
