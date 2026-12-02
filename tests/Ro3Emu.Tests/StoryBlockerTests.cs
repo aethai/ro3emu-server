@@ -5,6 +5,7 @@ using Romsg;
 using Ro3Emu.Bot;
 using Ro3Emu.Server;
 using Ro3Emu.Server.Game;
+using Ro3Emu.Server.Game.Ownership;
 using Ro3Emu.Server.Maps;
 
 namespace Ro3Emu.Tests;
@@ -127,6 +128,103 @@ public sealed class StoryBlockerTests : IAsyncLifetime
         await sw.WaitAsync(Wait);
         Assert.DoesNotContain(alice.Inbox.Snapshot(), e => e.IsGame(MsgId.SwitchSceneLine)
             && SwitchSceneLineResp.Parser.ParseFrom(e.Body).SceneEntry == 3120402);
+    }
+
+    [ClientDataFact]
+    public async Task AHostedAreaReportWaitsForRealmBeforeQuestProgressWhileAnOrdinaryOneFinishes()
+    {
+        // 31209 classifies the region before mutating quest state: a 613 report waits for Realm before OnAreaAsync and
+        // dungeon entry run together, while an ordinary area report takes only its own Role and finishes under contention.
+        await using var alice = await InWorld();
+        await using var bob = await InWorld("StoryBob");
+        long aliceId = (long)alice.Self!.Uuid;
+        long bobId = (long)bob.Self!.Uuid;
+        long unrelatedRole = Math.Max(aliceId, bobId) + 1000;
+
+        var hosted = Service<WorldData>().Map(10213)!.Regions[1010209001]; // "613|1021301|1|10102100"
+        await WarpAsync(alice, Gm, 10213, hosted.X, hosted.Z);
+        await Gm("!quest accept 10102100");
+
+        var ordinary = Service<WorldData>().Map(10111)!.Regions[10000001]; // South Gate starter area (TaskService.FirstTask)
+        await Gm("storybob", FormattableString.Invariant($"!jump {ordinary.X:0.0} {ordinary.Z:0.0}"));
+
+        var loop = Service<GameLoop>();
+        var owners = Service<OwnerRegistry>();
+        var tasks = Service<TaskService>();
+        var heldEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hostedBlocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int aliceProgress = 0, aliceRealmProgress = 0, bobRealmProgress = 0;
+        Func<GameSession, Task>? previousBefore = null;
+        Task? held = null;
+
+        await loop.InvokeAsync(() =>
+        {
+            previousBefore = tasks.BeforeProgress;
+            owners.DeferredForTest = origin => { if (origin == "dispatcher/31209") hostedBlocked.TrySetResult(); };
+            tasks.BeforeProgress = async session =>
+            {
+                bool underRealm = owners.Current is { RuntimeOnly: false } && owners.CurrentCovers(ReservationKey.Realm);
+                if (session.Role?.Id == aliceId)
+                {
+                    Interlocked.Increment(ref aliceProgress);
+                    if (underRealm) Interlocked.Increment(ref aliceRealmProgress);
+                }
+                else if (session.Role?.Id == bobId && underRealm)
+                {
+                    Interlocked.Increment(ref bobRealmProgress);
+                }
+                if (previousBefore != null) await previousBefore(session);
+            };
+            return Task.CompletedTask;
+        });
+
+        using var enteredDungeon = alice.Inbox.Expect(e =>
+            e.IsGame(MsgId.SwitchSceneLine) && SwitchSceneLineResp.Parser.ParseFrom(e.Body).SceneEntry == 1021301);
+        try
+        {
+            held = loop.InvokeAsync(() => owners.RunAsync("held unrelated role", [ReservationKey.Role(unrelatedRole)], async () =>
+            {
+                heldEntered.SetResult();
+                await releaseHold.Task;
+            }));
+            await heldEntered.Task.WaitAsync(Wait);
+
+            // While an unrelated role key is held, an ordinary 31209 takes only bob's Role and delivers FirstTask.
+            using (var delivered = bob.Inbox.Expect(e =>
+                e.IsGame(TaskService.TaskInfoSync)
+                && DBTaskInfoIncrement.Parser.ParseFrom(e.Body).Infos.ContainsKey(10101020)))
+            {
+                await bob.SendGameAsync(SceneService.ClientEnterArea, new ClientEnterAreaReq { AreaId = ordinary.Id });
+                await delivered.WaitAsync(Wait);
+            }
+            Assert.Equal(0, Volatile.Read(ref bobRealmProgress));
+
+            // While that same unrelated role key is still held, alice's hosted 613 report waits for Realm before
+            // mutating quest state (OnAreaAsync) or entering the dungeon.
+            await alice.SendGameAsync(SceneService.ClientEnterArea, new ClientEnterAreaReq { AreaId = hosted.Id });
+            await hostedBlocked.Task.WaitAsync(Wait);
+            await loop.InvokeAsync(() => Task.CompletedTask);
+            Assert.Equal(0, Volatile.Read(ref aliceProgress));
+            Assert.False(enteredDungeon.IsCompleted);
+
+            releaseHold.TrySetResult();
+            await held.WaitAsync(Wait);
+            await enteredDungeon.WaitAsync(Wait);
+            Assert.True(Volatile.Read(ref aliceProgress) > 0);
+            Assert.Equal(Volatile.Read(ref aliceProgress), Volatile.Read(ref aliceRealmProgress));
+        }
+        finally
+        {
+            releaseHold.TrySetResult();
+            if (held != null) await held.WaitAsync(Wait);
+            await loop.InvokeAsync(() =>
+            {
+                owners.DeferredForTest = null;
+                tasks.BeforeProgress = previousBefore;
+                return Task.CompletedTask;
+            });
+        }
     }
 
     [ClientDataFact]
