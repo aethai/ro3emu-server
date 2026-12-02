@@ -23,7 +23,7 @@ public sealed partial class EmblemService
 
     /// <summary>Every stage row in table order, parsed once: the stat sheet reads the resonance several times per build,
     /// and walking and parsing the whole table each time was a fifth of building it.</summary>
-    private static MarkStage[] Stages(GameData data) => data.Derived("EmblemMarkStages", () =>
+    private static MarkStage[] Stages(GameData data) => data.Derived("EmblemMarkStages", static data =>
     {
         var stages = new List<MarkStage>();
         foreach (var row in EmblemMarkConfig.All(data))
@@ -87,7 +87,7 @@ public sealed partial class EmblemService
     /// <summary>A SkillInUse row as the resonance reads it: its _iJob and, for a passive (_iBasicType 0), its _kAttri pairs.</summary>
     private sealed record HeldSkill(long Job, (long Id, double Value)[] Attri);
 
-    private static Dictionary<long, HeldSkill> HeldSkills(GameData data) => data.Derived("EmblemResonanceSkills", () =>
+    private static Dictionary<long, HeldSkill> HeldSkills(GameData data) => data.Derived("EmblemResonanceSkills", static data =>
         Stages(data).SelectMany(stage => stage.Ops).Where(op => op.Length >= 2 && op[0] == OpSkillInUse).Select(op => op[1]).Distinct()
             .Where(id => SkillConfig.Get(data, id) != null).ToDictionary(id => id, id =>
             {
@@ -98,7 +98,7 @@ public sealed partial class EmblemService
 
     /// <summary>The career and its parents (JobConfig._iParentId), kept per career: every sheet build asks.</summary>
     private static HashSet<long> JobLine(int career, GameData data) =>
-        data.Derived("EmblemJobLines", () => new ConcurrentDictionary<int, HashSet<long>>()).GetOrAdd(career, static (start, data) =>
+        data.Derived("EmblemJobLines", static _ => new ConcurrentDictionary<int, HashSet<long>>()).GetOrAdd(career, static (start, data) =>
         {
             var line = new HashSet<long>();
             for (long c = start; c > 0 && line.Count < 8 && line.Add(c);) c = JobConfig.Get(data, c)?.ParentId ?? 0;

@@ -77,7 +77,7 @@ public static class StatCalculator
     private readonly record struct Meta(int Root, int Calc, int DataType);
 
     // A stat build computes several sheets and read three fields of every attribute's row each time.
-    private static FrozenDictionary<int, Meta> Metas(GameData data) => data.Derived("StatCalculator.Metas", () =>
+    private static FrozenDictionary<int, Meta> Metas(GameData data) => data.Derived("StatCalculator.Metas", static data =>
     {
         var metas = new Dictionary<int, Meta>();
         foreach (var (key, row) in data.Table("AttributeConfig"))
