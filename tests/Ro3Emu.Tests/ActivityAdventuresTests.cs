@@ -955,6 +955,35 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
         finally { adventure.TreasureOutcomeForTest = null; }
     }
 
+    /// <summary>A dig on another public line spawns its monster there, where its player stands.</summary>
+    [ClientDataFact]
+    public async Task ADugMonsterStandsOnItsDiggersLine()
+    {
+        await using var alice = await InWorld("Alice");
+        var adventure = _app.Services.GetRequiredService<AdventureActivityService>();
+        var scenes = _app.Services.GetRequiredService<SceneService>();
+        adventure.TreasureOutcomeForTest = 4; // TreasureHuntResultRateConfig 4: an elite
+        try
+        {
+            var (session, point) = await HuntAsync(alice, 1);
+            var target = scenes.TreasurePoint(point)!.Value;
+            var loop = _app.Services.GetRequiredService<GameLoop>();
+            await WaitUntilAsync(() => session.Handoff == null && !session.SceneLoading);
+            Assert.True(await loop.InvokeAsync(() => scenes.EnterSceneAsync(session, target.Scene, at: target.Position, createLine: true)));
+            await FollowTripAsync(alice, target.Scene);
+            Assert.Equal(2, session.LineNumber);
+            await alice.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq
+            {
+                NpcUid = SceneService.TreasureUidPrefix | session.Role!.Id, InteractionId = 21070002,
+            });
+            await Next(alice, 83251, TreasureEventNotify.Parser, e => e.Type == ETreasureEventNum.Monster);
+            long uid = session.Activities.ActivityRuntime.AdventureTreasure.PendingMonsterUid;
+            var dug = _app.Services.GetRequiredService<World>().AllUnits().OfType<MonsterUnit>().Single(m => m.Uid == uid);
+            Assert.Equal(session.RuntimeMap, dug.RuntimeMap);
+        }
+        finally { adventure.TreasureOutcomeForTest = null; }
+    }
+
     /// <summary>A kill pays a waiting dig only when a dig spawned the monster: a field monster that has the pending uid pays
     /// nothing, and a dug one pays whatever its NPC is, also one TreasureHuntMonsterRewardConfig no longer lists (a restored
     /// fight respawns the NPC its cursor saved, after a config update may have replaced it).</summary>
