@@ -41,19 +41,34 @@ public sealed partial class SeasonService : IGameTicker
     private readonly GameLoop _loop;
     private readonly SessionRegistry _sessions;
     private readonly ILogger<SeasonService> _log;
-    private SeasonTimeInfoNotify? _timing;
     // The clock of a playbook is a pure function of the season start and the tables, yet logins and activity
     // windows rebuilt it each time (290 MB per 500 logins). Shared and read-only; cleared with timing.
-    private readonly Dictionary<int, SeasonTimeInfoNotify> _clocks = [];
+    // Read without a lock (the loop asks for it on every activity window; the panel and HTTP threads contended for the old
+    // one). A reset swaps in a new set built for the new start, so a clock still being built for the old start lands in the
+    // discarded set and never outlives the reset.
+    private sealed class ClockSet(DateTime start, int generation)
+    {
+        public readonly DateTime Start = start;
+        public readonly int Generation = generation;
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<int, SeasonTimeInfoNotify> Books = new();
+    }
+    private volatile ClockSet _clocks;
 
     /// <summary>The playbook's stage clock for the current season start. Shared: callers must not modify it.</summary>
     internal SeasonTimeInfoNotify Clock(int book)
     {
-        lock (_clocks)
-        {
-            if (!_clocks.TryGetValue(book, out var built)) _clocks[book] = built = new SeasonClock(_data, Start, book, Zone).Build();
-            return built;
-        }
+        var set = _clocks;
+        return set.Books.GetOrAdd(book, static (b, state) => new SeasonClock(state.Data, state.Start, b, state.Zone).Build(),
+            (Data: _data, set.Start, Zone));
+    }
+
+    /// <summary>Changes whenever the stage clocks are rebuilt (season start or playbook changed), so a cache of anything
+    /// derived from them (ActivityClock.Segments) knows when it is stale.</summary>
+    internal int ClockGeneration => _clocks.Generation;
+
+    private void ResetClocks()
+    {
+        _clocks = new ClockSet(Start, _clocks.Generation + 1);
     }
     private SeasonTimeInfoNotify Shared(int book) => book == 101 ? Clock(101) : Empty;
     private static readonly SeasonTimeInfoNotify Empty = new();
@@ -81,6 +96,7 @@ public sealed partial class SeasonService : IGameTicker
             DateTimeStyles.None, out var rolled) ? rolled : options.Value.SeasonStart is { Length: > 0 } configured
             ? DateTime.ParseExact(configured, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None)
             : FirstStart();
+        _clocks = new ClockSet(Start, 0);
     }
 
     /// <summary>
@@ -119,8 +135,9 @@ public sealed partial class SeasonService : IGameTicker
     /// <summary>Only playbook 101's stage semantics are qualified by this implementation.</summary>
     public SeasonTimeInfoNotify Times() => Times(_playBook);
 
-    private SeasonTimeInfoNotify Times(int book) => book == 101
-        ? (_timing ??= new SeasonClock(_data, Start, book, Zone).Build()).Clone() : new SeasonTimeInfoNotify();
+    // From the same clock set as Clock: a separate lazily built copy could be built from the old start during a reset and
+    // published after it, so logins would get the old stage dates while StageAt used the new ones.
+    private SeasonTimeInfoNotify Times(int book) => book == 101 ? Clock(book).Clone() : new SeasonTimeInfoNotify();
 
     public long StageId => StageAt(_clock.GetUtcNow().ToUnixTimeSeconds(), _playBook);
 
@@ -138,7 +155,7 @@ public sealed partial class SeasonService : IGameTicker
     {
         if (!PlayBooks.Contains(value)) return $"No playbook {value}; the client knows {string.Join(", ", PlayBooks)}.";
         _playBook = value;
-        _timing = null; lock (_clocks) _clocks.Clear();
+        ResetClocks();
         Set("playbook", value.ToString(CultureInfo.InvariantCulture));
         foreach (var changed in ScheduleChanged.Handlers) changed();
         return $"Playbook {value} from the next login.";
@@ -156,7 +173,7 @@ public sealed partial class SeasonService : IGameTicker
         await transaction.CommitAsync(_accounts, "season/set-playbook", _ =>
         {
             _playBook = value;
-            _timing = null; lock (_clocks) _clocks.Clear();
+            ResetClocks();
             foreach (var changed in ScheduleChanged.Handlers) changed();
         });
         return $"Playbook {value} from the next login.";
@@ -194,7 +211,7 @@ public sealed partial class SeasonService : IGameTicker
         _seasonId++;
         _playBook = book;
         Start = start;
-        _timing = null; lock (_clocks) _clocks.Clear();
+        ResetClocks();
         foreach (var changed in ScheduleChanged.Handlers) changed();
         return $"Season {_seasonId}, playbook {book}, from next login.";
     }
@@ -230,7 +247,7 @@ public sealed partial class SeasonService : IGameTicker
             _seasonId++;
             _playBook = book;
             Start = start;
-            _timing = null; lock (_clocks) _clocks.Clear();
+            ResetClocks();
             foreach (var changed in ScheduleChanged.Handlers) changed();
         });
         return $"Season {_seasonId}, playbook {book}, from next login.";

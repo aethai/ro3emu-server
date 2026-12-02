@@ -50,6 +50,32 @@ public sealed class ActivityClock(GameData data, SeasonService seasons, TimeProv
     {
         if (!TestWindows.IsEmpty && TestWindows.TryGetValue(timeLimitId, out var test)) return [test];
         if (testing is { AlwaysOpen: true } && Repeated(timeLimitId, now) is { } repeated) return repeated;
+        // A pure function of these inputs: many callers ask for the same id within one second (every kill's activity
+        // reconcile, deadlines, To-Do schedules), so the last answer per id is kept while none of them changed.
+        int rows = data.Table("TimeLimitConfig").Count;
+        Window[] computed = [];
+        // A reset during the computation could mix the old and the new season's bounds: computed again then (a reset is a
+        // rare GM or season-roll event, so a few tries always settle).
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            int generation = seasons.ClockGeneration; // before the opening: a reset sets the start, then swaps the clocks
+            long open = ServerOpen;
+            if (_segments.TryGetValue((timeLimitId, playbook), out var cached) && cached.Now == now && cached.Open == open
+                && cached.Generation == generation && cached.Rows == rows) return cached.Windows;
+            computed = Compute(timeLimitId, now, playbook);
+            if (seasons.ClockGeneration != generation) continue;
+            _segments[(timeLimitId, playbook)] = new(now, open, generation, rows, computed);
+            return computed;
+        }
+        return computed;
+    }
+
+    private sealed record CachedSegments(long Now, long Open, int Generation, int Rows, Window[] Windows);
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(long Id, int Playbook), CachedSegments> _segments = new();
+
+    private Window[] Compute(long timeLimitId, long now, int playbook)
+    {
         var windows = new List<Window>();
         foreach (var row in LimitRows(timeLimitId))
         {
