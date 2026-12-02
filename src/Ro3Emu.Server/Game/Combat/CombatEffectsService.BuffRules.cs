@@ -182,7 +182,7 @@ public sealed partial class CombatEffectsService
                 DamageSourceId = role.Id, DamageTargetId = m.Uid, DamageValue = amount, BuffId = buff.ConfigId,
             });
             if (m.Hp == 0 && !m.DeathDurable) return; // another hit is still committing that death
-            await _world.ToUnitViewersAsync(m, AoiAttrChange, MonsterService.Hp(m));
+            if (m.Hp > 0) await _world.ToUnitViewersAsync(m, AoiAttrChange, MonsterService.Hp(m)); // HP 0: KillAsync
             await FightingAsync(m);
             if (m.Hp > 0)
             {
@@ -194,6 +194,7 @@ public sealed partial class CombatEffectsService
             await _monsters.KillAsync(m);
             foreach (var other in _sessions.AttackersOf(m))
             {
+                if (!ReferenceEquals(other.Attack?.Target, m)) continue; // retargeted while an earlier send waited
                 other.Attack = null;
                 await other.SendGameAsync(SkillEnd, new SkillEndNotify
                 {

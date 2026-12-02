@@ -524,6 +524,7 @@ public sealed partial class CombatEffectsService
                 await _monsters.KillAsync(target);
                 foreach (var other in _sessions.AttackersOf(target))
                 {
+                    if (!ReferenceEquals(other.Attack?.Target, target)) continue; // retargeted while an earlier send waited
                     other.Attack = null;
                     await other.SendGameAsync(SkillEnd, new SkillEndNotify
                     {

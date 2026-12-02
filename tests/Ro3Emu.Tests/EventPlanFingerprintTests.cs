@@ -46,6 +46,15 @@ public sealed class EventPlanFingerprintTests
         Assert.Equal(LegacyHash(guards, parts), EventPlanFingerprint.Hash(guards, parts)); // and again, from the cache
     }
 
+    /// <summary>The digest the pre-cache capture gave this fixture, written out, so a change to both captures above (or to the
+    /// JSON encoder they share) cannot pass unnoticed. Primary-constructor plans carry compiler-generated field names.</summary>
+    [Fact]
+    public void ARealPlanStillHashesToItsStoredDigest()
+    {
+        var (guards, parts) = Graphs()["plans"];
+        Assert.Equal("5CAE62C81DD5A2AFF51521DEFA93C6266A601199716D9C9195A6A8BD3D968B00", EventPlanFingerprint.Hash(guards, parts));
+    }
+
     private static string LegacyHash(object? guards, object? parts)
     {
         using var stream = new MemoryStream();
