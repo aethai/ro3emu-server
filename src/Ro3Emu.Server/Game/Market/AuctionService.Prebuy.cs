@@ -103,8 +103,15 @@ public sealed partial class AuctionService
 
     private async Task ProcessPrebuyAsync(long id)
     {
+        long released = await ProcessPrebuyCoreAsync(id);
+        if (released != 0) await EndIfReservationReleasedAsync(released);
+    }
+
+    /// <returns>The lot the order was for, once it was paused or processed; 0: it still waits.</returns>
+    private async Task<long> ProcessPrebuyCoreAsync(long id)
+    {
         AuctionStore.Item? changed = null;
-        long oldOwner = 0, role = 0;
+        long oldOwner = 0, role = 0, requested = 0;
         bool accepted = false, refund = false;
         using (var scope = await EnterAuctionAsync("auction/process-prebuy", () =>
         {
@@ -113,8 +120,9 @@ public sealed partial class AuctionService
         }))
         {
             var (order, candidate, wait) = PrebuyStage(id);
-            if (order == null || wait) return;
+            if (order == null || wait) return 0;
             role = order.Role;
+            requested = order.RequestedId;
             var matching = store.OpenItems().Where(r => r.Type == order.Type && r.SrcType == order.SrcType
                 && r.Entry == order.Entry && r.End > Now && r.Start <= Now).ToArray();
             if (Online(role)?.Social.Auction == null && matching.Length > 0 && !order.Paused)
@@ -125,9 +133,9 @@ public sealed partial class AuctionService
                     .Evidence(new { order.Id, order.Role, order.UnitPrice, order.Currency }));
                 RequireScope(scope, pause);
                 await roles.CommitAsync(pause, "auction/prebuy-pause");
-                return;
+                return requested;
             }
-            if (matching.Length > 0 && order.Paused) return;
+            if (matching.Length > 0 && order.Paused) return 0;
             // Reload an unshared row from SQLite so a failed commit can never leave mutations in store.OpenItems().
             var row = candidate == null ? null : store.Get(candidate.Id);
             oldOwner = row?.Owner ?? 0;
@@ -185,5 +193,6 @@ public sealed partial class AuctionService
         if (oldOwner != 0 && accepted) await mail.NotifyRecipientAsync(oldOwner);
         if (refund) await mail.NotifyRecipientAsync(role);
         await SyncPersonalAsync(role);
+        return requested;
     }
 }

@@ -118,8 +118,8 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
     /// <param name="quitter">The role passing now: its own reservation goes with it.</param>
     private bool EveryonePassed(AuctionStore.Item row, long quitter)
     {
-        // A paid reservation on the lot is a bid in waiting, so its role has not passed by leaving.
-        HashSet<long> reserved = [.. store.Prebuys().Where(p => p.RequestedId == row.Id && p.Role != quitter).Select(p => p.Role)];
+        // A paid reservation on the lot is a bid in waiting, so its role has not passed by leaving. A paused one bids no more.
+        HashSet<long> reserved = [.. store.Prebuys().Where(p => p.RequestedId == row.Id && p.Role != quitter && !p.Paused).Select(p => p.Role)];
         bool Inside(long role) => row.RunId > 0 && Online(role)?.InstanceId == row.RunId;
         bool anyoneInside = row.Eligible.Any(Inside);
         return row.Eligible.All(role => row.GiveUp.Contains(role)
@@ -130,10 +130,33 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
     /// it starts and the client is not told a start that never comes (82013 endTime of a Public row is its start).</summary>
     private void EndIfEveryonePassed(AuctionStore.Item row, long quitter)
     {
-        if (row.Type != AuctionType.Dungeon || row.State == AuctionState.Settled || !EveryonePassed(row, quitter)) return;
+        if (row.Type != AuctionType.Dungeon || row.State == AuctionState.Settled || row.End <= Now || !EveryonePassed(row, quitter)) return;
         row.End = Now;
         row.Start = Math.Min(row.Start, row.End);
         if (row.State == AuctionState.Public) row.State = AuctionState.Bidding;
+    }
+
+    /// <summary>A reservation that paused, was refunded or went to another lot may have been the last thing holding a lot open.</summary>
+    private async Task EndIfReservationReleasedAsync(long lot)
+    {
+        AuctionStore.Item? ended = null;
+        using (var scope = await EnterAuctionAsync("auction/reservation-released", () => RowKeys(store.Get(lot))))
+        {
+            var row = store.Get(lot);
+            if (row is not { Type: AuctionType.Dungeon, State: AuctionState.Bidding or AuctionState.Public, GiveUp.Count: > 0 }
+                || row.End <= Now) return;
+            object prior = LotEvidence(row);
+            EndIfEveryonePassed(row, 0);
+            if (row.End > Now) return;
+            row.Revision++;
+            var transaction = roles.NewTransaction();
+            store.EnlistSave(row, transaction);
+            transaction.WithEscrowEconomy(AuctionIntent("auction/everyone-passed").Evidence(new { PriorLot = prior, NewLot = LotEvidence(row) }));
+            RequireScope(scope, transaction);
+            await roles.CommitAsync(transaction, "auction/everyone-passed");
+            ended = row;
+        }
+        if (ended != null) await ChangedAsync(ended);
     }
 
     private static DBAuction Personal(RoleStore roles, long role) =>

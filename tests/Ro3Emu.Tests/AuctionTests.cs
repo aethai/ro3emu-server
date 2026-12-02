@@ -411,6 +411,28 @@ public sealed partial class AuctionTests : AuctionTestsHost
         var passed = Service<AuctionStore>().Get(row.Id)!;
         Assert.Equal(AuctionState.Public, passed.State);
         Assert.Equal(now + 150, passed.End);
+
+        // Bob is gone when the lot opens: his reservation pauses, and Alice has passed, so the lot is over.
+        await bob.DisposeAsync();
+        await Service<GameLoop>().InvokeAsync(() => Task.CompletedTask);
+        clock.Advance(TimeSpan.FromSeconds(31));
+        await Service<AuctionService>().ProcessPrebuysAsync(); // pauses the reservation, so the lot ends
+        await Service<AuctionService>().ProcessPrebuysAsync(); // and refunds it, with nothing left to bid on
+        Assert.Empty(Service<AuctionStore>().Prebuys());
+        Assert.Contains(Mailbox(bob).Letters, m => m.TemplateId == 1040 && m.Attachments.Sum(a => (long)a.Count) == 900);
+        Assert.True(Service<AuctionStore>().Get(row.Id)!.End <= clock.GetUtcNow().ToUnixTimeSeconds());
+    }
+
+    /// <summary>Quit is a party auction's message: it refunds no bid on another auction, even beside a waiting reservation.</summary>
+    [Fact]
+    public async Task QuitRefusesALotOfAnotherAuction()
+    {
+        await using var alice = await InWorld("Alice");
+        await Gm(alice, "!zeny 5000");
+        var row = Seed(AuctionType.Guild, alice);
+        await alice.SendGameAsync(AuctionService.Quit, new QuitAuctionReq { AuctionId = row.Id });
+        Assert.Equal(ErrorCodes.Parameter, (await Next(alice, AuctionService.Quit, QuitAuctionRes.Parser)).Result);
+        Assert.Empty(Service<AuctionStore>().Get(row.Id)!.GiveUp);
     }
 
     [Fact]

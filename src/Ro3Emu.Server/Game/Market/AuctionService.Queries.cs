@@ -187,6 +187,8 @@ public sealed partial class AuctionService
             {
                 var row = store.Get(id);
                 if (row == null) return (ErrorCodes.ItemMissing, 0);
+                if (quit && row.Type != AuctionType.Dungeon) return (ErrorCodes.Parameter, row.Entry);
+                bool open = row.State is (AuctionState.Bidding or AuctionState.Public) && row.End > Now; // a settled lot keeps its receipt
                 object priorLot = LotEvidence(row);
                 entry = row.Entry;
                 var pending = store.Prebuys().FirstOrDefault(p => p.Role == s.Role.Id && p.RequestedId == id);
@@ -206,11 +208,11 @@ public sealed partial class AuctionService
                         [new MailService.Attachment(pending.Currency, pending.UnitPrice)], transaction,
                         data.ItemName(pending.Entry));
                     // A paused reservation can still be waiting on a lot its role went on to lead by hand: the quit gives up both.
-                    bool led = quit && row.Owner == s.Role.Id && row.State is AuctionState.Bidding or AuctionState.Public && row.End > Now;
+                    bool led = quit && open && row.Owner == s.Role.Id;
                     if (led) ReleaseLead(row, s.Role.Id, transaction);
-                    if (quit)
+                    if (quit && open)
                     {
-                        row.GiveUp.Add(s.Role.Id);
+                        if (!row.GiveUp.Contains(s.Role.Id)) row.GiveUp.Add(s.Role.Id);
                         EndIfEveryonePassed(row, s.Role.Id);
                         store.EnlistSave(row, transaction);
                         changed = row;
