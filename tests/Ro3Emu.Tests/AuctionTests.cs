@@ -387,6 +387,32 @@ public sealed partial class AuctionTests : AuctionTestsHost
         Assert.Contains(settled.Winner, row.Eligible);
     }
 
+    /// <summary>A reservation in the countdown is paid, so the member who made it and left has not passed.</summary>
+    [Fact]
+    public async Task APartyLotWithAPaidReservationFromAMemberWhoLeftDoesNotEndWhenInsideMembersPass()
+    {
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        await Gm(bob, "!zeny 5000");
+        var row = Seed(AuctionType.Dungeon, alice, bob);
+        long now = clock.GetUtcNow().ToUnixTimeSeconds();
+        row.State = AuctionState.Public;
+        row.Start = now + 30;
+        row.End = now + 150;
+        SaveRows(row);
+        Assert.Equal(0, (await Bid(bob, row.Id, 900, BiddingType.Auto)).Result);
+        await Service<GameLoop>().InvokeAsync(() =>
+        {
+            Session(alice).InstanceId = row.RunId; // Bob is outside
+            return Task.CompletedTask;
+        });
+        await alice.SendGameAsync(AuctionService.Quit, new QuitAuctionReq { AuctionId = row.Id });
+        Assert.Equal(0, (await Next(alice, AuctionService.Quit, QuitAuctionRes.Parser)).Result);
+        var passed = Service<AuctionStore>().Get(row.Id)!;
+        Assert.Equal(AuctionState.Public, passed.State);
+        Assert.Equal(now + 150, passed.End);
+    }
+
     [Fact]
     public async Task APartyLotWithABidFromAMemberWhoLeftDoesNotEndWhenInsideMembersPass()
     {
@@ -514,6 +540,48 @@ public sealed partial class AuctionTests : AuctionTestsHost
         await alice.SendGameAsync(AuctionService.Self, new QuerySelfAuctionReq { AuctionType = AuctionType.World });
         Assert.Equal(AuctionType.World, (await Next(alice, AuctionService.Self, QuerySelfAuctionRes.Parser)).AuctionType);
         Assert.Single(alice.Inbox.Snapshot().Skip(mark), e => e.IsGame(AuctionService.Self));
+    }
+
+    /// <summary>A restart pauses a countdown reservation; the lot opens with it still waiting and its role leads by a manual bid.
+    /// Quitting refunds both the reservation and the lead, so the role that quit is not the winner.</summary>
+    [Fact]
+    public async Task QuittingALotLedBesideAPausedReservationRefundsBoth()
+    {
+        long id, role;
+        long start;
+        await using (var alice = await InWorld("Alice"))
+        {
+            await Gm(alice, "!zeny 10000");
+            role = (long)alice.Self!.Uuid;
+            start = Currency(alice);
+            var row = Seed(AuctionType.Dungeon, alice);
+            row.State = AuctionState.Public;
+            row.Start = clock.GetUtcNow().ToUnixTimeSeconds() + 30;
+            row.End = row.Start + 120;
+            SaveRows(row);
+            id = row.Id;
+            Assert.Equal(0, (await Bid(alice, id, 800, BiddingType.Auto)).Result);
+        }
+        await app.StopAsync();
+        await app.DisposeAsync();
+        await StartHostAsync();
+        await using var again = await InWorld("Alice", create: false);
+        Assert.True(Assert.Single(Service<AuctionStore>().Prebuys()).Paused);
+        clock.Advance(TimeSpan.FromSeconds(31));
+        await Service<AuctionService>().ProcessPrebuysAsync();
+        var opened = Service<AuctionStore>().Get(id)!;
+        Assert.Equal(AuctionState.Bidding, opened.State);
+        Assert.Equal(0, (await Bid(again, id, opened.Price, BiddingType.Manual)).Result);
+        Assert.Equal(role, Service<AuctionStore>().Get(id)!.Owner);
+
+        await again.SendGameAsync(AuctionService.Quit, new QuitAuctionReq { AuctionId = id });
+        Assert.Equal(0, (await Next(again, AuctionService.Quit, QuitAuctionRes.Parser)).Result);
+        var quit = Service<AuctionStore>().Get(id)!;
+        Assert.Equal(0, quit.Owner);
+        Assert.Equal(0, quit.Reserve);
+        Assert.Empty(Service<AuctionStore>().Prebuys());
+        long mailed = Mailbox(again).Letters.Where(m => m.TemplateId == 1040).SelectMany(m => m.Attachments).Sum(a => (long)a.Count);
+        Assert.Equal(start, Currency(again) + mailed);
     }
 
     [Fact]

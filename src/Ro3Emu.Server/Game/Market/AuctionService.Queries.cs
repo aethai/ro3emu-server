@@ -160,6 +160,17 @@ public sealed partial class AuctionService
             new QuitAuctionRes { Result = result, AuctionId = req.AuctionId, ItemId = entry });
     }
 
+    /// <summary>Refunds the leader's reserve by mail 1040 and puts the lot back at its starting price.</summary>
+    private void ReleaseLead(AuctionStore.Item row, long role, RoleItemPlanBuilder transaction)
+    {
+        row.Revision++;
+        mail.QueueTemplateLocked(role, $"auction:{row.Id}:cancel:{row.Revision}:{role}", 1040,
+            [new MailService.Attachment(row.Currency, row.Reserve)], transaction, data.ItemName(row.Entry));
+        row.Owner = 0; row.Reserve = 0; row.Auto = false; row.AutoPaused = false;
+        row.Price = (int)GameData.Int(data.Row("AuctionConfig", row.Entry)!.Value,
+            row.Type == AuctionType.Dungeon ? "_iDungeonPrice" : "_iAuctionPrice");
+    }
+
     private async Task<(int Code, int Entry)> CancelCoreAsync(GameSession s, long id, long guildId, bool quit)
     {
         if (s.Role == null) return (ErrorCodes.Parameter, 0);
@@ -194,10 +205,13 @@ public sealed partial class AuctionService
                     mail.QueueTemplateLocked(s.Role.Id, $"prebuy:{pending.Id}:cancel", 1040,
                         [new MailService.Attachment(pending.Currency, pending.UnitPrice)], transaction,
                         data.ItemName(pending.Entry));
+                    // A paused reservation can still be waiting on a lot its role went on to lead by hand: the quit gives up both.
+                    bool led = quit && row.Owner == s.Role.Id && row.State is AuctionState.Bidding or AuctionState.Public && row.End > Now;
+                    if (led) ReleaseLead(row, s.Role.Id, transaction);
                     if (quit)
                     {
                         row.GiveUp.Add(s.Role.Id);
-                        EndIfEveryonePassed(row);
+                        EndIfEveryonePassed(row, s.Role.Id);
                         store.EnlistSave(row, transaction);
                         changed = row;
                     }
@@ -206,7 +220,7 @@ public sealed partial class AuctionService
                         .Evidence(new
                         {
                             pending.Id, pending.Entry, pending.Currency, pending.UnitPrice,
-                            Quit = quit, PriorLot = priorLot, NewLot = LotEvidence(row)
+                            Quit = quit, LeadRefund = led, PriorLot = priorLot, NewLot = LotEvidence(row)
                         }));
                     RequireScope(scope, transaction);
                     await roles.CommitAsync(transaction, "auction/prebuy-cancel");
@@ -223,19 +237,11 @@ public sealed partial class AuctionService
                     if (quit && row.GiveUp.Contains(s.Role.Id)) return (0, row.Entry);
                     refund = row.Owner == s.Role.Id;
                     var transaction = roles.NewTransaction();
-                    if (refund)
-                    {
-                        row.Revision++;
-                        mail.QueueTemplateLocked(s.Role.Id, $"auction:{id}:cancel:{row.Revision}:{s.Role.Id}", 1040,
-                            [new MailService.Attachment(row.Currency, row.Reserve)], transaction, data.ItemName(row.Entry));
-                        row.Owner = 0; row.Reserve = 0; row.Auto = false; row.AutoPaused = false;
-                        row.Price = (int)GameData.Int(data.Row("AuctionConfig", row.Entry)!.Value,
-                            row.Type == AuctionType.Dungeon ? "_iDungeonPrice" : "_iAuctionPrice");
-                    }
+                    if (refund) ReleaseLead(row, s.Role.Id, transaction);
                     if (quit)
                     {
                         row.GiveUp.Add(s.Role.Id);
-                        EndIfEveryonePassed(row);
+                        EndIfEveryonePassed(row, s.Role.Id);
                     }
                     store.EnlistSave(row, transaction);
                     transaction.WithEscrowEconomy(AuctionIntent("auction/cancel", s.Role.Id, s.Account ?? "")

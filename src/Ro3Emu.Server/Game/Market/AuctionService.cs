@@ -115,19 +115,22 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
     /// inside until it settles, so a lot left to a member already in town held them for its whole time (reported
     /// 2026-12-01).
     /// </summary>
-    private bool EveryonePassed(AuctionStore.Item row)
+    /// <param name="quitter">The role passing now: its own reservation goes with it.</param>
+    private bool EveryonePassed(AuctionStore.Item row, long quitter)
     {
+        // A paid reservation on the lot is a bid in waiting, so its role has not passed by leaving.
+        HashSet<long> reserved = [.. store.Prebuys().Where(p => p.RequestedId == row.Id && p.Role != quitter).Select(p => p.Role)];
         bool Inside(long role) => row.RunId > 0 && Online(role)?.InstanceId == row.RunId;
         bool anyoneInside = row.Eligible.Any(Inside);
         return row.Eligible.All(role => row.GiveUp.Contains(role)
-            || anyoneInside && role != row.Owner && !row.Joined.Contains(role) && !Inside(role));
+            || anyoneInside && !reserved.Contains(role) && role != row.Owner && !row.Joined.Contains(role) && !Inside(role));
     }
 
     /// <summary>A party lot everyone passed ends now. One still counting down to its start opens first, so no row ends before
     /// it starts and the client is not told a start that never comes (82013 endTime of a Public row is its start).</summary>
-    private void EndIfEveryonePassed(AuctionStore.Item row)
+    private void EndIfEveryonePassed(AuctionStore.Item row, long quitter)
     {
-        if (row.Type != AuctionType.Dungeon || !EveryonePassed(row)) return;
+        if (row.Type != AuctionType.Dungeon || row.State == AuctionState.Settled || !EveryonePassed(row, quitter)) return;
         row.End = Now;
         row.Start = Math.Min(row.Start, row.End);
         if (row.State == AuctionState.Public) row.State = AuctionState.Bidding;
