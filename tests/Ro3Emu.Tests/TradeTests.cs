@@ -496,7 +496,7 @@ public sealed partial class TradeTests : IAsyncLifetime
         });
         await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
         { ItemGuid = guid, ItemPrice = 5000, CurrencyType = 1, Quantity = 1 });
-        Assert.Equal(rare ? 0 : ErrorCodes.TradeRequest, (await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser)).Result);
+        Assert.Equal(rare ? 0 : ErrorCodes.TradeAppraised, (await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser)).Result);
     }
 
     [ClientDataFact]

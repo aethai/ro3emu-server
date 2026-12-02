@@ -231,7 +231,7 @@ public sealed partial class TradeService(
         if (type == 7 && (item.Attrs?.GetValueOrDefault(3) ?? 0) > 0)
         {
             // LC_TradeHelper.CheckCanTransactionByItem: an appraised totem is traded only when LC_TotemHelper.IsTotemRare.
-            if (!RareTotem(item)) return ErrorCodes.TradeRequest;
+            if (!RareTotem(item)) return ErrorCodes.TradeAppraised;
         }
         return 0;
     }
