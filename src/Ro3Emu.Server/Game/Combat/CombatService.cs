@@ -109,6 +109,7 @@ public sealed partial class CombatService : IGameTicker
     {
         public Dictionary<int, int> TemporarySlotRows { get; } = [];
         public string ParameterSignature { get; set; } = "";
+        internal IReadOnlyList<SkillParameterRules.Modifier>? RefreshedModifiers { get; set; } // what the last 31132 refresh was built from
         /// <summary>Current mode per skill group (0 = default, 1+ = alternate mode).</summary>
         public Dictionary<int, int> GroupModes { get; } = [];
         public bool TrainingPaused { get; set; }

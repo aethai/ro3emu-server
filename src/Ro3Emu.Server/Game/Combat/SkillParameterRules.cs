@@ -121,12 +121,15 @@ internal static class SkillParameterRules
     {
         var cache = Sessions.GetOrCreateValue(session);
         long now = session.NowMs;
-        // A cheap fingerprint of what Active depends on: which buffs, their piles and whether each is still live, the
-        // talent modifiers and, when one needs a weapon, what the hands hold.
+        // A cheap fingerprint of what Active depends on: the buffs that carry modifiers (their piles and whether each is
+        // still live), every live buff when a talent waits on a buff group, the talent modifiers and, when one needs a
+        // weapon, what the hands hold. A buff's instance (its guid, renewed on every refresh) changes nothing here.
+        var talents = session.TalentSkillModifiers;
+        bool buffGroups = talents.Any(t => t.Buff != 0);
         long signature = 17;
         foreach (var buff in session.Buffs)
-            signature = unchecked(((signature * 31 + buff.Guid) * 31 + buff.ConfigId) * 31 + buff.PileCount * 2 + (buff.ExpireMs > now ? 1 : 0));
-        var talents = session.TalentSkillModifiers;
+            if (buffGroups || BuffModifiers(data, buff.ConfigId).Length > 0)
+                signature = unchecked((signature * 31 + buff.ConfigId) * 31 + buff.PileCount * 2 + (buff.ExpireMs > now ? 1 : 0));
         signature = unchecked(((signature * 31 + RuntimeHelpers.GetHashCode(talents)) * 31
             + RuntimeHelpers.GetHashCode(session.PassiveSkillModifiers)) * 31 + RuntimeHelpers.GetHashCode(session.TalentChargeModifiers));
         signature = unchecked(signature * 31 + RuntimeHelpers.GetHashCode(session.ResonanceSkillModifiers));

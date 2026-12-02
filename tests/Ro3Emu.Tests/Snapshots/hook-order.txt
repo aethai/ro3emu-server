@@ -5,7 +5,7 @@ AuctionService.GuildBid (1)
 BuffService.Changed (6)
   ResonancePassives.RuneKnightBuffsChangedAsync
   ResonancePassives.RoyalGuardBuffsChangedAsync
-  SkillCastingService.RefreshSkillParametersAsync
+  SkillCastingService.RefreshSkillParametersOnBuffsAsync
   SkillService.RefreshFollowUpsAsync
   TalentProcs.OnBuffsChangedAsync
   StealthEffects.PublishAsync
