@@ -75,6 +75,16 @@ public sealed partial class SkillCastingService
         return allowed != 0;
     }
 
+    /// <summary>
+    /// A buff change rebuilds the parameters only when it changed the skill modifiers: for a buff-only change the 31132
+    /// parameters and the effective rows follow from those modifiers alone, and most buffs (and every renewal of one) carry
+    /// none. The temporary slots are still reconciled, as a bar edit (31153) relies on the next refresh for them.
+    /// </summary>
+    private Task RefreshSkillParametersOnBuffsAsync(GameSession session) =>
+        session.Role != null && session.Progress != null
+            && ReferenceEquals(SkillParameterRules.Active(session, _data), session.Combat.SkillProtocol.RefreshedModifiers)
+            ? RefreshTemporarySlotsAsync(session) : RefreshSkillParametersAsync(session);
+
     /// <summary>Reconcile actual buff/energy-derived parameters and wheel replacements after login/skill/buff changes.</summary>
     public async Task RefreshSkillParametersAsync(GameSession session)
     {
@@ -82,6 +92,7 @@ public sealed partial class SkillCastingService
         var passives = PassiveModifiers(session);
         if (!passives.SequenceEqual(session.PassiveSkillModifiers)) session.PassiveSkillModifiers = passives;
         var mods = SkillParameterRules.Active(session, _data);
+        session.Combat.SkillProtocol.RefreshedModifiers = mods;
         var update = new SkillBeAffectedParamExNotify { IsAll = true, Uuid = session.Role.Id };
         // Scope 0 names its group; a scope-1 tag selector reaches every learned skill whose row carries its tags.
         var groups = new SortedSet<int>(mods.Where(m => m.Scope == 0).Select(m => m.Group));

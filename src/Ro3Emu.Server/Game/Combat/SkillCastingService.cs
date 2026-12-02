@@ -48,7 +48,8 @@ public sealed partial class SkillCastingService
         _loop = loop;
         _log = log;
         skills.Learned.Subscribe(RefreshSkillParametersAsync, order: -10);
-        buffs.Changed.Subscribe(RefreshSkillParametersAsync, order: -10);
+        buffs.Changed.Subscribe(RefreshSkillParametersOnBuffsAsync, order: -10);
+        character.JobChanged.Subscribe(RefreshSkillParametersAsync); // the new line's passives (LearnedPassive gates on the career)
         talents.EffectsChanged.Subscribe(RefreshSkillParametersAsync);
         emblems.EffectsChanged.Subscribe(RefreshSkillParametersAsync);
         scene.Loaded.Subscribe(RefreshSkillParametersAsync);

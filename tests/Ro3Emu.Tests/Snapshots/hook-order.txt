@@ -5,7 +5,7 @@ AuctionService.GuildBid (1)
 BuffService.Changed (6)
   ResonancePassives.RuneKnightBuffsChangedAsync
   ResonancePassives.RoyalGuardBuffsChangedAsync
-  SkillCastingService.RefreshSkillParametersAsync
+  SkillCastingService.RefreshSkillParametersOnBuffsAsync
   SkillService.RefreshFollowUpsAsync
   TalentProcs.OnBuffsChangedAsync
   StealthEffects.PublishAsync
@@ -50,10 +50,11 @@ CharacterService.ItemUsed (1)
   TaskService.<.ctor> lambda
 CharacterService.ItemsAwarded (1)
   MountService.<.ctor> lambda
-CharacterService.JobChanged (10)
+CharacterService.JobChanged (11)
   MountService.ReconcileAsync
   TaskService.<.ctor> lambda
   EmblemService.RefreshEffectsAsync
+  SkillCastingService.RefreshSkillParametersAsync
   AchievementService.<.ctor> lambda
   PassiveSkills.StandingBuffsAsync
   RidingEffects.SyncAsync

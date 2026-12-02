@@ -108,9 +108,10 @@ internal static class SkillParameterRules
     /// <summary>Battle Chant Enhance's form carries 11546 in place of 11505; "While [Battle Chant] is active" holds on it too.</summary>
     private const long BattleChantGroup = 11505, EnhancedBattleChantGroup = 11546;
 
-    internal static bool HasBuffGroup(GameSession session, GameData data, long group)
+    internal static bool HasBuffGroup(GameSession session, GameData data, long group) => HasBuffGroup(session, data, group, session.NowMs);
+
+    private static bool HasBuffGroup(GameSession session, GameData data, long group, long now)
     {
-        long now = session.NowMs;
         foreach (var buff in session.Buffs)
             if (buff.ExpireMs > now && BuffConfig.Get(data, buff.ConfigId) is { } row
                 && (row.BuffId == group || group == BattleChantGroup && row.BuffId == EnhancedBattleChantGroup)) return true;
@@ -121,12 +122,17 @@ internal static class SkillParameterRules
     {
         var cache = Sessions.GetOrCreateValue(session);
         long now = session.NowMs;
-        // A cheap fingerprint of what Active depends on: which buffs, their piles and whether each is still live, the
-        // talent modifiers and, when one needs a weapon, what the hands hold.
+        // A cheap fingerprint of what Active depends on: the buffs that carry modifiers (their piles and whether each is
+        // still live), whether each buff group a talent waits on is live, the talent modifiers and, when one needs a
+        // weapon, what the hands hold. A buff's instance (its guid, renewed on every refresh) changes nothing here.
+        var talents = session.TalentSkillModifiers;
+        var parsed = Parsed.GetValue(data, _ => []);
         long signature = 17;
         foreach (var buff in session.Buffs)
-            signature = unchecked(((signature * 31 + buff.Guid) * 31 + buff.ConfigId) * 31 + buff.PileCount * 2 + (buff.ExpireMs > now ? 1 : 0));
-        var talents = session.TalentSkillModifiers;
+            if ((parsed.TryGetValue(buff.ConfigId, out var mods) ? mods : BuffModifiers(data, buff.ConfigId)).Length > 0)
+                signature = unchecked((signature * 31 + buff.ConfigId) * 31 + buff.PileCount * 2 + (buff.ExpireMs > now ? 1 : 0));
+        foreach (var (_, group, _) in talents)
+            if (group != 0) signature = unchecked(signature * 31 + (HasBuffGroup(session, data, group, now) ? 2 : 1));
         signature = unchecked(((signature * 31 + RuntimeHelpers.GetHashCode(talents)) * 31
             + RuntimeHelpers.GetHashCode(session.PassiveSkillModifiers)) * 31 + RuntimeHelpers.GetHashCode(session.TalentChargeModifiers));
         signature = unchecked(signature * 31 + RuntimeHelpers.GetHashCode(session.ResonanceSkillModifiers));
@@ -138,7 +144,7 @@ internal static class SkillParameterRules
         foreach (var (weapons, mod) in session.PassiveSkillModifiers)
             if (weapons.Length == 0 || weapons.Any(w => Wields(session, data, w))) result.Add(mod);
         foreach (var (weapon, buffGroup, mod) in talents)
-            if ((weapon == 0 || Wields(session, data, weapon)) && (buffGroup == 0 || HasBuffGroup(session, data, buffGroup))) result.Add(mod);
+            if ((weapon == 0 || Wields(session, data, weapon)) && (buffGroup == 0 || HasBuffGroup(session, data, buffGroup, now))) result.Add(mod);
         result.AddRange(session.ResonanceSkillModifiers);
         result.AddRange(session.TalentChargeModifiers);
         foreach (var buff in session.Buffs)
