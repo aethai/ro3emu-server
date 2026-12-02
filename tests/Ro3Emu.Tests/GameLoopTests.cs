@@ -208,6 +208,31 @@ public sealed class GameLoopTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ABurstOfDueTimersLargerThanOneTickDrainsBeforeTheTickAfter()
+    {
+        // Many fighters' hits fall due together: the tick starts its share and the rest run before the next tick, instead
+        // of 64 per tick (300 timers used to take five ticks, a growing delay for every hit).
+        const int count = GameLoop.TimersPerTick * 4 + 44;
+        int tick = 0, ran = 0;
+        var ticksSeen = new HashSet<int>();
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _loop.Add(new CallbackTicker(() => tick++));
+        await _loop.InvokeAsync(() =>
+        {
+            for (int i = 0; i < count; i++)
+                _loop.Schedule(TimeSpan.Zero, () =>
+                {
+                    ticksSeen.Add(tick);
+                    if (++ran == count) finished.TrySetResult();
+                    return Task.CompletedTask;
+                });
+            return Task.CompletedTask;
+        });
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(ticksSeen.Count <= 2, "timers ran over ticks " + string.Join(",", ticksSeen.Order()));
+    }
+
+    [Fact]
     public async Task AVeryLongChainOfDetachedRunsReleasesWithoutOverflowingTheStack()
     {
         // Each run starts the next from its own continuation, so every permit is the parent of the next one and stays open
