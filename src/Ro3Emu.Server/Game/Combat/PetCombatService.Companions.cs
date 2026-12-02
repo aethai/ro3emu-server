@@ -65,7 +65,7 @@ public sealed partial class PetCombatService
         };
         foreach (var viewer in target.Viewers.Union(companion.Viewers).ToArray()) await viewer.SendGameAsync(SkillHit, hit);
         if (target.Hp == 0 && !target.DeathDurable) return; // another cast's uncommitted death
-        await _world.ToUnitViewersAsync(target, AoiAttrChange, MonsterService.Hp(target));
+        if (target.Hp > 0) await _world.ToUnitViewersAsync(target, AoiAttrChange, MonsterService.Hp(target)); // HP 0: KillAsync
         if (target.Hp > 0)
         {
             _monsters.Engage(target, companion);
@@ -84,6 +84,7 @@ public sealed partial class PetCombatService
             await _monsters.KillAsync(target);
             foreach (var other in _sessions.AttackersOf(target))
             {
+                if (!ReferenceEquals(other.Attack?.Target, target)) continue; // retargeted while an earlier send waited
                 other.Attack = null;
                 await other.SendGameAsync(SkillEnd, new SkillEndNotify
                 {

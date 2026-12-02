@@ -113,9 +113,10 @@ public sealed class MapInstance(long sceneEntry, World world) : IGameTicker
         if (_cells.TryGetValue(unit.Cell, out var list)) list.Remove(unit);
     }
 
-    /// <summary>Re-files a unit that moved.</summary>
+    /// <summary>Re-files a unit that moved; a unit not (or no longer) on this map is left alone.</summary>
     public void Moved(WorldUnit unit)
     {
+        if (!_members.Contains(unit)) return; // still waiting to be added, or already removed: filing it would leave a ghost
         var cell = CellOf(unit.X, unit.Z);
         if (cell == unit.Cell) return;
         if (_cells.TryGetValue(unit.Cell, out var old)) old.Remove(unit);

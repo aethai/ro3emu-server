@@ -190,6 +190,9 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     public async Task MoveUnitAsync(WorldUnit unit, MovementChangeNtf movement, GameSession? except = null)
     {
         var entered = new List<GameSession>();
+        // The spatial index follows the new position at once: area hits look units up by cell (MapInstance.Near) and must
+        // not miss one whose presentation is still waiting for the gate below.
+        if (!unit.Removed && _maps.TryGetValue(unit.WorldScene, out var current)) current.Moved(unit); // never creates a map
         await unit.PresentationGate.WaitAsync();
         try
         {
