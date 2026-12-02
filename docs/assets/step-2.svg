@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 110" width="360" height="110" role="img" aria-label="Step 2: Run RO3Emu.exe">
+  <rect x="1" y="1" width="358" height="108" rx="12" fill="#0a0f1c" stroke="#263247" stroke-width="2"/>
+  <rect x="1" y="1" width="6" height="108" rx="3" fill="#f2c14e"/>
+  <text x="54" y="76" text-anchor="middle" font-family="'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif" font-weight="700" font-size="64" fill="#f2c14e">2</text>
+  <text x="100" y="52" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-weight="700" font-size="22" fill="#ffffff">Run RO3Emu.exe</text>
+  <text x="100" y="78" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="15" fill="#aeb9cc">It finds or downloads the game</text>
+</svg>
