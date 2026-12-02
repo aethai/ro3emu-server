@@ -284,6 +284,7 @@ public sealed partial class AdventureActivityService
 
     private async Task OnTreasureMonsterKilledAsync(GameSession killer, MonsterUnit dead)
     {
+        if (!dead.TreasureDig) return; // a field kill: no dig spawned it, so no session can be waiting for it
         // Any participant may land the final blow; the owner of this one-off spawn receives the configured award.
         var owner = _sessions.All().FirstOrDefault(s => s.Activities.ActivityRuntime.AdventureTreasure.PendingMonsterUid == dead.Uid);
         if (owner == null) { _treasureHelpers.TryRemove(dead.Uid, out _); return; }
@@ -332,7 +333,7 @@ public sealed partial class AdventureActivityService
 
     private Task OnTreasureMonsterDamagedAsync(GameSession player, MonsterUnit monster, long damage)
     {
-        if (damage > 0 && player.Role is { } role && _treasureHelpers.TryGetValue(monster.Uid, out var helpers))
+        if (monster.TreasureDig && damage > 0 && player.Role is { } role && _treasureHelpers.TryGetValue(monster.Uid, out var helpers))
             helpers.TryAdd(role.Id, 0);
         return Task.CompletedTask;
     }
