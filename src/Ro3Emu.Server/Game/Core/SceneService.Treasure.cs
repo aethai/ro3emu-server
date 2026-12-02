@@ -67,8 +67,8 @@ public sealed partial class SceneService
     /// On the player's own public line while it still takes players (nobody cleans up a retired line's map). Marked
     /// <see cref="MonsterUnit.TreasureDig"/>, the dig's and the restored fight's spawn alike.</summary>
     internal Task<MonsterUnit?> SpawnTreasureMonsterAsync(GameSession session, int npcId, MapPoint at, long pointId = 0) =>
-        lines.IsOpen(session.RuntimeMap)
-            ? monsters.SpawnSingleAsync(session.RuntimeMap, npcId, at, customData: pointId > 0 ? [ScenePointData(pointId)] : null, treasureOwner: session.Role?.Id ?? 0)
+        session.Role is { } role && lines.IsOpen(session.RuntimeMap)
+            ? monsters.SpawnSingleAsync(session.RuntimeMap, npcId, at, customData: pointId > 0 ? [ScenePointData(pointId)] : null, treasureOwner: role.Id)
             : Task.FromResult<MonsterUnit?>(null);
 
     internal Task RemoveTreasureMonsterAsync(MonsterUnit monster) => world.RemoveUnitAsync(monster);
