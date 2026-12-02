@@ -128,15 +128,6 @@ public sealed partial class CombatEffectsService
         && new SkillConfig(row).DescData is [_, var metres, ..]
         && float.TryParse(metres, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float radius) ? radius : null;
 
-    /// <summary>Flowing Shadow: "a ${2}-meter-wide, ${3}-meter-long rectangular" strip from where the dash began. Its _kRange is [100,0,0,0].</summary>
-    private static bool InDashStrip(JsonElement row, ActiveSkillCast action, Vec3 point)
-    {
-        var (forward, side) = FacingOffset(point.X - action.Origin.X, point.Z - action.Origin.Z, action.Request.Face);
-        var desc = new SkillConfig(row).DescData;
-        double Metres(int i) => i < desc.Length && double.TryParse(desc[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v) ? v : 0;
-        return Math.Abs(side) <= Metres(1) / 2 + .1 && forward >= -.5 && forward <= Metres(2) + .1;
-    }
-
     /// <summary>
     /// A locked row (_iRelease 1) with _iRangeType 2 and _kRange [0] names no area: Shield Boomerang's "the selected ST enemy",
     /// Rain of Spears' "toward the locked target" (122 playable rows of 11 groups). Read as an area it was a 0.1 m circle where
@@ -166,17 +157,18 @@ public sealed partial class CombatEffectsService
             or SkillRelease.DragCircle)) center = action.Origin;
         float height = GameData.Int(row, "_iAreaHeightRange") / 100f;
         // Read once for every candidate below, not by name from the row per candidate.
-        bool dash = Script(row) is "yingliu" or "yingliuS1";
+        DashStrip? dash = radiusOverride == null && Script(row) is "yingliu" or "yingliuS1" ? DashStrip.Of(row) : null; // read once
         var area = PetCombatService.SkillArea.Of(row);
         // A radius override is a plain circle around the given center; otherwise the row's own area.
         bool InShape(MonsterUnit m) => radiusOverride is { } radius
             ? (height <= 0 || MathF.Abs(m.Y - center.Y) <= height) && Distance(center, m.Pos) <= radius + 0.1f
-            : dash ? InDashStrip(row, action, m.Pos)
+            : dash is { } strip ? strip.Contains(action.Origin, action.Request.Face, m.Pos)
             : area.Contains(action.Origin, center, action.Request.Face, m.Pos);
         var map = _world.Map(s.WorldScene);
         // Only the units near the area are tested (a field map holds ~1500 and every area hit tested them all); the
         // bound holds every shape InShape accepts, so the result is the same set in the same order.
-        IEnumerable<WorldUnit> candidates = dash ? map.Units
+        IEnumerable<WorldUnit> candidates = dash is { } bounded
+            ? map.Near(action.Origin.X, action.Origin.Z, bounded.Bound + MapInstance.CellSize)
             : map.Near(center.X, center.Z, (radiusOverride ?? AreaBound(row)) + MapInstance.CellSize);
         return [.. candidates.OfType<MonsterUnit>().Where(m => m.Hp > 0 && CanHitMonster(s, m) && Relation(row, false, race: m.Template.Race) && InShape(m))
             .OrderBy(m => Distance(center, m.Pos)).ThenBy(m => m.Uid).Take(max)];
