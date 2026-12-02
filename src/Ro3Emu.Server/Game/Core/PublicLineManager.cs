@@ -98,6 +98,14 @@ public sealed class PublicLineManager(GameData data, World world)
             if (_reservations.TryGetValue(session, out var current) && (expected == null || current == expected)) _reservations.Remove(session);
     }
 
+    /// <summary>The public line still takes players: not retired, not closing. Line 1 always does.</summary>
+    internal bool IsOpen(RuntimeMapKey map)
+    {
+        if (map.Kind != RuntimeMapKind.PublicLine) return false;
+        if (map.Id == 1) return true;
+        lock (_gate) return _lines.TryGetValue(map, out var line) && !line.Closing;
+    }
+
     public IReadOnlyList<LineInfo> Snapshot(long scene)
     {
         lock (_gate)

@@ -980,6 +980,17 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
             long uid = session.Activities.ActivityRuntime.AdventureTreasure.PendingMonsterUid;
             var dug = _app.Services.GetRequiredService<World>().AllUnits().OfType<MonsterUnit>().Single(m => m.Uid == uid);
             Assert.Equal(session.RuntimeMap, dug.RuntimeMap);
+
+            // Not on a line that has been retired, and not into a private instance of the map.
+            await loop.InvokeAsync(async () =>
+            {
+                session.LineNumber = 9;
+                Assert.Null(await scenes.SpawnTreasureMonsterAsync(session, dug.Template.NpcId, target.Position));
+                session.LineNumber = 2;
+                session.InstanceId = 1;
+                Assert.Null(await scenes.SpawnTreasureMonsterAsync(session, dug.Template.NpcId, target.Position));
+                session.InstanceId = 0;
+            });
         }
         finally { adventure.TreasureOutcomeForTest = null; }
     }
