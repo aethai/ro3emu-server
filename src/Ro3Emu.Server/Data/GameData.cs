@@ -24,7 +24,8 @@ public sealed partial class GameData(IOptions<ServerOptions> options, ILogger<Ga
 
     /// <summary>A value computed from the tables once per host (the tables never change after loading), for readers on
     /// hot paths that would otherwise parse the same rows on every call.</summary>
-    internal T Derived<T>(string key, Func<T> build) where T : class => (T)_derived.GetOrAdd(key, _ => build());
+    internal T Derived<T>(string key, Func<T> build) where T : class =>
+        (T)(_derived.TryGetValue(key, out var hit) ? hit : _derived.GetOrAdd(key, _ => build())); // no closure on a hit
     private volatile Dictionary<long, string>? _texts;
     private volatile FrozenDictionary<string, Dictionary<string, JsonElement>>? _frozen;
 

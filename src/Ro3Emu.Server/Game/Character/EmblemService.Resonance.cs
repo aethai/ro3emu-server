@@ -98,17 +98,18 @@ public sealed partial class EmblemService
 
     /// <summary>The career and its parents (JobConfig._iParentId), kept per career: every sheet build asks.</summary>
     private static HashSet<long> JobLine(int career, GameData data) =>
-        data.Derived("JobLines", () => new ConcurrentDictionary<int, HashSet<long>>()).GetOrAdd(career, start =>
+        data.Derived("EmblemJobLines", () => new ConcurrentDictionary<int, HashSet<long>>()).GetOrAdd(career, static (start, data) =>
         {
             var line = new HashSet<long>();
             for (long c = start; c > 0 && line.Count < 8 && line.Add(c);) c = JobConfig.Get(data, c)?.ParentId ?? 0;
             return line;
-        });
+        }, data);
 
     /// <summary>Raw contributions of the resonance: stage _kBasicAttribute, Attr (1) and held SkillInUse rows' _kAttri.</summary>
     private IEnumerable<(long Id, double Value)> ResonanceAttributes(GameSession session)
     {
         MarkStage[] reached = [.. ReachedStages(Worn(session), _data)]; // one walk over the worn echoes: this runs on every sheet build
+        if (reached.Length == 0) yield break;
         foreach (var stage in reached)
             foreach (var attr in stage.Basic) yield return attr;
         foreach (var op in reached.SelectMany(stage => stage.Ops))
