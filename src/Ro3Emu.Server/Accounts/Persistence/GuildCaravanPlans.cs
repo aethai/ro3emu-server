@@ -50,13 +50,35 @@ internal sealed class CaravanVersionReadPlan(long guildId, long day) : DbReadPla
     }
 }
 
-internal sealed class CaravanRoleIdsReadPlan : DbReadPlan
+/// <summary>The states of several roles in one read; a role without a row is absent.</summary>
+internal sealed class CaravanMembersReadPlan<T>(IEnumerable<long> roleIds) : DbReadPlan where T : class
 {
-    internal override int Bytes => 128;
-    internal override string Label => "guild-caravan/read-RoleIds";
+    private readonly string _roleIds = JsonSerializer.Serialize(roleIds);
+    internal override int Bytes => 128 + _roleIds.Length;
+    internal override string Label => "guild-caravan/read-Members";
     internal override object? Execute(SqliteConnection db, SqliteTransaction tx)
     {
-        using var cmd = DbSql.Command(db, tx, "SELECT role_id FROM guild_caravan_member");
+        using var cmd = DbSql.Command(db, tx,
+            "SELECT role_id,state FROM guild_caravan_member WHERE role_id IN (SELECT value FROM json_each($roles))");
+        cmd.Parameters.AddWithValue("$roles", _roleIds);
+        using var reader = cmd.ExecuteReader();
+        var states = new Dictionary<long, T>();
+        while (reader.Read())
+            if (JsonSerializer.Deserialize<T>(reader.GetFieldValue<byte[]>(1)) is { } state) states[reader.GetInt64(0)] = state;
+        return states;
+    }
+}
+
+/// <summary>The roles whose saved order is of another day: the sweep has nothing to do for the rest.</summary>
+internal sealed class CaravanStaleRoleIdsReadPlan(long day) : DbReadPlan
+{
+    internal override int Bytes => 128;
+    internal override string Label => "guild-caravan/read-StaleRoleIds";
+    internal override object? Execute(SqliteConnection db, SqliteTransaction tx)
+    {
+        using var cmd = DbSql.Command(db, tx,
+            "SELECT role_id FROM guild_caravan_member WHERE json_extract(CAST(state AS TEXT),'$.Day') IS NOT $day");
+        cmd.Parameters.AddWithValue("$day", day);
         using var reader = cmd.ExecuteReader();
         var ids = new List<long>();
         while (reader.Read()) ids.Add(reader.GetInt64(0));
