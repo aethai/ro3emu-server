@@ -343,15 +343,35 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
     {
         if (mutation.CommandKind == "dungeon-reward")
             return BuildDungeonTransferLegs(before, after, EconomyRoleAssetRead.ReadItemBinds(db, tx, mutation.ActorRoleId));
-        var costs = Sum(mutation.Costs);
-        var goods = Sum(mutation.Goods);
+        return PurchaseLegs(before, after, Sum(mutation.Costs), Sum(mutation.Goods), mutation.CommandKind, mutation.OperationId,
+            mutation.SourceKey);
+    }
+
+    /// <summary>
+    /// The legs of a purchase-shaped command from the role's holdings before and after it. A kill reads the whole bag
+    /// twice and changes a few rows: the keys are grouped by asset once, and an asset the command neither costs nor
+    /// grants is only checked to be unchanged (no delta, same metadata) instead of sorted, so the work follows the bag
+    /// once rather than once per asset. Leg order and numbering are those of the stored ledger.
+    /// </summary>
+    internal static List<EconomyLeg> PurchaseLegs(Dictionary<(EconomyAsset Asset, EconomyLocation Location), EconomyHolding> before,
+        Dictionary<(EconomyAsset Asset, EconomyLocation Location), EconomyHolding> after,
+        Dictionary<EconomyAsset, long> costs, Dictionary<EconomyAsset, long> goods, string commandKind, string operationId, string sourceKey)
+    {
+        var byAsset = new Dictionary<EconomyAsset, List<(EconomyAsset Asset, EconomyLocation Location)>>();
+        // A row the command leaves as it was, of an asset it neither costs nor grants, adds no leg and no amount: it is not
+        // grouped at all (most of an aged bag on a kill).
+        foreach (var (key, was) in before)
+            if (!after.TryGetValue(key, out var now) || now.Quantity != was.Quantity || now.Fingerprint != was.Fingerprint
+                || costs.ContainsKey(key.Asset) || goods.ContainsKey(key.Asset)) Group(key);
+        foreach (var key in after.Keys) if (!before.ContainsKey(key)) Group(key);
         var result = new List<EconomyLeg>();
-        foreach (var asset in costs.Keys.Concat(goods.Keys).Concat(before.Keys.Select(x => x.Asset))
-            .Concat(after.Keys.Select(x => x.Asset)).Distinct().OrderBy(x => (int)x.Kind).ThenBy(x => x.Id))
+        foreach (var asset in costs.Keys.Concat(goods.Keys).Concat(byAsset.Keys).Distinct().OrderBy(x => (int)x.Kind).ThenBy(x => x.Id))
         {
             long cost = costs.GetValueOrDefault(asset), good = goods.GetValueOrDefault(asset);
-            var keys = before.Keys.Concat(after.Keys).Where(x => x.Asset == asset).Distinct()
-                .OrderBy(x => x.Location.Key, StringComparer.Ordinal).ThenBy(x => x.Location.Instance, StringComparer.Ordinal).ToArray();
+            var group = byAsset.GetValueOrDefault(asset);
+            if (cost == 0 && good == 0 && Unchanged(group)) continue; // no leg; the checks below would all pass
+            var keys = (group ?? []).OrderBy(x => x.Location.Key, StringComparer.Ordinal)
+                .ThenBy(x => x.Location.Instance, StringComparer.Ordinal).ToArray();
             var changes = keys.Select(key => (Key: key, Before: before.GetValueOrDefault(key), After: after.GetValueOrDefault(key),
                 Delta: checked((after.TryGetValue(key, out var a) ? a.Quantity : 0) -
                     (before.TryGetValue(key, out var b) ? b.Quantity : 0)))).ToArray();
@@ -386,7 +406,7 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
             {
                 var kind = delta < 0 ? EconomyLegKind.Sink : EconomyLegKind.Source;
                 var reason = delta < 0
-                    ? mutation.CommandKind switch
+                    ? commandKind switch
                     {
                         "gather-yield" => EconomyReason.LifeCost,
                         "world-revive" or "cd13e/tower-milestone" => EconomyReason.ItemUse,
@@ -397,7 +417,7 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
                         "cd13e/daily-reset" => EconomyReason.DailyReset,
                         _ => EconomyReason.NpcShopPayment
                     }
-                    : mutation.CommandKind switch
+                    : commandKind switch
                     {
                         "gather-yield" => EconomyReason.GatherYield,
                         "monster-kill" => EconomyReason.MonsterDrop,
@@ -416,12 +436,29 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
                         "cd13e/grant" => EconomyReason.OwnedGrant,
                         _ => EconomyReason.NpcShopGoods
                     };
-                result.Add(new EconomyLeg(0, mutation.OperationId, result.Count, kind, reason, asset, location,
-                    delta, BeforeFingerprint: prior, AfterFingerprint: next, SourceKey: mutation.SourceKey));
+                result.Add(new EconomyLeg(0, operationId, result.Count, kind, reason, asset, location,
+                    delta, BeforeFingerprint: prior, AfterFingerprint: next, SourceKey: sourceKey));
             }
             string? Fingerprint(EconomyHolding? holding) => asset.Kind == EconomyAssetKind.Item ? holding?.Fingerprint : null;
         }
         return result;
+
+        void Group((EconomyAsset Asset, EconomyLocation Location) key)
+        {
+            if (!byAsset.TryGetValue(key.Asset, out var keys)) byAsset[key.Asset] = keys = [];
+            keys.Add(key);
+        }
+        bool Unchanged(List<(EconomyAsset Asset, EconomyLocation Location)>? keys)
+        {
+            foreach (var key in keys ?? [])
+            {
+                var was = before.GetValueOrDefault(key);
+                var now = after.GetValueOrDefault(key);
+                if ((was?.Quantity ?? 0) != (now?.Quantity ?? 0) || was is not null && now is not null && was.Fingerprint != now.Fingerprint)
+                    return false;
+            }
+            return true;
+        }
     }
 
     private List<EconomyLeg> BuildDungeonTransferLegs(
@@ -695,7 +732,8 @@ internal static class EconomyRoleAssetRead
     internal static Dictionary<(EconomyAsset Asset, EconomyLocation Location), EconomyHolding> Read(
         SqliteConnection db, SqliteTransaction tx, long role)
     {
-        var result = new Dictionary<(EconomyAsset, EconomyLocation), EconomyHolding>();
+        // Sized for an aged bag (~170 rows plus currencies): growing from empty rehashed several times per read.
+        var result = new Dictionary<(EconomyAsset, EconomyLocation), EconomyHolding>(256);
         string ownerId = role.ToString(CultureInfo.InvariantCulture);
         var owner = new EconomyOwner(EconomyOwnerKind.Role, ownerId);
         using (var progress = DbSql.Command(db, tx, "SELECT currency FROM role WHERE id=$role"))
