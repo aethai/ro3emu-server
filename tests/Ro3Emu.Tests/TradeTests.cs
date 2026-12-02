@@ -453,6 +453,7 @@ public sealed partial class TradeTests : IAsyncLifetime
         var before = await Next(first, TradeService.QueryPreorders, CPreTradeTopQueryResponse.Parser);
         Assert.Equal(PreTradeStatusEnums.Init, Assert.Single(before.Data.PreTradeOrder).Status);
         string firstOrderId = Assert.Single(before.Data.PreTradeOrder).PreTradeId;
+        Assert.InRange(Assert.Single(before.Data.PreTradeOrder).SaleBeginTime - _clock.GetUtcNow().ToUnixTimeSeconds(), 1, 1800); // Unix seconds
         await first.SendGameAsync(TradeService.RefundPreorder, new CRefundPreTradeTopRequest
         { PreTradeOrderIds = { firstOrderId, firstOrderId } });
         Assert.NotEqual(0, (await Next(first, TradeService.RefundPreorder, CRefundPreTradeTopResponse.Parser)).Errno);
@@ -563,12 +564,10 @@ public sealed partial class TradeTests : IAsyncLifetime
         if (rare) Assert.Equal(0, Assert.Single(listed.BoothInfos).PublicityTime); // the Showing pages have no totem tab
     }
 
-    /// <summary>TradeTabTypeConfig class 4 (Showing) has a tab for Flash cards: their _iTradeType 2 copies are public first, plain ones
-    /// are not.</summary>
-    [ClientDataTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task OnlyAFlashCardOfPooledStockIsPublicFirst(bool flash)
+    /// <summary>The Showing card tabs take quality 4-6 cards; pooled (_iTradeType 2) cards are quality 3, so they have no
+    /// publicity period to sit in.</summary>
+    [ClientDataFact]
+    public async Task APooledCardIsOnSaleAtOnce()
     {
         await using var seller = await InWorld("Seller");
         await Gm("seller", "!lvl 60");
@@ -578,16 +577,13 @@ public sealed partial class TradeTests : IAsyncLifetime
         {
             var item = p.Items.Single(i => i.Guid == guid);
             item.BindType = 0;
-            item.Attrs = flash ? new() { [530] = 1 } : null;
+            item.Attrs = new() { [530] = 1 }; // even were it a Flash card
         });
         await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
         { ItemGuid = guid, ItemPrice = 5000, CurrencyType = 1, Quantity = 1 });
         var listed = await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser);
         Assert.Equal(0, listed.Result);
-        long until = Assert.Single(listed.BoothInfos).PublicityTime;
-        long now = _clock.GetUtcNow().ToUnixTimeSeconds();
-        if (flash) Assert.InRange(until, now + 1790, now + 1800);
-        else Assert.Equal(0, until);
+        Assert.Equal(0, Assert.Single(listed.BoothInfos).PublicityTime);
     }
 
     [ClientDataFact]

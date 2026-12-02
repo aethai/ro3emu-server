@@ -70,7 +70,9 @@ public sealed partial class TradeService
             PreTradeId = o.Id, UserRoleId = o.BuyerId.ToString(CultureInfo.InvariantCulture),
             ItemId = o.Entry.ToString(CultureInfo.InvariantCulture), SkuId = o.Sku,
             Quantity = o.Quantity, Price = o.Price, CreateTime = o.TimeMs,
-            Status = (PreTradeStatusEnums)o.Status, SaleBeginTime = listing?.PublicUntilMs ?? 0,
+            Status = (PreTradeStatusEnums)o.Status,
+            // Unix seconds, like Commodity's times: UI_Sys_Trade_OrderWidgetCtrl compares it with TimerManager:GetSystemTime().
+            SaleBeginTime = (listing?.PublicUntilMs ?? 0) / 1000,
             ItemBaseInfo = ByteString.CopyFrom(character.ItemInfoOf(o.Item).ToByteArray()),
         };
         return result;
