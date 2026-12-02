@@ -564,6 +564,30 @@ public sealed partial class TradeTests : IAsyncLifetime
         if (rare) Assert.Equal(0, Assert.Single(listed.BoothInfos).PublicityTime); // the Showing pages have no totem tab
     }
 
+    /// <summary>Delisting a reserved listing refunds its preorder and shows it as taken off the shelf, not as a lost draw.</summary>
+    [ClientDataFact]
+    public async Task DelistingAReservedListingMarksItsPreorderOffline()
+    {
+        await using var seller = await InWorld("Seller");
+        await using var buyer = await InWorld("Buyer");
+        await Gm("seller", "!lvl 60"); await Gm("buyer", "!lvl 60");
+        await Gm("seller", "!item 1450100 1"); await Gm("seller", "!item 2 50000");
+        await Gm("buyer", "!item 1 2000000");
+        long guid = Assert.Single(Items(seller), i => i.Entry == 1450100).Guid;
+        await Stage(seller, p => p.Items.Single(i => i.Guid == guid).BindType = 0);
+        await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
+        { ItemGuid = guid, ItemPrice = 2000000, CurrencyType = 1, Quantity = 1 });
+        var listing = Assert.Single((await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser)).BoothInfos);
+        await buyer.SendGameAsync(TradeService.Preorder, new CPreTradeTopRequest
+        { SkuId = listing.SkuId, SpuId = listing.SpuId, ItemId = 1450100, Price = 2000000, TotalPrice = 2000000, TotalQuantity = 1 });
+        Assert.Equal(0, (await Next(buyer, TradeService.Preorder, CPreTradeTopResponse.Parser)).Result);
+        await seller.SendGameAsync(TradeService.PutOff, new TradePutOffItemReq { ItemId = 1450100, SkuId = listing.SkuId, Quantity = 1 });
+        Assert.Equal(0, (await Next(seller, TradeService.PutOff, TradePutOffItemResp.Parser)).Result);
+        await buyer.SendGameAsync(TradeService.QueryPreorders, new CPreTradeTopQueryRequest { PageNo = 1, PageSize = 10 });
+        var orders = await Next(buyer, TradeService.QueryPreorders, CPreTradeTopQueryResponse.Parser);
+        Assert.Equal(PreTradeStatusEnums.Offline, Assert.Single(orders.Data.PreTradeOrder).Status);
+    }
+
     /// <summary>The Showing card tabs take quality 4-6 cards; pooled (_iTradeType 2) cards are quality 3, so they have no
     /// publicity period to sit in.</summary>
     [ClientDataFact]

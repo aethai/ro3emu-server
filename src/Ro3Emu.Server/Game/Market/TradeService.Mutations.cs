@@ -242,7 +242,8 @@ public sealed partial class TradeService
                 tx.DeliverMail(order.BuyerId, 1065,
                     currency: new Dictionary<int, long> { [order.Currency] = (long)order.Quantity * order.Price },
                     contentParams: [data.ItemName(order.Entry)]);
-                order.Status = (int)PreTradeStatusEnums.NotSelected;
+                // UI_Sys_Trade_OrderListWidgetCtrl shows TradePreTradeOffShelf for Offline and a failed draw for NotSelected.
+                order.Status = (int)PreTradeStatusEnums.Offline;
                 tx.Put(Orders, order.Id, order);
             }
             tx.Delete(Listings, listing.Sku);
