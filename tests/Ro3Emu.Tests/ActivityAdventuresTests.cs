@@ -731,8 +731,7 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
         var owners = _app.Services.GetRequiredService<Ro3Emu.Server.Game.Ownership.OwnerRegistry>();
         var combat = _app.Services.GetRequiredService<CombatService>();
         var award = combat.Killed.Handlers.Single(h => h.Target is AdventureActivityService);
-        var monster = _app.Services.GetRequiredService<Ro3Emu.Server.Maps.World>().Map(session.WorldScene)
-            .Units.OfType<Ro3Emu.Server.Maps.MonsterUnit>().First();
+        var monster = await SpawnDugAsync(session);
         long guid = session.Items.Single(i => i.Entry == 1112001).Guid;
         var deferred = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task kill = Task.CompletedTask;
@@ -892,18 +891,30 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
             var cursor = session.Activities.ActivityRuntime.AdventureTreasure;
             Assert.Equal(target.Scene, cursor.PendingMonsterScene);
             var dug = world.AllUnits().OfType<Ro3Emu.Server.Maps.MonsterUnit>().Single(m => m.Uid == cursor.PendingMonsterUid);
-            await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() => scenes.RemoveTreasureMonsterAsync(dug)); // as a restart loses it
+            Assert.True(dug.TreasureDig);
+            long namesake = 0;
+            await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(async () =>
+            {
+                await scenes.RemoveTreasureMonsterAsync(dug); // as a restart loses it
+                // and gives its uid to an ordinary monster: that one does not stand in for the dug one
+                var ordinary = await _app.Services.GetRequiredService<MonsterService>().SpawnSingleAsync(session.SceneEntry,
+                    dug.Template.NpcId, new MapPoint(dug.X, dug.Y, dug.Z, 0));
+                Assert.NotNull(ordinary);
+                namesake = ordinary.Uid;
+                session.Activities.ActivityRuntime.AdventureTreasure.PendingMonsterUid = namesake;
+            });
 
             Ro3Emu.Server.Maps.MonsterUnit[] Again() => [.. world.AllUnits().OfType<Ro3Emu.Server.Maps.MonsterUnit>()
-                .Where(m => m.Template.NpcId == dug.Template.NpcId && m.Uid != dug.Uid && !m.Dead)];
+                .Where(m => m.Template.NpcId == dug.Template.NpcId && m.Uid != dug.Uid && m.Uid != namesake && !m.Dead)];
             await Gm("alice", "!warp 10100"); // Prontera: nothing comes back there
             Assert.Empty(Again());
             await Gm("alice", $"!warp {target.Scene}"); // its own map: it comes back where it was dug up
             // Beside the dig spot (the warp lands at the map's arrival point, out of view), it is in sight.
             await Gm("alice", $"!jump {target.Position.X.ToString(CultureInfo.InvariantCulture)} {target.Position.Z.ToString(CultureInfo.InvariantCulture)}");
             await Next(alice, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser, view => view.Bases.Any(u => u.Uuid != (ulong)dug.Uid
-                && (long)u.Uuid == session.Activities.ActivityRuntime.AdventureTreasure.PendingMonsterUid));
+                && (long)u.Uuid != namesake && (long)u.Uuid == session.Activities.ActivityRuntime.AdventureTreasure.PendingMonsterUid));
             var again = Assert.Single(Again());
+            Assert.True(again.TreasureDig);
             Assert.Equal(target.Scene, again.WorldScene);
             Assert.True(MonsterService.Distance(again.X, again.Z, target.Position.X, target.Position.Z) < 3);
         }
@@ -942,6 +953,51 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
             Assert.Equal(0, session.Activities.ActivityRuntime.AdventureTreasure.PendingMonsterAward);
         }
         finally { adventure.TreasureOutcomeForTest = null; }
+    }
+
+    /// <summary>A kill pays a waiting dig only when a dig spawned the monster: a field monster that has the pending uid pays
+    /// nothing, and a dug one pays whatever its NPC is, also one TreasureHuntMonsterRewardConfig no longer lists (a restored
+    /// fight respawns the NPC its cursor saved, after a config update may have replaced it).</summary>
+    [ClientDataFact]
+    public async Task OnlyADugMonsterPaysItsDigWhateverTheRewardTableListsNow()
+    {
+        var window = _app.Services.GetRequiredService<ActivityClock>()
+            .Segments(1017, _clock.GetUtcNow().ToUnixTimeSeconds()).Single();
+        _clock.Set(window.Start + 60);
+        await using var alice = await InWorld("Alice");
+        await alice.Inbox.WaitAsync(e => e.IsGame(GuildService.SceneGuildId), Wait);
+        var session = _app.Services.GetRequiredService<SessionRegistry>().All().Single(s => s.Role?.Name == "Alice");
+        var loop = _app.Services.GetRequiredService<GameLoop>();
+        var owners = _app.Services.GetRequiredService<Ro3Emu.Server.Game.Ownership.OwnerRegistry>();
+        var award = _app.Services.GetRequiredService<CombatService>().Killed.Handlers.Single(h => h.Target is AdventureActivityService);
+        var digNpcs = TreasureHuntMonsterRewardConfig.All(_app.Services.GetRequiredService<GameData>())
+            .Select(r => r.MonsterArray is [[var npc, ..], ..] ? npc : 0).ToHashSet();
+        var field = _app.Services.GetRequiredService<World>().Map(session.WorldScene)
+            .Units.OfType<MonsterUnit>().First(m => !digNpcs.Contains(m.Template.NpcId));
+        Task Kill(MonsterUnit dead) => loop.InvokeAsync(() =>
+        {
+            session.Activities.ActivityRuntime.AdventureTreasure = new AdventureTreasureCursor
+            { PendingMonsterUid = dead.Uid, PendingMonsterAward = 100001, GroupId = 1 };
+            return loop.TrackAsync("treasure kill", () => owners.RunRuntimeAsync("treasure kill", () => award(session, dead)));
+        });
+        await Kill(field);
+        Assert.Equal(100001, session.Activities.ActivityRuntime.AdventureTreasure.PendingMonsterAward); // not dug: still waiting
+        var dug = await SpawnDugAsync(session, field);
+        Assert.DoesNotContain(dug.Template.NpcId, digNpcs);
+        await Kill(dug);
+        Assert.Equal(0, session.Activities.ActivityRuntime.AdventureTreasure.PendingMonsterAward); // dug: paid
+    }
+
+    /// <summary>A dig's spawn (flagged at birth, as SceneService.SpawnTreasureMonsterAsync makes it) of a field monster's NPC
+    /// beside it on the session's map.</summary>
+    private async Task<MonsterUnit> SpawnDugAsync(GameSession session, MonsterUnit? like = null)
+    {
+        like ??= _app.Services.GetRequiredService<World>().Map(session.WorldScene).Units.OfType<MonsterUnit>().First();
+        var monsters = _app.Services.GetRequiredService<MonsterService>();
+        var dug = await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() => monsters.SpawnSingleAsync(session.SceneEntry,
+            like.Template.NpcId, new MapPoint(like.X, like.Y, like.Z, 0), treasureDig: true));
+        Assert.NotNull(dug);
+        return dug;
     }
 
     [ClientDataFact]

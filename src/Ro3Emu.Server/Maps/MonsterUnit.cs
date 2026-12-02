@@ -118,6 +118,8 @@ public class MonsterUnit : WorldUnit
     public Queue<(float X, float Z)>? Detour { get; set; }
     public (float X, float Z) DetourGoal { get; set; }
     public bool Returning { get; set; }
+    /// <summary>A treasure dig spawned it (SceneService.SpawnTreasureMonsterAsync): only its death looks for a waiting owner.</summary>
+    public bool TreasureDig { get; init; }
     /// <summary>Back home it keeps its damage instead of healing to full (the siege castle, TerritoryWarsService.SiegeObjects).</summary>
     public bool KeepsDamage { get; set; }
     /// <summary>It never takes a target, so it neither locks nor chases anybody (the siege castle's AIConfig _iCanInBattle 0).</summary>

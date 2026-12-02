@@ -369,15 +369,15 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
     /// </summary>
     public async Task<MonsterUnit?> SpawnSingleAsync(long scene, int npcId, MapPoint at, long instanceId = 0,
         int hpRatio = 10000, int damageRatio = 10000, MonsterTemplate? customTemplate = null, bool grounded = true,
-        IEnumerable<CustomData>? customData = null)
+        IEnumerable<CustomData>? customData = null, bool treasureDig = false)
         => await SpawnSingleAsync(instanceId == 0 ? RuntimeMapKey.Public(scene) : RuntimeMapKey.Private(scene, instanceId),
-            npcId, at, hpRatio, damageRatio, customTemplate, grounded, customData);
+            npcId, at, hpRatio, damageRatio, customTemplate, grounded, customData, treasureDig);
 
     /// <summary>Spawn an independent actor on an explicit public line/private room/event runtime; <paramref name="grounded"/>
     /// false keeps the given height (NpcLevelPointRespawnConfig _iNotGroundBorn).</summary>
     public async Task<MonsterUnit?> SpawnSingleAsync(RuntimeMapKey runtime, int npcId, MapPoint at,
         int hpRatio = 10000, int damageRatio = 10000, MonsterTemplate? customTemplate = null, bool grounded = true,
-        IEnumerable<CustomData>? customData = null)
+        IEnumerable<CustomData>? customData = null, bool treasureDig = false)
     {
         if ((customTemplate ?? Template(npcId)) is not { } template || template.NpcId != npcId
             || _worldData.Map(runtime.SceneEntry) is not { } map
@@ -403,7 +403,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
                 InstanceId = runtime.Kind == RuntimeMapKind.PublicLine ? 0 : runtime.Id,
                 X = pos.X, Y = pos.Y, Z = pos.Z, Face = at.Face, Template = template,
                 Group = new SpawnGroup(-1, false, 1, 0, [], [point]), Home = point, Hp = template.MaxHp, BornTimeMs = NowMs,
-                DamageRatio = damageRatio,
+                DamageRatio = damageRatio, TreasureDig = treasureDig,
                 NextRoamMs = NowMs + _random.Next(template.RoamTimeMs), Brain = this,
             };
             if (customData != null) monster.CustomData.AddRange(customData); // in its first AOI entity
