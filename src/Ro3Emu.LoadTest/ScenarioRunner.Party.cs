@@ -16,10 +16,13 @@ public sealed partial class ScenarioRunner
 
     private BotActor PartyLeader(BotActor actor) => _leaders.GetValueOrDefault(actor, actor);
 
-    private async Task PreparePartiesAsync(CancellationToken ct)
+    private Task PreparePartiesAsync(CancellationToken ct) => PreparePartiesAsync(_actors, PartySize, ct);
+
+    /// <summary>Parties of <paramref name="size"/> among <paramref name="members"/>, in account order (the same parties every run).</summary>
+    private async Task PreparePartiesAsync(IEnumerable<BotActor> members, int size, CancellationToken ct)
     {
-        var ordered = _actors.OrderBy(a => a.Account).ToArray();
-        var parties = ordered.Chunk(PartySize).Where(p => p.Length > 1).ToArray();
+        var ordered = members.OrderBy(a => a.Account).ToArray();
+        var parties = ordered.Chunk(size).Where(p => p.Length > 1).ToArray();
         using var gate = new SemaphoreSlim(8);
         await Task.WhenAll(parties.Select(async (party, index) =>
         {
@@ -30,6 +33,7 @@ public sealed partial class ScenarioRunner
         }));
         foreach (var party in parties)
             foreach (var member in party) _leaders[member] = party[0];
+        if (!_failures.IsEmpty) throw new InvalidOperationException($"Party setup failed for {_failures.Count} parties: {_failures.First().Value}");
     }
 
     private static async Task FormPartyAsync(BotActor[] party, CancellationToken ct)

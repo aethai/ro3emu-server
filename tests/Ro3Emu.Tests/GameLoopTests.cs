@@ -132,6 +132,34 @@ public sealed class GameLoopTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task OverrunTickCountsTheDeadlinesItSkipped()
+    {
+        using var metrics = new Ro3Emu.Server.Diagnostics.ServerMetrics(false);
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance, metrics);
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ticker = new SlowTicker(done);
+        loop.Add(ticker);
+        await loop.StartAsync(default);
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await loop.StopAsync(default);
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(metrics.Snapshot(), WebJson).GetProperty("loop");
+        Assert.True(snapshot.GetProperty("skippedTicks").GetInt64() >= 3); // a 160 ms tick overruns three 50 ms deadlines
+        Assert.True(snapshot.GetProperty("tickStartDelayMs").GetProperty("count").GetInt64() >= 3);
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions WebJson = new(System.Text.Json.JsonSerializerDefaults.Web);
+
+    private sealed class SlowTicker(TaskCompletionSource done) : IGameTicker
+    {
+        private int _ticks;
+        public void Tick(GameTime time)
+        {
+            if (++_ticks == 1) Thread.Sleep(160);
+            if (_ticks == 3) done.TrySetResult();
+        }
+    }
+
+    [Fact]
     public async Task SuspendedInvokeCompletesAfterStopBeginsAndRejectsNewOrdinaryWork()
     {
         using var loop = new GameLoop(NullLogger<GameLoop>.Instance);

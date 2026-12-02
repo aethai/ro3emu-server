@@ -128,6 +128,12 @@ public sealed class ServerMetrics : IDisposable
         e.TimerLatenessMs.Record(Math.Max(0, latenessMs));
         e.TimerDurationMs.Record(durationMs);
     }
+    /// <summary>How late a tick started after its 50 ms deadline (scheduling delay, apart from how long it ran).</summary>
+    public void RecordTickStart(double delayMs) => Current.TickStartDelayMs.Record(Math.Max(0, delayMs));
+
+    /// <summary>Deadlines the loop skipped to keep its 50 ms phase after an overrun (GameLoop does not catch up).</summary>
+    public void RecordSkippedTicks(long count) => Interlocked.Add(ref Current.SkippedTicks, count);
+
     public void RecordTick(double durationMs, double cadenceMs, double tickerMs, long timerAndTickerTicks, int items, int queueLength)
     {
         var e = Current;
@@ -201,6 +207,7 @@ public sealed class ServerMetrics : IDisposable
                 },
                 ticks = tick.Count, ticksPerSecond = tick.Count / Math.Max(elapsed, .001), busyMs,
                 busyRatio = busyMs / Math.Max(elapsed * 1000, 1), overruns = Volatile.Read(ref e.Overruns),
+                skippedTicks = Volatile.Read(ref e.SkippedTicks), tickStartDelayMs = e.TickStartDelayMs.Snapshot(),
                 tickDurationMs = tick, cadenceMs = e.CadenceMs.Snapshot(), queueLength = e.QueueLength.Snapshot(),
                 queueLengthCurrent = Volatile.Read(ref e.QueueLengthCurrent), queueAgeMs = e.QueueAgeMs.Snapshot(),
                 itemDurationMs = e.ItemDurationMs.Snapshot(), itemsPerTick = e.ItemsPerTick.Snapshot(),
@@ -303,6 +310,8 @@ public sealed class ServerMetrics : IDisposable
         public readonly int Gen0 = GC.CollectionCount(0), Gen1 = GC.CollectionCount(1), Gen2 = GC.CollectionCount(2);
         public readonly TimeSpan Pause = GC.GetTotalPauseDuration(), Cpu = ReadCpu();
         private static TimeSpan ReadCpu() { using var p = Process.GetCurrentProcess(); return p.TotalProcessorTime; }
+        public readonly FixedHistogram TickStartDelayMs = new();
+        public long SkippedTicks;
         public readonly FixedHistogram TickDurationMs = new(), CadenceMs = new(), QueueLength = new(), QueueAgeMs = new(),
             ItemDurationMs = new(), ItemsPerTick = new(), TimerLatenessMs = new(), TimerDurationMs = new(), TickerDurationMs = new(),
             PauseDurationMs = new(), CommitStatementMs = new();
