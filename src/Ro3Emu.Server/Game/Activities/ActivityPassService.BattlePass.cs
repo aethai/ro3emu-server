@@ -231,7 +231,7 @@ public sealed partial class ActivityPassService
         foreach (long activityId in PassIds)
         {
             if (PassConfig(activityId) is not { } config) continue;
-            int expItem = checked((int)GameData.Int(config, "_iExpCurrencyId"));
+            int expItem = checked((int)new BattlePassConfig(config).ExpCurrencyId);
             long granted = grants.Where(g => g.Entry == expItem).Sum(g => (long)g.Count);
             if (granted > 0 && PlanPassLevel(session, activityId, granted) is { Costs.Length: 0 } plan) Apply(plan, next, runtime);
         }
