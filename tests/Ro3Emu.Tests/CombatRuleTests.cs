@@ -111,7 +111,7 @@ public sealed class CombatRuleTests
     }
 
     [Fact]
-    public async Task Kill_finds_its_attackers_through_the_monster_not_every_session()
+    public async Task KillFindsItsAttackersThroughTheMonsterNotEverySession()
     {
         static MonsterUnit Monster(long uid) => new()
         {
