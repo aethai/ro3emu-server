@@ -129,7 +129,7 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
     {
         if (row.Type != AuctionType.Dungeon || !EveryonePassed(row)) return;
         row.End = Now;
-        row.Start = Math.Min(row.Start, Now);
+        row.Start = Math.Min(row.Start, row.End);
         if (row.State == AuctionState.Public) row.State = AuctionState.Bidding;
     }
 
