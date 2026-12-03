@@ -192,6 +192,8 @@ public sealed partial class AuctionService
                 object priorLot = LotEvidence(row);
                 entry = row.Entry;
                 var pending = store.Prebuys().FirstOrDefault(p => p.Role == s.Role.Id && p.RequestedId == id);
+                // A quit after the lot's end gives up nothing: its lead and reservation wait for settlement.
+                if (quit && !open) return (ErrorCodes.NotForSale, row.Entry);
                 if (pending != null)
                 {
                     var transaction = roles.NewTransaction();

@@ -565,9 +565,12 @@ public sealed partial class AuctionTests : AuctionTestsHost
     }
 
     /// <summary>A restart pauses a countdown reservation; the lot opens with it still waiting and its role leads by a manual bid.
-    /// Quitting refunds both the reservation and the lead, so the role that quit is not the winner.</summary>
-    [Fact]
-    public async Task QuittingALotLedBesideAPausedReservationRefundsBoth()
+    /// Quitting refunds both the reservation and the lead, so the role that quit is not the winner; after the lot's end the quit
+    /// is refused and both wait for settlement.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QuittingALotLedBesideAPausedReservationRefundsBoth(bool afterEnd)
     {
         long id, role;
         long start;
@@ -595,6 +598,15 @@ public sealed partial class AuctionTests : AuctionTestsHost
         Assert.Equal(AuctionState.Bidding, opened.State);
         Assert.Equal(0, (await Bid(again, id, opened.Price, BiddingType.Manual)).Result);
         Assert.Equal(role, Service<AuctionStore>().Get(id)!.Owner);
+        if (afterEnd)
+        {
+            clock.Advance(TimeSpan.FromSeconds(121));
+            await again.SendGameAsync(AuctionService.Quit, new QuitAuctionReq { AuctionId = id });
+            Assert.Equal(ErrorCodes.NotForSale, (await Next(again, AuctionService.Quit, QuitAuctionRes.Parser)).Result);
+            Assert.DoesNotContain(Mailbox(again).Letters, m => m.TemplateId == 1040);
+            if (Service<AuctionStore>().Get(id) is { } ended) Assert.Equal(role, ended.Owner);
+            return;
+        }
 
         await again.SendGameAsync(AuctionService.Quit, new QuitAuctionReq { AuctionId = id });
         Assert.Equal(0, (await Next(again, AuctionService.Quit, QuitAuctionRes.Parser)).Result);
