@@ -145,8 +145,21 @@ public sealed class ConnectQuestTests : IAsyncLifetime
         await BobRuns(true);
         await Consumed(45);
         Assert.Equal(0, (await QuestProbe.ReadAsync(_app, "alice", 1902000))!.CompleteNum[0]);
-        await Consumed(15); // the first whole minute together
-        await QuestProbe.WaitAsync(_app, "alice", 1902000, i => i.Status == TaskState.Delivery, "delivered");
+        var accounts = Service<AccountStore>();
+        var loopWrites = new List<string>();
+        accounts.WriteSyncPlanObserved = (plan, onLoop) =>
+        {
+            if (onLoop && plan is Ro3Emu.Server.Accounts.Persistence.RoleBlobWritePlan { Column: "tasks" or "task_runtime" } blob)
+                lock (loopWrites) loopWrites.Add(blob.Column);
+        };
+        try
+        {
+            await Consumed(15); // the first whole minute together
+            await QuestProbe.WaitAsync(_app, "alice", 1902000, i => i.Status == TaskState.Delivery, "delivered");
+        }
+        finally { accounts.WriteSyncPlanObserved = null; }
+        // The delivery's award transaction wrote the quests and their runtime; the save after it finds them unchanged.
+        Assert.Empty(loopWrites);
     }
 
     private static async Task IntimacyAsync(FriendStore friends, long role, long friend, int expected)

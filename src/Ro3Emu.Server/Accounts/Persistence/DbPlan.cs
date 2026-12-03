@@ -18,6 +18,9 @@ public abstract class DbPlan
     // A role-writing plan must declare every storage part it changes. The writer checks
     // the captured vector and advances each distinct part in its business transaction.
     internal virtual IReadOnlyList<RoleRevisionKey> RoleWrites => [];
+    /// <summary>Role blob columns this plan sets to exactly these bytes when it commits (a subset of <see cref="RoleWrites"/>):
+    /// the snapshot may serve them afterwards instead of forgetting the part.</summary>
+    internal virtual IReadOnlyList<(long Role, string Column, byte[] Value)> WrittenBlobs => [];
     internal virtual IReadOnlyList<long> RolePins => [.. RoleWrites.Select(key => key.RoleId).Distinct()];
     internal virtual IReadOnlyList<OwnerRevisionKey> EntityWrites => [];
     // Writer-evaluated deltas read the latest aggregate inside BEGIN, then CAS-bump its
