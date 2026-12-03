@@ -32,7 +32,8 @@ public sealed class RidingEffects : IGameTicker
     private const int WolfMount = 1500400, HowlBuff = 1332501;
     // The passive groups whose rows carry type 17 special effects: Riding (Knight, Crusader) and Dragon Training.
     private static readonly int[] RideSpeedPassives = [11107, 11407, DragonTraining];
-    // The buffs stand while riding; scene loads and job changes set them again, so a day is "permanent" (inferred).
+    // The buffs stand while riding; scene loads and job changes set them again, so a day is "permanent" (inferred). It is only
+    // the server's bound: they reach the client with no time (BuffService.AddWhileHeldAsync).
     private const int PermanentMs = 86_400_000;
 
     private readonly GameData _data;
@@ -120,7 +121,7 @@ public sealed class RidingEffects : IGameTicker
         foreach (var stale in s.Buffs.Where(b => _ridingBuffs.Contains(b.ConfigId) && !wanted.Contains(b.ConfigId)).ToList())
             await _buffs.RemoveAsync(s, stale);
         foreach (int id in wanted)
-            if (!s.Buffs.Any(b => b.ConfigId == id && b.ExpireMs > now)) await _buffs.AddAsync(s, id, PermanentMs, role.Id);
+            if (!s.Buffs.Any(b => b.ConfigId == id && b.ExpireMs > now)) await _buffs.AddWhileHeldAsync(s, id, PermanentMs, role.Id);
     }
 
     /// <summary>Wolf Taming's howl: each second, a Ranger whose leased wolf follows unmounted howls when its ${2} is up.</summary>
