@@ -1045,6 +1045,53 @@ public sealed class WildAfkTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task NoLazyClockWriteStartsWhileADailyResetIsUncommitted()
+    {
+        await using var bot = await InWorld();
+        await Eligible(bot);
+        var (old, boundary) = await YesterdayPeriod(bot, liveness: 0);
+        var s = Session(bot);
+        long role = (long)bot.Self!.Uuid;
+        var lazy = Service<Ro3Emu.Server.Game.Persistence.WildAfkPersistence>();
+        var accounts = Service<AccountStore>();
+        var loop = Service<GameLoop>();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        accounts.BeforeOwnedCommitForTest = label =>
+        {
+            if (label != "economy/cd13e/daily-reset") return Task.CompletedTask;
+            entered.TrySetResult();
+            return release.Task;
+        };
+        try
+        {
+            var reset = OnLoop(() => Service<DailyActivityService>().ReconcileAsync(s));
+            await entered.Task.WaitAsync(Wait);
+            // A due, dirty clock while the reset's commit is held: the ticker must not capture and write it now.
+            lazy.Interval = TimeSpan.Zero;
+            bool started = await loop.InvokeAsync(() =>
+            {
+                lazy.MarkDirty(s, urgent: true);
+                lazy.Tick(new GameTime(loop.Now, TimeSpan.FromMilliseconds(50)));
+                return Task.FromResult(lazy.InFlight(s));
+            });
+            Assert.False(started);
+            Assert.Equal(old, StoredAfk(role).DailyEpoch);
+            Assert.Equal(old, await State(bot, x => x.Activities.WildAfk!.DailyEpoch)); // the new day only after the commit
+            release.TrySetResult();
+            await reset;
+            Assert.Equal(boundary, StoredAfk(role).DailyEpoch);
+            Assert.Equal(boundary, await State(bot, x => x.Activities.WildAfk!.DailyEpoch));
+        }
+        finally
+        {
+            release.TrySetResult();
+            accounts.BeforeOwnedCommitForTest = null;
+            lazy.Interval = TimeSpan.FromSeconds(30);
+        }
+    }
+
+    [ClientDataFact]
     public async Task DailyQuestResetCannotReplayYesterdayBeforeAfkTickerRestores()
     {
         await using var bot = await InWorld();
