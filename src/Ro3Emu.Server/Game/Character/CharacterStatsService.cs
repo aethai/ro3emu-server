@@ -123,7 +123,7 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
             // The base layer: kept on a combat path and across a refresh after a buff change; rebuilt by any other refresh.
             var mode = nested ? BaseMode.Off : fresh ? (keepBase ? BaseMode.Reuse : BaseMode.Rebuild)
                 : reuse ? BaseMode.Reuse : BaseMode.Off;
-            session.StatsBaseReused = false; // a match build (Survivor Battle) reads no layer
+            if (mode != BaseMode.Off) session.StatsBaseReused = false; // a match build (Survivor Battle) reads no layer
             sheet = TrackedBuild(session, p, out readsHp, mode: mode);
             if (_verifyMemo && mode != BaseMode.Off && session.StatsBaseReused) VerifyBaseSheet(session, p, sheet, readsHp, now);
             // A Survivor Battle build reads the match's own career and pack, which the memo does not track.
@@ -239,7 +239,7 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
         // LC_SeasonTalent's property overview reads the selected plan's target-level effect once.
         // Base stats 1..6 must feed conversion below; other attrs enter StatCalculator as raw contributions (inferred).
         foreach (var (id, value) in character.TalentAttributes?.Invoke(session) ?? []) AddEligible(id, value);
-        var providers = character.ExtraAttributes.Handlers;
+        var providers = layer.Handlers; // the layer's own snapshot: its Providers are indexed by it
         for (int i = 0; i < providers.Length; i++)
             foreach (var (id, value) in layer.Providers[i] ?? providers[i](session)) AddEligible(id, value);
         // (inferred) STR..LUK from a buff count like gear's toward the conversions below (owner's decision 2.11).
@@ -309,7 +309,7 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
         foreach (var emblem in EmblemService.Worn(session))
             foreach (var (id, value) in EmblemService.Attributes(emblem, data)) b.AddEligible(id, value);
         for (int i = 0; i < handlers.Length; i++)
-            if (!character.VolatileAttributeProviders.Contains(handlers[i])) b.Providers[i] = [.. handlers[i](session)];
+            if (!character.VolatileAttributeProviders.ContainsKey(handlers[i])) b.Providers[i] = [.. handlers[i](session)];
         if (BaseRow(p.Career, p.Level) is { } flat) b.Rows.AddRange(GameData.Pairs(flat, "_kAttri"));
         foreach (var (id, v) in data.JobAttributes(p.Career)) b.Rows.Add((id, v));
         return b;

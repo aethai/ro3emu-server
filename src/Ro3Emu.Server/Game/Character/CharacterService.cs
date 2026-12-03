@@ -86,15 +86,20 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     /// guild tech ...): part of the sheet's base layer, kept across buff changes.</summary>
     public OrderedHook<Func<GameSession, IEnumerable<(long Id, double Value)>>> ExtraAttributes { get; } = new("CharacterService.ExtraAttributes");
     /// <summary>The <see cref="ExtraAttributes"/> providers that read what buffs, HP, kills or the host's season move
-    /// (totems, Soul Reaper, pets, magic food): read on every build, in their place among the others.</summary>
-    internal HashSet<Func<GameSession, IEnumerable<(long Id, double Value)>>> VolatileAttributeProviders { get; } = [];
+    /// (totems, Soul Reaper, pets, magic food): read on every build, in their place among the others. Counted per
+    /// subscription: the same delegate subscribed twice stays volatile until both are disposed.</summary>
+    internal Dictionary<Func<GameSession, IEnumerable<(long Id, double Value)>>, int> VolatileAttributeProviders { get; } = [];
 
     /// <summary>Subscribes a volatile provider to <see cref="ExtraAttributes"/> (see <see cref="VolatileAttributeProviders"/>).</summary>
     internal IDisposable SubscribeVolatileAttributes(Func<GameSession, IEnumerable<(long Id, double Value)>> provider)
     {
-        VolatileAttributeProviders.Add(provider);
+        VolatileAttributeProviders[provider] = VolatileAttributeProviders.GetValueOrDefault(provider) + 1;
         var subscription = ExtraAttributes.Subscribe(provider);
-        return new Unsubscriber(() => { subscription.Dispose(); VolatileAttributeProviders.Remove(provider); });
+        return new Unsubscriber(() =>
+        {
+            subscription.Dispose();
+            if (--VolatileAttributeProviders[provider] == 0) VolatileAttributeProviders.Remove(provider);
+        });
     }
 
     private sealed class Unsubscriber(Action dispose) : IDisposable

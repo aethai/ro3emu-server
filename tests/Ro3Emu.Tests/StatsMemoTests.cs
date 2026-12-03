@@ -185,4 +185,18 @@ public sealed class StatsMemoTests : IAsyncLifetime
             s.Buffs.Remove(buff);
         });
     }
+
+    /// <summary>The same volatile provider subscribed twice stays volatile until both subscriptions are disposed.</summary>
+    [Fact]
+    public void AVolatileProviderSubscribedTwiceStaysVolatileUntilBothEnd()
+    {
+        Func<GameSession, IEnumerable<(long, double)>> provider = _ => [];
+        var first = Character.SubscribeVolatileAttributes(provider);
+        using (Character.SubscribeVolatileAttributes(provider))
+        {
+            first.Dispose();
+            Assert.True(Character.VolatileAttributeProviders.ContainsKey(provider));
+        }
+        Assert.False(Character.VolatileAttributeProviders.ContainsKey(provider));
+    }
 }
