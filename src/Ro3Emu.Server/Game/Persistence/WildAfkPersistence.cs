@@ -33,7 +33,7 @@ public sealed class WildAfkPersistence : LazyRolePart
     protected override void Set(GameSession s, State state) => s.WildAfkPart = state;
     protected override bool Eligible(GameSession s) => s.Role != null && s.Activities.WildAfk != null;
     protected override bool Held(GameSession s) => s.Activities.WildAfk is { } state
-        && (state.KillsStaged > 0 && _loop.NowMs - state.KillStagedAtMs < KillStageHoldMs || _loop.NowMs < state.KillSettlingUntilMs);
+        && (state.KillsStaged > 0 && _loop.NowMs - state.KillStagedAtMs < KillStageHoldMs || _loop.NowMs < state.KillSettlingUntilMs || _loop.NowMs < state.ResetHoldUntilMs);
 
     protected override Func<long, long, long, Task<bool>> Capture(GameSession s)
     {

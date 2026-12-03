@@ -902,7 +902,15 @@ public sealed class WildAfkTests : IAsyncLifetime
             afk.RemainderMs = 800;
             afk.AccountedAtMs = boundary * 1000 - 500;
             afk.LastKillAtMs = boundary * 1000 - 1000;
-            await Service<DailyActivityService>().ReconcileAsync(s);
+            int loopWrites = 0;
+            var accounts = Service<AccountStore>();
+            accounts.WriteSyncPlanObserved = (plan, onLoop) =>
+            { if (onLoop && plan is Ro3Emu.Server.Accounts.Persistence.RoleBlobWritePlan { Column: "wild_afk" }) loopWrites++; };
+            try { await Service<DailyActivityService>().ReconcileAsync(s); }
+            finally { accounts.WriteSyncPlanObserved = null; }
+            // The old day's last second is not written on its own: the reset's transaction carries it (every online
+            // player resets at once, and a durable write each stalled the loop).
+            Assert.Equal(0, loopWrites);
             // The final second reached the 3600 s threshold before the old epoch was removed (its 40 liveness is
             // paid below), and the same reset command restored the new day's allowance and persisted it with the
             // daily rows in one transaction (C/D 09), instead of a later separate AFK restore.
@@ -1034,6 +1042,54 @@ public sealed class WildAfkTests : IAsyncLifetime
             Assert.Equal(4800, await Query(bot));
         }
         finally { release.TrySetResult(); accounts.BeforeOwnedCommitForTest = null; }
+    }
+
+    [ClientDataFact]
+    public async Task NoLazyClockWriteStartsWhileADailyResetIsUncommitted()
+    {
+        await using var bot = await InWorld();
+        await Eligible(bot);
+        var s = Session(bot);
+        long role = (long)bot.Self!.Uuid;
+        var lazy = Service<Ro3Emu.Server.Game.Persistence.WildAfkPersistence>();
+        var accounts = Service<AccountStore>();
+        var loop = Service<GameLoop>();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Installed before the period moves back: whichever reconcile resets it first (a periodic one may) is held.
+        accounts.BeforeOwnedCommitForTest = label =>
+        {
+            if (label != "economy/cd13e/daily-reset") return Task.CompletedTask;
+            entered.TrySetResult();
+            return release.Task;
+        };
+        try
+        {
+            var (old, boundary) = await YesterdayPeriod(bot, liveness: 0);
+            var reset = OnLoop(() => Service<DailyActivityService>().ReconcileAsync(s));
+            await entered.Task.WaitAsync(Wait);
+            // A due, dirty clock while the reset's commit is held: the ticker must not capture and write it now.
+            lazy.Interval = TimeSpan.Zero;
+            bool started = await loop.InvokeAsync(() =>
+            {
+                lazy.MarkDirty(s, urgent: true);
+                lazy.Tick(new GameTime(loop.Now, TimeSpan.FromMilliseconds(50)));
+                return Task.FromResult(lazy.InFlight(s));
+            });
+            Assert.False(started);
+            Assert.Equal(old, StoredAfk(role).DailyEpoch);
+            Assert.Equal(old, await State(bot, x => x.Activities.WildAfk!.DailyEpoch)); // the new day only after the commit
+            release.TrySetResult();
+            await reset;
+            Assert.Equal(boundary, StoredAfk(role).DailyEpoch);
+            Assert.Equal(boundary, await State(bot, x => x.Activities.WildAfk!.DailyEpoch));
+        }
+        finally
+        {
+            release.TrySetResult();
+            accounts.BeforeOwnedCommitForTest = null;
+            lazy.Interval = TimeSpan.FromSeconds(30);
+        }
     }
 
     [ClientDataFact]
