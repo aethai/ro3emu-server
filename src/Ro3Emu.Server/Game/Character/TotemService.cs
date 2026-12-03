@@ -33,7 +33,7 @@ public sealed partial class TotemService
     {
         this._data = data; this._character = character; this._roles = roles; this._items = items; this._functions = functions; this._effects = effects; this._seasons = seasons; this._clock = clock;
         character.TotemAttrFactory = CreateAttributes;
-        character.ExtraAttributes.Subscribe(Attributes);
+        character.SubscribeVolatileAttributes(Attributes); // op 10 reads HP, ops 2/12 count buff piles
     }
 
     private string RefineEpoch => $"{_seasons.PlayBook}:{_seasons.Start.Ticks}";

@@ -56,7 +56,7 @@ public sealed partial class PetService
         this._seasons = seasons;
         _stars = data.Table("PetStarConfig").Values.ToDictionary(r => ((int)GameData.Int(r, "_iPetID"), (int)GameData.Int(r, "_iStar"), (int)GameData.Int(r, "_iStage")));
         _levels = data.Table("PetExpConfig").Values.ToDictionary(r => ((int)GameData.Int(r, "_iQuality"), (int)GameData.Int(r, "_iLv")));
-        character.ExtraAttributes.Subscribe(Attributes);
+        character.SubscribeVolatileAttributes(Attributes); // slot gates read the clock
         character.SpecialItemUse.Subscribe(TryUseSelfChooseAsync);
         character.RegisterItemAction(AddIncubateRoomExpAction, UseRoomExpItemAsync);
     }

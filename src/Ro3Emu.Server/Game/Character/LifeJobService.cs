@@ -51,7 +51,7 @@ public sealed partial class LifeJobService
         character.LifeItemUse = UseLifeItemAsync;
         character.StateChanged.Subscribe(SyncVigorChange);
         character.WatchStateEntries(() => [VigorCurrencyId]);
-        character.ExtraAttributes.Subscribe(FoodAttributes);
+        character.SubscribeVolatileAttributes(FoodAttributes); // reads the host's season playbook
         character.ProgressHandlers.Subscribe(OnLevelChangedAsync);
         scene.Leaving.Subscribe(CancelAsync);
     }

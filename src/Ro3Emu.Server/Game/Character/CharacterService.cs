@@ -82,7 +82,30 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     internal Func<long>? WorkSerial { get; set; }
     internal Func<long>? TickSerial { get; set; }
     public Func<GameSession, long>? TitleOf { get; set; }
+    /// <summary>Attribute providers whose result changes only with the state the stats memo tracks (gear, skills, mounts,
+    /// guild tech ...): part of the sheet's base layer, kept across buff changes.</summary>
     public OrderedHook<Func<GameSession, IEnumerable<(long Id, double Value)>>> ExtraAttributes { get; } = new("CharacterService.ExtraAttributes");
+    /// <summary>The <see cref="ExtraAttributes"/> providers that read what buffs, HP, kills or the host's season move
+    /// (totems, Soul Reaper, pets, magic food): read on every build, in their place among the others. Counted per
+    /// subscription: the same delegate subscribed twice stays volatile until both are disposed.</summary>
+    internal Dictionary<Func<GameSession, IEnumerable<(long Id, double Value)>>, int> VolatileAttributeProviders { get; } = [];
+
+    /// <summary>Subscribes a volatile provider to <see cref="ExtraAttributes"/> (see <see cref="VolatileAttributeProviders"/>).</summary>
+    internal IDisposable SubscribeVolatileAttributes(Func<GameSession, IEnumerable<(long Id, double Value)>> provider)
+    {
+        VolatileAttributeProviders[provider] = VolatileAttributeProviders.GetValueOrDefault(provider) + 1;
+        var subscription = ExtraAttributes.Subscribe(provider);
+        return new Unsubscriber(() =>
+        {
+            subscription.Dispose();
+            if (--VolatileAttributeProviders[provider] == 0) VolatileAttributeProviders.Remove(provider);
+        });
+    }
+
+    private sealed class Unsubscriber(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
+    }
     /// <summary>What the Guild War Technology attributes depend on (GuildTechService.MemoKey): the playing method they count
     /// for and the guild's level map, compared by reference. Part of the stats memo's key.</summary>
     public Func<GameSession, (long Method, object? Levels)>? GuildTechKey { get; set; }
@@ -226,6 +249,7 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     internal void ReuseStatsInThisWork(GameSession session) => _stats.ReuseStatsInThisWork(session);
     public StatSheet Stats(GameSession session) => _stats.Stats(session);
     public Task RefreshStatsAsync(GameSession session) => _stats.RefreshStatsAsync(session);
+    public Task RefreshBuffStatsAsync(GameSession session) => _stats.RefreshBuffStatsAsync(session);
     public Task SetHpSpAsync(GameSession session, long? hp, long? sp) => _stats.SetHpSpAsync(session, hp, sp);
     internal static void AddGroupedConversion(Dictionary<int, double> raw, int grouped, Data.Config.AttributeConversionConfig conversion) =>
         CharacterStatsService.AddGroupedConversion(raw, grouped, conversion);

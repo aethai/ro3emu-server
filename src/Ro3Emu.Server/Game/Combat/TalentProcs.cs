@@ -321,7 +321,7 @@ public sealed partial class TalentProcs
         combat.Killed.Subscribe(OnKilledAsync);
         combat.PlayerDied.Subscribe(OnDiedAsync);
         combat.PlayerKilled.Subscribe(OnPlayerKilledAsync);
-        character.ExtraAttributes.Subscribe(SoulReaperAttributes);
+        character.SubscribeVolatileAttributes(SoulReaperAttributes); // a kill changes it
     }
 
     /// <summary>

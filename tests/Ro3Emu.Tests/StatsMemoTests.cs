@@ -117,4 +117,86 @@ public sealed class StatsMemoTests : IAsyncLifetime
             Assert.Equal(0, HotRead(s)); // the projection neither read nor replaced the role's own sheet
         });
     }
+
+    /// <summary>The base layer (gear, cards, echoes, the base providers): a buff change rebuilds the sheet but keeps the
+    /// layer, a hot read after it too; any other refresh, an item change and an explicit drop rebuild it.</summary>
+    [Fact]
+    public async Task ABuffChangeKeepsTheBaseLayerAndOtherChangesRebuildIt()
+    {
+        var s = await PlayerAsync();
+        Task<long> Rebuilt(Func<Task> step) => _server.OnLoopAsync(async () =>
+        {
+            long before = StatsService.BaseBuilds;
+            await step();
+            return StatsService.BaseBuilds - before;
+        });
+        var buff = new ActiveBuff(1, 0, long.MaxValue, 0, [(13L, 50d)], 0);
+        Assert.Equal(0, await Rebuilt(async () =>
+        {
+            s.Buffs.Add(buff);
+            await Character.RefreshBuffStatsAsync(s); // a new sheet, the same layer
+            Assert.Equal(1, HotRead(s, () => s.Buffs.Remove(buff))); // the sheet again, still the layer
+        }));
+        Assert.Equal(1, await Rebuilt(() => Character.RefreshStatsAsync(s))); // any other refresh
+        var worn = new InvItem { Guid = 9_100_003, Entry = 2010121, Stack = 1, Pack = 2, Grid = 1 };
+        Assert.Equal(1, await Rebuilt(() => { HotRead(s, () => s.Items.Add(worn)); return Task.CompletedTask; }));
+        Assert.Equal(0, await Rebuilt(() => { HotRead(s, () => s.CurrentHp = 1); return Task.CompletedTask; }));
+        Assert.Equal(1, await Rebuilt(() => { HotRead(s, () => { s.Buffs.Add(buff); s.DropStatsMemo(); }); return Task.CompletedTask; }));
+        await _server.OnLoopAsync(() => { s.Buffs.Remove(buff); s.Items.Remove(worn); });
+    }
+
+    /// <summary>Contributions are added in the order they always were, a kept base layer's too: a volatile provider's 1 before
+    /// a base provider's 0.57 and 0.43 is 1.9999999999999998 (base value 1, value 2); the base first would make it 2.</summary>
+    [Fact]
+    public async Task ABaseLayerKeepsTheOrderOfTheSums()
+    {
+        const int Unknown = 99_999; // no AttributeConfig row: published as its own floor (base) and rounding (value)
+        var s = await PlayerAsync();
+        using var first = Character.SubscribeVolatileAttributes(x => ReferenceEquals(x, s) ? [(Unknown, 1d)] : []);
+        using var then = Character.ExtraAttributes.Subscribe(x => ReferenceEquals(x, s) ? [(Unknown, 0.57), (Unknown, 0.43)] : []);
+        await _server.OnLoopAsync(() =>
+        {
+            s.DropStatsMemo(); // new providers, as their owners drop the memo when they change
+            Character.ReuseStatsInThisWork(s);
+            var built = Character.Stats(s); // the layer is built
+            Assert.Equal((1L, 2L), (built.Base[Unknown], built[Unknown]));
+            s.Buffs.Add(new ActiveBuff(3, 0, long.MaxValue, 0, [], 0));
+            long reuses = StatsService.BaseReuses;
+            var again = Character.Stats(s); // a new sheet on the kept layer
+            Assert.Equal(reuses + 1, StatsService.BaseReuses);
+            Assert.Equal((1L, 2L), (again.Base[Unknown], again[Unknown]));
+            s.Buffs.Clear();
+        });
+    }
+
+    /// <summary>A sheet built on a kept base layer lasts only as long as that layer: three seconds from the layer's build.</summary>
+    [Fact]
+    public async Task ASheetOnAKeptLayerExpiresWithTheLayer()
+    {
+        var s = await PlayerAsync(); // sheet and layer built now
+        await _server.OnLoopAsync(async () =>
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(2999));
+            var buff = new ActiveBuff(4, 0, long.MaxValue, 0, [(13L, 1d)], 0);
+            s.Buffs.Add(buff);
+            await Character.RefreshBuffStatsAsync(s); // a new sheet on the 2999 ms old layer
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            Assert.Equal(1, HotRead(s)); // past the layer's three seconds: built again
+            s.Buffs.Remove(buff);
+        });
+    }
+
+    /// <summary>The same volatile provider subscribed twice stays volatile until both subscriptions are disposed.</summary>
+    [Fact]
+    public void AVolatileProviderSubscribedTwiceStaysVolatileUntilBothEnd()
+    {
+        Func<GameSession, IEnumerable<(long, double)>> provider = _ => [];
+        var first = Character.SubscribeVolatileAttributes(provider);
+        using (Character.SubscribeVolatileAttributes(provider))
+        {
+            first.Dispose();
+            Assert.True(Character.VolatileAttributeProviders.ContainsKey(provider));
+        }
+        Assert.False(Character.VolatileAttributeProviders.ContainsKey(provider));
+    }
 }
