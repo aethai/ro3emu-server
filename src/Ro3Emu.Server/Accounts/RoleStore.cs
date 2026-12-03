@@ -234,6 +234,13 @@ public sealed class RoleStore(AccountStore accounts)
     }
     public byte[]? LoadAchievementRuntime(long id) => LoadBlob(id, "achievement_runtime");
     public void SaveAchievementRuntime(long id, byte[] value) => SaveBlob(id, "achievement_runtime", value);
+    /// <summary>The achievement runtime written without the loop waiting on SQLite.</summary>
+    internal async Task SaveAchievementRuntimeAsync(long id, byte[] value)
+    {
+        var builder = NewTransaction();
+        builder.RoleBlob(id, "achievement_runtime", value);
+        await CommitAsync(builder, "achievement/runtime");
+    }
     public byte[]? LoadAdventureGroup(long id) => LoadBlob(id, "adventure_group");
     public void SaveAdventureGroup(long id, byte[] value, RoleItemPlanBuilder? transaction = null) => SaveBlob(id, "adventure_group", value, transaction);
 

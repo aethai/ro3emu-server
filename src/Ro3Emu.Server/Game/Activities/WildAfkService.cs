@@ -303,7 +303,10 @@ public sealed partial class WildAfkService : IGameTicker
         // clock. Durable: the daily reset, the end of Bonus Time, and leaving the world (publish false); toggles and snapshots
         // save on their own.
         bool exhausted = running && !info.IsHighMagnification;
-        Save(s, lazy: publish && !reset && !exhausted);
+        // The daily reset and the end of Bonus Time are durable before they are shown, but the loop does not wait on
+        // SQLite for them: every online player crosses 05:00 at once. Leaving the world stays a synchronous barrier.
+        if (publish && (reset || exhausted)) await CheckpointAsync(s, state);
+        else Save(s, lazy: publish);
         if (!publish) return; // Disconnected sockets must not interrupt durable accounting or world cleanup.
         if (consumed > 0) await _tasks.OnBonusTimeConsumedAsync(s, consumed); // Connect target 106014
         // (inferred) The [106901] quests (500130 [106901,3600], 386060 [106901,300]) need and show whole minutes. Settling
