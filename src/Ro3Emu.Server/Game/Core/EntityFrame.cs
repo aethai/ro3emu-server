@@ -29,7 +29,7 @@ internal static class EntityFrame
     }
 
     /// <summary>The body inside a frame built here (for the traffic log).</summary>
-    internal static ReadOnlySpan<byte> Body(byte[] frame, int bodyLength) => frame.AsSpan(frame.Length - bodyLength);
+    internal static ReadOnlyMemory<byte> Body(byte[] frame, int bodyLength) => frame.AsMemory(frame.Length - bodyLength);
 
     private static byte[] Allocate(uint msgId, int bodySize, out int bodyOffset)
     {

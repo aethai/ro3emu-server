@@ -414,7 +414,7 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     {
         if (!CanPresent()) return Task.CompletedTask;
         var frame = EntityFrame.Build(msgId, body, out int bodyLength);
-        traffic?.ServerToClient(Account, msgId, body.Descriptor, EntityFrame.Body(frame, bodyLength).ToArray());
+        traffic?.ServerToClient(Account, msgId, body.Descriptor, EntityFrame.Body(frame, bodyLength));
         return SendEntityFrameAsync(msgId, frame, bodyLength);
     }
 
@@ -428,7 +428,7 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
             DeferPrepared(notices, prepared);
             return Task.CompletedTask;
         }
-        if (traffic != null) traffic.ServerToClient(Account, prepared.MsgId, prepared.Type, prepared.Body);
+        traffic?.ServerToClient(Account, prepared.MsgId, prepared.Type, prepared.BodyMemory);
         Diagnostics.MessageCoverage.Outbound(prepared.MsgId);
         using var measurement = Channel.Metrics?.Outgoing(prepared.MsgId, prepared.BodyLength);
         return Channel.SendFrameAsync(prepared.Frame);
