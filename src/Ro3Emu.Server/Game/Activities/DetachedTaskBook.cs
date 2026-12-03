@@ -19,6 +19,7 @@ internal sealed class DetachedTaskBook(DBTaskInfo tasks, TaskRuntimeState runtim
     {
         var tasks = session.Tasks!;
         var runtime = session.Activities.TaskRuntime;
+        long cutSceneSince = session.Activities.CutSceneSinceMs; // a cut scene entered on the copy has not started yet
         var tasksCopy = tasks.Clone();
         var runtimeCopy = JsonSerializer.Deserialize<TaskRuntimeState>(JsonSerializer.SerializeToUtf8Bytes(runtime))!;
         bool changed;
@@ -29,6 +30,7 @@ internal sealed class DetachedTaskBook(DBTaskInfo tasks, TaskRuntimeState runtim
         {
             session.Tasks = tasks;
             session.Activities.TaskRuntime = runtime;
+            session.Activities.CutSceneSinceMs = cutSceneSince;
         }
         return changed ? new DetachedTaskBook(tasksCopy, runtimeCopy, tasks) : null;
     }
@@ -37,8 +39,12 @@ internal sealed class DetachedTaskBook(DBTaskInfo tasks, TaskRuntimeState runtim
     internal bool Install(GameSession session)
     {
         if (!ReferenceEquals(session.Tasks, replaced)) return false;
+        bool wasInCutScene = session.Activities.InCutScene, inCutScene = Runtime.InCutScene;
+        // A cut scene the copy entered starts now, when it becomes visible (its protection runs from here).
+        if (inCutScene && !wasInCutScene) Runtime.InCutScene = false;
         session.Tasks = Tasks;
         session.Activities.TaskRuntime = Runtime;
+        session.Activities.InCutScene = inCutScene;
         return true;
     }
 }

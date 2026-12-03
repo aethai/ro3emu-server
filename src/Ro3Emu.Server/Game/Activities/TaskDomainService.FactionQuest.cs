@@ -136,8 +136,10 @@ public sealed partial class TaskDomainService
             Accept(session, id);
             changed = true;
         }
+        long factionDay = session.Activities.TaskRuntime.FactionDay;
         if (AcceptFactionTasks(session) > 0) changed = true; // a new game day
-        return changed;
+        // Taking the day alone moves no task, but the day must be stored with it (the next rollover reads it).
+        return changed || session.Activities.TaskRuntime.FactionDay != factionDay;
     }
 
     /// <summary>

@@ -1105,6 +1105,7 @@ public sealed class WildAfkTests : IAsyncLifetime
         var loopWrites = new List<string>();
         long boundary = 0;
         bool running = false;
+        List<long>? liveWhileCommitting = null;
         List<long> accepted = [];
         // The AFK clock's own reconcile crosses 05:00 (it runs the daily reset first), under one reservation so no ticker
         // resets the period in between, and observed only after the fixture's own writes.
@@ -1122,8 +1123,15 @@ public sealed class WildAfkTests : IAsyncLifetime
                 if (onLoop && plan is Ro3Emu.Server.Accounts.Persistence.RoleBlobWritePlan { Column: "wild_afk" or "achievement_runtime" or "tasks" or "task_runtime" } blob)
                     lock (loopWrites) loopWrites.Add(blob.Column);
             };
+            // Commit before state: while the new day's quest book commits, the session still has the old one.
+            accounts.BeforeOwnedCommitForTest = label =>
+            {
+                if (label == "task/book") liveWhileCommitting = [.. s.Tasks!.Infos.Values
+                    .Where(info => info.Status == TaskState.Running).Select(info => info.TaskId)];
+                return Task.CompletedTask;
+            };
             try { await Service<WildAfkService>().ReconcileAsync(s); }
-            finally { accounts.WriteSyncPlanObserved = null; }
+            finally { accounts.WriteSyncPlanObserved = null; accounts.BeforeOwnedCommitForTest = null; }
             running = s.Activities.WildAfk!.Info is { IsHighMagnification: true, IsSuspended: false };
             accepted = [.. Service<DailyActivityService>().TrackingTasks(s)
                 .Where(id => s.Tasks!.Infos.TryGetValue(id, out var info) && info.Status == TaskState.Running)];
@@ -1132,6 +1140,8 @@ public sealed class WildAfkTests : IAsyncLifetime
         Assert.True(running); // still farming: the new day's clock runs
         // The new day's tracking quests were accepted, in the session and in what is stored.
         Assert.NotEmpty(accepted);
+        Assert.NotNull(liveWhileCommitting); // the quest book was committed on its own
+        Assert.NotEmpty(accepted.Except(liveWhileCommitting)); // and the new day's quests were not the session's before it
         var storedTasks = DBTaskInfo.Parser.ParseFrom(Service<RoleStore>().LoadTasks((long)bot.Self!.Uuid));
         Assert.All(accepted, id => Assert.Equal(TaskState.Running, storedTasks.Infos[id].Status));
         var stored = StoredAfk((long)bot.Self!.Uuid);
