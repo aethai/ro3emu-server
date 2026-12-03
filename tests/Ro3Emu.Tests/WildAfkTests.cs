@@ -1129,6 +1129,7 @@ public sealed class WildAfkTests : IAsyncLifetime
         Assert.True(running); // still farming: the new day's clock runs
         var stored = StoredAfk((long)bot.Self!.Uuid);
         Assert.Equal(boundary, stored.DailyEpoch);
+        Assert.True(stored.Info.IsHighMagnification);
         Assert.False(stored.Info.IsSuspended);
     }
 
