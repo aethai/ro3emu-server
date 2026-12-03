@@ -45,4 +45,18 @@ public sealed class MailLegacyParamsTests
         Assert.True(MailService.LegacyAwardParams(legacy));
         Assert.False(MailService.LegacyAwardParams(current));
     }
+
+    [Fact]
+    public void DungeonAuctionLettersWrittenWithTextAreSentWithoutParametersAndIdLettersKeepThem()
+    {
+        // 2026-12-03: a won Realm of the Gods lot mailed 1053 with text; the client reads two integers and the
+        // prize letter never showed.
+        foreach (int template in new[] { 1053, 1054, 1055 })
+        {
+            var legacy = new MailService.Letter { TemplateId = template, ContentParams = Params(Str("Normal"), Str("Sword")) };
+            var current = new MailService.Letter { TemplateId = template, ContentParams = Params(Int(401), Int(2550550)) };
+            Assert.True(MailService.LegacyAwardParams(legacy));
+            Assert.False(MailService.LegacyAwardParams(current));
+        }
+    }
 }
