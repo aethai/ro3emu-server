@@ -158,7 +158,7 @@ public sealed partial class FirstHeartService : IGameTicker
         var saved = bytes is { Length: > 0 } ? DBFirstHeartTaskActivityData.Parser.ParseFrom(bytes) : new DBFirstHeartTaskActivityData();
         var next = Evaluate(s, saved.Clone());
         if (next.Equals(saved)) s.Activities.FirstHeart = next;
-        else await SaveAsync(s, next);
+        else if (!await SaveAsync(s, next)) return;
         await SyncAsync(s);
     }
 
@@ -237,17 +237,19 @@ public sealed partial class FirstHeartService : IGameTicker
     {
         var next = Evaluate(s, s.Activities.FirstHeart!.Clone());
         if (next.Equals(s.Activities.FirstHeart)) return false;
-        await SaveAsync(s, next);
-        return true;
+        return await SaveAsync(s, next);
     }
 
     /// <summary>Commits the state, then installs it on the session (commit before state); the loop does not wait on
-    /// SQLite meanwhile. A failed write leaves the old state, and the next probe tries again.</summary>
-    private Task SaveAsync(GameSession s, DBFirstHeartTaskActivityData next)
+    /// SQLite meanwhile. A failed write leaves the old state, and the next probe tries again. False when the role's
+    /// attachment ended meanwhile: the committed state stays, but no 5049 follows (its baseline would move too).</summary>
+    private async Task<bool> SaveAsync(GameSession s, DBFirstHeartTaskActivityData next)
     {
         var role = s.Role!;
-        return _roles.SaveFirstHeartAsync(role.Id, next.ToByteArray(), () =>
+        var attachment = s.Attachment;
+        await _roles.SaveFirstHeartAsync(role.Id, next.ToByteArray(), () =>
         { if (ReferenceEquals(s.Role, role)) s.Activities.FirstHeart = next; });
+        return ReferenceEquals(s.Role, role) && ReferenceEquals(s.Attachment, attachment) && attachment?.Cancelled != true;
     }
 
     // ------------------------------------------------------------------ claims
@@ -313,7 +315,9 @@ public sealed partial class FirstHeartService : IGameTicker
     private async Task<(int Result, FirstHeartTaskCfgData? Cfg)> ValidateAsync(GameSession s, long type)
     {
         if (!Ready(s)) return (ErrorCodes.FeatureUnavailable, null);
-        await RefreshAsync(s);
+        // A full writer refused the refresh: nothing was written or paid, and the claim is answered (24) as an award failure is.
+        try { await RefreshAsync(s); }
+        catch (Accounts.Persistence.DbQueueFullException) { return (ErrorCodes.Unknown, null); }
         if (!Ready(s)) return (ErrorCodes.FeatureUnavailable, null);
         if (type != Type) return (ErrorCodes.Parameter, null);
         if (!Open(s) || !s.Activities.FirstHeart!.ActivityData.TryGetValue(Type, out var cfg)) return (ErrorCodes.ActivityClosed, null);
@@ -369,17 +373,15 @@ public sealed partial class FirstHeartService : IGameTicker
             {
                 var next = s.Activities.FirstHeart!.Clone();
                 next.GetLvTime[Type] = Now - (day - 1) * 86400L;
-                await SaveAsync(s, next);
+                changed = await SaveAsync(s, next);
                 await RefreshAsync(s);
-                changed = true;
                 reply = $"Seven-Day Goal: day {day} is open.";
             }
             else if (args is ["reset"])
             {
                 var next = Evaluate(s, new DBFirstHeartTaskActivityData());
-                await SaveAsync(s, next);
+                changed = await SaveAsync(s, next);
                 s.Synced.Remove(Sync);
-                changed = true;
                 reply = "Seven-Day Goal reset.";
             }
             else if (args is [] or ["info"])
