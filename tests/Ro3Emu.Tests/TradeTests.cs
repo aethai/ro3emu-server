@@ -274,6 +274,14 @@ public sealed partial class TradeTests : IAsyncLifetime
         await buyer.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
         { ItemId = 2030550, SkuId = listing.SkuId, Price = 6000, TotalPrice = 6000, TotalQuantity = 1 });
         int result = (await Next(buyer, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result;
+        if (appraised)
+        {
+            Assert.Equal(ErrorCodes.TradePublicity, result);
+            _clock.Advance(TimeSpan.FromSeconds(1801));
+            await buyer.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
+            { ItemId = 2030550, SkuId = listing.SkuId, Price = 6000, TotalPrice = 6000, TotalQuantity = 1 });
+            result = (await Next(buyer, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result;
+        }
         var delivered = (await Mail(buyer, (long)buyer.Self!.Uuid)).Where(m => m.Template == 1064).ToArray();
         if (!appraised)
         {
@@ -314,6 +322,7 @@ public sealed partial class TradeTests : IAsyncLifetime
             Assert.Equal(0, listed.Result);
             skus.Add(listed.BoothInfos.Select(b => b.SkuId).Single(id => !skus.Contains(id)));
         }
+        _clock.Advance(TimeSpan.FromSeconds(1801)); // past publicity: only the pool rule keeps the appraised copy out
         await buyer.SendGameAsync(TradeService.BuyNormal, new TradeBuyNormalItemsReq
         { ItemId = 2030550, SpuId = "spu-2030550", Price = 6000, TotalPrice = 12000, TotalQuantity = 2 });
         Assert.Equal(ErrorCodes.TradeBuyFailed, (await Next(buyer, TradeService.BuyNormal, TradeBuyNormalItemsResp.Parser)).Result);
@@ -444,6 +453,7 @@ public sealed partial class TradeTests : IAsyncLifetime
         var before = await Next(first, TradeService.QueryPreorders, CPreTradeTopQueryResponse.Parser);
         Assert.Equal(PreTradeStatusEnums.Init, Assert.Single(before.Data.PreTradeOrder).Status);
         string firstOrderId = Assert.Single(before.Data.PreTradeOrder).PreTradeId;
+        Assert.InRange(Assert.Single(before.Data.PreTradeOrder).SaleBeginTime - _clock.GetUtcNow().ToUnixTimeSeconds(), 1, 1800); // Unix seconds
         await first.SendGameAsync(TradeService.RefundPreorder, new CRefundPreTradeTopRequest
         { PreTradeOrderIds = { firstOrderId, firstOrderId } });
         Assert.NotEqual(0, (await Next(first, TradeService.RefundPreorder, CRefundPreTradeTopResponse.Parser)).Errno);
@@ -549,7 +559,55 @@ public sealed partial class TradeTests : IAsyncLifetime
         });
         await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
         { ItemGuid = guid, ItemPrice = 5000, CurrencyType = 1, Quantity = 1 });
-        Assert.Equal(rare ? 0 : ErrorCodes.TradeAppraised, (await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser)).Result);
+        var listed = await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser);
+        Assert.Equal(rare ? 0 : ErrorCodes.TradeAppraised, listed.Result);
+        if (rare) Assert.Equal(0, Assert.Single(listed.BoothInfos).PublicityTime); // the Showing pages have no totem tab
+    }
+
+    /// <summary>Delisting a reserved listing refunds its preorder and shows it as taken off the shelf, not as a lost draw.</summary>
+    [ClientDataFact]
+    public async Task DelistingAReservedListingMarksItsPreorderOffline()
+    {
+        await using var seller = await InWorld("Seller");
+        await using var buyer = await InWorld("Buyer");
+        await Gm("seller", "!lvl 60"); await Gm("buyer", "!lvl 60");
+        await Gm("seller", "!item 1450100 1"); await Gm("seller", "!item 2 50000");
+        await Gm("buyer", "!item 1 2000000");
+        long guid = Assert.Single(Items(seller), i => i.Entry == 1450100).Guid;
+        await Stage(seller, p => p.Items.Single(i => i.Guid == guid).BindType = 0);
+        await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
+        { ItemGuid = guid, ItemPrice = 2000000, CurrencyType = 1, Quantity = 1 });
+        var listing = Assert.Single((await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser)).BoothInfos);
+        await buyer.SendGameAsync(TradeService.Preorder, new CPreTradeTopRequest
+        { SkuId = listing.SkuId, SpuId = listing.SpuId, ItemId = 1450100, Price = 2000000, TotalPrice = 2000000, TotalQuantity = 1 });
+        Assert.Equal(0, (await Next(buyer, TradeService.Preorder, CPreTradeTopResponse.Parser)).Result);
+        await seller.SendGameAsync(TradeService.PutOff, new TradePutOffItemReq { ItemId = 1450100, SkuId = listing.SkuId, Quantity = 1 });
+        Assert.Equal(0, (await Next(seller, TradeService.PutOff, TradePutOffItemResp.Parser)).Result);
+        await buyer.SendGameAsync(TradeService.QueryPreorders, new CPreTradeTopQueryRequest { PageNo = 1, PageSize = 10 });
+        var orders = await Next(buyer, TradeService.QueryPreorders, CPreTradeTopQueryResponse.Parser);
+        Assert.Equal(PreTradeStatusEnums.Offline, Assert.Single(orders.Data.PreTradeOrder).Status);
+    }
+
+    /// <summary>The Showing card tabs take quality 4-6 cards; pooled (_iTradeType 2) cards are quality 3, so they have no
+    /// publicity period to sit in.</summary>
+    [ClientDataFact]
+    public async Task APooledCardIsOnSaleAtOnce()
+    {
+        await using var seller = await InWorld("Seller");
+        await Gm("seller", "!lvl 60");
+        await Gm("seller", "!item 1430100 1"); await Gm("seller", "!item 2 50000");
+        long guid = Assert.Single(Items(seller), i => i.Entry == 1430100).Guid;
+        await Stage(seller, p =>
+        {
+            var item = p.Items.Single(i => i.Guid == guid);
+            item.BindType = 0;
+            item.Attrs = new() { [530] = 1 }; // even were it a Flash card
+        });
+        await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
+        { ItemGuid = guid, ItemPrice = 5000, CurrencyType = 1, Quantity = 1 });
+        var listed = await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser);
+        Assert.Equal(0, listed.Result);
+        Assert.Equal(0, Assert.Single(listed.BoothInfos).PublicityTime);
     }
 
     [ClientDataFact]
