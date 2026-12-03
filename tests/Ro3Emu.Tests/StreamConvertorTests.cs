@@ -49,6 +49,7 @@ public sealed class StreamConvertorTests
         int Packed(System.IO.Compression.CompressionLevel level) => new StreamConvertor(key, level).ConvertOutput(frame).Length;
         Assert.True(Packed(System.IO.Compression.CompressionLevel.SmallestSize) < Packed(System.IO.Compression.CompressionLevel.NoCompression) / 4);
         Assert.Throws<ArgumentOutOfRangeException>(() => Ro3Emu.Server.ServerHost.ResolveOptions(["--Ro3Emu:OutboundCompression=9"]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Ro3Emu.Server.ServerHost.ResolveOptions(["--Ro3Emu:OutboundCompression=0"]));
         Assert.Equal(System.IO.Compression.CompressionLevel.Optimal,
             Ro3Emu.Server.ServerHost.ResolveOptions(["--Ro3Emu:OutboundCompression=Optimal"]).OutboundCompression);
     }
