@@ -242,7 +242,7 @@ public sealed partial class BuffService : IGameTicker
         if (existing?.StateOrdinal != buff.StateOrdinal || buff.StateOrdinal != 0) await RefreshControlAsync(p);
         if (options.GuardianOwned && group == BlindGroup) await PublishBlindAsync(p);
         if (buff.Changes.Count > 0 || existing?.Changes.Count > 0 || buff.ShieldRemaining > 0 || existing?.ShieldRemaining > 0)
-            await _character.RefreshStatsAsync(p);
+            await _character.RefreshBuffStatsAsync(p);
         foreach (var handler in Changed.Handlers) await handler(p);
     }
 
@@ -288,7 +288,7 @@ public sealed partial class BuffService : IGameTicker
                 Duration = durationMs, PileCount = count, SourceId = sourceId } },
             IsViewSync = false,
         });
-        if (changes.Length > 0) await _character.RefreshStatsAsync(p);
+        if (changes.Length > 0) await _character.RefreshBuffStatsAsync(p);
     }
 
     /// <summary>Timed totem proc. Unlike the ordinary single-config buff path, independent item sources retain their own GUID.</summary>
@@ -308,7 +308,7 @@ public sealed partial class BuffService : IGameTicker
                 Duration = durationMs, PileCount = 1, SourceId = sourceId } },
             IsViewSync = false,
         });
-        if (buff.Changes.Count > 0) await _character.RefreshStatsAsync(p);
+        if (buff.Changes.Count > 0) await _character.RefreshBuffStatsAsync(p);
     }
 
     /// <summary>A guardian's buff on a unit: unlike an ordinary unit buff that is no debuff, it counts
@@ -385,7 +385,7 @@ public sealed partial class BuffService : IGameTicker
         });
         if (buff.StateOrdinal != 0) await RefreshControlAsync(p);
         if (buff.IsGuardianOwned && buff.ConfigId / 100 == BlindGroup) await PublishBlindAsync(p);
-        if (buff.Changes.Count > 0 || buff.ShieldRemaining > 0) await _character.RefreshStatsAsync(p);
+        if (buff.Changes.Count > 0 || buff.ShieldRemaining > 0) await _character.RefreshBuffStatsAsync(p);
         foreach (var handler in Changed.Handlers) await handler(p);
     }
 
@@ -470,7 +470,7 @@ public sealed partial class BuffService : IGameTicker
                 {
                     EntityUuid = (ulong)p.Role.Id, BuffInfo = new AoIBuffInfo { AddBuffs = { info } },
                 });
-                if (buff.Changes.Count > 0) await _character.RefreshStatsAsync(p);
+                if (buff.Changes.Count > 0) await _character.RefreshBuffStatsAsync(p);
                 foreach (var handler in Changed.Handlers) await handler(p);
             }
             if (count == 0) break;

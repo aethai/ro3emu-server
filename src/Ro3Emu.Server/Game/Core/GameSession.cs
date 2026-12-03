@@ -235,6 +235,19 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     internal object? StatsMemo { get; set; }
     internal long StatsReuseSerial { get; set; } = -1;
 
+    /// <summary>CharacterStatsService's base layer (gear, cards, echoes, base providers), kept across buff changes.</summary>
+    internal object? StatsBaseMemo { get; set; }
+
+    /// <summary>Set while a refresh after a buff change builds the sheet (CharacterStatsService.RefreshBuffStatsAsync).</summary>
+    internal bool StatsBuffsOnly { get; set; }
+
+    /// <summary>Drops both stats memos: state the build reads changed in place, without a new object to tell it.</summary>
+    internal void DropStatsMemo()
+    {
+        StatsMemo = null;
+        StatsBaseMemo = null;
+    }
+
     /// <summary>Stat builds in progress on this session (a totem's HP condition builds once more for MaxHP).</summary>
     internal int StatsBuildDepth { get; set; }
 

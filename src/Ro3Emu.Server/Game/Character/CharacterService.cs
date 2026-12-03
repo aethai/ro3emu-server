@@ -82,7 +82,12 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     internal Func<long>? WorkSerial { get; set; }
     internal Func<long>? TickSerial { get; set; }
     public Func<GameSession, long>? TitleOf { get; set; }
+    /// <summary>Attribute providers whose result changes only with the state the stats memo tracks (gear, skills, mounts,
+    /// guild tech ...): part of the sheet's base layer, kept across buff changes.</summary>
     public OrderedHook<Func<GameSession, IEnumerable<(long Id, double Value)>>> ExtraAttributes { get; } = new("CharacterService.ExtraAttributes");
+    /// <summary>Attribute providers that read what buffs, HP, kills or the host's season move (totems, Soul Reaper, pets,
+    /// magic food): read on every build.</summary>
+    public OrderedHook<Func<GameSession, IEnumerable<(long Id, double Value)>>> VolatileAttributes { get; } = new("CharacterService.VolatileAttributes");
     /// <summary>What the Guild War Technology attributes depend on (GuildTechService.MemoKey): the playing method they count
     /// for and the guild's level map, compared by reference. Part of the stats memo's key.</summary>
     public Func<GameSession, (long Method, object? Levels)>? GuildTechKey { get; set; }
@@ -226,6 +231,7 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     internal void ReuseStatsInThisWork(GameSession session) => _stats.ReuseStatsInThisWork(session);
     public StatSheet Stats(GameSession session) => _stats.Stats(session);
     public Task RefreshStatsAsync(GameSession session) => _stats.RefreshStatsAsync(session);
+    public Task RefreshBuffStatsAsync(GameSession session) => _stats.RefreshBuffStatsAsync(session);
     public Task SetHpSpAsync(GameSession session, long? hp, long? sp) => _stats.SetHpSpAsync(session, hp, sp);
     internal static void AddGroupedConversion(Dictionary<int, double> raw, int grouped, Data.Config.AttributeConversionConfig conversion) =>
         CharacterStatsService.AddGroupedConversion(raw, grouped, conversion);

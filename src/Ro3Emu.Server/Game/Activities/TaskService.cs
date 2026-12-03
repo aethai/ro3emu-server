@@ -688,7 +688,7 @@ public sealed partial class TaskService
     {
         // Quests change in place (accept, give up, settle) and talent and function conditions read them
         // (FunctionService CondQuestDone, CondRoleHasTask): no combat path may reuse a sheet built before.
-        if (fanOut) session.StatsMemo = null;
+        if (fanOut) session.DropStatsMemo();
         if (saved) { /* the caller committed the quests (EnsureDailyTrackingCoreAsync): sync and fan out only */ }
         else if (settled && _roles.HasTaskFollowup(session.Role!.Id))
             await _roles.SaveSettledTasksAsync(session.Role.Id, session.Tasks!.ToByteArray(), JsonSerializer.SerializeToUtf8Bytes(session.Activities.TaskRuntime));

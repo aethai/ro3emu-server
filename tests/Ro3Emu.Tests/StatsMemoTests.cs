@@ -117,4 +117,31 @@ public sealed class StatsMemoTests : IAsyncLifetime
             Assert.Equal(0, HotRead(s)); // the projection neither read nor replaced the role's own sheet
         });
     }
+
+    /// <summary>The base layer (gear, cards, echoes, the base providers): a buff change rebuilds the sheet but keeps the
+    /// layer, a hot read after it too; any other refresh, an item change and an explicit drop rebuild it.</summary>
+    [Fact]
+    public async Task ABuffChangeKeepsTheBaseLayerAndOtherChangesRebuildIt()
+    {
+        var s = await PlayerAsync();
+        Task<long> Rebuilt(Func<Task> step) => _server.OnLoopAsync(async () =>
+        {
+            long before = StatsService.BaseBuilds;
+            await step();
+            return StatsService.BaseBuilds - before;
+        });
+        var buff = new ActiveBuff(1, 0, long.MaxValue, 0, [(13L, 50d)], 0);
+        Assert.Equal(0, await Rebuilt(async () =>
+        {
+            s.Buffs.Add(buff);
+            await Character.RefreshBuffStatsAsync(s); // a new sheet, the same layer
+            Assert.Equal(1, HotRead(s, () => s.Buffs.Remove(buff))); // the sheet again, still the layer
+        }));
+        Assert.Equal(1, await Rebuilt(() => Character.RefreshStatsAsync(s))); // any other refresh
+        var worn = new InvItem { Guid = 9_100_003, Entry = 2010121, Stack = 1, Pack = 2, Grid = 1 };
+        Assert.Equal(1, await Rebuilt(() => { HotRead(s, () => s.Items.Add(worn)); return Task.CompletedTask; }));
+        Assert.Equal(0, await Rebuilt(() => { HotRead(s, () => s.CurrentHp = 1); return Task.CompletedTask; }));
+        Assert.Equal(1, await Rebuilt(() => { HotRead(s, () => { s.Buffs.Add(buff); s.DropStatsMemo(); }); return Task.CompletedTask; }));
+        await _server.OnLoopAsync(() => { s.Buffs.Remove(buff); s.Items.Remove(worn); });
+    }
 }
