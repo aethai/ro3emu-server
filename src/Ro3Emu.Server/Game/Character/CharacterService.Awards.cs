@@ -448,20 +448,23 @@ public sealed partial class CharacterService
 
     /// <summary>
     /// An award a kill earned that joins the kill's held bag sync (the Pass EXP of ActivityPassService) is as quiet as the
-    /// kill itself (CharacterInventoryService.QuietKillReward, #484): no cost, no new item, no level change, nothing
-    /// auto-decomposed, no card, and every gained entry either unwatched or watched by named listeners only
+    /// kill itself (CharacterInventoryService.QuietKillReward, #484): no cost, no new item, no EXP, no quest or daily state,
+    /// nothing auto-decomposed, no card, and every granted item or currency (currencies never enter Gained) either
+    /// unwatched or watched by named listeners only
     /// (<paramref name="only"/>: NewActivityService for pass EXP). It ran once per pass kill and woke all eleven listeners.
     /// </summary>
     private bool QuietKillAward(AwardStaging s, out HashSet<Action<GameSession>>? only)
     {
         only = null;
         if (!s.HoldKillBagSync || s.Expense.Count > 0 || s.Items.Any(i => !s.OldItemGuids.Contains(i.Guid))
-            || s.StagedProgress.Level != s.OldLevel || s.StagedProgress.JobLevel != s.OldJob
-            || s.Decomposed.DecomposeItemInfo.Count > 0)
+            || s.BaseExp > 0 || s.JobExp > 0 || s.StagedProgress.Level != s.OldLevel || s.StagedProgress.JobLevel != s.OldJob
+            || s.DeliveredTaskState != null || s.NextDaily != null || s.Decomposed.DecomposeItemInfo.Count > 0)
             return false;
         HashSet<Action<GameSession>>? targeted = null;
-        foreach (var (entry, _) in s.Gained)
+        foreach (var grant in s.Plan.Grants)
         {
+            int entry = grant.Entry;
+            if (entry is BaseExpItem or JobExpItem) continue;
             if (IsCard(entry)) return false;
             if (!WatchesStateEntryListeners(entry, ref targeted)) return false;
         }

@@ -88,4 +88,27 @@ public sealed class KillRewardStateTests : IAsyncLifetime
         await _server.OnLoopAsync(async () => Assert.True(await character.ApplyAwardAsync(s, plan)));
         Assert.Equal((2, 1), (owner, other));
     }
+
+    /// <summary>A currency (the pass EXP is one) never enters the award's gained items; it is looked up from the grants:
+    /// its named listener hears of it, and once it is also watched without a listener everyone does.</summary>
+    [Fact]
+    public async Task APassKillAwardOfACurrencyWakesItsListenerAndAnUnnamedWatchWakesAll()
+    {
+        const int Coin = 2; // synthetic currency (ItemConfig _iType 1)
+        var bot = await _server.InWorldAsync("Coin");
+        var s = _server.Session(bot);
+        var character = _server.Service<CharacterService>();
+        int owner = 0, other = 0;
+        Action<GameSession> watcher = session => { if (session == s) owner++; };
+        using var watching = character.StateChanged.Subscribe(watcher);
+        using var bystander = character.StateChanged.Subscribe(session => { if (session == s) other++; });
+        character.WatchStateEntries(() => [Coin], watcher);
+        var plan = new AwardPlan(0, 0, [new AwardGrant(Coin, 3)]);
+
+        await _server.OnLoopAsync(async () => Assert.True(await character.ApplyAwardAsync(s, plan, holdKillBagSync: true)));
+        Assert.Equal((1, 0), (owner, other));
+        character.WatchStateEntries(() => [Coin]);
+        await _server.OnLoopAsync(async () => Assert.True(await character.ApplyAwardAsync(s, plan, holdKillBagSync: true)));
+        Assert.Equal((2, 1), (owner, other));
+    }
 }
