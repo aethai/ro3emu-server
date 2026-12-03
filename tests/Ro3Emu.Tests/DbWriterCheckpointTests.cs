@@ -52,8 +52,8 @@ public sealed class DbWriterCheckpointTests : IDisposable
     public async Task OnlyTheWritersOwnModeCopiesTheWalInsideCommits()
     {
         long before = DatabaseBytes;
-        using (var background = new DbWriter($"Data Source={Database}", new DbAccessMetrics())
-        { BackgroundCheckpoint = true, CheckpointInterval = TimeSpan.FromHours(1) })
+        using (var background = new DbWriter($"Data Source={Database}", new DbAccessMetrics(),
+            startup: new() { BackgroundCheckpoint = true, CheckpointInterval = TimeSpan.FromHours(1) }))
         {
             await FillAsync(background);
             Assert.Equal(before, DatabaseBytes); // the commits only appended to the WAL
@@ -70,8 +70,8 @@ public sealed class DbWriterCheckpointTests : IDisposable
     {
         using var metrics = new Ro3Emu.Server.Diagnostics.ServerMetrics(observeRuntime: false);
         long before = DatabaseBytes;
-        using var writer = new DbWriter($"Data Source={Database}", new DbAccessMetrics(), metrics)
-        { BackgroundCheckpoint = true, CheckpointInterval = TimeSpan.FromMilliseconds(20) };
+        using var writer = new DbWriter($"Data Source={Database}", new DbAccessMetrics(), metrics,
+            startup: new() { BackgroundCheckpoint = true, CheckpointInterval = TimeSpan.FromMilliseconds(20) });
         await FillAsync(writer);
         Assert.True(SpinWait.SpinUntil(() => DatabaseBytes > before, TimeSpan.FromSeconds(10)));
         Assert.False(writer.CheckpointsOnWriter);
@@ -81,11 +81,11 @@ public sealed class DbWriterCheckpointTests : IDisposable
     public async Task AFailedCheckpointThreadHandsCheckpointsBackToTheWriter()
     {
         long before = DatabaseBytes;
-        using var writer = new DbWriter($"Data Source={Database}", new DbAccessMetrics())
+        using var writer = new DbWriter($"Data Source={Database}", new DbAccessMetrics(), startup: new()
         {
             BackgroundCheckpoint = true, CheckpointInterval = TimeSpan.FromMilliseconds(20),
             BeforeCheckpointForTest = () => throw new IOException("Test-only checkpoint failure."),
-        };
+        });
         await writer.ExecuteAsync<int>(new Filler(-1)); // a commit wakes the checkpoint thread, which fails
         Assert.True(SpinWait.SpinUntil(() => writer.CheckpointsOnWriter, TimeSpan.FromSeconds(10)));
         await FillAsync(writer);
@@ -98,8 +98,8 @@ public sealed class DbWriterCheckpointTests : IDisposable
     public async Task SteadyCommitsStillStartTheWalOver()
     {
         using var metrics = new Ro3Emu.Server.Diagnostics.ServerMetrics(observeRuntime: false);
-        using var writer = new DbWriter($"Data Source={Database}", new DbAccessMetrics(), metrics)
-        { BackgroundCheckpoint = true, CheckpointInterval = TimeSpan.FromMilliseconds(5), WalRewindBytes = 1024 * 1024 };
+        using var writer = new DbWriter($"Data Source={Database}", new DbAccessMetrics(), metrics,
+            startup: new() { BackgroundCheckpoint = true, CheckpointInterval = TimeSpan.FromMilliseconds(5), WalRewindBytes = 1024 * 1024 });
         for (int round = 0; round < 5; round++) await FillAsync(writer); // ~30 MB through the WAL
         long rewinds = System.Text.Json.JsonSerializer.SerializeToElement(metrics.Snapshot())
             .GetProperty("database").GetProperty("checkpoint").GetProperty("writerRewinds").GetInt64();

@@ -23,16 +23,6 @@ namespace Ro3Emu.Server.Accounts.Persistence;
 /// </summary>
 public sealed partial class DbWriter
 {
-    /// <summary>Checkpoints run on their own thread instead of inside the writer's commits.</summary>
-    internal bool BackgroundCheckpoint { get; init; }
-    /// <summary>How often the checkpoint thread copies the new WAL frames into the database file.</summary>
-    internal TimeSpan CheckpointInterval { get; init; } = TimeSpan.FromSeconds(1);
-    /// <summary>WAL frames not yet copied, in bytes, above which the log warns (once until the WAL catches up).</summary>
-    internal long CheckpointWarnBytes { get; init; } = 256L * 1024 * 1024;
-    /// <summary>Tests only: runs before every checkpoint on the checkpoint thread (a throw stands for a failed checkpoint).</summary>
-    internal Action? BeforeCheckpointForTest { get; init; }
-    /// <summary>A WAL file past this size is rewound by the writer once only a little of it is left to copy.</summary>
-    internal long WalRewindBytes { get; init; } = 16L * 1024 * 1024;
 
     /// <summary>The WAL file is cut back to this size when the writer starts it over (SQLite's journal_size_limit).</summary>
     private const long WalSizeLimitBytes = 64L * 1024 * 1024;
@@ -43,7 +33,9 @@ public sealed partial class DbWriter
     private Thread? _checkpointThread;
     private string _walPath = "";
     private long _groupCommits;
-    private volatile bool _checkpointFallback, _rewindDue;
+    private volatile bool _checkpointFallback;
+    /// <summary>The group-commit count at which the checkpoint thread saw only a little of a large WAL left to copy; -1 none.</summary>
+    private long _rewindAtCommits = -1;
     private bool _autocheckpointRestored;
 
     /// <summary>Whether checkpoints went back to the writer's commits (the fallback).</summary>
@@ -52,7 +44,7 @@ public sealed partial class DbWriter
     /// <summary>Writer thread, once the connection is open: autocheckpoint off and the checkpoint thread started.</summary>
     private void StartCheckpoints(SqliteConnection db)
     {
-        if (!BackgroundCheckpoint) return;
+        if (!_startup.BackgroundCheckpoint) return;
         using (var off = db.CreateCommand())
         {
             off.CommandText = $"PRAGMA wal_autocheckpoint=0; PRAGMA journal_size_limit={WalSizeLimitBytes};";
@@ -66,8 +58,10 @@ public sealed partial class DbWriter
     /// <summary>Writer thread, after a group's commit.</summary>
     private void CountGroupCommit() => Interlocked.Increment(ref _groupCommits);
 
-    /// <summary>Writer thread, before each group: the fallback turns SQLite's autocheckpoint back on, and a due rewind
-    /// copies the WAL's last frames so the next commit starts it over.</summary>
+    /// <summary>Writer thread, between groups (before it takes the next job, so a failure here leaves no job taken): the
+    /// fallback turns SQLite's autocheckpoint back on, and a due rewind copies the WAL's last frames so the next commit
+    /// starts it over. The rewind runs only if at most one group committed since the checkpoint thread looked, which
+    /// bounds the copy to about <see cref="AutocheckpointPages"/> frames and one group's.</summary>
     private void WriterCheckpointWork(SqliteConnection db)
     {
         if (_checkpointFallback && !_autocheckpointRestored)
@@ -77,20 +71,20 @@ public sealed partial class DbWriter
             on.CommandText = $"PRAGMA wal_autocheckpoint={AutocheckpointPages}";
             on.ExecuteNonQuery();
         }
-        if (!_rewindDue) return;
-        _rewindDue = false;
+        long seenAt = Interlocked.Exchange(ref _rewindAtCommits, -1);
+        if (seenAt < 0 || Interlocked.Read(ref _groupCommits) - seenAt > 1) return;
         using var rest = db.CreateCommand();
         rest.CommandText = "PRAGMA wal_checkpoint(PASSIVE)";
         rest.ExecuteNonQuery();
         _serverMetrics?.RecordWriterRewind();
     }
 
-    /// <summary>Writer thread, before its connection closes: the checkpoint thread ends first.</summary>
-    private void StopCheckpoints()
-    {
-        _checkpointStop.Set();
-        _checkpointThread?.Join();
-    }
+    /// <summary>Writer thread: asks the checkpoint thread to end. On a clean stop the writer then waits for it
+    /// (<see cref="JoinCheckpoints"/>) before its own connection closes; after a fault it waits only once the fault is
+    /// handled, so a checkpoint stuck on the disk cannot hold back the host's shutdown.</summary>
+    private void StopCheckpoints() => _checkpointStop.Set();
+
+    private void JoinCheckpoints() => _checkpointThread?.Join();
 
     private void CheckpointLoop()
     {
@@ -111,16 +105,18 @@ public sealed partial class DbWriter
             checkpoint.CommandText = "PRAGMA wal_checkpoint(PASSIVE)";
             long copiedAtCommits = -1;
             bool warned = false;
-            while (!_checkpointStop.Wait(CheckpointInterval))
+            while (!_checkpointStop.Wait(_startup.CheckpointInterval))
             {
                 long commits = Interlocked.Read(ref _groupCommits);
                 if (commits == copiedAtCommits) continue; // nothing committed since the WAL was all copied
-                BeforeCheckpointForTest?.Invoke();
+                _startup.BeforeCheckpointForTest?.Invoke();
                 long behind = Checkpoint(checkpoint);
+                if (behind < 0) continue; // another checkpoint (the writer's rewind) held the WAL: try again
                 if (behind == 0) copiedAtCommits = commits;
-                if (behind <= AutocheckpointPages && WalFileBytes() > WalRewindBytes) _rewindDue = true;
+                if (behind <= AutocheckpointPages && WalFileBytes() > _startup.WalRewindBytes)
+                    Interlocked.Exchange(ref _rewindAtCommits, Interlocked.Read(ref _groupCommits));
                 long behindBytes = behind * pageBytes;
-                if (behindBytes < CheckpointWarnBytes) warned = false;
+                if (behindBytes < _startup.CheckpointWarnBytes) warned = false;
                 else if (!warned && _log != null)
                 {
                     warned = true;
@@ -138,12 +134,14 @@ public sealed partial class DbWriter
         }
     }
 
-    /// <summary>One PASSIVE checkpoint: how many WAL frames are still uncopied (a reader holding them, or new commits).</summary>
+    /// <summary>One PASSIVE checkpoint: how many WAL frames are still uncopied (a reader holding them, or new commits); -1
+    /// when it could not run (SQLite reports -1 frames while another checkpoint holds the WAL).</summary>
     private long Checkpoint(SqliteCommand checkpoint)
     {
-        long started = Stopwatch.GetTimestamp(), frames = 0, copied = 0;
+        long started = Stopwatch.GetTimestamp(), frames = -1, copied = -1;
         using (var result = checkpoint.ExecuteReader())
             if (result.Read()) (frames, copied) = (result.GetInt64(1), result.GetInt64(2));
+        if (frames < 0 || copied < 0) return -1;
         long behind = Math.Max(0, frames - copied);
         _serverMetrics?.RecordCheckpoint(behind, Stopwatch.GetElapsedTime(started));
         return behind;

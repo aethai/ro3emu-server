@@ -21,6 +21,7 @@ public sealed partial class DbWriter : IDisposable
     private readonly Thread _thread;
     private readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly string _connectionString;
+    private readonly DbWriterStartup _startup;
     private readonly ServerMetrics? _serverMetrics;
     private readonly DbAccessMetrics _metrics;
     private readonly ILogger? _log;
@@ -42,16 +43,15 @@ public sealed partial class DbWriter : IDisposable
     /// <summary>Load tests only (Ro3Emu:Testing:WriterCommitDelayMs): this thread sleeps before every group commit, so
     /// a fast local disk behaves like a slow VPS disk and every loop wait on the writer shows up.</summary>
     internal int CommitDelayMs { get; init; }
-    /// <summary>The writer connection's SQLite page cache (ServerOptions.WriterCacheMegabytes).</summary>
-    internal int CacheMegabytes { get; init; } = 32;
 
     private sealed record Job(DbPlan Plan, bool Lazy, TaskCompletionSource<object?> Done, long EnqueuedAt, bool Background = false,
         Action<TimeSpan>? Ran = null);
 
     public DbWriter(string connectionString, DbAccessMetrics metrics, ServerMetrics? serverMetrics = null, ILogger? log = null,
-        TimeSpan? stopTimeout = null)
+        TimeSpan? stopTimeout = null, DbWriterStartup? startup = null)
     {
         _connectionString = connectionString;
+        _startup = startup ?? new();
         _metrics = metrics;
         _serverMetrics = serverMetrics;
         _log = log;
@@ -156,7 +156,7 @@ public sealed partial class DbWriter : IDisposable
                 ? "NORMAL" : "FULL";
             using (var full = db.CreateCommand())
             {
-                full.CommandText = $"PRAGMA synchronous={syncMode}; PRAGMA cache_size=-{CacheMegabytes * 1024}; PRAGMA temp_store=MEMORY;";
+                full.CommandText = $"PRAGMA synchronous={syncMode}; PRAGMA cache_size=-{_startup.CacheMegabytes * 1024}; PRAGMA temp_store=MEMORY;";
                 full.ExecuteNonQuery();
             }
             _metrics.WriterThread(Environment.CurrentManagedThreadId);
@@ -165,6 +165,7 @@ public sealed partial class DbWriter : IDisposable
             {
                 while (true)
                 {
+                    WriterCheckpointWork(db);
                     Job first;
                     lock (_gate)
                     {
@@ -173,11 +174,11 @@ public sealed partial class DbWriter : IDisposable
                         first = NextJob();
                         _active = first;
                     }
-                    WriterCheckpointWork(db);
                     RunGroup(db, first);
                 }
             }
             finally { StopCheckpoints(); }
+            JoinCheckpoints(); // a clean stop: the checkpoint connection closes first, so the writer's close is the last
         }
         catch (Exception error)
         {
@@ -204,7 +205,11 @@ public sealed partial class DbWriter : IDisposable
                 catch (Exception callbackError) { if (_log != null) LogTerminalFaultCallbackFailed(_log, callbackError); }
             }
         }
-        finally { _exited.TrySetResult(); }
+        finally
+        {
+            JoinCheckpoints(); // after a fault, once it is handled: WorkerExited waits for both connections
+            _exited.TrySetResult();
+        }
     }
 
     private void LogDroppedTerminalWork(List<Job> droppedDurable, List<Job> droppedLazy)

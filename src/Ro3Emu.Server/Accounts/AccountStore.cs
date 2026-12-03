@@ -98,13 +98,15 @@ public sealed partial class AccountStore : IDisposable
             VerifyStartupIntegrity(db, options.Value.StartupFullIntegrityCheck);
         else if (closedCleanly && _log != null) LogStartupCheckSkipped(_log, _databasePath);
         AppliedMigrations = DatabaseMigrations.Migrate(db, _log);
-        _writer = new(() => new DbWriter(_connectionString, AccessMetrics, _metrics, _log)
+        _writer = new(() => new DbWriter(_connectionString, AccessMetrics, _metrics, _log, startup: new()
+        {
+            CacheMegabytes = Math.Clamp(options.Value.WriterCacheMegabytes, 8, 8192),
+            BackgroundCheckpoint = options.Value.WalCheckpoint == WalCheckpointMode.Background,
+        })
         {
             RoleWritesCommitted = Snapshots.Committed, Caches = Caches, StandingIssue = ReportStandingEconomyIssue,
             TerminalFault = HandleWriterTerminalFault,
             CommitDelayMs = Math.Clamp(options.Value.Testing.WriterCommitDelayMs, 0, 1000),
-            CacheMegabytes = Math.Clamp(options.Value.WriterCacheMegabytes, 8, 8192),
-            BackgroundCheckpoint = options.Value.WalCheckpoint == WalCheckpointMode.Background,
         });
         _readers = new(() => new DbReadPool(_databasePath, AccessMetrics, _metrics, _log));
         _panelReaders = new(() => new DbReadPool(_databasePath, AccessMetrics, _metrics, _log, workerCount: 2, threadPrefix: "ro3-db-panel"));
