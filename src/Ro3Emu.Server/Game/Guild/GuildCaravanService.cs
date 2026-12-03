@@ -423,10 +423,11 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
             // through between roles and rests between batches of rollovers, outside any guild gate.
             if (++read % SweepReadsPerYield == 0) await Task.Yield();
             if (sinceRest == SweepRolloversPerRest) { sinceRest = 0; await Task.Delay(SweepRest); }
-            var snapshot = Read(roleId);
-            if (snapshot == null || snapshot.Day == Day) continue;
             try
             {
+                // A row that cannot be read fails here, for this role only.
+                var snapshot = Read(roleId);
+                if (snapshot == null || snapshot.Day == Day) continue;
                 // A failed admission skips this role only; the next sweep retries it.
                 using var operation = await EnterWithGuildGateAsync("guild-caravan/rollover", snapshot.GuildId, roleId);
                 var current = Read(roleId);
