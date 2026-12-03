@@ -69,9 +69,11 @@ public sealed partial class SkillCombatTests
         return await Next(bot, CombatService.UseSkill, CastSkillRsp.Parser);
     }
 
-    /// <summary>The row the caster's talents make of a row id: its mode, with the tree's other talents applied.</summary>
-    private SkillConfig Effective(GameSession me, int skill) =>
-        new(_app.Services.GetRequiredService<CombatService>().EffectiveSkillRow(me, skill)!.Value);
+    /// <summary>The row the caster's talents make of a row id: its mode, with the tree's other talents applied. Read on the
+    /// loop: the session's row cache is the loop's own, and a bot's cast can fill it at the same time.</summary>
+    private SkillConfig Effective(GameSession me, int skill) => Loop.InvokeAsync(() =>
+        Task.FromResult(new SkillConfig(_app.Services.GetRequiredService<CombatService>().EffectiveSkillRow(me, skill)!.Value)))
+        .GetAwaiter().GetResult();
 
     // Thunder Shockwave (10102131 for the Wizard line) selects Lord_of_Vermilion_BD: "lasts 4 seconds and strikes 7 times".
     // "For each enemy hit ... its DMG Bonus increases by 5%, up to 25%".
