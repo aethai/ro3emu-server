@@ -170,8 +170,11 @@ public sealed partial class CombatEffectsService
         IEnumerable<WorldUnit> candidates = dash is { } bounded
             ? map.Near(action.Origin.X, action.Origin.Z, bounded.Bound + MapInstance.CellSize)
             : map.Near(center.X, center.Z, (radiusOverride ?? AreaBound(row)) + MapInstance.CellSize);
-        return [.. candidates.OfType<MonsterUnit>().Where(m => m.Hp > 0 && CanHitMonster(s, m) && Relation(row, false, race: m.Template.Race) && InShape(m))
-            .OrderBy(m => Distance(center, m.Pos)).ThenBy(m => m.Uid).Take(max)];
+        if (max <= 0) return []; // Take(max) read no candidate
+        var hits = new AreaHits(race => Relation(row, false, race: race));
+        foreach (var unit in candidates)
+            if (unit is MonsterUnit m && m.Hp > 0 && CanHitMonster(s, m) && hits.Hostile(m.Template.Race) && InShape(m)) hits.Add(Distance(center, m.Pos), m);
+        return hits.Nearest(max);
     }
 
     /// <summary>A radius around the area's center that holds every shape <see cref="SkillAreaContains"/> accepts: the
@@ -987,6 +990,7 @@ public sealed partial class CombatEffectsService
         if (!CurrentCastMap(s, action)) return true;
         var row = action.Row;
         string script = Script(row);
+        if (!AreaHits.MayCreateObject(script)) return false; // most casts: the reads below are for the scripts the switch names
         var logic = Numbers(row, "_kLogicData");
         int npc = 0, duration = 0, interval = 1000, protection = 0, charges = 0, waves = -1, touches = -1, atOnce = 0;
         var described = new SkillConfig(row).DescData;
