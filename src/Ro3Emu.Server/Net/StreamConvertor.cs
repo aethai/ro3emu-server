@@ -20,12 +20,14 @@ public sealed class StreamConvertor
     private readonly byte[] _inScratch = new byte[16 * 1024];
     private byte[] _inCipher = [];
 
-    public StreamConvertor(byte[] sessionKey)
+    /// <param name="compression">The level of the outbound deflate (<see cref="ServerOptions.OutboundCompression"/>); the
+    /// client inflates any level.</param>
+    public StreamConvertor(byte[] sessionKey, CompressionLevel compression = CompressionLevel.Fastest)
     {
         _decrypt = new Rc4(sessionKey);
         _encrypt = new Rc4(sessionKey);
         _inflater = new ZLibStream(_compressedIn, CompressionMode.Decompress, leaveOpen: true);
-        _deflater = new ZLibStream(_packed, CompressionLevel.Optimal, leaveOpen: true);
+        _deflater = new ZLibStream(_packed, compression, leaveOpen: true);
     }
 
     /// <summary>Decrypts and inflates a chunk of received bytes; returns the plain frame bytes it yields (possibly none).</summary>

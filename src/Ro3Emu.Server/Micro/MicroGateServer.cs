@@ -76,7 +76,7 @@ public sealed partial class MicroGateServer(
                 {
                     throw Close(channel, "failed the key exchange: " + MicroServiceRouter.Clip(e.Message));
                 }
-                channel.EnableConvertor(sessionKey);
+                channel.EnableConvertor(sessionKey, compression: options.Value.OutboundCompression);
                 await channel.SendAsync(ConfirmEncryptKeyAck, new Phonest.Proto.Void());
                 Log.LogDebug("MicroGate: {Remote} encrypted session up", channel.Remote);
                 break;
