@@ -58,6 +58,8 @@ public sealed partial class WildAfkService : IGameTicker
         /// last one was staged (loop ms). Lazy clock writes wait for them (WildAfkPersistence).</summary>
         [JsonIgnore] public int KillsStaged { get; set; }
         [JsonIgnore] public long KillStagedAtMs { get; set; }
+        /// <summary>A kill is waiting for an in-flight lazy write before it stages: no new lazy write starts until then.</summary>
+        [JsonIgnore] public long KillSettlingUntilMs { get; set; }
         /// <summary>The 5035 body this session last synced; an identical one is not diffed again.</summary>
         [JsonIgnore] public byte[]? SyncedInfo { get; set; }
         [JsonIgnore] public SemaphoreSlim Gate { get; } = new(1, 1);
@@ -636,7 +638,11 @@ public sealed partial class WildAfkService : IGameTicker
 
     private async Task SettleLazyClockAsync(GameSession s, MonsterUnit monster)
     {
-        if (s.Activities.WildAfk == null || !Unlocked(s) || !Field(s) || !Ordinary(monster)) return; // StageAfkKill stages nothing
+        if (s.Activities.WildAfk is not { } state || !Unlocked(s) || !Field(s) || !Ordinary(monster)) return; // StageAfkKill stages nothing
+        // No new lazy write starts while the kill waits: the settled write's continuation is queued behind the loop's
+        // ticks, and one submitted meanwhile was overtaken by a synchronous durable write in StageAfkKill. With none
+        // starting, one round settles or times out, so the hold ends at staging or, for a kill that never stages, by itself.
+        if (_lazySave.InFlight(s)) state.KillSettlingUntilMs = Now + (long)SettleLimit.TotalMilliseconds + 1000;
         // Bounded: a write that never settles (a stopping loop) leaves the synchronous overtake in StageAfkKill.
         for (int round = 0; round < 3 && _lazySave.InFlight(s); round++)
             try { await _lazySave.WhenSettled(s).WaitAsync(SettleLimit); }
@@ -647,6 +653,7 @@ public sealed partial class WildAfkService : IGameTicker
         IReadOnlyList<(int Entry, int Count)> items, long baseExp, long jobExp)
     {
         settlement.ResetAfkStage?.Invoke();
+        if (s.Activities.WildAfk is { } settling) settling.KillSettlingUntilMs = 0; // a staged kill holds from here on
         if (s.Activities.WildAfk is not { } state || !Unlocked(s) || !Field(s) || !Ordinary(monster)) return;
         var context = s.Owners?.Current ?? throw new InvalidOperationException("AFK kill record requires its role owner.");
         context.AssertRole(s.Role!.Id);
@@ -658,6 +665,8 @@ public sealed partial class WildAfkService : IGameTicker
         // first (SettleLazyClockAsync), so this only remains for a write that started meanwhile.
         if (_lazySave.InFlight(s)) Save(s);
         long at = Now;
+        // The record below captures the whole current state: once it commits, every change made so far is durable.
+        long version = _lazySave.Version(s), capturedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         var next = JsonSerializer.Deserialize<State>(JsonSerializer.SerializeToUtf8Bytes(state))!;
         long day = Math.Min(state.DailyEpoch, Epoch(at));
         if (day <= 0) throw new InvalidOperationException("AFK kill has no reconciled day.");
@@ -700,6 +709,8 @@ public sealed partial class WildAfkService : IGameTicker
             state.TotalDrops = next.TotalDrops;
             state.Persisted = after;
             state.LazyMarked = null;
+            // Without this the part stayed dirty since before the kill and its 30 s deadline wrote the clock again.
+            _lazySave.PersistedUpTo(s, version, capturedAt);
             if (renewMonitor) state.LastKillAtMs = at;
         };
         settlement.AfkRecordStaged = true;

@@ -559,6 +559,111 @@ public sealed class WildAfkTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task AFieldKillLeavesTheClockItWroteClean()
+    {
+        await using var bot = await InWorld();
+        await Eligible(bot);
+        await Warp(bot, 10111);
+        await Auto(bot, true);
+        await Kill(bot);
+        await Query(bot);
+        var lazy = Service<Ro3Emu.Server.Game.Persistence.WildAfkPersistence>();
+        lazy.Interval = TimeSpan.FromHours(1);
+        await RunningClock(bot);
+        await LazilyDirtyClock(bot, lazy);
+        var rewards = Service<RewardService>();
+        var stage = rewards.StageAfkKill!;
+        long stagedVersion = -1, appliedVersion = -2;
+        bool dirtyAfterApply = true;
+        rewards.StageAfkKill = (s, monster, settlement, items, baseExp, jobExp) =>
+        {
+            stage(s, monster, settlement, items, baseExp, jobExp);
+            stagedVersion = lazy.Version(s);
+            var applied = settlement.Applied;
+            settlement.Applied = () => { applied?.Invoke(); appliedVersion = lazy.Version(s); dirtyAfterApply = lazy.IsDirty(s); };
+        };
+        try
+        {
+            // A clock tick between staging and the commit is a newer change that stays dirty; retry until none came between.
+            for (int attempt = 0; attempt < 5 && stagedVersion != appliedVersion; attempt++)
+            {
+                await LazilyDirtyClock(bot, lazy);
+                await KillRecorded(bot);
+                await Query(bot);
+            }
+        }
+        finally { rewards.StageAfkKill = stage; }
+        Assert.Equal(stagedVersion, appliedVersion);
+        // The reward's transaction wrote the whole clock: no lazy write of it is pending (one was due 30 s later).
+        Assert.False(dirtyAfterApply);
+    }
+
+    [ClientDataFact]
+    public async Task NoLazyClockWriteStartsWhileAKillWaitsForTheOneInFlight()
+    {
+        await using var bot = await InWorld();
+        await Eligible(bot);
+        await Warp(bot, 10111);
+        await Auto(bot, true);
+        await Kill(bot);
+        await Query(bot);
+        var lazy = Service<Ro3Emu.Server.Game.Persistence.WildAfkPersistence>();
+        long role = (long)bot.Self!.Uuid;
+        var accounts = Service<AccountStore>();
+        var rewards = Service<RewardService>();
+        var loop = Service<GameLoop>();
+        var settle = rewards.BeforeAfkKill!;
+        var captured = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int loopWrites = 0;
+        bool? startedBeforeStage = null;
+        accounts.BeforeLazyWriteForTest = async label =>
+        {
+            if (label == "role/write-blob" && captured.TrySetResult()) await release.Task;
+        };
+        // The gap the hold covers: the settled write's continuation waits on the loop while ticks run. A tick is run in
+        // it here, after the wait and before staging, with a newer change due at once.
+        rewards.BeforeAfkKill = async (s, monster) =>
+        {
+            bool inFlight = lazy.InFlight(s);
+            var settling = settle(s, monster);
+            if (inFlight) waiting.TrySetResult();
+            await settling;
+            if (!inFlight) return;
+            lazy.Tick(new GameTime(loop.Now, TimeSpan.FromMilliseconds(50)));
+            startedBeforeStage = lazy.InFlight(s);
+        };
+        accounts.WriteSyncPlanObserved = (plan, onLoop) =>
+        { if (onLoop && plan is Ro3Emu.Server.Accounts.Persistence.RoleBlobWritePlan { Column: "wild_afk" }) Interlocked.Increment(ref loopWrites); };
+        try
+        {
+            lazy.Interval = TimeSpan.FromMilliseconds(200);
+            await RunningClock(bot);
+            await captured.Task.WaitAsync(Wait); // a lazy clock write is in flight and held
+            lazy.Interval = TimeSpan.Zero;
+            await OnLoop(() => { lazy.MarkDirty(Session(bot), urgent: false); return Task.CompletedTask; }); // newer than the capture
+            long kills = StoredAfk(role).Info.TodayKillCount;
+            var kill = KillRecorded(bot);
+            await waiting.Task.WaitAsync(Wait); // the kill waits for that write
+            release.TrySetResult();
+            await kill;
+            await Query(bot);
+            Assert.False(startedBeforeStage);
+            Assert.Equal(0, loopWrites);
+            Assert.Equal(kills + 1, StoredAfk(role).Info.TodayKillCount);
+        }
+        finally
+        {
+            release.TrySetResult();
+            lazy.Interval = TimeSpan.FromSeconds(30);
+            accounts.BeforeLazyWriteForTest = null;
+            accounts.WriteSyncPlanObserved = null;
+            rewards.BeforeAfkKill = settle;
+        }
+    }
+
+    [ClientDataFact]
     public async Task AFieldKillWhoseRewardIsNotCommittedUndoesItsAfkStage()
     {
         await using var bot = await InWorld();

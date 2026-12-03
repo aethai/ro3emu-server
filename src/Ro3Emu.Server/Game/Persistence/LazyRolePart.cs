@@ -71,6 +71,27 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
         if (!part.InFlight) _dirty.Remove(s);
     }
 
+    /// <summary>The version of the session's current value: a write outside this ticker that captures the value now
+    /// reports it to <see cref="PersistedUpTo"/> once it commits.</summary>
+    public long Version(GameSession s) => Get(s)?.Applied ?? 0;
+
+    /// <summary>A write outside this ticker (a reward's transaction) committed the value of <paramref name="version"/>,
+    /// captured at <paramref name="capturedAt"/> (a Stopwatch timestamp). Changes made after it stay dirty, counted from
+    /// the capture: the first of them cannot be older.</summary>
+    public void PersistedUpTo(GameSession s, long version, long capturedAt)
+    {
+        if (Get(s) is not { } part || part.Persisted >= version) return;
+        part.Persisted = version;
+        if (part.Applied > part.Persisted)
+        {
+            if (!part.InFlight) part.DirtySince = Math.Max(part.DirtySince, capturedAt);
+            return;
+        }
+        part.DirtySince = part.DirtyAfterCapture = 0;
+        part.Urgent = false;
+        if (!part.InFlight) _dirty.Remove(s);
+    }
+
     /// <summary>Whether a change has not been persisted yet (a barrier then has something to save).</summary>
     public bool IsDirty(GameSession s) => Get(s) is { } part && part.Applied > part.Persisted;
 
@@ -163,7 +184,7 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
                     if (failed) part.Urgent = false;
                     if (ReferenceEquals(s.Role, role)) _dirty.Add(s);
                 }
-                else part.DirtySince = 0;
+                else { part.DirtySince = 0; part.Urgent = false; } // an overtaken capture of a value a barrier saved since
                 part.DirtyAfterCapture = 0;
             }
         });
