@@ -126,6 +126,20 @@ public sealed partial class TaskDomainService
 
     // ---- acceptance ----
 
+    /// <summary>Accepts the ready tracking quests and the new game day's faction quests; true when any changed.</summary>
+    internal bool AcceptTracking(GameSession session, IEnumerable<long> ids)
+    {
+        bool changed = false;
+        foreach (long id in ids)
+        {
+            if (!Defs().TryGetValue(id, out var def) || Active(session, id) || !Ready(session, def)) continue;
+            Accept(session, id);
+            changed = true;
+        }
+        if (AcceptFactionTasks(session) > 0) changed = true; // a new game day
+        return changed;
+    }
+
     /// <summary>
     /// The day's faction tasks: a new game day starts over; with function 7202 open, 1101000 once a day and, below the
     /// day's cap, the camp tier's sub-tasks (a delivered one again). Returns how many tasks were accepted or dropped.

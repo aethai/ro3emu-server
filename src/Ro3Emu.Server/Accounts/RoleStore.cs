@@ -641,6 +641,15 @@ public sealed class RoleStore(AccountStore accounts)
     internal byte[]? ReadAreaConcur(RoleItemPlanBuilder builder, long role) =>
         builder.ReadRoleBlob(_accounts, role, "area_concur");
 
+    /// <summary>The quests and their runtime state written without the loop waiting on SQLite.</summary>
+    internal async Task SaveTaskBookAsync(long role, byte[] tasks, byte[] runtime)
+    {
+        var builder = NewTransaction();
+        builder.RoleBlob(role, "tasks", tasks);
+        builder.RoleBlob(role, "task_runtime", runtime);
+        await CommitAsync(builder, "task/book");
+    }
+
     /// <summary>Only a fully settled task pass may erase the debt; its tasks/runtime snapshot and
     /// debt clear commit together. Award failures leave the original source for reconnect recovery.</summary>
     internal async Task SaveSettledTasksAsync(long role, byte[] tasks, byte[] runtime)
