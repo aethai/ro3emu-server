@@ -49,16 +49,7 @@ public sealed partial class CombatEffectsService
     }
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> _stealthRows = new();
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, DetectionRow?> _detectionRows = new();
-
-    /// <summary>What <see cref="DetectionRadiusCm"/> reads of a BuffConfig row: its detection category, its group
-    /// (_iBuffID) and the first _kLogicData value.</summary>
-    private sealed record DetectionRow(bool Detection, long BuffId, long Logic);
-
-    private DetectionRow? DetectionOf(int id) => _detectionRows.TryGetValue(id, out var known) ? known
-        : _detectionRows.GetOrAdd(id, BuffConfig.Get(_data, id) is { } row
-            ? new DetectionRow(row.BuffCategory.Contains(DetectionCategory), row.BuffId, row.LogicData.FirstOrDefault())
-            : null);
+    private BuffDetectionRows? _detectionRows;
 
     /// <summary>The widest radius (cm) within which the player detects hidden units; 0 when none.</summary>
     internal int DetectionRadiusCm(GameSession player)
@@ -66,7 +57,7 @@ public sealed partial class CombatEffectsService
         long radius = 0;
         foreach (var buff in player.Buffs)
         {
-            if (buff.ExpireMs <= Now || DetectionOf(buff.ConfigId) is not { } row) continue;
+            if (buff.ExpireMs <= Now || (_detectionRows ??= new(_data)).Of(buff.ConfigId) is not { } row) continue;
             if (row.Detection)
                 radius = Math.Max(radius, DetectionLogic(player, row.Logic));
             else if (buff.IsGuardianOwned && row.BuffId == GuardianGroup.ScoutDetection)
