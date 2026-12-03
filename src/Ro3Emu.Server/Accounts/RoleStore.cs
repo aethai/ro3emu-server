@@ -427,6 +427,13 @@ public sealed class RoleStore(AccountStore accounts)
     public void SaveGrowthClass(long id, byte[] value, RoleItemPlanBuilder? transaction = null) => SaveBlob(id, "growth_class", value, transaction);
     public byte[]? LoadFirstHeart(long id) => LoadBlob(id, "first_heart");
     public void SaveFirstHeart(long id, byte[] value, RoleItemPlanBuilder? transaction = null) => SaveBlob(id, "first_heart", value, transaction);
+    /// <summary>First Heart's state written without the loop waiting on it; <paramref name="publish"/> runs once it committed.</summary>
+    internal Task SaveFirstHeartAsync(long id, byte[] value, Action publish)
+    {
+        var save = NewTransaction();
+        save.RoleBlob(id, "first_heart", value);
+        return CommitAsync(save, "role/first-heart", _ => publish());
+    }
     public byte[]? LoadPersonal(long id) => LoadBlob(id, "personal");
     public byte[]? LoadSocialOutfit(long id) => LoadBlob(id, "social_outfit");
     public byte[]? LoadEmojiInfo(long id) => LoadBlob(id, "emoji_info");
