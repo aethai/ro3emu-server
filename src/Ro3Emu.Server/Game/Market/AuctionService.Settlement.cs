@@ -54,16 +54,8 @@ public sealed partial class AuctionService
             store.EnlistBonus(dividendRoles[i], key, amount, row.GuildId, tx);
             string dividendKey = $"auction:{row.Id}:dividend:{dividendRoles[i]}";
             var payout = new[] { new MailService.Attachment(row.Currency, amount) };
-            if (row.Type is AuctionType.World or AuctionType.Act)
-                // LC_DAL_Mail._decodeGetDungeonAuctionBonus (1054) names FunctionConfig param 1: 402 "World
-                // Auction" for World rows, 4 "Auction" for Event rows (no Event function exists).
-                mail.QueueTemplateLocked(dividendRoles[i], dividendKey, 1054, payout, tx,
-                    row.Type == AuctionType.World ? 402 : 4);
-            else if (row.Type == AuctionType.Dungeon)
-                // LC_DAL_Mail._decodeGetDungeonAuctionBonus (1054) reads one integer, a FunctionConfig id.
-                mail.QueueTemplateLocked(dividendRoles[i], dividendKey, 1054, payout, tx, DungeonLetterFunction);
-            else
-                mail.QueueTemplateLocked(dividendRoles[i], dividendKey, 1100, payout, tx, SourceName(row));
+            var (template, source) = DividendLetter(row);
+            mail.QueueTemplateLocked(dividendRoles[i], dividendKey, template, payout, tx, source);
         }
     }
 
@@ -96,8 +88,28 @@ public sealed partial class AuctionService
     /// a lot does not keep which realm it came from, so the realm's own function (61/62) cannot be named.</summary>
     internal const int DungeonLetterFunction = DungeonFunction;
 
-    private string SourceName(AuctionStore.Item row) => data.Row("AuctionTabConfig", row.SrcType) is { } tab
-        ? data.TextOf(tab, "_iName") : row.Type.ToString();
+    /// <summary>
+    /// A dividend letter and the one integer its decoder reads:
+    /// - 1054 (LC_DAL_Mail._decodeGetDungeonAuctionBonus) names a FunctionConfig row: 402 "World Auction" for World rows,
+    ///   4 "Auction" for Event rows (no Event function exists), <see cref="DungeonLetterFunction"/> for dungeon rows;
+    /// - 1100 (LC_DAL_Mail._decodeAuctionDividend) names a daily activity, which
+    ///   Lua_CFG_AuctionTabConfig.GetAuctionIdByActivity turns into the name of the tab whose _kDailyActivity holds it:
+    ///   the lot's own tab, by its first activity.
+    /// </summary>
+    private (int Template, long Source) DividendLetter(AuctionStore.Item row) => row.Type switch
+    {
+        AuctionType.World => (1054, 402),
+        AuctionType.Act => (1054, 4),
+        AuctionType.Dungeon => (1054, DungeonLetterFunction),
+        _ => (1100, Data.Config.AuctionTabConfig.Get(data, row.SrcType)?.DailyActivity.FirstOrDefault() ?? 0),
+    };
+
+    /// <summary>The letter of a claimed bonus (key "type:lot id"): its lot's dividend letter, or, for a lot no longer kept,
+    /// 1054 with <see cref="DungeonLetterFunction"/> or 1100 with no activity (the letter then names no tab) (inferred).</summary>
+    private (int Template, long Source) BonusLetter(AuctionStore.Bonus bonus) =>
+        long.TryParse(bonus.Key.AsSpan(bonus.Key.IndexOf(':') + 1), out long id) && store.Get(id) is { } lot
+            ? DividendLetter(lot)
+            : bonus.Guild == 0 ? (1054, DungeonLetterFunction) : (1100, 0);
 
     /// <summary>Commit award, surplus refund, personal history and bonus ledger with the terminal row.</summary>
     // (inferred) A guild-sourced World lot keeps its guild's rule: leaving the guild before settlement forfeits.
@@ -260,10 +272,10 @@ public sealed partial class AuctionService
                     {
                         var transaction = roles.NewTransaction();
                         store.EnlistBonusClaim(s.Role.Id, bonus.Key, transaction);
-                        mail.QueueTemplateLocked(s.Role.Id, $"auction:bonus:{bonus.Key}:{s.Role.Id}",
-                            bonus.Guild == 0 ? 1054 : 1100,
+                        var (template, source) = BonusLetter(bonus);
+                        mail.QueueTemplateLocked(s.Role.Id, $"auction:bonus:{bonus.Key}:{s.Role.Id}", template,
                             [new MailService.Attachment((int)(Data.Config.PublicParams.Of(data).AUCTIONCURRENCY ?? 1), bonus.Amount)], transaction,
-                            bonus.Guild == 0 ? "Dungeon" : "Guild");
+                            source);
                         transaction.WithEscrowEconomy(AuctionIntent("auction/bonus-claim", s.Role.Id, s.Account ?? "",
                                 $"auction/bonus/{s.Role.Id}/{bonus.Key}/claim")
                             .Evidence(new { bonus.Key, bonus.Amount, bonus.Guild, Currency = (Data.Config.PublicParams.Of(data).AUCTIONCURRENCY ?? 1) }));
