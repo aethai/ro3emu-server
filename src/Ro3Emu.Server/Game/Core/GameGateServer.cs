@@ -63,7 +63,8 @@ public sealed class GameGateServer(
                 break;
 
             case ConfirmEncryptKey:
-                channel.EnableConvertor(crypto.OpenSessionKey(EncryptKeyString.Parser.ParseFrom(body.Span), session.HandshakeToken));
+                channel.EnableConvertor(crypto.OpenSessionKey(EncryptKeyString.Parser.ParseFrom(body.Span), session.HandshakeToken),
+                    compression: options.Value.OutboundCompression);
                 await channel.SendAsync(ConfirmEncryptKeyAck, new Phonest.Proto.Void());
                 Log.LogInformation("GameGate: {Remote} encrypted session up", channel.Remote);
                 break;

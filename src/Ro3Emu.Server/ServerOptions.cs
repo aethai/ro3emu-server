@@ -85,6 +85,13 @@ public sealed class ServerOptions
     public bool GuildOverheadAllMaps { get; set; }
 
     /// <summary>
+    /// The zlib level of everything the gates send. Fastest by default: on the test server (60 fighters, 2.12) it took
+    /// 17% less process CPU than Optimal for 16% more outbound traffic, the game loop unchanged (the deflate runs on the
+    /// connections' writers). A host that pays for its traffic sets Optimal or SmallestSize; the client inflates any level.
+    /// </summary>
+    public System.IO.Compression.CompressionLevel OutboundCompression { get; set; } = System.IO.Compression.CompressionLevel.Fastest;
+
+    /// <summary>
     /// The HP and SP a player meditating out of combat (emote 10001) recovers per tick, in percent of its normal recovery.
     /// 100, the original, by default: the client gives meditation no recovery of its own (#633), so anything above is the
     /// server's choice. Accepted from 100 to 1000.

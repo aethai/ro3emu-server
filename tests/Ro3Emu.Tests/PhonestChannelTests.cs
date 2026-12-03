@@ -125,7 +125,7 @@ public sealed class PhonestChannelTests : IAsyncLifetime
     {
         await using var channel = new PhonestChannel(_server, NullLogger.Instance);
         var key = new byte[20];
-        var peer = new StreamConvertor(key);
+        var peer = new StreamConvertor(key, System.IO.Compression.CompressionLevel.SmallestSize); // the sender picks its level
         // 12 MiB of valid frames in one small write (under one 16 KB read): even if TCP splits it once, one of the
         // reads passes the 4 MiB limit.
         var frame = Frame(1, 1024 * 1024 - 2);

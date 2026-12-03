@@ -25,6 +25,22 @@ public sealed class StreamConvertorTests
         Assert.Equal(frames.SelectMany(f => f), received.SelectMany(r => r));
     }
 
+    [Theory]
+    [InlineData(System.IO.Compression.CompressionLevel.Fastest)]
+    [InlineData(System.IO.Compression.CompressionLevel.Optimal)]
+    [InlineData(System.IO.Compression.CompressionLevel.SmallestSize)]
+    [InlineData(System.IO.Compression.CompressionLevel.NoCompression)]
+    public void EveryOutboundLevelInflatesOnThePeer(System.IO.Compression.CompressionLevel level)
+    {
+        // ServerOptions.OutboundCompression: the peer inflates whatever level the server deflates at.
+        var key = Enumerable.Range(1, 20).Select(i => (byte)i).ToArray();
+        var server = new StreamConvertor(key, level);
+        var client = new StreamConvertor(key);
+        var random = new Random(11);
+        var frames = Enumerable.Range(0, 50).Select(i => { var b = new byte[random.Next(1, 5000)]; random.NextBytes(b); if (i % 2 == 0) Array.Fill(b, (byte)i); return b; }).ToList();
+        Assert.Equal(frames.SelectMany(f => f), frames.SelectMany(f => client.ConvertInput(server.ConvertOutput(f))));
+    }
+
     [Fact]
     public void OutboundFramesReuseTheirBuffers()
     {
