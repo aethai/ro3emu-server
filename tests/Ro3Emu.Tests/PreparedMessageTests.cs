@@ -55,6 +55,25 @@ public sealed class PreparedMessageTests
         Assert.Equal(message.CalculateSize(), bodyLength);
     }
 
+    [Fact]
+    public void AMessageWithoutTheSpanWriterIsFramedAsBefore()
+    {
+        var inner = new EntityMessage { Parameters = ByteString.CopyFrom([1, 2, 3, 200]) };
+        var plain = new StreamOnlyMessage(inner);
+
+        Assert.Equal(BuildOld(31048, inner.ToByteArray()), EntityFrame.Build(31048, plain, out int bodyLength));
+        Assert.Equal(inner.CalculateSize(), bodyLength);
+    }
+
+    /// <summary>An IMessage that only writes to a CodedOutputStream (no IBufferMessage).</summary>
+    private sealed class StreamOnlyMessage(EntityMessage inner) : IMessage
+    {
+        public Google.Protobuf.Reflection.MessageDescriptor Descriptor => EntityMessage.Descriptor;
+        public int CalculateSize() => inner.CalculateSize();
+        public void MergeFrom(CodedInputStream input) => throw new NotSupportedException();
+        public void WriteTo(CodedOutputStream output) => inner.WriteTo(output);
+    }
+
     private static byte[] BuildOld(uint msgId, byte[] body)
     {
         var parameters = new byte[4 + body.Length];
