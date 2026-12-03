@@ -242,10 +242,11 @@ public sealed partial class StallsService
         WeekMoney = new LongLongPair { Key = WeekStart() }, CurTax = new LongLongPair { Key = TaxRate(0) },
     };
 
-    private DBStallsInfo Metadata(MarketTransaction tx, long owner)
+    private DBStallsInfo Metadata(MarketTransaction tx, long owner, long? week = null)
     {
+        long current = week ?? WeekStart();
         var info = tx.LoadBlob(owner, "stalls_info") is { } blob ? DBStallsInfo.Parser.ParseFrom(blob) : NewMetadata();
-        if (info.WeekMoney == null || info.WeekMoney.Key != WeekStart()) info.WeekMoney = new LongLongPair { Key = WeekStart() };
+        if (info.WeekMoney == null || info.WeekMoney.Key != current) info.WeekMoney = new LongLongPair { Key = current };
         info.CurTax = new LongLongPair { Key = TaxRate(info.WeekMoney.Value) };
         return info;
     }

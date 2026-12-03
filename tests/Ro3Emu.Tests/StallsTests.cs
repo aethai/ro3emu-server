@@ -266,6 +266,45 @@ public sealed partial class StallsTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task AnOfflineStallsTaxIsReadOncePerWeekNotEverySecond()
+    {
+        // Two minutes before Monday 00:00 UTC, the stalls' weekly boundary.
+        var now = _clock.GetUtcNow();
+        var monday = new DateTimeOffset(now.UtcDateTime.Date.AddDays(7 - ((int)now.UtcDateTime.DayOfWeek + 6) % 7), TimeSpan.Zero);
+        _clock.Advance(monday - TimeSpan.FromMinutes(2) - now);
+        long sellerId;
+        await using (var seller = await InWorld("Seller"))
+        {
+            await Ready(seller);
+            await Gm(seller, "!item 1000100 3");
+            Assert.Equal(0, (await Open(seller, Offer(Items(seller).Single(i => i.Entry == 1000100).Guid))).Result);
+            sellerId = Id(seller);
+        }
+        // Offline on the server too: an attached seller's saved data is served from its login snapshot, not read.
+        var until = DateTime.UtcNow + Wait;
+        while (Service<AccountStore>().Snapshots.IsInstalled(sellerId))
+        {
+            Assert.True(DateTime.UtcNow < until, "the seller's logout never finished");
+            await SettleStalls();
+        }
+        await SettleStalls(); // the offline stall's first check this week
+        var accounts = Service<AccountStore>();
+        int reads = 0;
+        accounts.ReadSyncObserved = (label, onLoop) => { if (onLoop && label == "role/capture-blob") Interlocked.Increment(ref reads); };
+        try
+        {
+            for (int second = 0; second < 3; second++) await SettleStalls();
+            Assert.Equal(0, Volatile.Read(ref reads)); // nothing changes for an idle stall within the week
+            _clock.Advance(TimeSpan.FromMinutes(3));
+            await SettleStalls();
+            Assert.Equal(1, Volatile.Read(ref reads)); // a new week: the owner's saved sales are read again
+            for (int second = 0; second < 3; second++) await SettleStalls();
+            Assert.Equal(1, Volatile.Read(ref reads));
+        }
+        finally { accounts.ReadSyncObserved = null; }
+    }
+
+    [ClientDataFact]
     public async Task RestartRestoresOfflinePlayerStallOnItsOpeningLine()
     {
         long sellerId;
