@@ -170,24 +170,11 @@ public sealed partial class CombatEffectsService
         IEnumerable<WorldUnit> candidates = dash is { } bounded
             ? map.Near(action.Origin.X, action.Origin.Z, bounded.Bound + MapInstance.CellSize)
             : map.Near(center.X, center.Z, (radiusOverride ?? AreaBound(row)) + MapInstance.CellSize);
-        // The row's selectors decide by race alone here, so each race is read once per cast, not once per candidate.
-        ulong known = 0, hostile = 0;
-        bool HostileRace(int race)
-        {
-            if (race is < 0 or > 63) return Relation(row, false, race: race);
-            ulong bit = 1UL << race;
-            if ((known & bit) == 0) { known |= bit; if (Relation(row, false, race: race)) hostile |= bit; }
-            return (hostile & bit) != 0;
-        }
-        var hits = new List<(float Distance, long Uid, MonsterUnit Unit)>();
+        if (max <= 0) return []; // Take(max) read no candidate
+        var hits = new AreaHits(race => Relation(row, false, race: race));
         foreach (var unit in candidates)
-            if (unit is MonsterUnit m && m.Hp > 0 && CanHitMonster(s, m) && HostileRace(m.Template.Race) && InShape(m))
-                hits.Add((Distance(center, m.Pos), m.Uid, m));
-        // Nearest first, then by uid: the order OrderBy(distance).ThenBy(uid) gave.
-        hits.Sort(static (a, b) => a.Distance.CompareTo(b.Distance) is var c and not 0 ? c : a.Uid.CompareTo(b.Uid));
-        var result = new List<MonsterUnit>(Math.Min(max, hits.Count));
-        for (int i = 0; i < hits.Count && i < max; i++) result.Add(hits[i].Unit);
-        return result;
+            if (unit is MonsterUnit m && m.Hp > 0 && CanHitMonster(s, m) && hits.Hostile(m.Template.Race) && InShape(m)) hits.Add(Distance(center, m.Pos), m);
+        return hits.Nearest(max);
     }
 
     /// <summary>A radius around the area's center that holds every shape <see cref="SkillAreaContains"/> accepts: the
@@ -998,19 +985,12 @@ public sealed partial class CombatEffectsService
     /// reference NPCs; Hunter trap NPCs match their localized skill names. Timing/limits below are inferred from the
     /// corresponding descriptions and _kLogicData, documented per family in docs/systems/skills-rest.md.
     /// </summary>
-    /// <summary>The scripts <see cref="CreateSkillObjectAsync"/> turns into a field, trap or summon; any other creates
-    /// nothing. Keep it in step with that switch.</summary>
-    private static bool MayCreateObject(string script) => script is "Fire_Wall" or "Quagmire" or "Fire_Pillar" or "Meteor_Storm"
-        or "Lord_of_Vermilion" or "Lord_of_Vermilion_BD" or "Storm_Gust" or "Magnus_Exorcismus" or "Magnus_ExorcismusBD" or "Sanctuary"
-        or "ZhongLiYuanYe" or "Safety_Wall" or "Pneuma" or "LandMine" or "ClaymoreTrap" or "FreezingTrap" or "BlastMine"
-        || script.Contains("Summon", StringComparison.OrdinalIgnoreCase);
-
     private async Task<bool> CreateSkillObjectAsync(GameSession s, ActiveSkillCast action)
     {
         if (!CurrentCastMap(s, action)) return true;
         var row = action.Row;
         string script = Script(row);
-        if (!MayCreateObject(script)) return false; // most casts: the reads below are for the scripts the switch names
+        if (!AreaHits.MayCreateObject(script)) return false; // most casts: the reads below are for the scripts the switch names
         var logic = Numbers(row, "_kLogicData");
         int npc = 0, duration = 0, interval = 1000, protection = 0, charges = 0, waves = -1, touches = -1, atOnce = 0;
         var described = new SkillConfig(row).DescData;
