@@ -156,10 +156,15 @@ public sealed partial class WildAfkService : IGameTicker
         HashSet<GameSession>? targets = null;
         foreach (var unit in _world.UnitsIn(scene))
             if (unit is MonsterUnit { Dead: false, Returning: false, Target: GameSession target } m && m.WorldScene == scene
-                && Data.Config.NPCConfig.Get(_data, m.Template.NpcId) is { NPCSubType: 3 or 4 })
+                && IsMvp(m.Template.NpcId))
                 (targets ??= []).Add(target);
         return _mvpTargets[scene] = targets ?? _noMvpTargets;
     }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> _mvpNpcs = new();
+
+    private bool IsMvp(int npcId) => _mvpNpcs.TryGetValue(npcId, out bool mvp) ? mvp
+        : _mvpNpcs.GetOrAdd(npcId, Data.Config.NPCConfig.Get(_data, npcId) is { NPCSubType: 3 or 4 });
 
     private long Epoch(long nowMs)
     {

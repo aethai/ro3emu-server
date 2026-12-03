@@ -131,6 +131,17 @@ public sealed partial class SkillService
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, IReadOnlyDictionary<int, int>> _replacements = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, IReadOnlyList<(int Group, int Career)>> _trees = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, HashSet<int>> _treeGroups = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, int[]> _earnedBy = new();
+
+    /// <summary>The skill points a rank's job levels give (JobLvConfig _iSkillPoint, row rank * 100 + level): [n] is the
+    /// sum of levels 1 to n, up to the first level without a row (100 at most).</summary>
+    private int[] EarnedBy(int rank) => _earnedBy.TryGetValue(rank, out var known) ? known : _earnedBy.GetOrAdd(rank, r =>
+    {
+        var sums = new List<int> { 0 };
+        for (int lv = 1; lv <= 100 && _data.Row("JobLvConfig", r * 100L + lv) is { } row; lv++)
+            sums.Add(sums[^1] + (int)GameData.Int(row, "_iSkillPoint"));
+        return [.. sums];
+    });
 
     private IReadOnlyDictionary<int, int> Replacements(int career) => _replacements.GetOrAdd(career, c => _data.Row("JobConfig", c) is { } row
         ? GameData.Pairs(row, "_kSkillReplace").ToDictionary(p => (int)p.Id, p => (int)p.Value)
@@ -178,14 +189,8 @@ public sealed partial class SkillService
         int currentRank = Rank(p.Career);
         for (int rank = 1; rank <= currentRank; rank++)
         {
-            int earned = 0;
-            for (int lv = 1; lv <= 100; lv++)
-            {
-                if (rank == currentRank && lv > p.JobLevel) break;
-                if (_data.Row("JobLvConfig", rank * 100L + lv) is not { } row) break;
-                earned += (int)GameData.Int(row, "_iSkillPoint");
-            }
-            points[rank] = earned;
+            var earnedBy = EarnedBy(rank);
+            points[rank] = earnedBy[Math.Clamp(rank == currentRank ? p.JobLevel : 100, 0, earnedBy.Length - 1)];
         }
         foreach (var (group, career) in Tree(p.Career))
         {
