@@ -229,6 +229,10 @@ public sealed class ServerOptions
     /// write transaction that every other save waits behind.</summary>
     public int WriterCacheMegabytes { get; set; } = 256;
 
+    /// <summary>Where SQLite's WAL checkpoints run (inferred, server tuning): Background (default) on their own thread, so no
+    /// save waits for one; Writer inside the writer's commits, SQLite's own way (every 1000 WAL pages).</summary>
+    public WalCheckpointMode WalCheckpoint { get; set; } = WalCheckpointMode.Background;
+
     /// <summary>Every this many minutes the server log gets where the game loop spent its time (LoopProfileLog; 0 off).</summary>
     public int LoopProfileLogMinutes { get; set; } = 10;
 
@@ -627,6 +631,13 @@ public sealed class UpdateOptions
     /// <summary>The release folder the server runs from (the one with server/ and RO3Emu). Empty: the folder above
     /// the server's own executable when it is a release's.</summary>
     public string? InstallDir { get; set; }
+}
+
+/// <summary>Where SQLite's WAL checkpoints run (<see cref="ServerOptions.WalCheckpoint"/>).</summary>
+public enum WalCheckpointMode
+{
+    Background,
+    Writer,
 }
 
 /// <summary>

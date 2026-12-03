@@ -160,18 +160,24 @@ public sealed partial class DbWriter : IDisposable
                 full.ExecuteNonQuery();
             }
             _metrics.WriterThread(Environment.CurrentManagedThreadId);
-            while (true)
+            StartCheckpoints(db);
+            try
             {
-                Job first;
-                lock (_gate)
+                while (true)
                 {
-                    while (Idle && !_stopping) Monitor.Wait(_gate);
-                    if (Idle) break;
-                    first = NextJob();
-                    _active = first;
+                    Job first;
+                    lock (_gate)
+                    {
+                        while (Idle && !_stopping) Monitor.Wait(_gate);
+                        if (Idle) break;
+                        first = NextJob();
+                        _active = first;
+                    }
+                    WriterCheckpointWork(db);
+                    RunGroup(db, first);
                 }
-                RunGroup(db, first);
             }
+            finally { StopCheckpoints(); }
         }
         catch (Exception error)
         {
@@ -326,6 +332,7 @@ public sealed partial class DbWriter : IDisposable
         {
             BeforeGroupCommitForTest?.Invoke();
             tx.Commit();
+            CountGroupCommit();
             _metrics.WriterCommitted(executed);
             return (null, false);
         }

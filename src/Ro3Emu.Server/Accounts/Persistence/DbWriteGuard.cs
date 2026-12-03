@@ -8,11 +8,12 @@ namespace Ro3Emu.Server.Accounts.Persistence;
 /// <summary>
 /// D1: every realm connection has explicit access. The native authorizer denies writes from read handles
 /// and from a writer borrowed on another thread. It is active in Release as well as Debug.
-/// Account bootstrap is private and ends before the store can be used; backups target a different file.
+/// Account bootstrap is private and ends before the store can be used; backups target a different file. The checkpoint
+/// connection (DbWriter.Checkpoint) may run a PASSIVE wal_checkpoint and nothing else that writes.
 /// </summary>
 internal static class DbWriteGuard
 {
-    private enum Access { Read, Writer, Bootstrap, Backup }
+    private enum Access { Read, Writer, Bootstrap, Backup, Checkpoint }
     private sealed class State(DbAccessMetrics metrics, Access access, string source)
     {
         internal readonly DbAccessMetrics Metrics = metrics;
@@ -31,6 +32,8 @@ internal static class DbWriteGuard
         Attach(db, new(metrics, Access.Read, source));
     internal static void AttachWriter(SqliteConnection db, DbAccessMetrics metrics) =>
         Attach(db, new(metrics, Access.Writer, "writer/startup"));
+    internal static void AttachCheckpoint(SqliteConnection db, DbAccessMetrics metrics) =>
+        Attach(db, new(metrics, Access.Checkpoint, "writer/checkpoint"));
     internal static void AttachBootstrap(SqliteConnection db, DbAccessMetrics metrics) =>
         Attach(db, new(metrics, Access.Bootstrap, "account/bootstrap"));
     internal static void AttachBackup(SqliteConnection db, DbAccessMetrics metrics, string realmPath)
@@ -93,16 +96,24 @@ internal static class DbWriteGuard
                 or >= raw.SQLITE_DROP_INDEX and <= raw.SQLITE_INSERT
                 or raw.SQLITE_UPDATE or raw.SQLITE_ATTACH or raw.SQLITE_DETACH or raw.SQLITE_ALTER_TABLE
                 or raw.SQLITE_REINDEX or raw.SQLITE_ANALYZE or raw.SQLITE_CREATE_VTABLE or raw.SQLITE_DROP_VTABLE;
+            bool checkpoint = false;
             if (action == raw.SQLITE_PRAGMA)
             {
                 string pragma = first.utf8_to_string() ?? "";
-                write = pragma.Equals("wal_checkpoint", StringComparison.OrdinalIgnoreCase)
+                bool walCheckpoint = pragma.Equals("wal_checkpoint", StringComparison.OrdinalIgnoreCase);
+                checkpoint = walCheckpoint && string.Equals(second.utf8_to_string(), "PASSIVE", StringComparison.OrdinalIgnoreCase);
+                write = walCheckpoint
                     || pragma.Equals("optimize", StringComparison.OrdinalIgnoreCase)
                     || pragma.Equals("incremental_vacuum", StringComparison.OrdinalIgnoreCase)
                     || second.utf8_to_string() is not null && !ReadArgumentPragmas.Contains(pragma);
             }
             if (!write) return raw.SQLITE_OK;
             int thread = Environment.CurrentManagedThreadId;
+            if (state.Mode == Access.Checkpoint && !checkpoint)
+            {
+                state.Metrics.WriteDenied(state.Source, action, first.utf8_to_string() ?? "", thread);
+                return raw.SQLITE_DENY;
+            }
             if (state.Mode == Access.Writer && action is raw.SQLITE_INSERT or raw.SQLITE_UPDATE or raw.SQLITE_DELETE
                 && (first.utf8_to_string() is "role" or "item") && !state.RoleWriteAuthorized)
             {
@@ -111,7 +122,10 @@ internal static class DbWriteGuard
             }
             if (state.Mode != Access.Read && state.Thread == thread)
             {
-                state.Metrics.WriteAuthorized(state.Mode == Access.Writer, state.Mode == Access.Bootstrap, state.Source, thread);
+                state.Metrics.WriteAuthorized(state.Mode switch
+                {
+                    Access.Writer => "writer", Access.Bootstrap => "bootstrap", Access.Checkpoint => "checkpoint", _ => "backup",
+                }, state.Source, thread);
                 return raw.SQLITE_OK;
             }
             state.Metrics.WriteDenied(state.Source, action, first.utf8_to_string() ?? "", thread);

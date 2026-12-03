@@ -89,6 +89,12 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
 - **Writer cache:** the database writer keeps a 256 MB SQLite page cache (`Ro3Emu__WriterCacheMegabytes`). On a realm of
   several GB a smaller one misses on the receipt, ledger and item indexes, and every miss is a disk read inside a write
   that other saves wait behind. `/ro3emu/metrics` shows where the writer spends its time (`database.routedAccess.writerByLabel`).
+- **WAL checkpoints:** SQLite copies its write-ahead log into the database file in checkpoints. By default
+  (`Ro3Emu__WalCheckpoint=Background`) a thread of its own does this every second, so no save waits for one; the writer
+  only copies the last few pages when the log needs to start over. `Writer` puts them back inside the saves, SQLite's own
+  way (every 1000 pages). `database.checkpoint` in `/ro3emu/metrics` shows their time and how far behind they are; the log
+  warns when more than 256 MB stays uncopied (a long backup copy holds it, or the disk is slower than the writes), and
+  if the checkpoint thread fails the writer goes back to SQLite's own checkpoints.
 - **Loop profile in the log:** every 10 minutes (`Ro3Emu__LoopProfileLogMinutes`, `0` off) the server logs where the game
   loop spent that interval: busy share, tick p50/p99, overruns, CPU, gen2 GC and memory, then the tickers, messages and
   work items (await continuations and posted work, by the method they run) that took the most loop time, and the loop's

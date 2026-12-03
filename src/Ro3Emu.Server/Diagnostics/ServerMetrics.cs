@@ -171,6 +171,20 @@ public sealed class ServerMetrics : IDisposable
     }
     public DatabaseOpenMeasurement MeasureDatabaseOpen() => new(this);
 
+    /// <summary>One background WAL checkpoint (DbWriter.Checkpoint): the WAL frames still uncopied after it, and its time.</summary>
+    public void RecordCheckpoint(long behind, TimeSpan duration)
+    {
+        var e = Current;
+        e.CheckpointMs.Record(duration.TotalMilliseconds);
+        Volatile.Write(ref e.CheckpointBehindFrames, behind);
+        long max;
+        while (behind > (max = Volatile.Read(ref e.CheckpointMaxBehindFrames))
+            && Interlocked.CompareExchange(ref e.CheckpointMaxBehindFrames, behind, max) != max) { }
+    }
+
+    /// <summary>The writer copied the WAL's last frames itself so its next commit starts the WAL over.</summary>
+    public void RecordWriterRewind() => Interlocked.Increment(ref Current.CheckpointWriterRewinds);
+
     public object Snapshot(SessionCensus.Snapshot? census = null, PublicLineManager? publicLines = null)
     {
         var e = Current;
@@ -245,7 +259,13 @@ public sealed class ServerMetrics : IDisposable
                 otherStatements = operations.Where(x => x.Key != "connection/OPEN").Sum(x => x.Value.otherCount),
                 opens = operations.Where(x => x.Key == "connection/OPEN").Sum(x => x.Value.count),
                 loopOpens = operations.Where(x => x.Key == "connection/OPEN").Sum(x => x.Value.loopCount),
-                commitStatementMs = e.CommitStatementMs.Snapshot(), operations, profileErrors = Volatile.Read(ref e.DatabaseProfileErrors),
+                commitStatementMs = e.CommitStatementMs.Snapshot(), operations,
+                checkpoint = new
+                {
+                    ms = e.CheckpointMs.Snapshot(), behindFrames = Volatile.Read(ref e.CheckpointBehindFrames),
+                    maxBehindFrames = Volatile.Read(ref e.CheckpointMaxBehindFrames),
+                    writerRewinds = Volatile.Read(ref e.CheckpointWriterRewinds),
+                }, profileErrors = Volatile.Read(ref e.DatabaseProfileErrors),
                 writeBehindFlushLatency = (double?)null,
                 routedAccess = DbAccess?.Snapshot(),
             },
@@ -314,7 +334,8 @@ public sealed class ServerMetrics : IDisposable
         public long SkippedTicks;
         public readonly FixedHistogram TickDurationMs = new(), CadenceMs = new(), QueueLength = new(), QueueAgeMs = new(),
             ItemDurationMs = new(), ItemsPerTick = new(), TimerLatenessMs = new(), TimerDurationMs = new(), TickerDurationMs = new(),
-            PauseDurationMs = new(), CommitStatementMs = new();
+            PauseDurationMs = new(), CommitStatementMs = new(), CheckpointMs = new();
+        public long CheckpointBehindFrames, CheckpointMaxBehindFrames, CheckpointWriterRewinds;
         public readonly ConcurrentDictionary<uint, InboundMetrics> Inbound = new();
         public readonly ConcurrentDictionary<uint, OutboundMetrics> Outbound = new();
         public readonly ConcurrentDictionary<string, DatabaseMetrics> Database = new();

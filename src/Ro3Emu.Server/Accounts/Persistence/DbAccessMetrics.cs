@@ -11,7 +11,7 @@ public sealed class DbAccessMetrics
         _readerCompleted, _readerFailed, _readerRefused, _legacySync, _legacyLoopSync, _legacyBlockedTicks,
         _legacyLoopBlockedTicks, _writerStopTimedOut, _readerStopTimedOut,
         _legacyWriterSync, _legacyWriterLoopSync, _legacyWriterBlockedTicks, _legacyWriterLoopBlockedTicks;
-    private long _writerAuthorizations, _bootstrapAuthorizations, _backupAuthorizations, _nonWriterWriteAttempts, _writeGuardErrors;
+    private long _writerAuthorizations, _bootstrapAuthorizations, _backupAuthorizations, _checkpointAuthorizations, _nonWriterWriteAttempts, _writeGuardErrors;
     private readonly object _denialGate = new();
     private readonly Queue<object> _writeDenials = new();
     private readonly Dictionary<(string Access, string Source, int Thread), long> _writeOrigins = [];
@@ -81,14 +81,16 @@ public sealed class DbAccessMetrics
     }
     internal void ReaderRefused() => Interlocked.Increment(ref _readerRefused);
     internal void WriterThread(int id) => Volatile.Write(ref _writerThreadId, id);
-    internal void WriteAuthorized(bool writer, bool bootstrap, string source, int thread)
+    /// <param name="access">writer, bootstrap, backup or checkpoint (DbWriteGuard).</param>
+    internal void WriteAuthorized(string access, string source, int thread)
     {
-        if (writer) Interlocked.Increment(ref _writerAuthorizations);
-        else if (bootstrap) Interlocked.Increment(ref _bootstrapAuthorizations);
+        if (access == "writer") Interlocked.Increment(ref _writerAuthorizations);
+        else if (access == "bootstrap") Interlocked.Increment(ref _bootstrapAuthorizations);
+        else if (access == "checkpoint") Interlocked.Increment(ref _checkpointAuthorizations);
         else Interlocked.Increment(ref _backupAuthorizations);
         lock (_denialGate)
         {
-            var key = (writer ? "writer" : bootstrap ? "bootstrap" : "backup", source, thread);
+            var key = (access, source, thread);
             if (_writeOrigins.TryGetValue(key, out long count)) _writeOrigins[key] = count + 1;
             else if (_writeOrigins.Count < 128) _writeOrigins.Add(key, 1);
             else _unlistedWriteOrigins++;
@@ -154,6 +156,7 @@ public sealed class DbAccessMetrics
         writerWriteAuthorizations = Interlocked.Read(ref _writerAuthorizations),
         bootstrapWriteAuthorizations = Interlocked.Read(ref _bootstrapAuthorizations),
         backupWriteAuthorizations = Interlocked.Read(ref _backupAuthorizations),
+        checkpointWriteAuthorizations = Interlocked.Read(ref _checkpointAuthorizations),
         nonWriterWriteAttempts = Interlocked.Read(ref _nonWriterWriteAttempts),
         writeGuardErrors = Interlocked.Read(ref _writeGuardErrors),
         writeDenials = WriteDenials(),

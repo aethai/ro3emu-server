@@ -102,6 +102,10 @@ public static class ServerHost
             && !Enum.GetNames<System.IO.Compression.CompressionLevel>().Contains(level.Trim(), StringComparer.OrdinalIgnoreCase))
             throw new ArgumentOutOfRangeException(nameof(configuration), options.OutboundCompression,
                 "Ro3Emu:OutboundCompression must be Fastest, Optimal, SmallestSize or NoCompression.");
+        if (!Enum.IsDefined(options.WalCheckpoint) || configuration["Ro3Emu:WalCheckpoint"] is { Length: > 0 } walMode
+            && !Enum.GetNames<WalCheckpointMode>().Contains(walMode.Trim(), StringComparer.OrdinalIgnoreCase))
+            throw new ArgumentOutOfRangeException(nameof(configuration), options.WalCheckpoint,
+                "Ro3Emu:WalCheckpoint must be Background or Writer.");
         if (options.ShutdownDrainSeconds is < 5 or > 3600)
             throw new ArgumentOutOfRangeException(nameof(configuration), options.ShutdownDrainSeconds,
                 "Ro3Emu:ShutdownDrainSeconds must be from 5 to 3600.");
