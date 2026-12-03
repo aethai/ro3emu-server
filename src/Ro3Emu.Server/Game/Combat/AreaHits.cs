@@ -22,6 +22,7 @@ internal sealed class AreaHits(Func<int, bool> hostileRace)
 
     internal List<MonsterUnit> Nearest(int max)
     {
+        if (max <= 0) return [];
         _hits.Sort(static (a, b) => a.Distance.CompareTo(b.Distance) is var c and not 0 ? c
             : a.Uid.CompareTo(b.Uid) is var u and not 0 ? u : a.Index.CompareTo(b.Index));
         var result = new List<MonsterUnit>(Math.Min(max, _hits.Count));
