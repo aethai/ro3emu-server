@@ -725,7 +725,17 @@ public sealed partial class AchievementService : IGameTicker
             if (!Ready(s)) return;
             var next = s.Activities.Achievements!.Clone();
             long now = NowMs;
-            if (RollLoginDay(next, s.Activities.AchievementRuntime!, now)) SaveRuntime(s);
+            // A 05:00 boundary rolls every online role's login day at once: written without the loop waiting on it, on a
+            // copy that becomes the session's only once stored (a failed write leaves the day to the next probe).
+            var current = s.Activities.AchievementRuntime!;
+            var runtime = new RuntimeState { Version = current.Version, LastLoginDay = current.LastLoginDay };
+            if (s.Role is { } role && RollLoginDay(next, runtime, now))
+            {
+                await _roles.SaveAchievementRuntimeAsync(role.Id, JsonSerializer.SerializeToUtf8Bytes(runtime));
+                if (!Ready(s)) return;
+                s.Activities.AchievementRuntime = runtime;
+            }
+            if (!Ready(s)) return;
             EvaluateSnapshots(s, next, now);
             await CommitProgressAsync(s, next);
         }, "achievement day", discarded: () => _recheckQueued.Remove(s));

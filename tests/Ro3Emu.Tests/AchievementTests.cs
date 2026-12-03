@@ -234,6 +234,39 @@ public sealed class AchievementTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task ALoginDayCountedInPlayIsSavedWithoutTheLoopWaiting()
+    {
+        await using var alice = await InWorld("Alice");
+        long role = (long)alice.Self!.Uuid;
+        await Full(alice);
+        var accounts = Service<AccountStore>();
+        var loopWrites = new List<string>();
+        long counted = 0;
+        var s = Session("Alice");
+        // In play across 05:00, stored and live: the last counted login day is yesterday's. Every online role rolls at once.
+        await Service<GameLoop>().InvokeAsync(() => Service<Ro3Emu.Server.Game.Ownership.OwnerRegistry>().RunSessionAsync(
+            "achievement login day fixture", [Ro3Emu.Server.Game.Ownership.ReservationKey.Role(role)], s, () =>
+        {
+            var runtime = s.Activities.AchievementRuntime!;
+            runtime.LastLoginDay -= 86400;
+            counted = runtime.LastLoginDay;
+            Service<RoleStore>().SaveAchievementRuntime(role, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(runtime));
+            accounts.WriteSyncPlanObserved = (plan, onLoop) =>
+            {
+                if (onLoop && plan is Ro3Emu.Server.Accounts.Persistence.RoleBlobWritePlan { Column: "achievement_runtime" })
+                    lock (loopWrites) loopWrites.Add("achievement_runtime");
+            };
+            return Task.CompletedTask;
+        }));
+        try { await Until("Alice", x => x.Activities.AchievementRuntime!.LastLoginDay > counted, "login day counted in play"); }
+        finally { accounts.WriteSyncPlanObserved = null; }
+        Assert.Empty(loopWrites);
+        var stored = System.Text.Json.JsonSerializer.Deserialize<AchievementService.RuntimeState>(
+            Service<RoleStore>().LoadAchievementRuntime(role)!)!;
+        Assert.True(stored.LastLoginDay > counted);
+    }
+
+    [ClientDataFact]
     public async Task StateSurvivesReconnectAndRelogAndALoginDayCountsOnce()
     {
         long role;

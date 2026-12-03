@@ -62,6 +62,8 @@ public sealed partial class WildAfkService : IGameTicker
         [JsonIgnore] public long KillSettlingUntilMs { get; set; }
         /// <summary>A daily reset will write the whole state: no lazy write starts until it commits or rolls back.</summary>
         [JsonIgnore] public long ResetHoldUntilMs { get; set; }
+        /// <summary>A durable checkpoint is committing: no lazy write starts until it ends (it would race its revision).</summary>
+        [JsonIgnore] public bool CheckpointInFlight { get; set; }
         /// <summary>The 5035 body this session last synced; an identical one is not diffed again.</summary>
         [JsonIgnore] public byte[]? SyncedInfo { get; set; }
         [JsonIgnore] public SemaphoreSlim Gate { get; } = new(1, 1);
@@ -303,7 +305,10 @@ public sealed partial class WildAfkService : IGameTicker
         // clock. Durable: the daily reset, the end of Bonus Time, and leaving the world (publish false); toggles and snapshots
         // save on their own.
         bool exhausted = running && !info.IsHighMagnification;
-        Save(s, lazy: publish && !reset && !exhausted);
+        // The daily reset and the end of Bonus Time are durable before they are shown, but the loop does not wait on
+        // SQLite for them: every online player crosses 05:00 at once. Leaving the world stays a synchronous barrier.
+        if (publish && (reset || exhausted)) await CheckpointAsync(s, state);
+        else Save(s, lazy: publish);
         if (!publish) return; // Disconnected sockets must not interrupt durable accounting or world cleanup.
         if (consumed > 0) await _tasks.OnBonusTimeConsumedAsync(s, consumed); // Connect target 106014
         // (inferred) The [106901] quests (500130 [106901,3600], 386060 [106901,300]) need and show whole minutes. Settling
@@ -360,13 +365,18 @@ public sealed partial class WildAfkService : IGameTicker
         long version = _lazySave.Version(s), capturedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         var save = _roles.NewTransaction();
         save.RoleBlob(role.Id, "wild_afk", bytes);
-        await _roles.CommitAsync(save, "role/wild-afk", _ =>
+        state.CheckpointInFlight = true;
+        try
         {
-            if (!Owns(s, state)) return;
-            state.Persisted = bytes;
-            state.LazyMarked = null;
-            _lazySave.PersistedUpTo(s, version, capturedAt);
-        });
+            await _roles.CommitAsync(save, "role/wild-afk", _ =>
+            {
+                if (!Owns(s, state)) return;
+                state.Persisted = bytes;
+                state.LazyMarked = null;
+                _lazySave.PersistedUpTo(s, version, capturedAt);
+            });
+        }
+        finally { state.CheckpointInFlight = false; }
     }
 
     /// <summary>(inferred; server tuning) How long a daily reset may hold the lazy clock writes if it never ends.</summary>

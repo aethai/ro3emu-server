@@ -1093,6 +1093,47 @@ public sealed class WildAfkTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task TheAfkClockResettingThePeriodWritesNothingOnTheLoopAndKeepsAnActiveClockRunning()
+    {
+        await using var bot = await InWorld();
+        await Eligible(bot);
+        await Warp(bot, 10111);
+        await Auto(bot, true);
+        await Kill(bot);
+        await Query(bot);
+        var accounts = Service<AccountStore>();
+        var loopWrites = new List<string>();
+        long boundary = 0;
+        bool running = false;
+        // The AFK clock's own reconcile crosses 05:00 (it runs the daily reset first), under one reservation so no ticker
+        // resets the period in between, and observed only after the fixture's own writes.
+        await OnOwnedLoop(bot, "AFK reconcile across the boundary", async s =>
+        {
+            (_, boundary) = SetYesterdayPeriod(s, liveness: 0);
+            var afk = s.Activities.WildAfk!;
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            afk.Info.IsHighMagnification = true;
+            afk.Info.IsSuspended = false;
+            afk.AccountedAtMs = now;
+            afk.LastKillAtMs = now;
+            accounts.WriteSyncPlanObserved = (plan, onLoop) =>
+            {
+                if (onLoop && plan is Ro3Emu.Server.Accounts.Persistence.RoleBlobWritePlan { Column: "wild_afk" or "achievement_runtime" } blob)
+                    lock (loopWrites) loopWrites.Add(blob.Column);
+            };
+            try { await Service<WildAfkService>().ReconcileAsync(s); }
+            finally { accounts.WriteSyncPlanObserved = null; }
+            running = s.Activities.WildAfk!.Info is { IsHighMagnification: true, IsSuspended: false };
+        });
+        Assert.Empty(loopWrites);
+        Assert.True(running); // still farming: the new day's clock runs
+        var stored = StoredAfk((long)bot.Self!.Uuid);
+        Assert.Equal(boundary, stored.DailyEpoch);
+        Assert.True(stored.Info.IsHighMagnification);
+        Assert.False(stored.Info.IsSuspended);
+    }
+
+    [ClientDataFact]
     public async Task DailyQuestResetCannotReplayYesterdayBeforeAfkTickerRestores()
     {
         await using var bot = await InWorld();
