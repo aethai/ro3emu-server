@@ -1049,7 +1049,6 @@ public sealed class WildAfkTests : IAsyncLifetime
     {
         await using var bot = await InWorld();
         await Eligible(bot);
-        var (old, boundary) = await YesterdayPeriod(bot, liveness: 0);
         var s = Session(bot);
         long role = (long)bot.Self!.Uuid;
         var lazy = Service<Ro3Emu.Server.Game.Persistence.WildAfkPersistence>();
@@ -1057,6 +1056,7 @@ public sealed class WildAfkTests : IAsyncLifetime
         var loop = Service<GameLoop>();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Installed before the period moves back: whichever reconcile resets it first (a periodic one may) is held.
         accounts.BeforeOwnedCommitForTest = label =>
         {
             if (label != "economy/cd13e/daily-reset") return Task.CompletedTask;
@@ -1065,6 +1065,7 @@ public sealed class WildAfkTests : IAsyncLifetime
         };
         try
         {
+            var (old, boundary) = await YesterdayPeriod(bot, liveness: 0);
             var reset = OnLoop(() => Service<DailyActivityService>().ReconcileAsync(s));
             await entered.Task.WaitAsync(Wait);
             // A due, dirty clock while the reset's commit is held: the ticker must not capture and write it now.

@@ -271,6 +271,7 @@ public sealed partial class WildAfkService : IGameTicker
         // Settle the old day's eligible interval before adding the new allowance, even if the loop crossed 05:00.
         bool reset = Epoch(now) > state.DailyEpoch;
         if (reset && publish && s.Activities.DailyReady) await _daily.ReconcileAsync(s);
+        info = state.Info; // a committed daily reset installed the new day's info (PlanDailyRollover); running stays as it was
         if (reset && running) ConsumeUntil(state, Math.Min(now, Epoch(now) * 1000));
         if (reset && !publish && PendingDailyAward(state, s.Activities.Daily, s.Tasks, s.Activities.DailyRows))
         {
@@ -325,18 +326,26 @@ public sealed partial class WildAfkService : IGameTicker
         // No lazy write starts until the reset commits or rolls back (or the bound passes), and one already submitted
         // settles first, so neither the checkpoint below nor the reset has to overtake it with a synchronous write.
         state.ResetHoldUntilMs = Now + ResetHoldMs;
-        for (int round = 0; round < 3 && _lazySave.InFlight(s); round++)
-            try { await _lazySave.WhenSettled(s).WaitAsync(SettleLimit); }
-            catch (TimeoutException) { break; }
-        if (!Owns(s, state)) return true;
-        if (state.Info.IsHighMagnification && !state.Info.IsSuspended && state.AccountedAtMs < boundary * 1000)
-            ConsumeUntil(state, boundary * 1000);
-        // The old period's durable checkpoint, before the award that may depend on it (3600 s used): written without the
-        // loop waiting on it. Every online player resets at once, and a synchronous write each stalled the loop.
-        await CheckpointAsync(s, state);
-        if (PendingDailyAward(state, s.Activities.Daily, s.Tasks, s.Activities.DailyRows)) await _tasks.SettleOwnerProgressCoreAsync(s);
-        if (!Owns(s, state)) return true;
-        if (!PendingDailyAward(state, s.Activities.Daily, s.Tasks, s.Activities.DailyRows)) return true;
+        try
+        {
+            for (int round = 0; round < 3 && _lazySave.InFlight(s); round++)
+                try { await _lazySave.WhenSettled(s).WaitAsync(SettleLimit); }
+                catch (TimeoutException) { break; }
+            if (!Owns(s, state)) return true;
+            if (state.Info.IsHighMagnification && !state.Info.IsSuspended && state.AccountedAtMs < boundary * 1000)
+                ConsumeUntil(state, boundary * 1000);
+            // The old period's durable checkpoint, before the award that may depend on it (3600 s used): written without the
+            // loop waiting on it. Every online player resets at once, and a synchronous write each stalled the loop.
+            await CheckpointAsync(s, state);
+            if (PendingDailyAward(state, s.Activities.Daily, s.Tasks, s.Activities.DailyRows)) await _tasks.SettleOwnerProgressCoreAsync(s);
+            if (!Owns(s, state)) return true;
+            if (!PendingDailyAward(state, s.Activities.Daily, s.Tasks, s.Activities.DailyRows)) return true;
+        }
+        catch
+        {
+            state.ResetHoldUntilMs = 0; // no reset follows a failed settlement: the lazy part may write again
+            throw;
+        }
         state.ResetHoldUntilMs = 0;
         return false;
     }
