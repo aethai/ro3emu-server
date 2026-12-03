@@ -18,7 +18,7 @@ public class JsonFieldsTests
         {
             json.Append(row == 0 ? "{" : ",{");
             int fields = row == 2 ? 30 : 20;
-            for (int i = 0; i < fields; i++) json.Append($"\"_f{i}\":{row * 100 + i},");
+            for (int i = 0; i < fields; i++) json.Append(System.Globalization.CultureInfo.InvariantCulture, $"\"_f{i}\":{row * 100 + i},");
             json.Append("\"_f3\":\"dup\",\"_\\u0065sc\":7,\"_nested\":{\"_f1\":-1}}");
         }
         json.Append(']');
@@ -93,16 +93,19 @@ public class JsonFieldsTests
     {
         // A row with a lone surrogate escape among its names, and a lone surrogate asked of an ordinary row.
         var fields = string.Join(',', Enumerable.Range(0, 20).Select(i => $"\"f{i}\":{i}"));
-        using var document = JsonDocument.Parse($$"""[{"�":0,{{fields}},"good":1},{{{fields}}}]""");
+        // The raw string keeps the six characters \uD800: a JSON escape that decodes to no valid UTF-16 name.
+        using var document = JsonDocument.Parse($$"""[{"\uD800":0,{{fields}},"good":1},{{{fields}}}]""");
         JsonFields.Register(document);
         var rows = document.RootElement.EnumerateArray().ToArray();
+        var lone = new string((char)0xD800, 1);
         for (int read = 0; read < JsonFields.ReadsBeforeIndex + 2; read++)
         {
             AssertSame(rows[0], "good");
             AssertSame(rows[1], "f7");
-            var expected = Record.Exception(() => rows[1].TryGetProperty("�", out _));
-            var actual = Record.Exception(() => rows[1].TryGetField("�", out _));
-            Assert.Equal(expected?.GetType(), actual?.GetType());
+            var expected = Record.Exception(() => rows[1].TryGetProperty(lone, out _));
+            var actual = Record.Exception(() => rows[1].TryGetField(lone, out _));
+            Assert.IsAssignableFrom<ArgumentException>(expected);
+            Assert.Equal(expected.GetType(), actual?.GetType());
         }
     }
 

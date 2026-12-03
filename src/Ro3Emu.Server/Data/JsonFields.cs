@@ -59,28 +59,38 @@ public static class JsonFields
     {
         ArgumentNullException.ThrowIfNull(propertyName);
         if (Enabled && obj.ValueKind == JsonValueKind.Object && Parent(ref obj) is { } document
-            && Indexed.TryGetValue(document, out var rows) && rows.Of(obj, Index(ref obj)) is { } slots
-            && slots.TryGet(propertyName, out value))
-            return true;
+            && Indexed.TryGetValue(document, out var rows) && rows.Of(obj, Index(ref obj)) is { } slots)
+        {
+            if (slots.TryGet(propertyName, out value)) return true;
+            // Every name of an indexed row decoded, so TryGetProperty would miss too, unless the asked name holds a
+            // surrogate: an unpaired one throws there, and that is left to it.
+            if (!propertyName.AsSpan().ContainsAnyInRange((char)0xD800, (char)0xDFFF)) return false;
+        }
         return obj.TryGetProperty(propertyName, out value);
     }
 
     // The root's children are the rows (or groups of rows, Grouped tables); the root itself is never read by field.
     private static bool HasWideRow(JsonElement root)
     {
-        var children = root.ValueKind switch
+        if (root.ValueKind == JsonValueKind.Object)
         {
-            JsonValueKind.Object => root.EnumerateObject().Select(p => p.Value),
-            JsonValueKind.Array => root.EnumerateArray(),
-            _ => [],
-        };
-        foreach (var child in children)
-        {
-            if (child.ValueKind == JsonValueKind.Object && child.GetPropertyCount() >= MinProperties) return true;
-            if (child.ValueKind == JsonValueKind.Array)
-                foreach (var row in child.EnumerateArray())
-                    if (row.ValueKind == JsonValueKind.Object && row.GetPropertyCount() >= MinProperties) return true;
+            foreach (var child in root.EnumerateObject())
+                if (IsOrHoldsWideRow(child.Value)) return true;
         }
+        else if (root.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var child in root.EnumerateArray())
+                if (IsOrHoldsWideRow(child)) return true;
+        }
+        return false;
+    }
+
+    private static bool IsOrHoldsWideRow(JsonElement child)
+    {
+        if (child.ValueKind == JsonValueKind.Object) return child.GetPropertyCount() >= MinProperties;
+        if (child.ValueKind != JsonValueKind.Array) return false;
+        foreach (var row in child.EnumerateArray())
+            if (row.ValueKind == JsonValueKind.Object && row.GetPropertyCount() >= MinProperties) return true;
         return false;
     }
 
@@ -108,7 +118,7 @@ public static class JsonFields
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool ProbeCore()
     {
-        var json = "{" + string.Join(',', Enumerable.Range(0, MinProperties).Select(i => $"\"f{i}\":{i}")) + "}";
+        var json = "{" + string.Join(',', Enumerable.Range(0, MinProperties).Select(i => FormattableString.Invariant($"\"f{i}\":{i}"))) + "}";
         using var document = JsonDocument.Parse($$"""{"a":{{json}},"b":{{json.Replace("\"f1\":1", "\"f1\":-1")}}}""");
         var root = document.RootElement;
         JsonElement a = root.GetProperty("a"), b = root.GetProperty("b"), again = root.GetProperty("a");
@@ -128,7 +138,7 @@ public static class JsonFields
         /// <summary>The object's index once it is built (null: not read often enough yet, or scanned for good).</summary>
         internal Slots? Of(JsonElement obj, int position)
         {
-            var state = _rows.GetOrAdd(position, static _ => new RowState());
+            if (!_rows.TryGetValue(position, out var state)) state = _rows.GetOrAdd(position, static _ => new RowState());
             if (Volatile.Read(ref state.Slots) is { } slots) return slots;
             if (state.ScanOnly || Interlocked.Increment(ref state.Reads) < readsBeforeIndex) return null;
             slots = Build(obj);
@@ -172,7 +182,7 @@ public static class JsonFields
     private sealed class RowState
     {
         internal int Reads;
-        internal bool ScanOnly;
+        internal volatile bool ScanOnly;
         internal Slots? Slots;
     }
 
