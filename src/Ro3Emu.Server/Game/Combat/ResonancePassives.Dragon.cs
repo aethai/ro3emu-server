@@ -17,16 +17,16 @@ public sealed partial class ResonancePassives
     private const int DragonTransformation = 1133001; // BuffConfig "Dragon Transformation": sets 11302 to mode 1
     // BuffConfig "Reset Rift Impact CD": _iSync 1, its _kStartEffect fx_buff_dragonreturn2_s1 and start audio; no _iTime.
     private const int ResetRiftImpactCd = 1133401, ResetShownMs = 1000;
-    private const int SlashingStrikeFloors = 5; // BuffConfig "Slashing Strike Floors" 1133301 _iMaxStack
+    // BuffConfig "Slashing Strike Floors" 1133301: _iMaxStack 5, _iStackType 6, no _iTime, so it lasts until spent.
+    private const int SlashingStrikeFloorsBuff = 1133301, SlashingStrikeFloors = 5, FloorsShownMs = 86_400_000;
     private const int NoteMark = 1133901, NoteMarkGroup = 11339; // BuffConfig "Note Mark@{1}": _iLevel 1-5, one row a stack
     private const int UltimateSpearsMode = 1134503; // BuffConfig "Hundred Spear Mode@{1}": sets 11310 to mode 4 (UltimateSpears)
     private const int UltimateMode = 4;
     private const int DoubleVolumeBuff = 1134401; // BuffConfig: [11310, 29, 1, 11000], _kDescData 5 like Furious Storm's
 
-    /// <summary>One Dragon Form's Return of the Demon King: the Slashing Strike floors and whether it reset Rift Impact.</summary>
+    /// <summary>One Dragon Form's Return of the Demon King: whether it reset Rift Impact.</summary>
     private sealed class DragonForm
     {
-        public int Floors;
         public bool Reset;
     }
 
@@ -71,18 +71,35 @@ public sealed partial class ResonancePassives
     /// <summary>
     /// Return of the Demon King: "While in the [Dragon Form] state, each HIT on an enemy with [Cleaving Slash] has a Chance
     /// to reset [Sky-Rending Impact]'s cooldown. The Chance increases with each skill cast. This can only trigger once per
-    /// [Dragon Form]." No row has the chance. Each Cleaving Slash adds a Slashing Strike floor (its _iMaxStack 5) and
-    /// each hit rolls a fifth per floor (inferred).
+    /// [Dragon Form]." No row has the chance. Each Cleaving Slash in the form adds a Slashing Strike floor (BuffConfig
+    /// 1133301, shown to the player) and each hit rolls a fifth per floor (inferred). The floors buff has no _iTime, so the
+    /// floors carry over to the next Dragon Form and are spent by the reset (inferred). A hit rolls only while Rift Impact
+    /// is cooling down, so the one reset of a form is never spent on a skill that is already ready (inferred).
     /// </summary>
     private async Task DemonKingAsync(GameSession s, int struck)
     {
         if (s.Role is not { } role || !_dragonForms.TryGetValue(s, out var form) || form.Reset) return;
-        form.Floors = Math.Min(SlashingStrikeFloors, form.Floors + 1);
-        long chance = 10000L * form.Floors / SlashingStrikeFloors;
+        int floors = Math.Min(SlashingStrikeFloors, Floors(s) + 1);
+        await _buffs.SetPileCountAsync(s, SlashingStrikeFloorsBuff, FloorsShownMs, role.Id, floors);
+        if (!CoolingDown(s, RiftImpact)) return;
+        long chance = 10000L * floors / SlashingStrikeFloors;
         for (int i = 0; i < struck && !form.Reset; i++) form.Reset = _combat.Rolls.Proc(10000) < chance;
         if (!form.Reset) return;
+        foreach (var spent in s.Buffs.Where(b => b.ConfigId == SlashingStrikeFloorsBuff).ToArray()) await _buffs.RemoveAsync(s, spent);
         await CombatService.ResetCooldownAsync(s, RiftImpact);
         await _buffs.AddAsync(s, ResetRiftImpactCd, ResetShownMs, role.Id);
+    }
+
+    /// <summary>The Slashing Strike floors the player holds: the live floors buff's stacks.</summary>
+    private int Floors(GameSession s) =>
+        s.Buffs.FirstOrDefault(b => b.ConfigId == SlashingStrikeFloorsBuff && b.ExpireMs > _loop.NowMs)?.PileCount ?? 0;
+
+    /// <summary>Whether a skill group has a running cooldown, in any of its modes (what ResetCooldownAsync clears).</summary>
+    private static bool CoolingDown(GameSession s, int group)
+    {
+        long now = s.NowMs;
+        return (s.Combat.SkillCds.TryGetValue(group, out long end) && end > now)
+            || s.Combat.SkillModeCds.Any(c => c.Key.Group == group && c.Value > now);
     }
 
     /// <summary>Beat Bounce: "After using [Sonic Burst], you gain Musical Note for ${1} seconds." A new Note Mark starts at
