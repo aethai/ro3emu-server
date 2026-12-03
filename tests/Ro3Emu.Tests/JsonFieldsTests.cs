@@ -23,7 +23,7 @@ public class JsonFieldsTests
         }
         json.Append(']');
         using var document = JsonDocument.Parse(json.ToString());
-        JsonFields.Register(document);
+        JsonFields.Register(document, readsBeforeIndex: 1);
         var rows = document.RootElement.EnumerateArray().ToArray();
         string[] names = ["_f0", "_f1", "_f3", "_f19", "_f25", "_esc", "_nested", "_missing", "_F1", ""];
 
@@ -46,6 +46,14 @@ public class JsonFieldsTests
         using var unregistered = JsonDocument.Parse(wide);
         AssertSame(unregistered.RootElement, "k39");
 
+        // Many rows of few fields: the root is wide, no row is.
+        var narrowTable = "{" + string.Join(',', Enumerable.Range(0, 40).Select(i => $"\"{i}\":{{\"_iID\":{i},\"_kDes\":\"x\"}}")) + "}";
+        using var narrow = JsonDocument.Parse(narrowTable);
+        JsonFields.Register(narrow);
+        Assert.False(JsonFields.Indexes(narrow));
+        AssertSame(narrow.RootElement.GetProperty("7"), "_kDes");
+
+        Assert.Throws<ArgumentNullException>(() => default(JsonElement).TryGetField(null!, out _));
         using var array = JsonDocument.Parse("[1,2]");
         JsonFields.Register(array);
         Assert.Throws<InvalidOperationException>(() => array.RootElement.TryGetField("a", out _));
@@ -55,11 +63,21 @@ public class JsonFieldsTests
     [Fact]
     public void ManyShapesAndRowsBuiltAtRunTimeReadAsBefore()
     {
+        // A wide row read first, then a row whose fields are its prefix: the shorter one has no fields of the wider.
+        var wide = "{" + string.Join(',', Enumerable.Range(0, 30).Select(i => $"\"p{i}\":{i}")) + "}";
+        var prefix = "{" + string.Join(',', Enumerable.Range(0, 20).Select(i => $"\"p{i}\":{-i}")) + "}";
+        using var pair = JsonDocument.Parse($"[{wide},{prefix}]");
+        JsonFields.Register(pair, readsBeforeIndex: 1);
+        Assert.True(JsonFields.Indexes(pair));
+        foreach (var row in pair.RootElement.EnumerateArray())
+            foreach (var name in new[] { "p0", "p19", "p20", "p29" })
+                AssertSame(row, name);
+
         // Twelve shapes (more than are kept), read in turn: each row still reads its own fields.
         var rows = Enumerable.Range(0, 12).Select(s =>
             "{" + string.Join(',', Enumerable.Range(0, 16 + s).Select(i => $"\"s{(i + s) % (16 + s)}\":{s * 1000 + i}")) + "}");
         using var document = JsonDocument.Parse("[" + string.Join(',', rows) + "]");
-        JsonFields.Register(document);
+        JsonFields.Register(document, readsBeforeIndex: 1);
         for (int pass = 0; pass < 2; pass++)
             foreach (var row in document.RootElement.EnumerateArray())
                 foreach (var name in new[] { "s0", "s5", "s15", "s20", "s27", "x" })
@@ -68,6 +86,24 @@ public class JsonFieldsTests
         var built = JsonFields.Kept(JsonSerializer.SerializeToElement(
             Enumerable.Range(0, 20).ToDictionary(i => $"_k{i}", i => i * 3)));
         foreach (var name in new[] { "_k0", "_k19", "_k20" }) AssertSame(built, name);
+    }
+
+    [Fact]
+    public void NamesThatDoNotDecodeReadAsBefore()
+    {
+        // A row with a lone surrogate escape among its names, and a lone surrogate asked of an ordinary row.
+        var fields = string.Join(',', Enumerable.Range(0, 20).Select(i => $"\"f{i}\":{i}"));
+        using var document = JsonDocument.Parse($$"""[{"�":0,{{fields}},"good":1},{{{fields}}}]""");
+        JsonFields.Register(document);
+        var rows = document.RootElement.EnumerateArray().ToArray();
+        for (int read = 0; read < JsonFields.ReadsBeforeIndex + 2; read++)
+        {
+            AssertSame(rows[0], "good");
+            AssertSame(rows[1], "f7");
+            var expected = Record.Exception(() => rows[1].TryGetProperty("�", out _));
+            var actual = Record.Exception(() => rows[1].TryGetField("�", out _));
+            Assert.Equal(expected?.GetType(), actual?.GetType());
+        }
     }
 
     private static void AssertSame(JsonElement obj, string name)

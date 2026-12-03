@@ -9,15 +9,20 @@ namespace Ro3Emu.Server.Data;
 /// Field reads on the wide rows of the client's tables (SkillConfig 110 fields, NPCConfig 114, ItemConfig 79).
 /// <see cref="JsonElement.TryGetProperty(string, out JsonElement)"/> transcodes the name and scans the object's
 /// properties one by one: about 0.7 us a read on those rows, 13% of the game loop's time. The rows of a registered
-/// document (a config table: loaded once, never disposed) get an index on their first read instead: their values by
-/// position, and a shape (name to position) shared by the rows that have the same fields in the same order. A read
-/// gives what TryGetProperty gives, the last of duplicate names included; anything else (another document, a small
-/// object, a runtime without the fields below) is read by TryGetProperty.
+/// document (a config table: loaded once, never disposed) that are read again and again get an index: their values by
+/// position, and a shape (name to position) shared by the rows that have the same fields in the same order. A row is
+/// indexed on its <see cref="ReadsBeforeIndex"/>th read, so a scan of a whole table (once, to build a lookup) indexes
+/// nothing. A found field is what TryGetProperty finds, the last of duplicate names included; a name the index lacks,
+/// another document, a small object, a row whose names do not decode and a runtime without the fields below are read
+/// by TryGetProperty.
 /// </summary>
 public static class JsonFields
 {
     /// <summary>Below this many properties the scan is about as fast as the index.</summary>
     internal const int MinProperties = 16;
+
+    /// <summary>A row is indexed on this read; the reads before scan.</summary>
+    internal const int ReadsBeforeIndex = 8;
 
     /// <summary>Shapes kept per document; a table with more (PublicParamConfig) builds the extra ones per row.</summary>
     private const int ShapesKept = 8;
@@ -29,43 +34,54 @@ public static class JsonFields
     /// <summary>Whether this runtime's JsonElement has the fields the index identifies a row by.</summary>
     internal static bool Enabled { get; } = Probe();
 
-    /// <summary>Indexes a document that is never disposed and lives as long as its readers, when it has an object
-    /// wide enough to gain: the root (a skill template) or a row under it (a config table).</summary>
-    internal static void Register(JsonDocument document)
+    /// <summary>Indexes a table document (rows under the root, or groups of rows) that is never disposed and lives as
+    /// long as its readers, when a row is wide enough to gain.</summary>
+    internal static void Register(JsonDocument document, int readsBeforeIndex = ReadsBeforeIndex)
     {
-        if (Enabled && HasWideObject(document.RootElement)) Indexed.TryAdd(document, new Rows());
+        if (Enabled && HasWideRow(document.RootElement)) Indexed.TryAdd(document, new Rows(readsBeforeIndex));
     }
+
+    /// <summary>Whether the document is indexed (for tests).</summary>
+    internal static bool Indexes(JsonDocument document) => Indexed.TryGetValue(document, out _);
 
     /// <summary>Indexes the document of a row built at run time and kept for many reads (a skill row with its
     /// modifiers applied, <see cref="Game.SkillParameterRules"/>).</summary>
     internal static JsonElement Kept(JsonElement row)
     {
         if (Enabled && row.ValueKind == JsonValueKind.Object && Parent(ref row) is { } document
-            && row.EnumerateObject().Count() >= MinProperties)
-            Indexed.TryAdd(document, new Rows());
+            && row.GetPropertyCount() >= MinProperties)
+            Indexed.TryAdd(document, new Rows(ReadsBeforeIndex));
         return row;
     }
 
     /// <summary>TryGetProperty, through the index when the object has one.</summary>
-    public static bool TryGetField(this JsonElement obj, string name, out JsonElement value)
+    public static bool TryGetField(this JsonElement obj, string propertyName, out JsonElement value)
     {
-        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(propertyName);
         if (Enabled && obj.ValueKind == JsonValueKind.Object && Parent(ref obj) is { } document
-            && Indexed.TryGetValue(document, out var rows) && rows.Of(obj, Index(ref obj)) is { } slots)
-            return slots.TryGet(name, out value);
-        return obj.TryGetProperty(name, out value);
+            && Indexed.TryGetValue(document, out var rows) && rows.Of(obj, Index(ref obj)) is { } slots
+            && slots.TryGet(propertyName, out value))
+            return true;
+        return obj.TryGetProperty(propertyName, out value);
     }
 
-    private static bool HasWideObject(JsonElement root)
+    // The root's children are the rows (or groups of rows, Grouped tables); the root itself is never read by field.
+    private static bool HasWideRow(JsonElement root)
     {
-        if (root.ValueKind == JsonValueKind.Object && root.EnumerateObject().Count() >= MinProperties) return true;
-        var rows = root.ValueKind switch
+        var children = root.ValueKind switch
         {
             JsonValueKind.Object => root.EnumerateObject().Select(p => p.Value),
             JsonValueKind.Array => root.EnumerateArray(),
             _ => [],
         };
-        return rows.Any(r => r.ValueKind == JsonValueKind.Object && r.EnumerateObject().Count() >= MinProperties);
+        foreach (var child in children)
+        {
+            if (child.ValueKind == JsonValueKind.Object && child.GetPropertyCount() >= MinProperties) return true;
+            if (child.ValueKind == JsonValueKind.Array)
+                foreach (var row in child.EnumerateArray())
+                    if (row.ValueKind == JsonValueKind.Object && row.GetPropertyCount() >= MinProperties) return true;
+        }
+        return false;
     }
 
     // JsonElement is its document and the position of its token in the document's metadata (System.Text.Json since
@@ -99,30 +115,45 @@ public static class JsonFields
         if (!ReferenceEquals(Parent(ref root), document) || !ReferenceEquals(Parent(ref a), document)
             || Index(ref a) != Index(ref again) || Index(ref a) == Index(ref b) || Index(ref root) == Index(ref a))
             return false;
-        var rows = new Rows();
+        var rows = new Rows(1);
         return rows.Of(a, Index(ref a)) is { } sa && sa.TryGet("f1", out var va) && va.GetInt32() == 1
             && rows.Of(b, Index(ref b)) is { } sb && sb.TryGet("f1", out var vb) && vb.GetInt32() == -1;
     }
 
-    private sealed class Rows
+    private sealed class Rows(int readsBeforeIndex)
     {
-        private readonly ConcurrentDictionary<int, Slots?> _rows = new();
+        private readonly ConcurrentDictionary<int, RowState> _rows = new();
         private Shape[] _shapes = [];
 
-        /// <summary>The object's index, built on its first read (null: small enough to scan).</summary>
-        internal Slots? Of(JsonElement obj, int position) =>
-            _rows.TryGetValue(position, out var known) ? known : _rows.GetOrAdd(position, Build(obj));
+        /// <summary>The object's index once it is built (null: not read often enough yet, or scanned for good).</summary>
+        internal Slots? Of(JsonElement obj, int position)
+        {
+            var state = _rows.GetOrAdd(position, static _ => new RowState());
+            if (Volatile.Read(ref state.Slots) is { } slots) return slots;
+            if (state.ScanOnly || Interlocked.Increment(ref state.Reads) < readsBeforeIndex) return null;
+            slots = Build(obj);
+            if (slots == null) state.ScanOnly = true;
+            else Volatile.Write(ref state.Slots, slots); // two threads may both build: either index is the same
+            return slots;
+        }
 
         private Slots? Build(JsonElement obj)
         {
+            if (obj.GetPropertyCount() < MinProperties) return null;
             var names = new List<string>();
             var values = new List<JsonElement>();
-            foreach (var property in obj.EnumerateObject())
+            try
             {
-                names.Add(property.Name);
-                values.Add(property.Value);
+                foreach (var property in obj.EnumerateObject())
+                {
+                    names.Add(property.Name);
+                    values.Add(property.Value);
+                }
             }
-            if (names.Count < MinProperties) return null;
+            catch (Exception e) when (e is InvalidOperationException or ArgumentException)
+            {
+                return null; // a name that does not decode (a lone surrogate escape): TryGetProperty reads this row
+            }
             return new Slots(ShapeOf(names), [.. values]);
         }
 
@@ -136,6 +167,13 @@ public static class JsonFields
             if (kept.Length < ShapesKept) Volatile.Write(ref _shapes, [.. kept, made]); // a racing writer may drop one
             return made;
         }
+    }
+
+    private sealed class RowState
+    {
+        internal int Reads;
+        internal bool ScanOnly;
+        internal Slots? Slots;
     }
 
     private sealed class Shape
