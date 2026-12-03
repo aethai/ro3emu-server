@@ -142,7 +142,11 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
     private async Task EndIfReservationReleasedAsync(long lot)
     {
         AuctionStore.Item? ended = null;
-        using (var scope = await EnterAuctionAsync("auction/reservation-released", () => RowKeys(store.Get(lot))))
+        Ownership.LegacyOwnerScope admitted;
+        // A member's role handing over refuses new work: the early end is skipped, and the lot still ends at its time.
+        try { admitted = await EnterAuctionAsync("auction/reservation-released", () => RowKeys(store.Get(lot))); }
+        catch (OperationCanceledException) { return; }
+        using (var scope = admitted)
         {
             var row = store.Get(lot);
             if (row is not { Type: AuctionType.Dungeon, State: AuctionState.Bidding or AuctionState.Public, GiveUp.Count: > 0 }
