@@ -452,13 +452,17 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
         if (!CanPresent()) return Task.CompletedTask;
         if (Owners?.Current?.Notices is { } notices)
         {
-            notices.Add(this, () => SendEntityFrameAsync(msgId, frame, bodyLength));
+            DeferEntityFrame(notices, msgId, frame, bodyLength);
             return Task.CompletedTask;
         }
         Diagnostics.MessageCoverage.Outbound(msgId);
         using var measurement = Channel.Metrics?.Outgoing(msgId, bodyLength);
         return Channel.SendFrameAsync(frame);
     }
+
+    // As DeferPrepared: the closure lives here so that the common path does not allocate it on every send.
+    private void DeferEntityFrame(Ownership.OwnerNotices notices, uint msgId, byte[] frame, int bodyLength) =>
+        notices.Add(this, () => SendEntityFrameAsync(msgId, frame, bodyLength));
 
     /// <summary>Creates the client-side entity ("ClientAccount" before role select, "ClientAvatar" after).</summary>
     public Task CreateChannelEntityAsync(string type, string entityId, long channelId, byte[]? reconnectInfo = null)
