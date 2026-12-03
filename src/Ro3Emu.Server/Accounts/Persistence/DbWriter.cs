@@ -12,6 +12,11 @@ public sealed partial class DbWriter : IDisposable
     public const int MaxDurableJobs = 1024, MaxDurableBytes = 4 * 1024 * 1024, MaxLazyBytes = 4 * 1024 * 1024;
     private const int MaxLazyJobs = 1024;
     private readonly object _gate = new();
+    // Plans whose own statements ran in a committed transaction (not a replay of their receipt): only such a commit may
+    // write the bytes it declared through to the role snapshot. Weak: a plan is forgotten with its caller.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<DbPlan, object> _ranStatements = [];
+    private static readonly object Ran = new();
+    internal bool RanStatements(DbPlan plan) => _ranStatements.TryGetValue(plan, out _);
     private readonly Queue<Job> _durable = new(), _lazy = new(), _background = new();
     private readonly Thread _thread;
     private readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -247,7 +252,7 @@ public sealed partial class DbWriter : IDisposable
         public readonly Job Job = job;
         public object? Result;
         public Exception? Error;
-        public bool ReplayValidated, Executed;
+        public bool ReplayValidated, Executed, RanStatements;
         public List<WrittenCache>? AfterJob;
     }
 
@@ -298,7 +303,10 @@ public sealed partial class DbWriter : IDisposable
         // (RoleSnapshots.EndSave) must already count a later job of the group that wrote the same part.
         if (groupError == null)
             foreach (var pending in group)
+            {
                 if (pending.Error == null && pending.Job.Plan.RoleWrites.Count != 0) InvalidateCommitted(pending.Job.Plan);
+                if (pending.Error == null && pending.RanStatements) _ranStatements.AddOrUpdate(pending.Job.Plan, Ran);
+            }
         foreach (var pending in group) Finish(db, pending, groupError);
         if (groupError != null && (commitFailed || IsTerminalStorageError(groupError)))
         {
@@ -396,6 +404,7 @@ public sealed partial class DbWriter : IDisposable
             tx.Save(savepoint);
             open = true;
             // An economy envelope replays its own receipt; other owned operations replay the generic one.
+            pending.RanStatements = false;
             bool replay = plan.TryReplay(db, tx, out pending.Result);
             pending.ReplayValidated = true;
             if (!replay
@@ -404,6 +413,7 @@ public sealed partial class DbWriter : IDisposable
             {
                 var deltaRevisions = RevisionStore.Check(db, tx, plan);
                 pending.Result = plan.Execute(db, tx);
+                pending.RanStatements = true;
                 RevisionStore.Bump(db, tx, plan, pending.Result, deltaRevisions);
                 if (plan.OperationId != null && !plan.OwnsOperationReceipt)
                     OperationReceipts.Save(db, tx, plan, pending.Result);

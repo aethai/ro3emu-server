@@ -459,7 +459,7 @@ public sealed class RoleItemPlanBuilder
             throw new NotSupportedException("The economic command has no asynchronous owner adapter.");
         _asyncSubmitted = true;
         var blobSaves = BeginBlobSaves(accounts);
-        bool committed = false;
+        bool writeThrough = false;
         DbPlan submitted;
         object?[] receipts;
         try
@@ -550,9 +550,11 @@ public sealed class RoleItemPlanBuilder
                         _parts[0] is ItemDeltaWritePlan ownedDelta ? ownedDelta.ExpectedReceiptCount : -1, _parts.Count)
                     : await accounts.WriteOwnedAsync<object?[]>(submitted);
             }
-            committed = true;
+            // Only a commit that ran this transaction's statements wrote its declared bytes: a replayed or receipt-resolved
+            // outcome may be older than what SQL holds now, so its bytes are neither cached nor remembered.
+            writeThrough = accounts.RanStatements(submitted);
         }
-        finally { EndBlobSaves(accounts, blobSaves, committed); }
+        finally { EndBlobSaves(accounts, blobSaves, writeThrough); }
         try { Apply(receipts); publish?.Invoke(receipts); }
         catch { accounts.RequireOwnerRecovery(submitted, _economy?.OperationId ?? _economyEnvelope?.OperationId ?? _eventEconomy?.OperationId ?? _escrowEconomy?.OperationId); throw; }
         return receipts;
