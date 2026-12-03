@@ -42,6 +42,18 @@ public sealed class StreamConvertorTests
     }
 
     [Fact]
+    public void TheOutboundLevelIsTheOneAsked()
+    {
+        var key = Enumerable.Range(1, 20).Select(i => (byte)i).ToArray();
+        var frame = Enumerable.Range(0, 20000).Select(i => (byte)(i % 7 == 0 ? i : 1)).ToArray();
+        int Packed(System.IO.Compression.CompressionLevel level) => new StreamConvertor(key, level).ConvertOutput(frame).Length;
+        Assert.True(Packed(System.IO.Compression.CompressionLevel.SmallestSize) < Packed(System.IO.Compression.CompressionLevel.NoCompression) / 4);
+        Assert.Throws<ArgumentOutOfRangeException>(() => Ro3Emu.Server.ServerHost.ResolveOptions(["--Ro3Emu:OutboundCompression=9"]));
+        Assert.Equal(System.IO.Compression.CompressionLevel.Optimal,
+            Ro3Emu.Server.ServerHost.ResolveOptions(["--Ro3Emu:OutboundCompression=Optimal"]).OutboundCompression);
+    }
+
+    [Fact]
     public void OutboundFramesReuseTheirBuffers()
     {
         // Stage G: SharpZipLib rebuilt Huffman trees with fresh int[] arrays on every per-frame flush (7.3 GB a minute

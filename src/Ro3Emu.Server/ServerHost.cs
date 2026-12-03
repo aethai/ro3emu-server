@@ -96,6 +96,10 @@ public static class ServerHost
                 "Ro3Emu:MeditationRecoveryPercent must be from 100 (the original) to 1000.");
         if (options.PetCampAttributes.Values.SelectMany(entries => entries.Values).Any(value => value is < 0 or > 10000))
             throw new ArgumentOutOfRangeException(nameof(configuration), "Ro3Emu:PetCampAttributes takes 0 to 10000 (1/10000) per attribute.");
+        // The binder takes any number ("9" for zlib's top level); ZLibStream would refuse it at every key exchange.
+        if (!Enum.IsDefined(options.OutboundCompression))
+            throw new ArgumentOutOfRangeException(nameof(configuration), options.OutboundCompression,
+                "Ro3Emu:OutboundCompression must be Fastest, Optimal, SmallestSize or NoCompression.");
         if (options.ShutdownDrainSeconds is < 5 or > 3600)
             throw new ArgumentOutOfRangeException(nameof(configuration), options.ShutdownDrainSeconds,
                 "Ro3Emu:ShutdownDrainSeconds must be from 5 to 3600.");
