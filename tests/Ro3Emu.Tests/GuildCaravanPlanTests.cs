@@ -21,17 +21,23 @@ public sealed class GuildCaravanPlanTests
             create.Transaction = tx;
             create.ExecuteNonQuery();
         }
-        foreach (var (role, day) in new[] { (1L, 100L), (2L, 101L), (3L, 99L) })
+        foreach (var (role, day) in new[] { (1L, 100L), (2L, 101L), (3L, 99L), (5L, 0L), (6L, -1L) })
         {
             using var insert = db.CreateCommand();
             insert.Transaction = tx;
             insert.CommandText = "INSERT INTO guild_caravan_member VALUES($role,$state,1)";
             insert.Parameters.AddWithValue("$role", role);
-            insert.Parameters.AddWithValue("$state", JsonSerializer.SerializeToUtf8Bytes(new Saved(day, 7)));
+            // 5: a state without Day, 6: not JSON at all.
+            insert.Parameters.AddWithValue("$state", role switch
+            {
+                5 => "{}"u8.ToArray(),
+                6 => (byte[])[0xFF],
+                _ => JsonSerializer.SerializeToUtf8Bytes(new Saved(day, 7)),
+            });
             insert.ExecuteNonQuery();
         }
         var stale = (List<long>)new CaravanStaleRoleIdsReadPlan(101).Execute(db, tx)!;
-        Assert.Equal([1L, 3L], stale.Order());
+        Assert.Equal([1L, 3L, 5L, 6L], stale.Order());
         var states = (Dictionary<long, Saved>)new CaravanMembersReadPlan<Saved>([2, 3, 4]).Execute(db, tx)!;
         Assert.Equal([2L, 3L], states.Keys.Order());
         Assert.Equal(99, states[3].Day);

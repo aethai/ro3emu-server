@@ -69,7 +69,8 @@ internal sealed class CaravanMembersReadPlan<T>(IEnumerable<long> roleIds) : DbR
     }
 }
 
-/// <summary>The roles whose saved order is of another day: the sweep has nothing to do for the rest.</summary>
+/// <summary>The roles whose saved order is of another day: the sweep has nothing to do for the rest. A row that is not JSON
+/// reads as no day and is listed too, so one bad row fails its own role's read in the sweep, not the whole query.</summary>
 internal sealed class CaravanStaleRoleIdsReadPlan(long day) : DbReadPlan
 {
     internal override int Bytes => 128;
@@ -77,7 +78,8 @@ internal sealed class CaravanStaleRoleIdsReadPlan(long day) : DbReadPlan
     internal override object? Execute(SqliteConnection db, SqliteTransaction tx)
     {
         using var cmd = DbSql.Command(db, tx,
-            "SELECT role_id FROM guild_caravan_member WHERE json_extract(CAST(state AS TEXT),'$.Day') IS NOT $day");
+            "SELECT role_id FROM guild_caravan_member WHERE CASE WHEN json_valid(CAST(state AS TEXT)) " +
+            "THEN json_extract(CAST(state AS TEXT),'$.Day') END IS NOT $day"); // CASE, not OR: SQLite may evaluate both sides
         cmd.Parameters.AddWithValue("$day", day);
         using var reader = cmd.ExecuteReader();
         var ids = new List<long>();
