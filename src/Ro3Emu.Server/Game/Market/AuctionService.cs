@@ -140,6 +140,9 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
         if (row.State == AuctionState.Public) row.State = AuctionState.Bidding;
     }
 
+    private bool MayEndEarly(AuctionStore.Item? row) =>
+        row is { Type: AuctionType.Dungeon, State: AuctionState.Bidding or AuctionState.Public, GiveUp.Count: > 0 } && row.End > Now;
+
     /// <summary>A reservation that paused, was refunded or went to another lot may have been the last thing holding a lot open.</summary>
     private async Task EndIfReservationReleasedAsync(long lot)
     {
@@ -147,12 +150,16 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
         Ownership.LegacyOwnerScope admitted;
         // A member's role handing over refuses new work: the check waits for the next sweep (the lot still ends at its time).
         try { admitted = await EnterAuctionAsync("auction/reservation-released", () => RowKeys(store.Get(lot))); }
-        catch (OperationCanceledException) { _recheckLots.Add(lot); return; }
+        catch (OperationCanceledException)
+        {
+            // Only while an early end can still matter: a role left in recovery refuses until a restart.
+            if (MayEndEarly(store.Get(lot))) _recheckLots.Add(lot);
+            return;
+        }
         using (var scope = admitted)
         {
             var row = store.Get(lot);
-            if (row is not { Type: AuctionType.Dungeon, State: AuctionState.Bidding or AuctionState.Public, GiveUp.Count: > 0 }
-                || row.End <= Now) return;
+            if (row == null || !MayEndEarly(row)) return;
             object prior = LotEvidence(row);
             EndIfEveryonePassed(row, 0);
             if (row.End > Now) return;

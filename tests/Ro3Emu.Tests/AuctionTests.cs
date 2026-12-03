@@ -413,10 +413,16 @@ public sealed partial class AuctionTests : AuctionTestsHost
         Assert.Equal(now + 150, passed.End);
 
         // Bob is gone when the lot opens: his reservation pauses, and Alice has passed, so the lot is over.
-        long bobRole = (long)bob.Self!.Uuid;
-        await bob.DisposeAsync();
-        var owner = await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Service<Ro3Emu.Server.Game.Ownership.OwnerRegistry>().Cached(bobRole)));
-        if (owner?.Detaching is { } handover) await handover.WaitAsync(TimeSpan.FromSeconds(10)); // a handing-over role defers the sweep
+        var sessions = Service<SessionRegistry>();
+        var bobSession = Session(bob);
+        var unregistered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sessions.UnregisteredForTest = current => { if (ReferenceEquals(current, bobSession)) unregistered.TrySetResult(); };
+        try
+        {
+            await bob.DisposeAsync();
+            await unregistered.Task.WaitAsync(TimeSpan.FromSeconds(10)); // the server has seen him go
+        }
+        finally { sessions.UnregisteredForTest = null; }
         clock.Advance(TimeSpan.FromSeconds(31));
         await Service<AuctionService>().ProcessPrebuysAsync(); // pauses the reservation, so the lot ends
         await Service<AuctionService>().ProcessPrebuysAsync(); // and refunds it, with nothing left to bid on
