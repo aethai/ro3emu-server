@@ -6,18 +6,18 @@ namespace Ro3Emu.Server.Game;
 /// <summary>Final attribute values (property data) and the pre-percentage part the client previews from (baseData).</summary>
 public sealed class StatSheet
 {
-    public StatSheet() : this([], []) { }
+    public StatSheet() : this([], new Dictionary<int, long>()) { }
 
-    internal StatSheet(int capacity) : this(new Dictionary<int, long>(capacity), new Dictionary<int, long>(capacity)) { }
-
-    private StatSheet(Dictionary<int, long> data, Dictionary<int, long> @base)
+    internal StatSheet(Dictionary<int, long> data, IReadOnlyDictionary<int, long> @base)
     {
         Data = data;
         Base = @base;
     }
 
     public Dictionary<int, long> Data { get; }
-    public Dictionary<int, long> Base { get; }
+
+    /// <summary>The pre-percentage parts, fixed by <see cref="StatCalculator.Compute"/> and shared by every copy of the sheet.</summary>
+    public IReadOnlyDictionary<int, long> Base { get; }
 
     public long this[int id]
     {
@@ -25,8 +25,8 @@ public sealed class StatSheet
         set => Data[id] = value;
     }
 
-    /// <summary>An independent copy: callers may change what <see cref="CharacterService.Stats"/> hands them.</summary>
-    public StatSheet Clone() => new(new Dictionary<int, long>(Data), new Dictionary<int, long>(Base));
+    /// <summary>A copy with its own <see cref="Data"/>: callers may change what <see cref="CharacterService.Stats"/> hands them.</summary>
+    public StatSheet Clone() => new(new Dictionary<int, long>(Data), Base);
 }
 
 /// <summary>
@@ -41,7 +41,7 @@ public static class StatCalculator
     public static StatSheet Compute(IReadOnlyDictionary<int, double> raw, GameData data)
     {
         var metas = Metas(data);
-        var sheet = new StatSheet(raw.Count + 8);
+        var (values, bases) = (new Dictionary<int, long>(raw.Count + 8), new Dictionary<int, long>(raw.Count + 8));
         var groups = new Dictionary<int, double[]>();
         foreach (var (id, value) in raw)
         {
@@ -49,8 +49,8 @@ public static class StatCalculator
             if (root == 0)
             {
                 // Not part of a group (client-derived values such as 117-119): sent as is.
-                sheet.Data[id] = (long)Math.Round(value);
-                sheet.Base[id] = (long)Math.Floor(value);
+                values[id] = (long)Math.Round(value);
+                bases[id] = (long)Math.Floor(value);
                 continue;
             }
             if (!groups.TryGetValue(root, out var b)) groups[root] = b = new double[7];
@@ -58,18 +58,18 @@ public static class StatCalculator
             if (id != root)
             {
                 // Members (per_atk 1031 ...) travel as their own properties so the client's preview can redo the group.
-                sheet.Data[id] = (long)Math.Floor(value);
-                sheet.Base[id] = (long)Math.Floor(value);
+                values[id] = (long)Math.Floor(value);
+                bases[id] = (long)Math.Floor(value);
             }
         }
         foreach (var (root, b) in groups)
         {
             double final = b[1] * (1 + b[2] + b[6]) * (1 + b[4]) + b[3];
             int dt = metas.TryGetValue(root, out var rootMeta) ? rootMeta.DataType : 0;
-            sheet.Data[root] = dt == 0 ? (long)Math.Ceiling(final - 1e-6) : (long)Math.Round(Unscale(dt, final));
-            sheet.Base[root] = (long)Math.Floor(raw.GetValueOrDefault(root));
+            values[root] = dt == 0 ? (long)Math.Ceiling(final - 1e-6) : (long)Math.Round(Unscale(dt, final));
+            bases[root] = (long)Math.Floor(raw.GetValueOrDefault(root));
         }
-        return sheet;
+        return new StatSheet(values, bases);
     }
 
     /// <summary>One AttributeConfig row as the pipeline reads it: _iPreAttri, _iCalculateType (anything but 1-4 and 6
@@ -77,7 +77,7 @@ public static class StatCalculator
     private readonly record struct Meta(int Root, int Calc, int DataType);
 
     // A stat build computes several sheets and read three fields of every attribute's row each time.
-    private static FrozenDictionary<int, Meta> Metas(GameData data) => data.Derived("StatCalculator.Metas", () =>
+    private static FrozenDictionary<int, Meta> Metas(GameData data) => data.Derived("StatCalculator.Metas", static data =>
     {
         var metas = new Dictionary<int, Meta>();
         foreach (var (key, row) in data.Table("AttributeConfig"))

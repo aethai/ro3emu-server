@@ -23,8 +23,10 @@ public sealed partial class GameData(IOptions<ServerOptions> options, ILogger<Ga
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> _derived = new();
 
     /// <summary>A value computed from the tables once per host (the tables never change after loading), for readers on
-    /// hot paths that would otherwise parse the same rows on every call.</summary>
-    internal T Derived<T>(string key, Func<T> build) where T : class => (T)_derived.GetOrAdd(key, _ => build());
+    /// hot paths that would otherwise parse the same rows on every call. A hit allocates nothing when <paramref name="build"/> is a
+    /// static lambda: it gets the tables as its argument.</summary>
+    internal T Derived<T>(string key, Func<GameData, T> build) where T : class =>
+        (T)(_derived.TryGetValue(key, out var hit) ? hit : _derived.GetOrAdd(key, static (_, s) => s.build(s.self), (self: this, build)));
     private volatile Dictionary<long, string>? _texts;
     private volatile FrozenDictionary<string, Dictionary<string, JsonElement>>? _frozen;
 

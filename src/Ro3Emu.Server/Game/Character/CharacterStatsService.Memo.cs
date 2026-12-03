@@ -176,7 +176,7 @@ public sealed partial class CharacterStatsService
         Environment.FailFast($"Stale stats memo for role {session.Role?.Id} ({session.NowMs - memo.BuiltMs} ms old): " +
             string.Join(", ", differs));
 
-        static bool SameValues(Dictionary<int, long> a, Dictionary<int, long> b) =>
+        static bool SameValues(IReadOnlyDictionary<int, long> a, IReadOnlyDictionary<int, long> b) =>
             a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out long v) && v == kv.Value);
     }
 }

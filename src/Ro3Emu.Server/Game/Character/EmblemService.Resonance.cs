@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Data;
@@ -22,7 +23,7 @@ public sealed partial class EmblemService
 
     /// <summary>Every stage row in table order, parsed once: the stat sheet reads the resonance several times per build,
     /// and walking and parsing the whole table each time was a fifth of building it.</summary>
-    private static MarkStage[] Stages(GameData data) => data.Derived("EmblemMarkStages", () =>
+    private static MarkStage[] Stages(GameData data) => data.Derived("EmblemMarkStages", static data =>
     {
         var stages = new List<MarkStage>();
         foreach (var row in EmblemMarkConfig.All(data))
@@ -59,11 +60,8 @@ public sealed partial class EmblemService
     private static long StagePower(IEnumerable<InvItem> worn, GameData data) =>
         ReachedStages(worn, data).Sum(stage => stage.Power);
 
-    private static IEnumerable<long[]> ResonanceOps(GameSession session, GameData data)
-    {
-        foreach (var stage in ReachedStages(Worn(session), data))
-            foreach (var op in stage.Ops) yield return op;
-    }
+    private static IEnumerable<long[]> ResonanceOps(GameSession session, GameData data) =>
+        ReachedStages(Worn(session), data).SelectMany(stage => stage.Ops);
 
     /// <summary>
     /// SkillInUse (6) of the reached stages: the SkillConfig rows whose _iJob is 0 or in the role's job line, the filter
@@ -73,28 +71,52 @@ public sealed partial class EmblemService
     /// _kAttri applies too, like CombatService.PassiveAttributes (empty in every current row).
     /// Holding the row exactly while the stage is reached is inferred timing.
     /// </summary>
-    internal IEnumerable<int> ResonanceSkills(GameSession session)
+    internal IEnumerable<int> ResonanceSkills(GameSession session) => ResonanceSkills(session, ResonanceOps(session, _data));
+
+    private IEnumerable<int> ResonanceSkills(GameSession session, IEnumerable<long[]> ops)
     {
         if (session.Progress == null) yield break;
-        var line = new HashSet<long>();
-        for (long c = session.Progress.Career; c > 0 && line.Count < 8 && line.Add(c);)
-            c = JobConfig.Get(_data, c)?.ParentId ?? 0;
-        foreach (var op in ResonanceOps(session, _data).Where(op => op.Length >= 2 && op[0] == OpSkillInUse).DistinctBy(op => op[1]))
-            if (SkillConfig.Get(_data, op[1]) is { } row && row.Job is var job && (job == 0 || line.Contains(job)))
+        long[][] held = [.. ops.Where(op => op.Length >= 2 && op[0] == OpSkillInUse).DistinctBy(op => op[1])];
+        if (held.Length == 0) yield break;
+        var line = JobLine(session.Progress.Career, _data);
+        foreach (var op in held)
+            if (HeldSkills(_data).TryGetValue(op[1], out var skill) && (skill.Job == 0 || line.Contains(skill.Job)))
                 yield return (int)op[1];
     }
+
+    /// <summary>A SkillInUse row as the resonance reads it: its _iJob and, for a passive (_iBasicType 0), its _kAttri pairs.</summary>
+    private sealed record HeldSkill(long Job, (long Id, double Value)[] Attri);
+
+    private static Dictionary<long, HeldSkill> HeldSkills(GameData data) => data.Derived("EmblemResonanceSkills", static data =>
+        Stages(data).SelectMany(stage => stage.Ops).Where(op => op.Length >= 2 && op[0] == OpSkillInUse).Select(op => op[1]).Distinct()
+            .Where(id => SkillConfig.Get(data, id) != null).ToDictionary(id => id, id =>
+            {
+                var row = SkillConfig.Get(data, id)!.Value;
+                return new HeldSkill(row.Job, row.BasicType == 0
+                    ? [.. row.Attri.Where(attr => attr.Length >= 2).Select(attr => (attr[0], (double)attr[1]))] : []);
+            }));
+
+    /// <summary>The career and its parents (JobConfig._iParentId), kept per career: every sheet build asks.</summary>
+    private static HashSet<long> JobLine(int career, GameData data) =>
+        data.Derived("EmblemJobLines", static _ => new ConcurrentDictionary<int, HashSet<long>>()).GetOrAdd(career, static (start, data) =>
+        {
+            var line = new HashSet<long>();
+            for (long c = start; c > 0 && line.Count < 8 && line.Add(c);) c = JobConfig.Get(data, c)?.ParentId ?? 0;
+            return line;
+        }, data);
 
     /// <summary>Raw contributions of the resonance: stage _kBasicAttribute, Attr (1) and held SkillInUse rows' _kAttri.</summary>
     private IEnumerable<(long Id, double Value)> ResonanceAttributes(GameSession session)
     {
-        foreach (var stage in ReachedStages(Worn(session), _data))
+        MarkStage[] reached = [.. ReachedStages(Worn(session), _data)]; // one walk over the worn echoes: this runs on every sheet build
+        if (reached.Length == 0) yield break;
+        foreach (var stage in reached)
             foreach (var attr in stage.Basic) yield return attr;
-        foreach (var op in ResonanceOps(session, _data))
+        foreach (var op in reached.SelectMany(stage => stage.Ops))
             if (op.Length == 3 && op[0] == OpAttr) yield return (op[1], op[2]);
-        foreach (int skill in ResonanceSkills(session))
-            if (SkillConfig.Get(_data, skill) is { BasicType: 0 } row)
-                foreach (var attr in row.Attri)
-                    if (attr.Length >= 2) yield return (attr[0], attr[1]);
+        foreach (int skill in ResonanceSkills(session, reached.SelectMany(stage => stage.Ops)))
+            if (HeldSkills(_data).TryGetValue(skill, out var held))
+                foreach (var attr in held.Attri) yield return attr;
     }
 
     /// <summary>
