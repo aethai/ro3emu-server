@@ -60,7 +60,7 @@ public sealed partial class ScenarioRunner(RunnerOptions options)
             report.ServerDataDir = server?.DataDir;
             report.ServerVersion = server == null ? "UNKNOWN (remote process binary unavailable)" :
                 await LocalBuildBindingAsync(ct);
-            _http = new HttpClient { BaseAddress = new Uri(url), Timeout = TimeSpan.FromSeconds(10) };
+            _http = new HttpClient { BaseAddress = new Uri(url), Timeout = TimeSpan.FromSeconds(Math.Max(1, options.HttpTimeoutSeconds)) };
             string? token = server?.OperatorToken ?? (options.OperatorTokenPath != null
                 ? (await File.ReadAllTextAsync(options.OperatorTokenPath, ct)).Trim() : null);
             if (token != null) _http.DefaultRequestHeaders.Add(Ro3Emu.Server.Http.OperatorToken.Header, token);

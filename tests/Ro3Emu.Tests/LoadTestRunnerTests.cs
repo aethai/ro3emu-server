@@ -18,6 +18,12 @@ public sealed class LoadTestRunnerTests
         Assert.Equal(200, options.TargetBots);
     }
     [Fact]
+    public void HttpCallsWaitAMinuteUnlessToldOtherwise()
+    {
+        Assert.Equal(60, RunnerOptions.Parse(["--scenario", "S4", "--server-local"]).HttpTimeoutSeconds);
+        Assert.Equal(90, RunnerOptions.Parse(["--scenario", "S4", "--server-local", "--http-timeout-seconds", "90"]).HttpTimeoutSeconds);
+    }
+    [Fact]
     public void Offered_attempts_always_have_one_terminal_outcome()
     {
         var tally = new ActionTally();
