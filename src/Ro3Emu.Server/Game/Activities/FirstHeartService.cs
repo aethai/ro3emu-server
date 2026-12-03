@@ -315,14 +315,25 @@ public sealed partial class FirstHeartService : IGameTicker
     private async Task<(int Result, FirstHeartTaskCfgData? Cfg)> ValidateAsync(GameSession s, long type)
     {
         if (!Ready(s)) return (ErrorCodes.FeatureUnavailable, null);
-        // A full writer refused the refresh: nothing was written or paid, and the claim is answered (24) as an award failure is.
+        var role = s.Role;
+        var attachment = s.Attachment;
+        // A refused or failed refresh pays nothing: the claim is answered (24) as a failed award is, not dropped.
         try { await RefreshAsync(s); }
-        catch (Accounts.Persistence.DbQueueFullException) { return (ErrorCodes.Unknown, null); }
-        if (!Ready(s)) return (ErrorCodes.FeatureUnavailable, null);
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            LogClaimRefreshFailed(_log, e, role?.Id ?? 0);
+            return (ErrorCodes.Unknown, null);
+        }
+        // A handover that began during the write: the role is leaving, its claim is not paid.
+        if (!Ready(s) || !ReferenceEquals(s.Role, role) || !ReferenceEquals(s.Attachment, attachment) || attachment?.Cancelled == true)
+            return (ErrorCodes.FeatureUnavailable, null);
         if (type != Type) return (ErrorCodes.Parameter, null);
         if (!Open(s) || !s.Activities.FirstHeart!.ActivityData.TryGetValue(Type, out var cfg)) return (ErrorCodes.ActivityClosed, null);
         return (0, cfg);
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Seven-Day Goal refresh before a claim failed for role {Role}")]
+    private static partial void LogClaimRefreshFailed(ILogger log, Exception error, long role);
 
     private bool OpenDay(FirstHeartTaskCfgData cfg, long taskId) =>
         _days.Any(d => d.Tasks.Contains(taskId) && cfg.CfgData.GetValueOrDefault(d.Id) == Unlocked);
@@ -373,8 +384,7 @@ public sealed partial class FirstHeartService : IGameTicker
             {
                 var next = s.Activities.FirstHeart!.Clone();
                 next.GetLvTime[Type] = Now - (day - 1) * 86400L;
-                changed = await SaveAsync(s, next);
-                await RefreshAsync(s);
+                changed = await SaveAsync(s, Evaluate(s, next)); // the moved start and the days it opens, in one commit
                 reply = $"Seven-Day Goal: day {day} is open.";
             }
             else if (args is ["reset"])

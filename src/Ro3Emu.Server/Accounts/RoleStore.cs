@@ -426,7 +426,8 @@ public sealed class RoleStore(AccountStore accounts)
     public byte[]? LoadGrowthClass(long id) => LoadBlob(id, "growth_class");
     public void SaveGrowthClass(long id, byte[] value, RoleItemPlanBuilder? transaction = null) => SaveBlob(id, "growth_class", value, transaction);
     public byte[]? LoadFirstHeart(long id) => LoadBlob(id, "first_heart");
-    public void SaveFirstHeart(long id, byte[] value, RoleItemPlanBuilder? transaction = null) => SaveBlob(id, "first_heart", value, transaction);
+    /// <summary>Within a claim's transaction only; a standalone save goes through <see cref="SaveFirstHeartAsync"/>.</summary>
+    public void SaveFirstHeart(long id, byte[] value, RoleItemPlanBuilder transaction) => SaveBlob(id, "first_heart", value, transaction);
     /// <summary>First Heart's state written without the loop waiting on it; <paramref name="publish"/> runs once it committed.</summary>
     internal Task SaveFirstHeartAsync(long id, byte[] value, Action publish)
     {
