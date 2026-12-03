@@ -60,6 +60,8 @@ public sealed partial class WildAfkService : IGameTicker
         [JsonIgnore] public long KillStagedAtMs { get; set; }
         /// <summary>A kill is waiting for an in-flight lazy write before it stages: no new lazy write starts until then.</summary>
         [JsonIgnore] public long KillSettlingUntilMs { get; set; }
+        /// <summary>A daily reset will write the whole state: no lazy write starts until it commits or rolls back.</summary>
+        [JsonIgnore] public long ResetHoldUntilMs { get; set; }
         /// <summary>The 5035 body this session last synced; an identical one is not diffed again.</summary>
         [JsonIgnore] public byte[]? SyncedInfo { get; set; }
         [JsonIgnore] public SemaphoreSlim Gate { get; } = new(1, 1);
@@ -320,15 +322,28 @@ public sealed partial class WildAfkService : IGameTicker
     private async Task<bool> BeforeDailyResetAsync(GameSession s, long boundary)
     {
         if (s.Activities.WildAfk is not { } state || !Owns(s, state) || state.DailyEpoch != s.Activities.Daily?.DailyEpoch) return true;
+        // The old day's last seconds are clock movement like any reconcile's: lazy, and the reset's own transaction
+        // (PlanDailyRollover) writes them with the new day. A durable write here stalled the loop for every online
+        // player at once at the reset.
         if (state.Info.IsHighMagnification && !state.Info.IsSuspended && state.AccountedAtMs < boundary * 1000)
         {
             ConsumeUntil(state, boundary * 1000);
-            Save(s);
+            Save(s, lazy: true);
         }
         if (PendingDailyAward(state, s.Activities.Daily, s.Tasks, s.Activities.DailyRows)) await _tasks.SettleOwnerProgressCoreAsync(s);
         if (!Owns(s, state)) return true;
-        return !PendingDailyAward(state, s.Activities.Daily, s.Tasks, s.Activities.DailyRows);
+        if (PendingDailyAward(state, s.Activities.Daily, s.Tasks, s.Activities.DailyRows)) return false;
+        // From here until the reset commits no lazy write starts, and one already submitted settles first, so the reset
+        // does not have to overtake it with a synchronous write. A reset that never comes ends the hold by itself.
+        state.ResetHoldUntilMs = Now + ResetHoldMs;
+        for (int round = 0; round < 3 && _lazySave.InFlight(s); round++)
+            try { await _lazySave.WhenSettled(s).WaitAsync(SettleLimit); }
+            catch (TimeoutException) { break; }
+        return true;
     }
+
+    /// <summary>(inferred; server tuning) How long a daily reset may hold the lazy clock writes.</summary>
+    private const long ResetHoldMs = 10_000;
 
     /// <summary>
     /// The daily reset command (DailyActivityService, TaskLock held under the role's scope; the AFK gate is not
@@ -339,15 +354,29 @@ public sealed partial class WildAfkService : IGameTicker
     internal (byte[] Bytes, Action Committed, Action Rollback)? PlanDailyRollover(GameSession s)
     {
         if (s.Activities.WildAfk is not { } state || !Owns(s, state)) return null;
-        // A lazy capture must not write the planned state before the reset commits, nor hide an unsaved clock from it.
-        if (_lazySave.IsDirty(s)) Save(s);
+        // A lazy capture must not write the planned state before the reset commits (BeforeDailyResetAsync holds them).
+        // An unsaved clock goes with the reset's bytes; only a write still in flight (its wait timed out) is overtaken.
+        if (_lazySave.InFlight(s)) Save(s);
+        long version = _lazySave.Version(s), capturedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         var before = JsonSerializer.SerializeToUtf8Bytes(state);
         long accountedBefore = state.AccountedAtMs;
         if (Restore(state, Now)) state.AccountedAtMs = Math.Max(state.AccountedAtMs, state.DailyEpoch * 1000);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(state);
-        if (state.Persisted is { } last && last.AsSpan().SequenceEqual(bytes)) return null;
-        return (bytes, () => { state.Persisted = bytes; state.LazyMarked = null; }, () =>
+        if (state.Persisted is { } last && last.AsSpan().SequenceEqual(bytes))
         {
+            state.ResetHoldUntilMs = 0;
+            _lazySave.PersistedUpTo(s, version, capturedAt); // what is stored is the whole current state
+            return null;
+        }
+        return (bytes, () =>
+        {
+            state.Persisted = bytes;
+            state.LazyMarked = null;
+            state.ResetHoldUntilMs = 0;
+            if (Owns(s, state)) _lazySave.PersistedUpTo(s, version, capturedAt);
+        }, () =>
+        {
+            state.ResetHoldUntilMs = 0; // still dirty: the lazy part writes the restored clock
             var old = JsonSerializer.Deserialize<State>(before)!;
             state.Info = old.Info;
             state.DailyEpoch = old.DailyEpoch;

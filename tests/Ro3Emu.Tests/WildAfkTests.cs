@@ -902,7 +902,15 @@ public sealed class WildAfkTests : IAsyncLifetime
             afk.RemainderMs = 800;
             afk.AccountedAtMs = boundary * 1000 - 500;
             afk.LastKillAtMs = boundary * 1000 - 1000;
-            await Service<DailyActivityService>().ReconcileAsync(s);
+            int loopWrites = 0;
+            var accounts = Service<AccountStore>();
+            accounts.WriteSyncPlanObserved = (plan, onLoop) =>
+            { if (onLoop && plan is Ro3Emu.Server.Accounts.Persistence.RoleBlobWritePlan { Column: "wild_afk" }) loopWrites++; };
+            try { await Service<DailyActivityService>().ReconcileAsync(s); }
+            finally { accounts.WriteSyncPlanObserved = null; }
+            // The old day's last second is not written on its own: the reset's transaction carries it (every online
+            // player resets at once, and a durable write each stalled the loop).
+            Assert.Equal(0, loopWrites);
             // The final second reached the 3600 s threshold before the old epoch was removed (its 40 liveness is
             // paid below), and the same reset command restored the new day's allowance and persisted it with the
             // daily rows in one transaction (C/D 09), instead of a later separate AFK restore.
