@@ -405,15 +405,14 @@ public sealed partial class TaskService
     internal async Task EnsureDailyTrackingCoreAsync(GameSession session, IEnumerable<long> ids)
     {
         if (session.Tasks == null) return;
-        bool changed = false;
-        foreach (long id in ids)
-        {
-            if (!Defs().TryGetValue(id, out var def) || Active(session, id) || !Ready(session, def)) continue;
-            Accept(session, id);
-            changed = true;
-        }
-        if (AcceptFactionTasks(session) > 0) changed = true; // a new game day (TaskService.FactionQuest.cs)
-        if (changed) await FlushAsync(session);
+        // During the role's selection the quest blobs are staged and committed with the login: the plain save stages them.
+        if (session.Role is not { } role || _roles.IsLoginStaging(role.Id))
+        { if (_domains.AcceptTracking(session, ids)) await FlushAsync(session); return; }
+        // At 05:00 every online role accepts its new day's quests at once: on copies, stored without the loop waiting on
+        // SQLite, and only then the session's quests (DetachedTaskBook).
+        if (DetachedTaskBook.Change(session, () => _domains.AcceptTracking(session, ids)) is not { } book) return;
+        await _roles.SaveTaskBookAsync(role.Id, book.Tasks.ToByteArray(), JsonSerializer.SerializeToUtf8Bytes(book.Runtime));
+        if (ReferenceEquals(session.Role, role) && book.Install(session)) await FlushAsync(session, saved: true);
     }
 
     /// <summary>Assigns one configured chain root through ordinary 5027 ownership.</summary>
@@ -685,12 +684,13 @@ public sealed partial class TaskService
     }
 
     /// <param name="fanOut">Also the datasets that read quest states (Growth Class, daily tracking, talents, functions).</param>
-    internal async Task FlushAsync(GameSession session, bool settled = false, bool fanOut = true)
+    internal async Task FlushAsync(GameSession session, bool settled = false, bool fanOut = true, bool saved = false)
     {
         // Quests change in place (accept, give up, settle) and talent and function conditions read them
         // (FunctionService CondQuestDone, CondRoleHasTask): no combat path may reuse a sheet built before.
         if (fanOut) session.StatsMemo = null;
-        if (settled && _roles.HasTaskFollowup(session.Role!.Id))
+        if (saved) { /* the caller committed the quests (EnsureDailyTrackingCoreAsync): sync and fan out only */ }
+        else if (settled && _roles.HasTaskFollowup(session.Role!.Id))
             await _roles.SaveSettledTasksAsync(session.Role.Id, session.Tasks!.ToByteArray(), JsonSerializer.SerializeToUtf8Bytes(session.Activities.TaskRuntime));
         else Save(session);
         if (!session.Profile.DeferTaskSync)

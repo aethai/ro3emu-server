@@ -18,6 +18,9 @@ internal sealed class RoleDailyResetPlan : DbPlan
     internal override string Label => "role/daily-reset";
     internal override IReadOnlyList<long> RolePins => [_id];
     internal override IReadOnlyList<RoleRevisionKey> RoleWrites => [RevisionStore.Role(_id, "daily"), RevisionStore.Role(_id, "tasks"), RevisionStore.Role(_id, RevisionStore.Progress)];
+    // The reset's quests and daily rows are written as given: a quest refresh right after the reset then finds the
+    // quests it only re-derived unchanged instead of writing them again on the loop.
+    internal override IReadOnlyList<(long Role, string Column, byte[] Value)> WrittenBlobs => [(_id, "daily", _daily), (_id, "tasks", _tasks)];
     internal override object Execute(SqliteConnection db, SqliteTransaction tx)
     {
         using var cmd = DbSql.Command(db, tx, "UPDATE role SET daily=$daily,tasks=$tasks,currency=$currency WHERE id=$id");

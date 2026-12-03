@@ -135,7 +135,7 @@ public sealed class SessionActivityState(TimeProvider clock)
         }
     }
     /// <summary>When this login's cutscene began; 0 when one was only restored from the saved state.</summary>
-    public long CutSceneSinceMs { get; private set; }
+    public long CutSceneSinceMs { get; internal set; }
     /// <summary>Achievements / Trophy (AUTO_SYNC 5019); AchievementService.</summary>
     public Romsg.DBRoleAchievementInfo? Achievements { get; set; }
     public AchievementService.RuntimeState? AchievementRuntime { get; set; }
