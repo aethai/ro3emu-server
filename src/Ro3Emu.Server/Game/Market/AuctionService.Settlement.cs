@@ -96,20 +96,35 @@ public sealed partial class AuctionService
     ///   Lua_CFG_AuctionTabConfig.GetAuctionIdByActivity turns into the name of the tab whose _kDailyActivity holds it:
     ///   the lot's own tab, by its first activity.
     /// </summary>
-    private (int Template, long Source) DividendLetter(AuctionStore.Item row) => row.Type switch
+    private (int Template, long Source) DividendLetter(AuctionStore.Item row) =>
+        FunctionLetter(row.Type) ?? (1100, TabActivity(row));
+
+    private static (int Template, long Source)? FunctionLetter(AuctionType type) => type switch
     {
-        AuctionType.World => (1054, 402),
-        AuctionType.Act => (1054, 4),
+        AuctionType.World => (1054, WorldFunction),
+        AuctionType.Act => (1054, Function),
         AuctionType.Dungeon => (1054, DungeonLetterFunction),
-        _ => (1100, Data.Config.AuctionTabConfig.Get(data, row.SrcType)?.DailyActivity.FirstOrDefault() ?? 0),
+        _ => null,
     };
 
-    /// <summary>The letter of a claimed bonus (key "type:lot id"): its lot's dividend letter, or, for a lot no longer kept,
-    /// 1054 with <see cref="DungeonLetterFunction"/> or 1100 with no activity (the letter then names no tab) (inferred).</summary>
-    private (int Template, long Source) BonusLetter(AuctionStore.Bonus bonus) =>
-        long.TryParse(bonus.Key.AsSpan(bonus.Key.IndexOf(':') + 1), out long id) && store.Get(id) is { } lot
-            ? DividendLetter(lot)
-            : bonus.Guild == 0 ? (1054, DungeonLetterFunction) : (1100, 0);
+    private long TabActivity(AuctionStore.Item row) =>
+        Data.Config.AuctionTabConfig.Get(data, row.SrcType)?.DailyActivity.FirstOrDefault() ?? 0;
+
+    /// <summary>
+    /// The dividend letter of a bonus claim, from its key "type:lot id" (<see cref="SettleLetters"/>): the type alone
+    /// names a 1054 function; a guild or territory lot is read (off the loop) for its tab. Null for a key of no known
+    /// type. A lot no longer kept leaves 1100 without an activity, so the letter names no tab (inferred).
+    /// </summary>
+    private async Task<(int Template, long Source)?> BonusLetterAsync(string key)
+    {
+        int separator = key.IndexOf(':');
+        if (separator <= 0 || !Enum.TryParse<AuctionType>(key.AsSpan(0, separator), ignoreCase: true, out var type)
+            || !long.TryParse(key.AsSpan(separator + 1), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out long id))
+            return null;
+        if (FunctionLetter(type) is { } letter) return letter;
+        return (1100, await store.GetAsync(id) is { } lot ? TabActivity(lot) : 0);
+    }
 
     /// <summary>Commit award, surplus refund, personal history and bonus ledger with the terminal row.</summary>
     // (inferred) A guild-sourced World lot keeps its guild's rule: leaving the guild before settlement forfeits.
@@ -264,6 +279,7 @@ public sealed partial class AuctionService
         {
             try
             {
+                var keyed = await BonusLetterAsync(req.SrcTypeGroupKey ?? "");
                 using (var scope = await EnterSessionAuctionAsync(s, "auction/bonus-claim", role => RoleKeys([role])))
                 {
                     var bonus = store.Bonuses(s.Role.Id).FirstOrDefault(b => b.Key == req.SrcTypeGroupKey);
@@ -272,7 +288,7 @@ public sealed partial class AuctionService
                     {
                         var transaction = roles.NewTransaction();
                         store.EnlistBonusClaim(s.Role.Id, bonus.Key, transaction);
-                        var (template, source) = BonusLetter(bonus);
+                        var (template, source) = keyed ?? (bonus.Guild == 0 ? (1054, DungeonLetterFunction) : (1100, 0L));
                         mail.QueueTemplateLocked(s.Role.Id, $"auction:bonus:{bonus.Key}:{s.Role.Id}", template,
                             [new MailService.Attachment((int)(Data.Config.PublicParams.Of(data).AUCTIONCURRENCY ?? 1), bonus.Amount)], transaction,
                             source);

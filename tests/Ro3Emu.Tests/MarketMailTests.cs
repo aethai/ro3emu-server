@@ -131,7 +131,7 @@ public sealed class MarketMailTests : IAsyncLifetime
             {
                 new
                 {
-                    // 1041 (outbid) keeps its parameters as saved; only the auction letters whose decoders read integers (MailService.LegacyAwardParams) drop string ones.
+                    // 1041 (outbid) is not among the templates MailService.LegacyAwardParams strips: its parameters go out as saved.
                     Id = auctionId, TemplateId = 1041, CreatedTime = 1_780_000_000L, RemoveTime = 0,
                     DeliveryKey = "auction:legacy:award", ContentParams = (object)typed.ToByteArray(),
                     Attachments = new[] { new MailService.Attachment(1000000, 3, 2) },

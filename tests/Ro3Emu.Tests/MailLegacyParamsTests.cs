@@ -28,6 +28,17 @@ public sealed class MailLegacyParamsTests
     }
 
     [Fact]
+    public void CancelAndGuildDividendLettersWrittenWithTextAreSentWithoutParameters()
+    {
+        // _decodeCancelAuction (1040) reads an ItemConfig id, _decodeAuctionDividend (1100) a daily activity.
+        foreach (int template in new[] { 1040, 1100 })
+        {
+            Assert.True(MailService.LegacyAwardParams(new MailService.Letter { TemplateId = template, ContentParams = Params(Str("Sword")) }));
+            Assert.False(MailService.LegacyAwardParams(new MailService.Letter { TemplateId = template, ContentParams = Params(Int(125)) }));
+        }
+    }
+
+    [Fact]
     public void StallSaleLettersWrittenAsStringsAreSentWithoutParametersAndNewOnesKeepTheirRecord()
     {
         // #479: the client reads 1029 as a StallsRecord; an old LanguageData letter hid the row and its zeny.
