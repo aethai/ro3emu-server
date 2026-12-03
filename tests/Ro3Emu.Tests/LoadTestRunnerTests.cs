@@ -18,7 +18,7 @@ public sealed class LoadTestRunnerTests
         Assert.Equal(200, options.TargetBots);
     }
     [Fact]
-    public void Http_calls_wait_a_minute_unless_told_otherwise()
+    public void HttpCallsWaitAMinuteUnlessToldOtherwise()
     {
         Assert.Equal(60, RunnerOptions.Parse(["--scenario", "S4", "--server-local"]).HttpTimeoutSeconds);
         Assert.Equal(90, RunnerOptions.Parse(["--scenario", "S4", "--server-local", "--http-timeout-seconds", "90"]).HttpTimeoutSeconds);
