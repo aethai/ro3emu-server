@@ -66,4 +66,26 @@ public sealed class KillRewardStateTests : IAsyncLifetime
         await _server.OnLoopAsync(async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: true))));
         Assert.Equal((2, 1), (owner, other));
     }
+
+    /// <summary>An award a kill earned that joins its held bag sync (the pass EXP of ActivityPassService) is as quiet as the
+    /// kill: a watched entry with a named listener wakes that listener only; any other award still wakes everyone.</summary>
+    [Fact]
+    public async Task APassKillAwardWakesOnlyTheListenersOfItsWatchedEntry()
+    {
+        var bot = await _server.InWorldAsync("Award");
+        var s = _server.Session(bot);
+        var character = _server.Service<CharacterService>();
+        await _server.OnLoopAsync(async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: false)))); // a stack to add to
+        int owner = 0, other = 0;
+        Action<GameSession> watcher = session => { if (session == s) owner++; };
+        using var watching = character.StateChanged.Subscribe(watcher);
+        using var bystander = character.StateChanged.Subscribe(session => { if (session == s) other++; });
+        character.WatchStateEntries(() => [Consumable], watcher);
+        var plan = new AwardPlan(0, 0, [new AwardGrant(Consumable, 1)]);
+
+        await _server.OnLoopAsync(async () => Assert.True(await character.ApplyAwardAsync(s, plan, holdKillBagSync: true)));
+        Assert.Equal((1, 0), (owner, other));
+        await _server.OnLoopAsync(async () => Assert.True(await character.ApplyAwardAsync(s, plan)));
+        Assert.Equal((2, 1), (owner, other));
+    }
 }
