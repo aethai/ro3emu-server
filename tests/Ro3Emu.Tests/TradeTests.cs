@@ -322,6 +322,7 @@ public sealed partial class TradeTests : IAsyncLifetime
             Assert.Equal(0, listed.Result);
             skus.Add(listed.BoothInfos.Select(b => b.SkuId).Single(id => !skus.Contains(id)));
         }
+        _clock.Advance(TimeSpan.FromSeconds(1801)); // past publicity: only the pool rule keeps the appraised copy out
         await buyer.SendGameAsync(TradeService.BuyNormal, new TradeBuyNormalItemsReq
         { ItemId = 2030550, SpuId = "spu-2030550", Price = 6000, TotalPrice = 12000, TotalQuantity = 2 });
         Assert.Equal(ErrorCodes.TradeBuyFailed, (await Next(buyer, TradeService.BuyNormal, TradeBuyNormalItemsResp.Parser)).Result);
@@ -330,7 +331,6 @@ public sealed partial class TradeTests : IAsyncLifetime
         Assert.Equal(0, (await Next(buyer, TradeService.BuyNormal, TradeBuyNormalItemsResp.Parser)).Result);
         var plain = Assert.Single((await Mail(buyer, (long)buyer.Self!.Uuid)), m => m.Template == 1064).Goods.Items[0];
         Assert.False(plain.ItemInfos.ContainsKey(3) && plain.ItemInfos[3].LongVal == 1);
-        _clock.Advance(TimeSpan.FromSeconds(1801));
         await buyer.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
         { ItemId = 2030550, SkuId = skus[0], Price = 6000, TotalPrice = 6000, TotalQuantity = 1 });
         Assert.Equal(0, (await Next(buyer, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result);
