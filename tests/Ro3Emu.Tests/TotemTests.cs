@@ -235,10 +235,21 @@ public sealed class TotemTests : IAsyncLifetime
         Assert.Equal(guid, Session.Profile.Totems!.TotemPlans[0].SetUpTotem[1]);
         Assert.Contains(_app.Services.GetRequiredService<ItemStore>().Load(Session.Role!.Id), item => item.Guid == guid);
 
-        // The same market gate still accepts a developed, unreserved copy.
+        // The same market gate accepts an unreserved copy that is rare (PublicParam.TotemIfGem: eight skills).
         long free = await Give(17500001);
         await bot.SendGameAsync(82370, new TotemAppraiseReq { ItemGuids = { free } });
         Assert.Equal(0, (await Next(bot, 82370, TotemAppraiseResp.Parser)).Result);
+        int[] skills = [10052014, 10052015, 10052017, 10052018, 10052019, 10052020, 10052022, 10052023];
+        var market = _app.Services.GetRequiredService<MarketStore>();
+        Assert.Equal(0, await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() => market.RunAsync(Session, tx =>
+        {
+            MarketFixtureEconomy.Edit(tx, tx.Role(Session.Role!.Id), role =>
+            {
+                var attrs = role.Items.Single(i => i.Guid == free).Attrs!;
+                for (int i = 0; i < skills.Length; i++) attrs[240 + i] = skills[i];
+            });
+            return 0;
+        })));
         await bot.SendGameAsync(TradeService.PutOn,
             new TradePutOnItemReq { ItemGuid = free, ItemPrice = 7500, CurrencyType = 1, Quantity = 1 });
         Assert.Equal(0, (await Next(bot, TradeService.PutOn, TradePutOnItemResp.Parser)).Result);

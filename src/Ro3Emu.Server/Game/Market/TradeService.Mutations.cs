@@ -143,9 +143,11 @@ public sealed partial class TradeService
             }
             if (candidates.Count == 0) return ErrorCodes.TradeBuyFailed;
             if (candidates.All(l => l.SellerId == s.Role!.Id)) return ErrorCodes.TradeOwnListing;
-            if (candidates.Where(l => l.SellerId != s.Role!.Id).All(l => l.PublicUntilMs > NowMs))
+            // Maintenance clears PublicUntilMs when it settles the preorders; a pass takes a limited number of listings, so one past
+            // its time can still owe its preorders, which a direct sale would leave without the listing they are paid from.
+            if (candidates.Where(l => l.SellerId != s.Role!.Id).All(l => l.PublicUntilMs != 0))
                 return ErrorCodes.TradePublicity;
-            var rows = candidates.Where(l => l.SellerId != s.Role!.Id && l.PublicUntilMs <= NowMs)
+            var rows = candidates.Where(l => l.SellerId != s.Role!.Id && l.PublicUntilMs == 0)
                 .OrderBy(l => l.SaleTimeMs).ThenBy(l => l.Sku).ToList();
             if (rows.Sum(l => (long)l.Quantity) < quantity) return ErrorCodes.TradeBuyFailed;
             int currency = rows[0].Currency;

@@ -7,6 +7,7 @@ using Romsg;
 using Ro3Emu.Bot;
 using Ro3Emu.Server;
 using Ro3Emu.Server.Accounts;
+using Ro3Emu.Server.Economy;
 using Ro3Emu.Server.Game;
 
 namespace Ro3Emu.Tests;
@@ -327,6 +328,58 @@ public sealed partial class TradeTests : IAsyncLifetime
         await buyer.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
         { ItemId = 2030550, SkuId = skus[0], Price = 6000, TotalPrice = 6000, TotalQuantity = 1 });
         Assert.Equal(ErrorCodes.TradeBuyFailed, (await Next(buyer, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result); // sold
+    }
+
+    /// <summary>A listing past its publicity whose preorders a limited maintenance pass has not settled yet is not sold directly:
+    /// its preorder is paid from it.</summary>
+    [ClientDataFact]
+    public async Task AListingWithUnsettledPreordersIsNotSoldDirectly()
+    {
+        await using var seller = await InWorld("Seller");
+        await using var first = await InWorld("First");
+        await using var second = await InWorld("Second");
+        foreach (string name in new[] { "seller", "first", "second" }) await Gm(name, "!lvl 30");
+        await Gm("seller", "!item 1450100 1"); await Gm("seller", "!item 2 50000");
+        await Gm("first", "!item 1 2000000"); await Gm("second", "!item 1 2000000");
+        long guid = Assert.Single(Items(seller), i => i.Entry == 1450100).Guid;
+        await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
+        { ItemGuid = guid, ItemPrice = 2000000, CurrencyType = 1, Quantity = 1 });
+        var listing = Assert.Single((await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser)).BoothInfos);
+        await first.SendGameAsync(TradeService.Preorder, new CPreTradeTopRequest
+        { SkuId = listing.SkuId, SpuId = listing.SpuId, ItemId = 1450100, Price = 2000000, TotalPrice = 2000000, TotalQuantity = 1 });
+        Assert.Equal(0, (await Next(first, TradeService.Preorder, CPreTradeTopResponse.Parser)).Result);
+
+        // A maintenance pass settles at most 256 listings, earliest first: these matured before the real one. There are enough
+        // of them that a pass of the one-second stall timer in between does not reach it.
+        const int Early = 1024;
+        long nowMs = _clock.GetUtcNow().ToUnixTimeMilliseconds(), sellerId = (long)seller.Self!.Uuid;
+        var loop = _app.Services.GetRequiredService<GameLoop>();
+        var market = _app.Services.GetRequiredService<MarketStore>();
+        await loop.InvokeAsync(async () => Assert.Equal(0, await market.RunMaintenanceAsync(tx =>
+        {
+            tx.Economy.Source(new(EconomyAssetKind.Item, 1254013), Early, EconomyReason.GmGrant);
+            for (int i = 0; i < Early; i++)
+                tx.Put("trade_listing", $"early-{i}", new TradeService.Listing
+                {
+                    Sku = $"early-{i}", Spu = "spu-1254013", SellerId = sellerId, Entry = 1254013, Currency = 1, UnitPrice = 600,
+                    Quantity = 1, SaleTimeMs = nowMs, PublicUntilMs = nowMs + 1000, ExpiresAtMs = nowMs + 3_600_000_000,
+                    Item = new InvItem { Entry = 1254013, Stack = 1, Pack = 1 },
+                });
+            return 0;
+        })));
+        _clock.Advance(TimeSpan.FromSeconds(1801));
+        await second.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
+        { ItemId = 1450100, SkuId = listing.SkuId, Price = 2000000, TotalPrice = 2000000, TotalQuantity = 1 });
+        Assert.Equal(ErrorCodes.TradePublicity, (await Next(second, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result);
+        int result;
+        do // every trade message runs a maintenance pass; the listing is refused until its preorder is settled
+        {
+            await second.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
+            { ItemId = 1450100, SkuId = listing.SkuId, Price = 2000000, TotalPrice = 2000000, TotalQuantity = 1 });
+            result = (await Next(second, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result;
+        } while (result == ErrorCodes.TradePublicity);
+        Assert.Equal(ErrorCodes.TradeBuyFailed, result);
+        Assert.Equal(1450100, Assert.Single(await Mail(first, (long)first.Self!.Uuid), m => m.Template == 1064).Goods.Items[0].ItemEntry);
     }
 
     [ClientDataFact]
