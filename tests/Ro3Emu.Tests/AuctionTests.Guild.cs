@@ -82,6 +82,9 @@ public sealed partial class AuctionContentTests
         Assert.Equal([(long)bought.FixedPrice, bought.Currency, 1003L, bought.Entry], [.. awardParams.Select(p => p.IntParam)]);
         var dividend = Assert.Single(Mailbox(alice).Letters, m => m.DeliveryKey == $"auction:{bought.Id}:dividend:{participant}");
         Assert.Equal(1100, dividend.TemplateId);
+        // LC_DAL_Mail._decodeAuctionDividend reads one integer, a daily activity of the lot's AuctionTabConfig row.
+        var tab = Ro3Emu.Server.Data.Config.AuctionTabConfig.Get(Service<GameData>(), Service<AuctionStore>().Get(bought.Id)!.SrcType)!.Value;
+        Assert.Equal(tab.DailyActivity.First(), Assert.Single(LanguageData.Parser.ParseFrom(dividend.ContentParams!).Param).IntParam);
         Assert.Equal(bought.FixedPrice, Assert.Single(dividend.Attachments).Count);
         Assert.DoesNotContain(Mailbox(bob).Letters, m => m.DeliveryKey.Contains(":dividend:"));
 

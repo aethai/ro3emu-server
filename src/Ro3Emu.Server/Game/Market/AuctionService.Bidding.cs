@@ -250,7 +250,7 @@ public sealed partial class AuctionService
                     EnlistPersonal(s.Role.Id, oldPersonal, personal, tx);
                     if (delta < 0)
                         mail.QueueTemplateLocked(s.Role.Id, $"prebuy:{prior!.Id}:revise:{order.Revision}", 1040,
-                            [new MailService.Attachment(row.Currency, -delta)], tx, data.ItemName(row.Entry));
+                            [new MailService.Attachment(row.Currency, -delta)], tx, row.Entry);
                     tx.WithEscrowEconomy(AuctionIntent("auction/public-prebuy", s.Role.Id, s.Account ?? "")
                         .Evidence(new
                         {

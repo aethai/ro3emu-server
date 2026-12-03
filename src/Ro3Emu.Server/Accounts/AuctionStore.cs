@@ -166,6 +166,9 @@ public sealed class AuctionStore(AccountStore accounts)
     public Item? Get(long id)
         => _accounts.ReadSync<Item?>(new AuctionReadPlan(AuctionReadKind.Item, id));
 
+    public Task<Item?> GetAsync(long id)
+        => _accounts.ReadAsync<Item?>(new AuctionReadPlan(AuctionReadKind.Item, id));
+
     internal void EnlistSave(Item item, RoleItemPlanBuilder transaction)
     {
         var revision = transaction.CaptureEntity(RevisionStore.Entity("auction_item", item.SourceKey), item.SourceRevision);

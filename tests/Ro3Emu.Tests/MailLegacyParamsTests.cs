@@ -21,10 +21,21 @@ public sealed class MailLegacyParamsTests
         // In-game 11.10: pre-fix award letters logged "id:0 is not in AuctionTabConfig" on every mail sync.
         var legacy = new MailService.Letter { TemplateId = 1042, ContentParams = Params(Int(500), Str("Zeny"), Str("Guild"), Str("Sword")) };
         var current = new MailService.Letter { TemplateId = 1045, ContentParams = Params(Int(500), Int(1), Int(1003), Int(2090450)) };
-        var other = new MailService.Letter { TemplateId = 1040, ContentParams = Params(Str("Sword")) };
+        var other = new MailService.Letter { TemplateId = 1041, ContentParams = Params(Str("Sword")) };
         Assert.True(MailService.LegacyAwardParams(legacy));
         Assert.False(MailService.LegacyAwardParams(current));
         Assert.False(MailService.LegacyAwardParams(other));
+    }
+
+    [Fact]
+    public void CancelAndGuildDividendLettersWrittenWithTextAreSentWithoutParameters()
+    {
+        // _decodeCancelAuction (1040) reads an ItemConfig id, _decodeAuctionDividend (1100) a daily activity.
+        foreach (int template in new[] { 1040, 1100 })
+        {
+            Assert.True(MailService.LegacyAwardParams(new MailService.Letter { TemplateId = template, ContentParams = Params(Str("Sword")) }));
+            Assert.False(MailService.LegacyAwardParams(new MailService.Letter { TemplateId = template, ContentParams = Params(Int(125)) }));
+        }
     }
 
     [Fact]

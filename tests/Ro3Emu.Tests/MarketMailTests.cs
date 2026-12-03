@@ -131,8 +131,8 @@ public sealed class MarketMailTests : IAsyncLifetime
             {
                 new
                 {
-                    // 1040 (refund): award letters (1042/1045) with string parameters are sent without them.
-                    Id = auctionId, TemplateId = 1040, CreatedTime = 1_780_000_000L, RemoveTime = 0,
+                    // 1041 (outbid) is not among the templates MailService.LegacyAwardParams strips: its parameters go out as saved.
+                    Id = auctionId, TemplateId = 1041, CreatedTime = 1_780_000_000L, RemoveTime = 0,
                     DeliveryKey = "auction:legacy:award", ContentParams = (object)typed.ToByteArray(),
                     Attachments = new[] { new MailService.Attachment(1000000, 3, 2) },
                 },

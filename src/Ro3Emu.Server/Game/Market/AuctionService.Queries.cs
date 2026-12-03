@@ -160,12 +160,13 @@ public sealed partial class AuctionService
             new QuitAuctionRes { Result = result, AuctionId = req.AuctionId, ItemId = entry });
     }
 
-    /// <summary>Refunds the leader's reserve by mail 1040 and puts the lot back at its starting price.</summary>
+    /// <summary>Refunds the leader's reserve by mail 1040 and puts the lot back at its starting price. 1040's decoder
+    /// (LC_DAL_Mail._decodeCancelAuction) reads one integer, the ItemConfig id it names.</summary>
     private void ReleaseLead(AuctionStore.Item row, long role, RoleItemPlanBuilder transaction)
     {
         row.Revision++;
         mail.QueueTemplateLocked(role, $"auction:{row.Id}:cancel:{row.Revision}:{role}", 1040,
-            [new MailService.Attachment(row.Currency, row.Reserve)], transaction, data.ItemName(row.Entry));
+            [new MailService.Attachment(row.Currency, row.Reserve)], transaction, row.Entry);
         row.Owner = 0; row.Reserve = 0; row.Auto = false; row.AutoPaused = false;
         row.Price = (int)GameData.Int(data.Row("AuctionConfig", row.Entry)!.Value,
             row.Type == AuctionType.Dungeon ? "_iDungeonPrice" : "_iAuctionPrice");
@@ -207,8 +208,7 @@ public sealed partial class AuctionService
                         EnlistPersonal(s.Role.Id, before, personal, transaction);
                     }
                     mail.QueueTemplateLocked(s.Role.Id, $"prebuy:{pending.Id}:cancel", 1040,
-                        [new MailService.Attachment(pending.Currency, pending.UnitPrice)], transaction,
-                        data.ItemName(pending.Entry));
+                        [new MailService.Attachment(pending.Currency, pending.UnitPrice)], transaction, pending.Entry);
                     // A paused reservation can still be waiting on a lot its role went on to lead by hand: the quit gives up both.
                     bool led = quit && open && row.Owner == s.Role.Id;
                     if (led) ReleaseLead(row, s.Role.Id, transaction);

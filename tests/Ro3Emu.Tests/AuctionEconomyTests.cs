@@ -98,7 +98,10 @@ public sealed partial class AuctionTests
         var response = await Next(alice, AuctionService.GetBonus, GetAuctionBonusRes.Parser);
         Assert.Equal(0, response.Result);
         Assert.Equal(125, response.Bonus);
-        Assert.Single(Mailbox(alice).Letters, letter => letter.DeliveryKey == $"auction:bonus:{key}:{role}");
+        var claimed = Assert.Single(Mailbox(alice).Letters, letter => letter.DeliveryKey == $"auction:bonus:{key}:{role}");
+        // A dungeon bonus: 1054 naming FunctionConfig 401 (LC_DAL_Mail._decodeGetDungeonAuctionBonus reads one integer).
+        Assert.Equal(1054, claimed.TemplateId);
+        Assert.Equal(AuctionService.DungeonLetterFunction, Assert.Single(LanguageData.Parser.ParseFrom(claimed.ContentParams!).Param).IntParam);
         var closing = AuctionCut();
         var ledger = AuctionWindow(opening, closing);
         Assert.Single(ledger.Receipts);
