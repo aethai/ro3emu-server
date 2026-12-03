@@ -98,12 +98,15 @@ public sealed partial class AccountStore : IDisposable
             VerifyStartupIntegrity(db, options.Value.StartupFullIntegrityCheck);
         else if (closedCleanly && _log != null) LogStartupCheckSkipped(_log, _databasePath);
         AppliedMigrations = DatabaseMigrations.Migrate(db, _log);
-        _writer = new(() => new DbWriter(_connectionString, AccessMetrics, _metrics, _log)
+        _writer = new(() => new DbWriter(_connectionString, AccessMetrics, _metrics, _log,
+            startup: new()
+            {
+                CacheMegabytes = Math.Clamp(options.Value.WriterCacheMegabytes, 8, 8192),
+                TerminalFault = HandleWriterTerminalFault,
+            })
         {
             RoleWritesCommitted = Snapshots.Committed, Caches = Caches, StandingIssue = ReportStandingEconomyIssue,
-            TerminalFault = HandleWriterTerminalFault,
             CommitDelayMs = Math.Clamp(options.Value.Testing.WriterCommitDelayMs, 0, 1000),
-            CacheMegabytes = Math.Clamp(options.Value.WriterCacheMegabytes, 8, 8192),
         });
         _readers = new(() => new DbReadPool(_databasePath, AccessMetrics, _metrics, _log));
         _panelReaders = new(() => new DbReadPool(_databasePath, AccessMetrics, _metrics, _log, workerCount: 2, threadPrefix: "ro3-db-panel"));
@@ -689,12 +692,14 @@ public sealed partial class AccountStore : IDisposable
             {
                 if (_disposed) return;
                 _disposed = true;
-                try { if (_writer.IsValueCreated) _writer.Value.Dispose(); }
-                finally
+                // Readers first: SQLite copies the WAL into the file and removes it only when the last connection closes and
+                // that one may write, so the writer closes last (CleanShutdown wants no WAL left).
+                try
                 {
                     try { if (_readers.IsValueCreated) _readers.Value.Dispose(); }
                     finally { if (_panelReaders.IsValueCreated) _panelReaders.Value.Dispose(); }
                 }
+                finally { if (_writer.IsValueCreated) _writer.Value.Dispose(); }
                 // Reached only when no worker threw; a worker that outlived its stop timeout may still write, so no marker then.
                 if (!_writerFaulted && PersistenceWorkersExited.IsCompletedSuccessfully) CleanShutdown.Write(_databasePath);
             }
