@@ -42,6 +42,7 @@ public sealed partial class StallsService
     // Visited public scenes whose system stalls the one-second maintenance populates, replaces and restocks (
     // logins and scene loads add their scene). Before, one scene (the last loaded) was kept.
     private readonly HashSet<long> _maintenanceScenes = [];
+    private readonly StallTaxChecks _taxChecks = new();
     internal Func<Task>? OpeningCommittedForTests { get; set; }
 
     public StallsService(MarketStore market, GameData data, CharacterService character, TradeService trade,
