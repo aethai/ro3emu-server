@@ -79,7 +79,7 @@ public sealed partial class SkillService
 
     private int FindNormalAttack(int career)
     {
-        int named = _data.Row("JobConfig", career) is { } job && job.TryGetProperty("_kSkillNormalID", out var n) && n.ValueKind == JsonValueKind.Array && n.GetArrayLength() > 0
+        int named = _data.Row("JobConfig", career) is { } job && job.TryGetField("_kSkillNormalID", out var n) && n.ValueKind == JsonValueKind.Array && n.GetArrayLength() > 0
             ? n[0].GetInt32() : 1000001;
         if (_data.Row("SkillConfig", named) != null) return named;
         return _unnamedAttacks.GetOrAdd(career, c =>
@@ -966,7 +966,7 @@ public sealed partial class SkillService
             int level = Level(p, group);
             if (level <= Initial(p, group)) continue;
             if (_data.Row("SkillConfig", RealId(group, level)) is not { } row) return false;
-            if (!row.TryGetProperty("_kPreSkillRequired", out var pre) || pre.ValueKind != JsonValueKind.Array) continue;
+            if (!row.TryGetField("_kPreSkillRequired", out var pre) || pre.ValueKind != JsonValueKind.Array) continue;
             foreach (var req in pre.EnumerateArray())
                 if (req.ValueKind == JsonValueKind.Array && req.GetArrayLength() >= 2 && GameData.Number(req[0]) is { } g
                     && GameData.Number(req[1]) is { } l)

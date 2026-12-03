@@ -464,18 +464,18 @@ public sealed partial class SkillCastingService
     internal static bool Finite(Vec3 p) => float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z);
     internal static float Distance(Vec3 a, Vec3 b) => MonsterService.Distance(a.X, a.Z, b.X, b.Z);
     internal static float Range(JsonElement row) => Math.Max(0, GameData.Int(row, "_iDistanceMax") / 100f);
-    internal static string Script(JsonElement row) => row.TryGetProperty("_kScriptLogic", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+    internal static string Script(JsonElement row) => row.TryGetField("_kScriptLogic", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
     // AcolyteBD4 is Resurrection's mode row under Revive [Buff Effect] (SkillConfig 1411211-1411214), with the same text.
     internal static bool IsResurrection(JsonElement row) => Script(row) is "Resurrection" or "AcolyteBD4";
-    internal static double[] Numbers(JsonElement row, string key) => row.TryGetProperty(key, out var list) && list.ValueKind == JsonValueKind.Array
+    internal static double[] Numbers(JsonElement row, string key) => row.TryGetField(key, out var list) && list.ValueKind == JsonValueKind.Array
         ? [.. list.EnumerateArray().Select(v => GameData.Number(v) ?? 0)] : [];
-    internal static IEnumerable<JsonElement> Tuples(JsonElement row, string key) => row.TryGetProperty(key, out var list) && list.ValueKind == JsonValueKind.Array
+    internal static IEnumerable<JsonElement> Tuples(JsonElement row, string key) => row.TryGetField(key, out var list) && list.ValueKind == JsonValueKind.Array
         ? list.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Array) : [];
 
     internal bool Relation(JsonElement row, bool friendly, bool self = false, int race = 0, bool dead = false)
     {
         var template = _data.SkillTemplate(GameData.Int(row, "_iScriptShow"));
-        if (template is not { } t || !t.TryGetProperty("m_kSelectInfo", out var selectors) || selectors.ValueKind != JsonValueKind.Array)
+        if (template is not { } t || !t.TryGetField("m_kSelectInfo", out var selectors) || selectors.ValueKind != JsonValueKind.Array)
             return friendly == (GameData.Int(row, "_iDmgType") == 3); // (inferred) typed recovery fallback for rows without a visual selector.
         foreach (var select in selectors.EnumerateArray())
         {
@@ -858,7 +858,7 @@ public sealed partial class SkillCastingService
     internal static int ImpactOffset(JsonElement? template, double point, int chantMs, int actionMs)
     {
         double chant = 0, end = 1;
-        if (template is { } t && t.TryGetProperty("m_kState", out var state))
+        if (template is { } t && t.TryGetField("m_kState", out var state))
         {
             var times = Numbers(state, "Time");
             if (times.Length >= 3) { chant = times[1]; end = times[2]; }
