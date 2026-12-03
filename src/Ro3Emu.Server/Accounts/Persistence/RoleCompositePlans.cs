@@ -112,6 +112,14 @@ internal sealed class RoleAwardStatePlan : DbPlan
             .. (_runtime is null ? (RoleRevisionKey[])[] : [RevisionStore.Role(_id, "task_runtime")]),
             .. (_daily is null ? (RoleRevisionKey[])[] : [RevisionStore.Role(_id, "daily")]),
         ];
+    // A delivery's quests and runtime are written as given: the save that follows it then finds them unchanged
+    // instead of writing the same bytes again on the loop (two such waits per auto-delivered quest).
+    internal override IReadOnlyList<(long Role, string Column, byte[] Value)> WrittenBlobs =>
+        [
+            .. (_tasks is null ? ((long, string, byte[])[])[] : [(_id, "tasks", _tasks)]),
+            .. (_runtime is null ? ((long, string, byte[])[])[] : [(_id, "task_runtime", _runtime)]),
+            .. (_daily is null ? ((long, string, byte[])[])[] : [(_id, "daily", _daily)]),
+        ];
     internal override object Execute(SqliteConnection db, SqliteTransaction tx)
     {
         using var cmd = DbSql.Command(db, tx, """
