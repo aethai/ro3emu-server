@@ -27,6 +27,8 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
     public const int Function = 4, DungeonFunction = 401, WorldFunction = 402; // FunctionConfig: auction
 
     private readonly ConcurrentDictionary<long, byte> _pendingReady = new();
+    /// <summary>Lots whose early end could not be checked while a member's role was handing over; the next sweep retries them.</summary>
+    private readonly HashSet<long> _recheckLots = [];
     internal Func<Task>? BeforeNoticeForTest { get; set; }
     private long Now => clock.GetUtcNow().ToUnixTimeSeconds();
     private int RecordLimit => (int)Math.Clamp((Data.Config.PublicParams.Of(data).AuctionRecordLimit ?? 50), 1, 500);
@@ -98,6 +100,8 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
             builder.WithEscrowEconomy(AuctionIntent("auction/login-prebuy", s.Role!.Id, s.Account ?? "")
                 .Evidence(new { Orders = pending.Select(p => new { p.Id, p.UnitPrice, p.Currency }).ToArray() }));
             roles.Commit(builder, "auction/login-prebuy");
+            foreach (long lot in pending.Select(p => p.RequestedId).Distinct()) // paused, so they hold no lot open
+                loop.PostRuntime(() => EndIfReservationReleasedAsync(lot));
         }
         s.Social.Auction = roles.LoadAuction(s.Role!.Id) is { } saved ? DBAuction.Parser.ParseFrom(saved) : new DBAuction();
         await CharacterService.SyncAsync(s, Sync, s.Social.Auction.Clone());
@@ -115,22 +119,59 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
     /// inside until it settles, so a lot left to a member already in town held them for its whole time (reported
     /// 2026-12-01).
     /// </summary>
-    private bool EveryonePassed(AuctionStore.Item row)
+    /// <param name="quitter">The role passing now: its own reservation goes with it.</param>
+    private bool EveryonePassed(AuctionStore.Item row, long quitter)
     {
+        // A paid reservation on the lot is a bid in waiting, so its role has not passed by leaving. A paused one bids no more.
+        HashSet<long> reserved = [.. store.Prebuys().Where(p => p.RequestedId == row.Id && p.Role != quitter && !p.Paused).Select(p => p.Role)];
         bool Inside(long role) => row.RunId > 0 && Online(role)?.InstanceId == row.RunId;
         bool anyoneInside = row.Eligible.Any(Inside);
         return row.Eligible.All(role => row.GiveUp.Contains(role)
-            || anyoneInside && role != row.Owner && !row.Joined.Contains(role) && !Inside(role));
+            || anyoneInside && !reserved.Contains(role) && role != row.Owner && !row.Joined.Contains(role) && !Inside(role));
     }
 
     /// <summary>A party lot everyone passed ends now. One still counting down to its start opens first, so no row ends before
     /// it starts and the client is not told a start that never comes (82013 endTime of a Public row is its start).</summary>
-    private void EndIfEveryonePassed(AuctionStore.Item row)
+    private void EndIfEveryonePassed(AuctionStore.Item row, long quitter)
     {
-        if (row.Type != AuctionType.Dungeon || !EveryonePassed(row)) return;
+        if (row.Type != AuctionType.Dungeon || row.State == AuctionState.Settled || row.End <= Now || !EveryonePassed(row, quitter)) return;
         row.End = Now;
         row.Start = Math.Min(row.Start, row.End);
         if (row.State == AuctionState.Public) row.State = AuctionState.Bidding;
+    }
+
+    private bool MayEndEarly(AuctionStore.Item? row) =>
+        row is { Type: AuctionType.Dungeon, State: AuctionState.Bidding or AuctionState.Public, GiveUp.Count: > 0 } && row.End > Now;
+
+    /// <summary>A reservation that paused, was refunded or went to another lot may have been the last thing holding a lot open.</summary>
+    private async Task EndIfReservationReleasedAsync(long lot)
+    {
+        AuctionStore.Item? ended = null;
+        Ownership.LegacyOwnerScope admitted;
+        // A member's role handing over refuses new work: the check waits for the next sweep (the lot still ends at its time).
+        try { admitted = await EnterAuctionAsync("auction/reservation-released", () => RowKeys(store.Get(lot))); }
+        catch (OperationCanceledException)
+        {
+            // Only while an early end can still matter: a role left in recovery refuses until a restart.
+            if (MayEndEarly(store.Get(lot))) _recheckLots.Add(lot);
+            return;
+        }
+        using (var scope = admitted)
+        {
+            var row = store.Get(lot);
+            if (row == null || !MayEndEarly(row)) return;
+            object prior = LotEvidence(row);
+            EndIfEveryonePassed(row, 0);
+            if (row.End > Now) return;
+            row.Revision++;
+            var transaction = roles.NewTransaction();
+            store.EnlistSave(row, transaction);
+            transaction.WithEscrowEconomy(AuctionIntent("auction/everyone-passed").Evidence(new { PriorLot = prior, NewLot = LotEvidence(row) }));
+            RequireScope(scope, transaction);
+            await roles.CommitAsync(transaction, "auction/everyone-passed");
+            ended = row;
+        }
+        if (ended != null) await ChangedAsync(ended);
     }
 
     private static DBAuction Personal(RoleStore roles, long role) =>
