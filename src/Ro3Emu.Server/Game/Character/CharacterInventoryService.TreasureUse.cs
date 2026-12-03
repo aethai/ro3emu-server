@@ -19,7 +19,7 @@ public sealed partial class CharacterInventoryService
 
     internal static bool IsTreasureMapUse(JsonElement row)
     {
-        if (!row.TryGetProperty("_iUseEffect", out var effects) || effects.ValueKind != JsonValueKind.Array
+        if (!row.TryGetField("_iUseEffect", out var effects) || effects.ValueKind != JsonValueKind.Array
             || effects.GetArrayLength() != 1 || effects[0].ValueKind != JsonValueKind.Array
             || effects[0].GetArrayLength() != 2) return false;
         var action = effects[0];

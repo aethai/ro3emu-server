@@ -79,7 +79,7 @@ public sealed partial class SkillService
 
     private int FindNormalAttack(int career)
     {
-        int named = _data.Row("JobConfig", career) is { } job && job.TryGetProperty("_kSkillNormalID", out var n) && n.ValueKind == JsonValueKind.Array && n.GetArrayLength() > 0
+        int named = _data.Row("JobConfig", career) is { } job && job.TryGetField("_kSkillNormalID", out var n) && n.ValueKind == JsonValueKind.Array && n.GetArrayLength() > 0
             ? n[0].GetInt32() : 1000001;
         if (_data.Row("SkillConfig", named) != null) return named;
         return _unnamedAttacks.GetOrAdd(career, c =>
@@ -325,13 +325,13 @@ public sealed partial class SkillService
     }
 
     private static int JsonInt(JsonElement obj, string name, int fallback = 0) =>
-        obj.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
+        obj.TryGetField(name, out var value) && value.ValueKind == JsonValueKind.Number
             && value.TryGetInt32(out int number) ? number : fallback;
 
     private static Dictionary<int, int> JsonMap(JsonElement obj, string name)
     {
         var result = new Dictionary<int, int>();
-        if (!obj.TryGetProperty(name, out var map) || map.ValueKind != JsonValueKind.Object) return result;
+        if (!obj.TryGetField(name, out var map) || map.ValueKind != JsonValueKind.Object) return result;
         foreach (var entry in map.EnumerateObject())
             if (int.TryParse(entry.Name, out int key) && entry.Value.ValueKind == JsonValueKind.Number
                 && entry.Value.TryGetInt32(out int value)) result[key] = value;
@@ -343,7 +343,7 @@ public sealed partial class SkillService
     {
         using var document = JsonDocument.Parse(blob);
         var json = document.RootElement;
-        if (json.ValueKind != JsonValueKind.Object || !json.TryGetProperty("Plans", out var savedPlans)
+        if (json.ValueKind != JsonValueKind.Object || !json.TryGetField("Plans", out var savedPlans)
             || savedPlans.ValueKind != JsonValueKind.Array) throw new JsonException("Legacy plans are absent");
         var fresh = BuildFresh(session);
         var imported = fresh.Clone();
@@ -354,9 +354,9 @@ public sealed partial class SkillService
             if (index == PlanCount) break;
             if (source.ValueKind != JsonValueKind.Object) throw new JsonException("Legacy plan is not an object");
             var plan = fresh.SkillAssignPlans[1].Clone();
-            plan.IsUnlock = !source.TryGetProperty("Unlocked", out var unlocked)
+            plan.IsUnlock = !source.TryGetField("Unlocked", out var unlocked)
                 || unlocked.ValueKind != JsonValueKind.False;
-            plan.Name = source.TryGetProperty("Name", out var name) && name.ValueKind == JsonValueKind.String
+            plan.Name = source.TryGetField("Name", out var name) && name.ValueKind == JsonValueKind.String
                 ? name.GetString() ?? "" : "";
             plan.SkillGenre = JsonInt(source, "Genre");
             foreach (var (group, level) in JsonMap(source, "Levels"))
@@ -961,7 +961,7 @@ public sealed partial class SkillService
             int level = Level(p, group);
             if (level <= Initial(p, group)) continue;
             if (_data.Row("SkillConfig", RealId(group, level)) is not { } row) return false;
-            if (!row.TryGetProperty("_kPreSkillRequired", out var pre) || pre.ValueKind != JsonValueKind.Array) continue;
+            if (!row.TryGetField("_kPreSkillRequired", out var pre) || pre.ValueKind != JsonValueKind.Array) continue;
             foreach (var req in pre.EnumerateArray())
                 if (req.ValueKind == JsonValueKind.Array && req.GetArrayLength() >= 2 && GameData.Number(req[0]) is { } g
                     && GameData.Number(req[1]) is { } l)

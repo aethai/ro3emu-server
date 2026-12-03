@@ -12,45 +12,45 @@ namespace Ro3Emu.Server.Data.Config;
 public static class ConfigValue
 {
     public static long Integral(JsonElement row, string field) =>
-        row.TryGetProperty(field, out var value) ? IntegralValue(value) ?? 0 : 0;
+        row.TryGetField(field, out var value) ? IntegralValue(value) ?? 0 : 0;
 
     public static int Integral32(JsonElement row, string field) =>
         (int)Math.Clamp(Integral(row, field), int.MinValue, int.MaxValue);
 
     public static double Number(JsonElement row, string field) =>
-        row.TryGetProperty(field, out var value) ? Number(value) ?? 0 : 0;
+        row.TryGetField(field, out var value) ? Number(value) ?? 0 : 0;
 
-    public static bool Bool(JsonElement row, string field) => row.TryGetProperty(field, out var value) && IsTrue(value);
+    public static bool Bool(JsonElement row, string field) => row.TryGetField(field, out var value) && IsTrue(value);
 
     public static string Text(JsonElement row, string field) =>
-        row.TryGetProperty(field, out var value) ? TextOf(value) : "";
+        row.TryGetField(field, out var value) ? TextOf(value) : "";
 
     public static long[] Ints(JsonElement row, string field) =>
-        row.TryGetProperty(field, out var value) ? IntList(value) : [];
+        row.TryGetField(field, out var value) ? IntList(value) : [];
 
     public static double[] Numbers(JsonElement row, string field) =>
-        row.TryGetProperty(field, out var value) ? NumberList(value) : [];
+        row.TryGetField(field, out var value) ? NumberList(value) : [];
 
     /// <summary>How many rows <see cref="IntRows"/> would read, without reading them.</summary>
     public static int RowCount(JsonElement row, string field) =>
-        row.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.Array ? value.GetArrayLength() : 0;
+        row.TryGetField(field, out var value) && value.ValueKind == JsonValueKind.Array ? value.GetArrayLength() : 0;
 
     public static long[][] IntRows(JsonElement row, string field) =>
-        row.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.Array
+        row.TryGetField(field, out var value) && value.ValueKind == JsonValueKind.Array
             ? [.. value.EnumerateArray().Select(IntList)] : [];
 
     public static double[][] NumberRows(JsonElement row, string field) =>
-        row.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.Array
+        row.TryGetField(field, out var value) && value.ValueKind == JsonValueKind.Array
             ? [.. value.EnumerateArray().Select(NumberList)] : [];
 
     public static string[] Texts(JsonElement row, string field) =>
-        row.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.Array
+        row.TryGetField(field, out var value) && value.ValueKind == JsonValueKind.Array
             ? [.. value.EnumerateArray().Select(TextOf)] : [];
 
     public static (long Id, double Value)[] Pairs(JsonElement row, string field) => [.. GameData.Pairs(row, field)];
 
     public static JsonElement? Raw(JsonElement row, string field) =>
-        row.TryGetProperty(field, out var value) && value.ValueKind != JsonValueKind.Null ? value : null;
+        row.TryGetField(field, out var value) && value.ValueKind != JsonValueKind.Null ? value : null;
 
     /// <summary>The value of a key in a key/value table (the <paramref name="valueField"/> of its row, if set), or
     /// null when the table lacks it.</summary>

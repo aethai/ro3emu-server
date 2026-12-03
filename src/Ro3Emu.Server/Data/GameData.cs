@@ -57,6 +57,7 @@ public sealed partial class GameData(IOptions<ServerOptions> options, ILogger<Ga
     {
         var table = new Dictionary<string, JsonElement>();
         var doc = JsonDocument.Parse(File.ReadAllBytes(path));
+        JsonFields.Register(doc);
         if (doc.RootElement.ValueKind == JsonValueKind.Object)
             foreach (var p in doc.RootElement.EnumerateObject()) table[p.Name] = p.Value;
         else if (doc.RootElement.ValueKind == JsonValueKind.Array)
@@ -69,6 +70,7 @@ public sealed partial class GameData(IOptions<ServerOptions> options, ILogger<Ga
     {
         var table = new Dictionary<string, JsonElement>();
         var doc = JsonDocument.Parse(File.ReadAllBytes(path));
+        JsonFields.Register(doc);
         foreach (var p in doc.RootElement.EnumerateObject()) table[p.Name] = p.Value;
         return table;
     }
@@ -152,7 +154,7 @@ public sealed partial class GameData(IOptions<ServerOptions> options, ILogger<Ga
     /// A localized text field [textId, param1, param2, ...]: the text with @{n} replaced by the n-th parameter, as the
     /// client's GetWordNew does (NPCConfig 7010001 _kName [10470000361, "1"] is "Lv. 1 Ore Vein").
     /// </summary>
-    public string TextOf(JsonElement row, string field) => row.TryGetProperty(field, out var v) ? TextOf(v) : "";
+    public string TextOf(JsonElement row, string field) => row.TryGetField(field, out var v) ? TextOf(v) : "";
 
     /// <summary>A localized text value [textId, param1, ...] as a config view reads it (a Raw field), placeholders filled.</summary>
     public string TextOf(JsonElement? value)
@@ -182,7 +184,7 @@ public sealed partial class GameData(IOptions<ServerOptions> options, ILogger<Ga
     public IReadOnlyDictionary<long, long> JobAttributes(int career)
     {
         var result = new Dictionary<long, long>();
-        if (Row("JobConfig", career) is { } job && job.TryGetProperty("_kAttri", out var attri) && attri.ValueKind == JsonValueKind.Array)
+        if (Row("JobConfig", career) is { } job && job.TryGetField("_kAttri", out var attri) && attri.ValueKind == JsonValueKind.Array)
         {
             foreach (var pair in attri.EnumerateArray())
                 if (pair.ValueKind == JsonValueKind.Array && pair.GetArrayLength() == 2) result[pair[0].GetInt64()] = pair[1].GetInt64();
@@ -195,7 +197,7 @@ public sealed partial class GameData(IOptions<ServerOptions> options, ILogger<Ga
 
     /// <summary>A field holding [[id, value, ...], ...] (attribute lists): (id, first value) pairs.</summary>
     public static IEnumerable<(long Id, double Value)> Pairs(JsonElement row, string field) =>
-        row.TryGetProperty(field, out var list) ? Pairs(list) : [];
+        row.TryGetField(field, out var list) ? Pairs(list) : [];
 
     public static IEnumerable<(long Id, double Value)> Pairs(JsonElement? element)
     {

@@ -45,7 +45,7 @@ public sealed partial class LotteryService
         public long Day { get; set; }
     }
 
-    private static long[] Flat(JsonElement row, string key) => row.TryGetProperty(key, out var values)
+    private static long[] Flat(JsonElement row, string key) => row.TryGetField(key, out var values)
         && values.ValueKind == JsonValueKind.Array
         ? [.. values.EnumerateArray().Select(v => (long)(GameData.Number(v) ?? 0))] : [];
 
@@ -57,7 +57,7 @@ public sealed partial class LotteryService
         if (activityId == 0) return true;
         if (session.Activities.NewActivities?.ActivityInfo.ContainsKey(activityId) != true
             || _data.Row("NewActivityConfig", activityId) is not { } activity) return false;
-        if (activity.TryGetProperty("_kMultiverseArray", out var books)
+        if (activity.TryGetField("_kMultiverseArray", out var books)
             && books.ValueKind == JsonValueKind.Array
             && !books.EnumerateArray().Any(book => GameData.Number(book) is 0
                 || GameData.Number(book) == (session.SeasonState?.PlayBookId ?? _seasons.PlayBook))) return false;
@@ -225,7 +225,7 @@ public sealed partial class LotteryService
     private List<Outcome> Candidates(JsonElement row)
     {
         var results = new List<Outcome>();
-        if (!row.TryGetProperty("_kItem", out var value) || value.ValueKind != JsonValueKind.Array) return results;
+        if (!row.TryGetField("_kItem", out var value) || value.ValueKind != JsonValueKind.Array) return results;
         foreach (var tuple in value.EnumerateArray())
         {
             if (tuple.ValueKind != JsonValueKind.Array || tuple.GetArrayLength() != 3) continue;

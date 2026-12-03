@@ -109,7 +109,7 @@ public sealed class AwardService(GameData data)
 
         var grants = new List<AwardGrant>();
         if (baseExp > 0) grants.Add(new AwardGrant(BaseExpItem, checked((int)baseExp)));
-        if (row.TryGetProperty("_kAward", out var fixedItems))
+        if (row.TryGetField("_kAward", out var fixedItems))
         {
             if (fixedItems.ValueKind == JsonValueKind.Object && !fixedItems.EnumerateObject().Any()) { /* empty export */ }
             else if (fixedItems.ValueKind != JsonValueKind.Array) throw Fail($"AwardConfig {awardId} has malformed _kAward");
@@ -140,7 +140,7 @@ public sealed class AwardService(GameData data)
         var pool = data.Row("DropPoolConfig", poolId) ?? throw Fail($"missing DropPoolConfig {poolId}");
         for (int slot = 1; slot <= 16; slot++)
         {
-            if (!pool.TryGetProperty($"_iDropGroup_{slot}", out var tuple) || tuple.ValueKind == JsonValueKind.Object && !tuple.EnumerateObject().Any()) continue;
+            if (!pool.TryGetField($"_iDropGroup_{slot}", out var tuple) || tuple.ValueKind == JsonValueKind.Object && !tuple.EnumerateObject().Any()) continue;
             if (tuple.ValueKind != JsonValueKind.Array || tuple.GetArrayLength() != 4)
                 throw Fail($"DropPoolConfig {poolId} slot {slot} has unresolved tuple");
             long groupId = ExactLong(tuple[0], "drop group");
@@ -191,7 +191,7 @@ public sealed class AwardService(GameData data)
             long min = drop.MinLevelLimit, max = drop.MaxLevelLimit;
             if (progress.Level < min || max > 0 && progress.Level > max) continue;
             if (drop.JobLimit.Length > 0 && !drop.JobLimit.Contains(progress.Career)) continue;
-            if (drop.Row.TryGetProperty("_iJobLimit", out var jobs) && jobs.ValueKind == JsonValueKind.Object && jobs.EnumerateObject().Any())
+            if (drop.Row.TryGetField("_iJobLimit", out var jobs) && jobs.ValueKind == JsonValueKind.Object && jobs.EnumerateObject().Any())
                 throw Fail($"DropGroupConfig {groupId} has unresolved job filter");
             // DropAttenuationConfig scales by the player/monster level gap; an award has no slain monster, so a row
             // with _iAttenuationPlanID drops in full (DropAttenuation, inferred).
@@ -212,7 +212,7 @@ public sealed class AwardService(GameData data)
 
     private static int PoolBindType(JsonElement row, long groupId)
     {
-        if (!row.TryGetProperty("_kIsBindGive", out var value)
+        if (!row.TryGetField("_kIsBindGive", out var value)
             || value.ValueKind == JsonValueKind.Object && !value.EnumerateObject().Any()
             || value.ValueKind == JsonValueKind.Array && value.GetArrayLength() == 0) return 0;
         // (inferred) The supplied [1] with _iBind=0 means a permanent bound terminal item.
@@ -228,7 +228,7 @@ public sealed class AwardService(GameData data)
             throw Fail($"unsupported binding/expiry for item {entry}");
         if (entry is 100 or 101 && (bind != 0 || expiry != 0)) throw Fail("virtual EXP cannot be bound or expire");
         if (item.Type == 1 && (expiry != 0 || bind == 2
-            || bind == 1 && (!item.Row.TryGetProperty("_iTrade", out var trade) || GameData.Number(trade) != 0)))
+            || bind == 1 && (!item.Row.TryGetField("_iTrade", out var trade) || GameData.Number(trade) != 0)))
             throw Fail($"currency {entry} has unsupported binding, expiry, or trade policy");
     }
 
@@ -248,7 +248,7 @@ public sealed class AwardService(GameData data)
     }
 
     private static bool HasValues(JsonElement row, string key) =>
-        row.TryGetProperty(key, out var value) && HasValues(value);
+        row.TryGetField(key, out var value) && HasValues(value);
 
     private static bool HasValues(JsonElement? value) => value is { } v && (v.ValueKind switch
     {
@@ -266,7 +266,7 @@ public sealed class AwardService(GameData data)
 
     private static JsonElement OpenDayRow(JsonElement rows, int openDay, long awardId)
     {
-        (long From, long To) Range(JsonElement row) => row.TryGetProperty("_kServerOpenDay", out var days)
+        (long From, long To) Range(JsonElement row) => row.TryGetField("_kServerOpenDay", out var days)
             && days.ValueKind == JsonValueKind.Array && days.GetArrayLength() >= 2
             ? ((long)(GameData.Number(days[0]) ?? 1), (long)(GameData.Number(days[1]) ?? long.MaxValue))
             : throw Fail($"AwardConfig {awardId} has a row without an open-day range");
