@@ -44,4 +44,26 @@ public sealed class KillRewardStateTests : IAsyncLifetime
         await _server.OnLoopAsync(async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: true))));
         Assert.Equal(2, raised);
     }
+
+    /// <summary>A watch that names its listener wakes only that listener on an otherwise quiet kill (NewActivityService's
+    /// pass EXP); a second watch of the same entry without a listener wakes everyone again.</summary>
+    [Fact]
+    public async Task AWatchWithItsListenerWakesOnlyThatListener()
+    {
+        var bot = await _server.InWorldAsync("Pass");
+        var s = _server.Session(bot);
+        var character = _server.Service<CharacterService>();
+        int owner = 0, other = 0;
+        Action<GameSession> watcher = session => { if (session == s) owner++; };
+        using var watching = character.StateChanged.Subscribe(watcher);
+        using var bystander = character.StateChanged.Subscribe(session => { if (session == s) other++; });
+        character.WatchStateEntries(() => [Consumable], watcher);
+
+        await _server.OnLoopAsync(async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: true))));
+        Assert.Equal((1, 0), (owner, other));
+
+        character.WatchStateEntries(() => [Consumable]);
+        await _server.OnLoopAsync(async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: true))));
+        Assert.Equal((2, 1), (owner, other));
+    }
 }
