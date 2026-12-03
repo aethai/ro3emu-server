@@ -624,10 +624,18 @@ public sealed partial class TotemService
         while (TotemSkillConfig.Get(_data, skill) is { SuperiorSkillId: > 0 and var id } && result.Add((int)id)) skill = (int)id;
         return result;
     }
+    // TotemLvConfig sorted by level once per data set: every stat build ran the table through OrderBy and a scan.
+    private sealed record LevelTable(TotemLvConfig[] Sorted, Dictionary<long, TotemLvConfig> ByLevel);
+    private LevelTable Levels => _data.Derived("TotemLevels", static data =>
+    {
+        var byLevel = new Dictionary<long, TotemLvConfig>();
+        foreach (var row in TotemLvConfig.All(data)) byLevel.TryAdd(row.Lv, row); // the first row of a level, as FirstOrDefault read it
+        return new LevelTable([.. TotemLvConfig.All(data).OrderBy(r => r.Lv)], byLevel);
+    });
     public int Level(long exp)
     {
         int level = 0; long total = 0;
-        foreach (var row in TotemLvConfig.All(_data).OrderBy(r => r.Lv))
+        foreach (var row in Levels.Sorted)
         { total += row.Exp; if (total > exp) break; level = (int)row.Lv; }
         return level;
     }
@@ -635,8 +643,7 @@ public sealed partial class TotemService
     {
         if (s.Profile.Totems?.TotemPlans.TryGetValue(s.Profile.Totems.CurrentPlan, out var plan) != true) yield break;
         int level = Level(s.Profile.Totems.TotemTotalExp);
-        var lv = TotemLvConfig.All(_data).Where(r => r.Lv == level).Cast<TotemLvConfig?>().FirstOrDefault();
-        double multiplier = 1 + (lv is { } l ? l.AttributeEnhance / 10000d : 0);
+        double multiplier = 1 + (Levels.ByLevel.TryGetValue(level, out var l) ? l.AttributeEnhance / 10000d : 0);
         var equipped = plan.SetUpTotem.Values.Where(x => x != 0).Select(id => Find(s, id)).OfType<InvItem>().ToArray();
         var allSkills = equipped.SelectMany(Skills).ToHashSet(); var used = new HashSet<int>();
         foreach (var item in equipped)
