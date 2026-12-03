@@ -413,8 +413,10 @@ public sealed partial class AuctionTests : AuctionTestsHost
         Assert.Equal(now + 150, passed.End);
 
         // Bob is gone when the lot opens: his reservation pauses, and Alice has passed, so the lot is over.
+        long bobRole = (long)bob.Self!.Uuid;
         await bob.DisposeAsync();
-        await Service<GameLoop>().InvokeAsync(() => Task.CompletedTask);
+        var owner = await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Service<Ro3Emu.Server.Game.Ownership.OwnerRegistry>().Cached(bobRole)));
+        if (owner?.Detaching is { } handover) await handover.WaitAsync(TimeSpan.FromSeconds(10)); // a handing-over role defers the sweep
         clock.Advance(TimeSpan.FromSeconds(31));
         await Service<AuctionService>().ProcessPrebuysAsync(); // pauses the reservation, so the lot ends
         await Service<AuctionService>().ProcessPrebuysAsync(); // and refunds it, with nothing left to bid on
@@ -603,7 +605,8 @@ public sealed partial class AuctionTests : AuctionTestsHost
             clock.Advance(TimeSpan.FromSeconds(121));
             await again.SendGameAsync(AuctionService.Quit, new QuitAuctionReq { AuctionId = id });
             Assert.Equal(ErrorCodes.NotForSale, (await Next(again, AuctionService.Quit, QuitAuctionRes.Parser)).Result);
-            Assert.DoesNotContain(Mailbox(again).Letters, m => m.TemplateId == 1040);
+            // The sweep may refund the reservation as unused meanwhile; the quit itself refunds nothing.
+            Assert.DoesNotContain(Mailbox(again).Letters, m => m.DeliveryKey.EndsWith(":cancel", StringComparison.Ordinal));
             if (Service<AuctionStore>().Get(id) is { } ended) Assert.Equal(role, ended.Owner);
             return;
         }

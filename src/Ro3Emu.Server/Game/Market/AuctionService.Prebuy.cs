@@ -58,27 +58,42 @@ public sealed partial class AuctionService
     internal async Task ProcessPrebuysAsync()
     {
         if (!loop.IsOnLoop) { await loop.InvokeAsync(ProcessPrebuysAsync); return; }
+        // A role handing over refuses admission: that order or lot waits for the next pass, the rest go on.
         foreach (long id in (await store.PrebuysAsync()).Select(order => order.Id).ToArray())
-            await ProcessPrebuyAsync(id);
+        {
+            try { await ProcessPrebuyAsync(id); }
+            catch (OperationCanceledException) { log.LogDebug("Auction prebuy {Order} deferred: a role is handing over", id); }
+        }
+        foreach (long lot in _recheckLots.ToArray())
+        {
+            _recheckLots.Remove(lot);
+            await EndIfReservationReleasedAsync(lot);
+        }
         foreach (long id in (await store.OpenItemsAsync()).Where(row => row.State == AuctionState.Public && row.Start <= Now)
             .Select(row => row.Id).ToArray())
         {
-            AuctionStore.Item? opened = null;
-            using (var scope = await EnterAuctionAsync("auction/public-open", () => RowKeys(store.Get(id))))
-            {
-                var row = store.Get(id);
-                if (row is not { State: AuctionState.Public } || row.Start > Now) continue;
-                row.State = AuctionState.Bidding;
-                var transaction = roles.NewTransaction();
-                store.EnlistSave(row, transaction);
-                transaction.WithEscrowEconomy(AuctionIntent("auction/public-open")
-                    .Evidence(new { Lot = LotEvidence(row) }));
-                RequireScope(scope, transaction);
-                await roles.CommitAsync(transaction, "auction/public-open");
-                opened = row;
-            }
-            if (opened != null) await ChangedAsync(opened);
+            try { await OpenPublicAsync(id); }
+            catch (OperationCanceledException) { log.LogDebug("Auction lot {Lot} opens later: a role is handing over", id); }
         }
+    }
+
+    private async Task OpenPublicAsync(long id)
+    {
+        AuctionStore.Item? opened = null;
+        using (var scope = await EnterAuctionAsync("auction/public-open", () => RowKeys(store.Get(id))))
+        {
+            var row = store.Get(id);
+            if (row is not { State: AuctionState.Public } || row.Start > Now) return;
+            row.State = AuctionState.Bidding;
+            var transaction = roles.NewTransaction();
+            store.EnlistSave(row, transaction);
+            transaction.WithEscrowEconomy(AuctionIntent("auction/public-open")
+                .Evidence(new { Lot = LotEvidence(row) }));
+            RequireScope(scope, transaction);
+            await roles.CommitAsync(transaction, "auction/public-open");
+            opened = row;
+        }
+        if (opened != null) await ChangedAsync(opened);
     }
 
     private (AuctionStore.Prebuy? Order, AuctionStore.Item? Row, bool Wait) PrebuyStage(long id)

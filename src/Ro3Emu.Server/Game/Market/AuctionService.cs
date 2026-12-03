@@ -27,6 +27,8 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
     public const int Function = 4, DungeonFunction = 401, WorldFunction = 402; // FunctionConfig: auction
 
     private readonly ConcurrentDictionary<long, byte> _pendingReady = new();
+    /// <summary>Lots whose early end could not be checked while a member's role was handing over; the next sweep retries them.</summary>
+    private readonly HashSet<long> _recheckLots = [];
     internal Func<Task>? BeforeNoticeForTest { get; set; }
     private long Now => clock.GetUtcNow().ToUnixTimeSeconds();
     private int RecordLimit => (int)Math.Clamp((Data.Config.PublicParams.Of(data).AuctionRecordLimit ?? 50), 1, 500);
@@ -143,9 +145,9 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
     {
         AuctionStore.Item? ended = null;
         Ownership.LegacyOwnerScope admitted;
-        // A member's role handing over refuses new work: the early end is skipped, and the lot still ends at its time.
+        // A member's role handing over refuses new work: the check waits for the next sweep (the lot still ends at its time).
         try { admitted = await EnterAuctionAsync("auction/reservation-released", () => RowKeys(store.Get(lot))); }
-        catch (OperationCanceledException) { return; }
+        catch (OperationCanceledException) { _recheckLots.Add(lot); return; }
         using (var scope = admitted)
         {
             var row = store.Get(lot);
