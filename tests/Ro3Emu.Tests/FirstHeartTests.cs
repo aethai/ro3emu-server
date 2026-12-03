@@ -145,6 +145,27 @@ public sealed class FirstHeartTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task ProgressIsSavedWithoutTheLoopWaitingOnTheWrite()
+    {
+        await using var alice = await InWorld("Alice");
+        var s = Session(alice);
+        var accounts = Service<AccountStore>();
+        int loopWrites = 0;
+        accounts.WriteSyncPlanObserved = (plan, onLoop) =>
+        { if (onLoop && plan is Ro3Emu.Server.Accounts.Persistence.RoleBlobWritePlan { Column: "first_heart" }) Interlocked.Increment(ref loopWrites); };
+        try
+        {
+            await Gm(alice, $"!lvl {OpenLevel}");
+            await Until(s, cfg => Status(cfg, LevelTen) == FirstHeartTaskState.Accept, "level 10 task completed");
+        }
+        finally { accounts.WriteSyncPlanObserved = null; }
+        Assert.Equal(0, loopWrites);
+        // Commit before state: what the session shows is what is stored.
+        var stored = DBFirstHeartTaskActivityData.Parser.ParseFrom(Service<RoleStore>().LoadFirstHeart(s.Role!.Id));
+        Assert.Equal(FirstHeartTaskState.Accept, stored.ActivityData[1].Tasks[LevelTen].Status);
+    }
+
+    [ClientDataFact]
     public async Task ATaskPaysOnceScoresItsPointAndIneligibleClaimsAreRefused()
     {
         await using var alice = await InWorld("Alice");

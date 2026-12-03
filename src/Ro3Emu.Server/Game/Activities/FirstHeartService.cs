@@ -157,8 +157,8 @@ public sealed partial class FirstHeartService : IGameTicker
         var bytes = _roles.LoadFirstHeart(s.Role!.Id);
         var saved = bytes is { Length: > 0 } ? DBFirstHeartTaskActivityData.Parser.ParseFrom(bytes) : new DBFirstHeartTaskActivityData();
         var next = Evaluate(s, saved.Clone());
-        if (!next.Equals(saved)) _roles.SaveFirstHeart(s.Role.Id, next.ToByteArray());
-        s.Activities.FirstHeart = next;
+        if (next.Equals(saved)) s.Activities.FirstHeart = next;
+        else if (!await SaveAsync(s, next)) return;
         await SyncAsync(s);
     }
 
@@ -227,19 +227,29 @@ public sealed partial class FirstHeartService : IGameTicker
             _queued.Remove(s);
             if (!Ready(s)) return;
             bool changed;
-            using (await CharacterService.Lock(s)) changed = Ready(s) && Refresh(s);
+            using (await CharacterService.Lock(s)) changed = Ready(s) && await RefreshAsync(s);
             if (changed) await SyncAsync(s);
         }, "firstheart refresh", discarded: () => _queued.Remove(s));
     }
 
     /// <summary>Under the character lock: save the brought-up-to-date state when it changed.</summary>
-    private bool Refresh(GameSession s)
+    private async Task<bool> RefreshAsync(GameSession s)
     {
         var next = Evaluate(s, s.Activities.FirstHeart!.Clone());
         if (next.Equals(s.Activities.FirstHeart)) return false;
-        _roles.SaveFirstHeart(s.Role!.Id, next.ToByteArray());
-        s.Activities.FirstHeart = next;
-        return true;
+        return await SaveAsync(s, next);
+    }
+
+    /// <summary>Commits the state, then installs it on the session (commit before state); the loop does not wait on
+    /// SQLite meanwhile. A failed write leaves the old state, and the next probe tries again. False when the role's
+    /// attachment ended meanwhile: the committed state stays, but no 5049 follows (its baseline would move too).</summary>
+    private async Task<bool> SaveAsync(GameSession s, DBFirstHeartTaskActivityData next)
+    {
+        var role = s.Role!;
+        var attachment = s.Attachment;
+        await _roles.SaveFirstHeartAsync(role.Id, next.ToByteArray(), () =>
+        { if (ReferenceEquals(s.Role, role)) s.Activities.FirstHeart = next; });
+        return ReferenceEquals(s.Role, role) && ReferenceEquals(s.Attachment, attachment) && attachment?.Cancelled != true;
     }
 
     // ------------------------------------------------------------------ claims
@@ -250,7 +260,7 @@ public sealed partial class FirstHeartService : IGameTicker
         int result;
         using (await CharacterService.Lock(s))
         {
-            result = Validate(s, req.Type, out var cfg);
+            (result, var cfg) = await ValidateAsync(s, req.Type);
             if (result == 0)
             {
                 var info = cfg!.Tasks.GetValueOrDefault(req.TaskId);
@@ -281,7 +291,7 @@ public sealed partial class FirstHeartService : IGameTicker
         int result;
         using (await CharacterService.Lock(s))
         {
-            result = Validate(s, req.Type, out var cfg);
+            (result, var cfg) = await ValidateAsync(s, req.Type);
             if (result == 0)
             {
                 var row = _data.Row("FirstHeartScoreConfig", req.RewardId);
@@ -302,15 +312,28 @@ public sealed partial class FirstHeartService : IGameTicker
     }
 
     /// <summary>The claim's common gate, after bringing the state up to now: a started, open activity of this type.</summary>
-    private int Validate(GameSession s, long type, out FirstHeartTaskCfgData? cfg)
+    private async Task<(int Result, FirstHeartTaskCfgData? Cfg)> ValidateAsync(GameSession s, long type)
     {
-        cfg = null;
-        if (!Ready(s)) return ErrorCodes.FeatureUnavailable;
-        Refresh(s);
-        if (type != Type) return ErrorCodes.Parameter;
-        if (!Open(s) || !s.Activities.FirstHeart!.ActivityData.TryGetValue(Type, out cfg)) return ErrorCodes.ActivityClosed;
-        return 0;
+        if (!Ready(s)) return (ErrorCodes.FeatureUnavailable, null);
+        var role = s.Role;
+        var attachment = s.Attachment;
+        // A refused or failed refresh pays nothing: the claim is answered (24) as a failed award is, not dropped.
+        try { await RefreshAsync(s); }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            LogClaimRefreshFailed(_log, e, role?.Id ?? 0);
+            return (ErrorCodes.Unknown, null);
+        }
+        // A handover that began during the write: the role is leaving, its claim is not paid.
+        if (!Ready(s) || !ReferenceEquals(s.Role, role) || !ReferenceEquals(s.Attachment, attachment) || attachment?.Cancelled == true)
+            return (ErrorCodes.FeatureUnavailable, null);
+        if (type != Type) return (ErrorCodes.Parameter, null);
+        if (!Open(s) || !s.Activities.FirstHeart!.ActivityData.TryGetValue(Type, out var cfg)) return (ErrorCodes.ActivityClosed, null);
+        return (0, cfg);
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Seven-Day Goal refresh before a claim failed for role {Role}")]
+    private static partial void LogClaimRefreshFailed(ILogger log, Exception error, long role);
 
     private bool OpenDay(FirstHeartTaskCfgData cfg, long taskId) =>
         _days.Any(d => d.Tasks.Contains(taskId) && cfg.CfgData.GetValueOrDefault(d.Id) == Unlocked);
@@ -354,26 +377,21 @@ public sealed partial class FirstHeartService : IGameTicker
         bool changed = false;
         using (await CharacterService.Lock(s))
         {
-            changed = Ready(s) && Refresh(s); // a level just reached starts it before the command reads it
+            changed = Ready(s) && await RefreshAsync(s); // a level just reached starts it before the command reads it
             if (!Ready(s)) reply = "No Seven-Day Goal state.";
             else if (args is ["day", _] && !s.Activities.FirstHeart!.GetLvTime.ContainsKey(Type)) reply = "Seven-Day Goal not started (base level 10).";
             else if (args is ["day", var text] && int.TryParse(text, out int day) && day >= 1)
             {
                 var next = s.Activities.FirstHeart!.Clone();
                 next.GetLvTime[Type] = Now - (day - 1) * 86400L;
-                _roles.SaveFirstHeart(s.Role!.Id, next.ToByteArray());
-                s.Activities.FirstHeart = next;
-                Refresh(s);
-                changed = true;
+                changed = await SaveAsync(s, Evaluate(s, next)); // the moved start and the days it opens, in one commit
                 reply = $"Seven-Day Goal: day {day} is open.";
             }
             else if (args is ["reset"])
             {
                 var next = Evaluate(s, new DBFirstHeartTaskActivityData());
-                _roles.SaveFirstHeart(s.Role!.Id, next.ToByteArray());
-                s.Activities.FirstHeart = next;
+                changed = await SaveAsync(s, next);
                 s.Synced.Remove(Sync);
-                changed = true;
                 reply = "Seven-Day Goal reset.";
             }
             else if (args is [] or ["info"])
