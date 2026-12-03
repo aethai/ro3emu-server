@@ -314,12 +314,14 @@ public sealed partial class CharacterInventoryService
     internal DBPackInfo FullPack(IEnumerable<InvItem> items)
     {
         var pack = new DBPackInfo();
+        InvItem? last = null;
         foreach (var item in items)
         {
             pack.Items[item.Guid] = ItemInfo(item);
             pack.SortedIndex[item.Guid] = item.Sort;
-            pack.PackCapacity = PackCapacity(item.Pack);
+            last = item;
         }
+        if (last != null) pack.PackCapacity = PackCapacity(last.Pack);
         return pack;
     }
 
