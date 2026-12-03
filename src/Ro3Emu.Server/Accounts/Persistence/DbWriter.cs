@@ -65,8 +65,6 @@ public sealed partial class DbWriter : IDisposable
     internal Action<string>? BeforeCommitForTest { get; set; }
     internal Action? BeforeGroupCommitForTest { get; set; }
     internal Action<string>? AfterCommitForTest { get; set; }
-    /// <summary>Invoked when the writer enters terminal failure so the host can initiate clean shutdown.</summary>
-    internal Action<Exception>? TerminalFault { get; init; }
     /// <summary>Runs on this thread right after COMMIT with the role parts the plan declares (snapshot invalidation).</summary>
     internal Action<IReadOnlyList<RoleRevisionKey>>? RoleWritesCommitted { get; set; }
     internal bool StopRequested { get { lock (_gate) return _stopping; } }
@@ -192,7 +190,7 @@ public sealed partial class DbWriter : IDisposable
                 _durableJobs = _durableBytes = _lazyJobs = _lazyBytes = 0;
             }
             LogDroppedTerminalWork(droppedDurable, droppedLazy);
-            if (TerminalFault is { } onTerminal)
+            if (_startup.TerminalFault is { } onTerminal)
             {
                 try { onTerminal(error); }
                 catch (Exception callbackError) { if (_log != null) LogTerminalFaultCallbackFailed(_log, callbackError); }

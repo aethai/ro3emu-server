@@ -99,10 +99,13 @@ public sealed partial class AccountStore : IDisposable
         else if (closedCleanly && _log != null) LogStartupCheckSkipped(_log, _databasePath);
         AppliedMigrations = DatabaseMigrations.Migrate(db, _log);
         _writer = new(() => new DbWriter(_connectionString, AccessMetrics, _metrics, _log,
-            startup: new() { CacheMegabytes = Math.Clamp(options.Value.WriterCacheMegabytes, 8, 8192) })
+            startup: new()
+            {
+                CacheMegabytes = Math.Clamp(options.Value.WriterCacheMegabytes, 8, 8192),
+                TerminalFault = HandleWriterTerminalFault,
+            })
         {
             RoleWritesCommitted = Snapshots.Committed, Caches = Caches, StandingIssue = ReportStandingEconomyIssue,
-            TerminalFault = HandleWriterTerminalFault,
             CommitDelayMs = Math.Clamp(options.Value.Testing.WriterCommitDelayMs, 0, 1000),
         });
         _readers = new(() => new DbReadPool(_databasePath, AccessMetrics, _metrics, _log));
