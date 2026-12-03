@@ -144,4 +144,45 @@ public sealed class StatsMemoTests : IAsyncLifetime
         Assert.Equal(1, await Rebuilt(() => { HotRead(s, () => { s.Buffs.Add(buff); s.DropStatsMemo(); }); return Task.CompletedTask; }));
         await _server.OnLoopAsync(() => { s.Buffs.Remove(buff); s.Items.Remove(worn); });
     }
+
+    /// <summary>Contributions are added in the order they always were, a kept base layer's too: a volatile provider's 1 before
+    /// a base provider's 0.57 and 0.43 is 1.9999999999999998 (base value 1, value 2); the base first would make it 2.</summary>
+    [Fact]
+    public async Task ABaseLayerKeepsTheOrderOfTheSums()
+    {
+        const int Unknown = 99_999; // no AttributeConfig row: published as its own floor (base) and rounding (value)
+        var s = await PlayerAsync();
+        using var first = Character.SubscribeVolatileAttributes(x => ReferenceEquals(x, s) ? [(Unknown, 1d)] : []);
+        using var then = Character.ExtraAttributes.Subscribe(x => ReferenceEquals(x, s) ? [(Unknown, 0.57), (Unknown, 0.43)] : []);
+        await _server.OnLoopAsync(() =>
+        {
+            s.DropStatsMemo(); // new providers, as their owners drop the memo when they change
+            Character.ReuseStatsInThisWork(s);
+            var built = Character.Stats(s); // the layer is built
+            Assert.Equal((1L, 2L), (built.Base[Unknown], built[Unknown]));
+            s.Buffs.Add(new ActiveBuff(3, 0, long.MaxValue, 0, [], 0));
+            long reuses = StatsService.BaseReuses;
+            var again = Character.Stats(s); // a new sheet on the kept layer
+            Assert.Equal(reuses + 1, StatsService.BaseReuses);
+            Assert.Equal((1L, 2L), (again.Base[Unknown], again[Unknown]));
+            s.Buffs.Clear();
+        });
+    }
+
+    /// <summary>A sheet built on a kept base layer lasts only as long as that layer: three seconds from the layer's build.</summary>
+    [Fact]
+    public async Task ASheetOnAKeptLayerExpiresWithTheLayer()
+    {
+        var s = await PlayerAsync(); // sheet and layer built now
+        await _server.OnLoopAsync(async () =>
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(2999));
+            var buff = new ActiveBuff(4, 0, long.MaxValue, 0, [(13L, 1d)], 0);
+            s.Buffs.Add(buff);
+            await Character.RefreshBuffStatsAsync(s); // a new sheet on the 2999 ms old layer
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            Assert.Equal(1, HotRead(s)); // past the layer's three seconds: built again
+            s.Buffs.Remove(buff);
+        });
+    }
 }

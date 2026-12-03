@@ -85,9 +85,22 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     /// <summary>Attribute providers whose result changes only with the state the stats memo tracks (gear, skills, mounts,
     /// guild tech ...): part of the sheet's base layer, kept across buff changes.</summary>
     public OrderedHook<Func<GameSession, IEnumerable<(long Id, double Value)>>> ExtraAttributes { get; } = new("CharacterService.ExtraAttributes");
-    /// <summary>Attribute providers that read what buffs, HP, kills or the host's season move (totems, Soul Reaper, pets,
-    /// magic food): read on every build.</summary>
-    public OrderedHook<Func<GameSession, IEnumerable<(long Id, double Value)>>> VolatileAttributes { get; } = new("CharacterService.VolatileAttributes");
+    /// <summary>The <see cref="ExtraAttributes"/> providers that read what buffs, HP, kills or the host's season move
+    /// (totems, Soul Reaper, pets, magic food): read on every build, in their place among the others.</summary>
+    internal HashSet<Func<GameSession, IEnumerable<(long Id, double Value)>>> VolatileAttributeProviders { get; } = [];
+
+    /// <summary>Subscribes a volatile provider to <see cref="ExtraAttributes"/> (see <see cref="VolatileAttributeProviders"/>).</summary>
+    internal IDisposable SubscribeVolatileAttributes(Func<GameSession, IEnumerable<(long Id, double Value)>> provider)
+    {
+        VolatileAttributeProviders.Add(provider);
+        var subscription = ExtraAttributes.Subscribe(provider);
+        return new Unsubscriber(() => { subscription.Dispose(); VolatileAttributeProviders.Remove(provider); });
+    }
+
+    private sealed class Unsubscriber(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
+    }
     /// <summary>What the Guild War Technology attributes depend on (GuildTechService.MemoKey): the playing method they count
     /// for and the guild's level map, compared by reference. Part of the stats memo's key.</summary>
     public Func<GameSession, (long Method, object? Levels)>? GuildTechKey { get; set; }

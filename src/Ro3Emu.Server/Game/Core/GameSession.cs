@@ -238,8 +238,10 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     /// <summary>CharacterStatsService's base layer (gear, cards, echoes, base providers), kept across buff changes.</summary>
     internal object? StatsBaseMemo { get; set; }
 
-    /// <summary>Set while a refresh after a buff change builds the sheet (CharacterStatsService.RefreshBuffStatsAsync).</summary>
-    internal bool StatsBuffsOnly { get; set; }
+    /// <summary>The last outer build's base layer: when it was built, and whether it was reused (the whole-sheet memo keeps
+    /// the earlier time, so a sheet never outlives its layer's three seconds).</summary>
+    internal long StatsBaseBuiltMs { get; set; }
+    internal bool StatsBaseReused { get; set; }
 
     /// <summary>Drops both stats memos: state the build reads changed in place, without a new object to tell it.</summary>
     internal void DropStatsMemo()
