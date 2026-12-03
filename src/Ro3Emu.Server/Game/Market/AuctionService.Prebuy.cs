@@ -62,7 +62,7 @@ public sealed partial class AuctionService
         foreach (long id in (await store.PrebuysAsync()).Select(order => order.Id).ToArray())
         {
             try { await ProcessPrebuyAsync(id); }
-            catch (OperationCanceledException) { log.LogDebug("Auction prebuy {Order} deferred: a role is handing over", id); }
+            catch (OperationCanceledException) { } // the next pass tries this order again
         }
         foreach (long lot in _recheckLots.ToArray())
         {
@@ -73,7 +73,7 @@ public sealed partial class AuctionService
             .Select(row => row.Id).ToArray())
         {
             try { await OpenPublicAsync(id); }
-            catch (OperationCanceledException) { log.LogDebug("Auction lot {Lot} opens later: a role is handing over", id); }
+            catch (OperationCanceledException) { } // the next pass opens this lot
         }
     }
 
