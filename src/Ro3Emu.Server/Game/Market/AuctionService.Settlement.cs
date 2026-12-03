@@ -17,8 +17,10 @@ public sealed partial class AuctionService
             if (row.Reserve > row.Price) attachments.Add(new(row.Currency, row.Reserve - row.Price));
             int template = row.Type == AuctionType.Dungeon ? 1053 : row.Auto && row.Reserve > row.Price ? 1045 : 1042;
             if (row.Type == AuctionType.Dungeon)
+                // LC_DAL_Mail._decodeGetDungeonAuction (1053) reads two integers: a FunctionConfig id (${1}) and the
+                // won item (${2}). Text arrived as intParam nil and the letter never showed (in-game 2026-12-03).
                 mail.QueueTemplateLocked(winner, $"auction:{row.Id}:award", template, attachments, tx,
-                    SourceName(row), data.ItemName(row.Entry));
+                    DungeonLetterFunction, row.Entry);
             else
                 // LC_DAL_Mail._decodeGetAuction reads four integers: price, currency item (its icon), auction tab
                 // (AuctionTabConfig name) and the won item (its name). Strings arrived as 0: a Lua error per letter.
@@ -57,9 +59,11 @@ public sealed partial class AuctionService
                 // Auction" for World rows, 4 "Auction" for Event rows (no Event function exists).
                 mail.QueueTemplateLocked(dividendRoles[i], dividendKey, 1054, payout, tx,
                     row.Type == AuctionType.World ? 402 : 4);
+            else if (row.Type == AuctionType.Dungeon)
+                // LC_DAL_Mail._decodeGetDungeonAuctionBonus (1054) reads one integer, a FunctionConfig id.
+                mail.QueueTemplateLocked(dividendRoles[i], dividendKey, 1054, payout, tx, DungeonLetterFunction);
             else
-                mail.QueueTemplateLocked(dividendRoles[i], dividendKey,
-                    row.Type == AuctionType.Guild ? 1100 : 1054, payout, tx, SourceName(row));
+                mail.QueueTemplateLocked(dividendRoles[i], dividendKey, 1100, payout, tx, SourceName(row));
         }
     }
 
@@ -80,12 +84,17 @@ public sealed partial class AuctionService
     {
         string key = $"auction:{row.Id}:outbid:{row.Revision}:{role}";
         if (row.Type == AuctionType.Dungeon)
+            // LC_DAL_Mail._decodeReturnDungeonAuction (1055) reads a FunctionConfig id and the item id, both integers.
             mail.QueueTemplateLocked(role, key, 1055, [new MailService.Attachment(row.Currency, reserve)], tx,
-                SourceName(row), data.ItemName(row.Entry));
+                DungeonLetterFunction, row.Entry);
         else
             mail.QueueTemplateLocked(role, key, 1041, [new MailService.Attachment(row.Currency, reserve)], tx,
                 row.Entry, (int)row.Type);
     }
+
+    /// <summary>The FunctionConfig id the dungeon letters (1053-1055) name as ${1}. (inferred) 401 "Instance Auction":
+    /// a lot does not keep which realm it came from, so the realm's own function (61/62) cannot be named.</summary>
+    internal const int DungeonLetterFunction = DungeonFunction;
 
     private string SourceName(AuctionStore.Item row) => data.Row("AuctionTabConfig", row.SrcType) is { } tab
         ? data.TextOf(tab, "_iName") : row.Type.ToString();

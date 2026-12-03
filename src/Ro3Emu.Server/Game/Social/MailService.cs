@@ -226,14 +226,16 @@ public sealed partial class MailService(AccountStore accounts, RoleStore roles, 
         transaction.Add(new FinancialMailAppendPlan(role, key, letter, now.UtcTicks));
     }
 
-    // Award letters (1042/1045) written before 11.10 carry the currency, tab and item as strings; the client decoder
+    // Award letters (1042/1045, and the dungeon letters 1053-1055) written before 11.10 / 12.03 carry the currency, tab and item as strings; the client decoder
     // reads integers and logs a Lua error per letter on every mail sync. Without parameters it shows the bare text.
     // Stall sale letters (1029) written before #480 carry six LanguageData strings; the client reads 1029 as a
     // StallsRecord, fails in ParseMailInfo and drops the whole row, zeny included. Without parameters the row shows
     // and its zeny can be claimed. A StallsRecord has no length-delimited field 1, so it parses to no LanguageData params.
     internal static bool LegacyAwardParams(Letter mail) => mail.TemplateId switch
     {
-        1042 or 1045 => LanguageData.Parser.ParseFrom(mail.ContentParams).Param.Any(p => p.Tp != LanguageParamType.Int),
+        // Dungeon auction letters (1053 won, 1054 dividend, 1055 outbid) written with text instead of ids.
+        1042 or 1045 or 1053 or 1054 or 1055 =>
+            LanguageData.Parser.ParseFrom(mail.ContentParams).Param.Any(p => p.Tp != LanguageParamType.Int),
         1029 => LegacyStallSale(mail.ContentParams),
         _ => false,
     };
