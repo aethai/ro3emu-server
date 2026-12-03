@@ -413,9 +413,9 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     public Task SendGameAsync(uint msgId, IMessage body)
     {
         if (!CanPresent()) return Task.CompletedTask;
-        var bytes = body.ToByteArray();
-        traffic?.ServerToClient(Account, msgId, body.Descriptor, bytes);
-        return SendGameBytesAsync(msgId, bytes);
+        var frame = EntityFrame.Build(msgId, body, out int bodyLength);
+        traffic?.ServerToClient(Account, msgId, body.Descriptor, EntityFrame.Body(frame, bodyLength).ToArray());
+        return SendEntityFrameAsync(msgId, frame, bodyLength);
     }
 
     /// <summary>A message serialized once for many recipients (AOI broadcasts).</summary>
@@ -428,9 +428,9 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
             DeferPrepared(notices, prepared);
             return Task.CompletedTask;
         }
-        traffic?.ServerToClient(Account, prepared.MsgId, prepared.Type, prepared.Body);
+        if (traffic != null) traffic.ServerToClient(Account, prepared.MsgId, prepared.Type, prepared.Body);
         Diagnostics.MessageCoverage.Outbound(prepared.MsgId);
-        using var measurement = Channel.Metrics?.Outgoing(prepared.MsgId, prepared.Body.Length);
+        using var measurement = Channel.Metrics?.Outgoing(prepared.MsgId, prepared.BodyLength);
         return Channel.SendFrameAsync(prepared.Frame);
     }
 
@@ -443,23 +443,21 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     {
         if (!CanPresent()) return Task.CompletedTask;
         traffic?.ServerToClientRaw(Account, msgId, body.Length);
-        return SendGameBytesAsync(msgId, body);
+        return SendEntityFrameAsync(msgId, EntityFrame.Build(msgId, body), body.Length);
     }
 
-    private Task SendGameBytesAsync(uint msgId, byte[] bytes)
+    /// <summary>A built game message frame (<see cref="EntityFrame"/>), fixed before a deferred send.</summary>
+    private Task SendEntityFrameAsync(uint msgId, byte[] frame, int bodyLength)
     {
         if (!CanPresent()) return Task.CompletedTask;
         if (Owners?.Current?.Notices is { } notices)
         {
-            notices.Add(this, () => SendGameBytesAsync(msgId, bytes));
+            notices.Add(this, () => SendEntityFrameAsync(msgId, frame, bodyLength));
             return Task.CompletedTask;
         }
         Diagnostics.MessageCoverage.Outbound(msgId);
-        using var measurement = Channel.Metrics?.Outgoing(msgId, bytes.Length);
-        var parameters = new byte[4 + bytes.Length];
-        BitConverter.TryWriteBytes(parameters, msgId);
-        bytes.CopyTo(parameters, 4);
-        return Channel.SendAsync(GameGateServer.EntityMessageOut, new EntityMessage { Parameters = ByteString.CopyFrom(parameters) });
+        using var measurement = Channel.Metrics?.Outgoing(msgId, bodyLength);
+        return Channel.SendFrameAsync(frame);
     }
 
     /// <summary>Creates the client-side entity ("ClientAccount" before role select, "ClientAvatar" after).</summary>

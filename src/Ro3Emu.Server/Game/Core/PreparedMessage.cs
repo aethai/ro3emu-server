@@ -14,14 +14,16 @@ public sealed class PreparedMessage(uint msgId, IMessage message)
 {
     private readonly object _gate = new();
     private IMessage? _message = message;
-    private byte[]? _body, _envelope, _frame;
+    private byte[]? _frame;
+    private int _bodyLength;
 
     public uint MsgId { get; } = msgId;
     public Google.Protobuf.Reflection.MessageDescriptor Type { get; } = message.Descriptor;
-    public byte[] Body { get { Serialize(); return _body!; } }
-    /// <summary>The serialized EntityMessage frame body (Phonest index <see cref="GameGateServer.EntityMessageOut"/>).</summary>
-    public byte[] Envelope { get { Serialize(); return _envelope!; } }
-    /// <summary>The whole wire frame, shared by every recipient (avoiding one copy per viewer on every walk).</summary>
+    /// <summary>The serialized message body (a copy out of the frame, for the traffic log).</summary>
+    public byte[] Body { get { Serialize(); return EntityFrame.Body(_frame!, _bodyLength).ToArray(); } }
+    public int BodyLength { get { Serialize(); return _bodyLength; } }
+    /// <summary>The whole wire frame (<see cref="EntityFrame"/>), shared by every recipient (avoiding one copy per viewer
+    /// on every walk).</summary>
     public byte[] Frame { get { Serialize(); return _frame!; } }
 
     internal bool IsSerialized => Volatile.Read(ref _frame) != null;
@@ -33,13 +35,7 @@ public sealed class PreparedMessage(uint msgId, IMessage message)
         lock (_gate)
         {
             if (_frame != null) return;
-            var body = _message!.ToByteArray();
-            var parameters = new byte[4 + body.Length];
-            BitConverter.TryWriteBytes(parameters, MsgId);
-            body.CopyTo(parameters, 4);
-            _body = body;
-            _envelope = new EntityMessage { Parameters = ByteString.CopyFrom(parameters) }.ToByteArray();
-            Volatile.Write(ref _frame, Net.PhonestChannel.Frame(GameGateServer.EntityMessageOut, _envelope));
+            Volatile.Write(ref _frame, EntityFrame.Build(MsgId, _message!, out _bodyLength));
             _message = null;
         }
     }
