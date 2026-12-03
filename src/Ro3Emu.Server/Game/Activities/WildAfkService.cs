@@ -62,6 +62,8 @@ public sealed partial class WildAfkService : IGameTicker
         [JsonIgnore] public long KillSettlingUntilMs { get; set; }
         /// <summary>A daily reset will write the whole state: no lazy write starts until it commits or rolls back.</summary>
         [JsonIgnore] public long ResetHoldUntilMs { get; set; }
+        /// <summary>A durable checkpoint is committing: no lazy write starts until it ends (it would race its revision).</summary>
+        [JsonIgnore] public bool CheckpointInFlight { get; set; }
         /// <summary>The 5035 body this session last synced; an identical one is not diffed again.</summary>
         [JsonIgnore] public byte[]? SyncedInfo { get; set; }
         [JsonIgnore] public SemaphoreSlim Gate { get; } = new(1, 1);
@@ -363,13 +365,18 @@ public sealed partial class WildAfkService : IGameTicker
         long version = _lazySave.Version(s), capturedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         var save = _roles.NewTransaction();
         save.RoleBlob(role.Id, "wild_afk", bytes);
-        await _roles.CommitAsync(save, "role/wild-afk", _ =>
+        state.CheckpointInFlight = true;
+        try
         {
-            if (!Owns(s, state)) return;
-            state.Persisted = bytes;
-            state.LazyMarked = null;
-            _lazySave.PersistedUpTo(s, version, capturedAt);
-        });
+            await _roles.CommitAsync(save, "role/wild-afk", _ =>
+            {
+                if (!Owns(s, state)) return;
+                state.Persisted = bytes;
+                state.LazyMarked = null;
+                _lazySave.PersistedUpTo(s, version, capturedAt);
+            });
+        }
+        finally { state.CheckpointInFlight = false; }
     }
 
     /// <summary>(inferred; server tuning) How long a daily reset may hold the lazy clock writes if it never ends.</summary>

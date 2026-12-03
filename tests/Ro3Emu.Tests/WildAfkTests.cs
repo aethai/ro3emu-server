@@ -1093,7 +1093,7 @@ public sealed class WildAfkTests : IAsyncLifetime
     }
 
     [ClientDataFact]
-    public async Task ADailyResetByTheTickersWritesNothingOnTheLoopAndKeepsAnActiveClockRunning()
+    public async Task TheAfkClockResettingThePeriodWritesNothingOnTheLoopAndKeepsAnActiveClockRunning()
     {
         await using var bot = await InWorld();
         await Eligible(bot);
@@ -1104,7 +1104,10 @@ public sealed class WildAfkTests : IAsyncLifetime
         var accounts = Service<AccountStore>();
         var loopWrites = new List<string>();
         long boundary = 0;
-        await OnOwnedLoop(bot, "AFK boundary by the tickers", s =>
+        bool running = false;
+        // The AFK clock's own reconcile crosses 05:00 (it runs the daily reset first), under one reservation so no ticker
+        // resets the period in between, and observed only after the fixture's own writes.
+        await OnOwnedLoop(bot, "AFK reconcile across the boundary", async s =>
         {
             (_, boundary) = SetYesterdayPeriod(s, liveness: 0);
             var afk = s.Activities.WildAfk!;
@@ -1113,28 +1116,20 @@ public sealed class WildAfkTests : IAsyncLifetime
             afk.Info.IsSuspended = false;
             afk.AccountedAtMs = now;
             afk.LastKillAtMs = now;
-            // Observed from here, under the fixture's reservation: no reset can run before it.
             accounts.WriteSyncPlanObserved = (plan, onLoop) =>
             {
                 if (onLoop && plan is Ro3Emu.Server.Accounts.Persistence.RoleBlobWritePlan { Column: "wild_afk" or "achievement_runtime" } blob)
                     lock (loopWrites) loopWrites.Add(blob.Column);
             };
-            return Task.CompletedTask;
+            try { await Service<WildAfkService>().ReconcileAsync(s); }
+            finally { accounts.WriteSyncPlanObserved = null; }
+            running = s.Activities.WildAfk!.Info is { IsHighMagnification: true, IsSuspended: false };
         });
-        try
-        {
-            // Whichever ticker gets there first (the daily one or the AFK clock's own reconcile) resets the period.
-            var until = DateTime.UtcNow + Wait;
-            while (await State(bot, s => s.Activities.WildAfk!.DailyEpoch) != boundary)
-            {
-                Assert.True(DateTime.UtcNow < until, "the daily reset never ran");
-                await Query(bot);
-            }
-        }
-        finally { accounts.WriteSyncPlanObserved = null; }
         Assert.Empty(loopWrites);
-        Assert.Equal(boundary, StoredAfk((long)bot.Self!.Uuid).DailyEpoch);
-        Assert.False(await State(bot, s => s.Activities.WildAfk!.Info.IsSuspended)); // still farming: the new day's clock runs
+        Assert.True(running); // still farming: the new day's clock runs
+        var stored = StoredAfk((long)bot.Self!.Uuid);
+        Assert.Equal(boundary, stored.DailyEpoch);
+        Assert.False(stored.Info.IsSuspended);
     }
 
     [ClientDataFact]
