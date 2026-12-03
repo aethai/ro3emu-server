@@ -126,13 +126,14 @@ public sealed partial class StallsService
         var restore = new List<StallRow>();
         var pins = new List<StallRow>();
         var verified = new List<string>();
-        long week = WeekStart();
+        long week = 0;
         int code = await _market.RunMaintenanceAsync(tx =>
         {
             changed.Clear();
             restore.Clear();
             pins.Clear();
             verified.Clear();
+            week = WeekStart(); // per attempt: a retried capture may run in the next week
             foreach (var row in tx.All<StallRow>(Kind).Where(r => r.Owner > 0 && !r.Ended))
             {
                 bool timeout = row.Timeout <= Now;
@@ -154,7 +155,7 @@ public sealed partial class StallsService
                     // week; it was one database read on the game loop per open stall every second.
                     if (_taxChecks.Due(row.Key, week))
                     {
-                        var meta = Metadata(tx, row.Owner);
+                        var meta = Metadata(tx, row.Owner, week);
                         if (row.TaxRate != meta.CurTax.Key)
                         {
                             row.TaxRate = meta.CurTax.Key;

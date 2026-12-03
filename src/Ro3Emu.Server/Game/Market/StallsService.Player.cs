@@ -288,7 +288,10 @@ public sealed partial class StallsService
             return 0;
         });
         await s.SendGameAsync(Buy, new PlayerStallsBuyItemResp { Result = code });
-        if (code == 0) await PublishAsync(row!);
+        if (code != 0) return;
+        // A sale captured in one week may commit in the next: the maintenance compares this stall's tier again.
+        if (row!.SystemId == 0) _taxChecks.Forget(row.Key);
+        await PublishAsync(row);
     }
 
     private async Task InfoAsync(GameSession s)

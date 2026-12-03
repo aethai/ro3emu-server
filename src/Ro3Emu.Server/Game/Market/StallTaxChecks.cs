@@ -17,6 +17,9 @@ internal sealed class StallTaxChecks
 
     internal void Done(string key, long week) => _weeks[key] = week;
 
+    /// <summary>The stall's tier is compared again at the next maintenance (after a sale it changed).</summary>
+    internal void Forget(string key) => _weeks.Remove(key);
+
     /// <summary>Forgets every stall that is not in <paramref name="open"/> (ended, closed or removed).</summary>
     internal void Retain(IEnumerable<string> open)
     {
