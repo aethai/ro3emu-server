@@ -405,6 +405,7 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
         long requestRole = s.Role?.Id ?? 0;
         var requestLease = s.Attachment;
         QuerySelfAuctionRes res;
+        IReadOnlyList<long> unlisted = [];
         using (var scope = await EnterSessionAuctionAsync(s, "auction/self-read", role =>
         {
             long? guildId = req.AuctionType == AuctionType.Guild ? guilds.GuildIdOf(role) : null;
@@ -416,12 +417,24 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
             res = new QuerySelfAuctionRes { AuctionType = req.AuctionType };
             res.SelfAuctions.Add(store.SelfCandidates(req.AuctionType, roleId).Where(r => SelfListed(r, roleId) && Visible(s, r, guildId))
                 .OrderByDescending(r => r.LastBid).Select(r => View(s, r)));
+            if (req.AuctionType == AuctionType.Dungeon && res.SelfAuctions.Count == 0)
+                unlisted = store.RecentDungeonLots(roleId, RecordLimit);
         }
         // The recovered no_decode_default_array client Lua iterates nil for a truly empty repeated field.
         // No valid server-side encoding can force a zero-length repeated field to be present; never mint a dummy row.
         // An empty party list raises in LC_DAL_Auction._updateDungeonAuctionInfo (ipairs(nil)) and changes nothing there, and
         // the client waits for no reply: 82013 isFix already removed the settled lots.
-        if (req.AuctionType == AuctionType.Dungeon && res.SelfAuctions.Count == 0) return;
+        // The client keeps its DungeonAuctionInfo across a relog or a server restart, and the main menu shows the "Bid Item
+        // at Auction" button while that list is not empty (UI_Sys_Main_MainMenuWidgetBaseNewCtrl._refreshDungeonAuctionMenu).
+        // With no reply to send, an 82013 isFix notice per recent dungeon lot removes each stale row the client still holds
+        // (LC_DAL_Auction._updateSingleDungeonAuctionInfo: table.remove on isFix); an id it does not hold changes nothing.
+        if (req.AuctionType == AuctionType.Dungeon && res.SelfAuctions.Count == 0)
+        {
+            foreach (long id in unlisted)
+                await SendSessionAuctionAsync(s, requestRole, requestLease, DungeonChanged,
+                    new DungeonAuctionItemChangeNotify { AuctionId = id, IsFix = true });
+            return;
+        }
         await SendSessionAuctionAsync(s, requestRole, requestLease, Self, res);
     }
 

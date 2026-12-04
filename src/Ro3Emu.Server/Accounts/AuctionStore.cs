@@ -126,21 +126,50 @@ public sealed class AuctionStore(AccountStore accounts)
         return type == AuctionType.Dungeon ? index.Unsettled : index.ByRole.GetValueOrDefault(role) ?? [];
     }
 
+    /// <summary>
+    /// The newest dungeon lots (up to <paramref name="limit"/>) the role was eligible for, any state: what its client may
+    /// still list after a relog or a restart when the self list has no row for it. A role that never had a dungeon lot gets
+    /// none. Kept in the same index as <see cref="SelfCandidates"/>, so no request scans the lots.
+    /// </summary>
+    public IReadOnlyList<long> RecentDungeonLots(long role, int limit)
+    {
+        if (role <= 0) return [];
+        var index = _selfIndex.GetValue(ItemsOfType(AuctionType.Dungeon), items => new SelfIndex(AuctionType.Dungeon, items));
+        return index.RecentByRole.TryGetValue(role, out var ids) ? ids.Count <= limit ? ids : ids[..limit] : [];
+    }
+
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<Item>, SelfIndex> _selfIndex = [];
 
     private sealed class SelfIndex
     {
         public readonly List<Item> Unsettled = [];
         public readonly Dictionary<long, List<Item>> ByRole = [];
+        /// <summary>Dungeon lots by eligible role, newest (highest id) first.</summary>
+        public readonly Dictionary<long, List<long>> RecentByRole = [];
 
         public SelfIndex(AuctionType type, IReadOnlyList<Item> items)
         {
             foreach (var item in items)
             {
-                if (type == AuctionType.Dungeon) { if (item.State != AuctionState.Settled) Unsettled.Add(item); continue; }
+                if (type == AuctionType.Dungeon)
+                {
+                    if (item.State != AuctionState.Settled) Unsettled.Add(item);
+                    foreach (long role in item.Eligible.Where(r => r > 0).Distinct())
+                    {
+                        if (!RecentByRole.TryGetValue(role, out var ids)) RecentByRole[role] = ids = [];
+                        ids.Add(item.Id);
+                    }
+                    continue;
+                }
                 if (item.Owner > 0) Add(item.Owner, item); // a lot nobody bid on or bought has no owner
                 foreach (long role in item.Joined) if (role > 0 && role != item.Owner) Add(role, item);
             }
+            SortRecent();
+        }
+
+        private void SortRecent()
+        {
+            foreach (var ids in RecentByRole.Values) ids.Sort((a, b) => b.CompareTo(a));
         }
 
         private void Add(long role, Item item)

@@ -75,6 +75,25 @@ public sealed partial class AuctionContentTests : AuctionTestsHost
             .SelectMany(r => r.SelfAuctions).ToArray(); // none, and no reply, once the last lot has settled
         Assert.DoesNotContain(after, r => r.AuctionId == sold.Id);
         Assert.Equal(rows.Count - 1, after.Count(r => rows.Any(row => row.Id == r.AuctionId)));
+
+        // Once every lot has settled there is no list to send, and the client keeps its old one across a relog: each
+        // recent lot gets an 82013 isFix notice instead, which removes it from the client's "Bid Item at Auction" list.
+        foreach (var row in rows.Where(r => r.Id != sold.Id)) await Service<AuctionService>().SettleAsync(row.Id);
+        int cleared = alice.Inbox.Snapshot().Count;
+        await alice.SendGameAsync(AuctionService.Self, new QuerySelfAuctionReq { AuctionType = AuctionType.Dungeon });
+        await alice.SendGameAsync(AuctionService.Self, new QuerySelfAuctionReq { AuctionType = AuctionType.World });
+        await Next(alice, AuctionService.Self, QuerySelfAuctionRes.Parser, r => r.AuctionType == AuctionType.World);
+        var fixes = alice.Inbox.Snapshot().Skip(cleared).Where(e => e.IsGame(AuctionService.DungeonChanged))
+            .Select(e => DungeonAuctionItemChangeNotify.Parser.ParseFrom(e.Body)).Where(n => n.IsFix)
+            .Select(n => n.AuctionId).ToHashSet();
+        Assert.All(rows, r => Assert.Contains(r.Id, fixes));
+
+        // A role that was never eligible for a dungeon lot gets no isFix notice: only the lots of its own runs.
+        int quiet = outsider.Inbox.Snapshot().Count;
+        await outsider.SendGameAsync(AuctionService.Self, new QuerySelfAuctionReq { AuctionType = AuctionType.Dungeon });
+        await outsider.SendGameAsync(AuctionService.Self, new QuerySelfAuctionReq { AuctionType = AuctionType.World });
+        await Next(outsider, AuctionService.Self, QuerySelfAuctionRes.Parser, r => r.AuctionType == AuctionType.World);
+        Assert.DoesNotContain(outsider.Inbox.Snapshot().Skip(quiet), e => e.IsGame(AuctionService.DungeonChanged));
     }
 
     [ClientDataFact]
