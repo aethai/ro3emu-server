@@ -160,6 +160,23 @@ public sealed partial class AccountStore : IDisposable
         Interlocked.Exchange(ref _failNextEconomyResolutionForTest, 0) != 0;
     internal RoleItemPlanBuilder NewTransaction() => new(this);
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, byte> _fieldGainsDirty = new();
+    internal void FieldGainsDirty(long role, bool dirty)
+    {
+        if (dirty) _fieldGainsDirty[role] = 0;
+        else _fieldGainsDirty.TryRemove(role, out _);
+    }
+
+    /// <summary>Stage C3 fail-closed check: only a role's own field checkpoint writes its inventory or progress while
+    /// deferred kills are in memory. Anything else reached SQL without the barrier and would lose or double them.</summary>
+    private void RequireFieldGainsWritten(DbPlan plan)
+    {
+        if (_fieldGainsDirty.IsEmpty || plan is EconomyTransactionPlan { IsFieldCheckpoint: true }) return;
+        foreach (var key in plan.RoleWrites)
+            if (key.Part is RevisionStore.Inventory or RevisionStore.Progress && _fieldGainsDirty.ContainsKey(key.RoleId))
+                throw new InvalidOperationException($"{plan.Label} writes role {key.RoleId} before its field kills are written.");
+    }
+
     private ItemGuidBlocks? _itemGuids;
     /// <summary>Stage C2: item guids the loop hands out before their rows are written (field-kill checkpoints).</summary>
     internal ItemGuidBlocks ItemGuids => LazyInitializer.EnsureInitialized(ref _itemGuids,
@@ -500,6 +517,7 @@ public sealed partial class AccountStore : IDisposable
     private DbPlan Prepare(DbPlan plan)
     {
         plan.ResolveRoleWrites(this);
+        RequireFieldGainsWritten(plan);
         FlushStagedFor(plan);
         ObserveBotWrite(plan);
         var roles = plan.RolePins.Concat(plan.RoleWrites.Select(key => key.RoleId)).Distinct().ToArray();

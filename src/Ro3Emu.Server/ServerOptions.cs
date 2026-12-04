@@ -374,6 +374,14 @@ public sealed class ServerOptions
     public PartyExpShareOptions PartyExpShare { get; set; } = new();
 
     /// <summary>
+    /// Field-kill checkpoints (Ro3Emu:FieldKillCheckpoint, architecture stage C, inferred server tuning): an ordinary field
+    /// kill that only adds stackable drops, currencies and EXP without a level change applies in memory at once and is
+    /// written with the role's other such kills in one receipt every <see cref="FieldKillCheckpointOptions.IntervalMs"/>.
+    /// A hard crash can lose that window; every trade, award, level change and logout writes it first. Off by default.
+    /// </summary>
+    public FieldKillCheckpointOptions FieldKillCheckpoint { get; set; } = new();
+
+    /// <summary>
     /// (inferred) Star Cores drop for roles with the Astral Level open (ParagonService.StarCoreDrops). The client data gives
     /// them no source; false turns the reconstructed drop off.
     /// </summary>
@@ -854,6 +862,18 @@ public sealed class PartyExpShareOptions
 {
     public bool Enabled { get; set; } = true;
     public PartyExpShareMode Mode { get; set; } = PartyExpShareMode.Split;
+}
+
+/// <summary><see cref="ServerOptions.FieldKillCheckpoint"/>.</summary>
+public sealed class FieldKillCheckpointOptions
+{
+    public bool Enabled { get; set; }
+    /// <summary>A role's deferred kills are written this long after the first of them.</summary>
+    public int IntervalMs { get; set; } = 10_000;
+    /// <summary>... or once this many kills are waiting.</summary>
+    public int MaxKills { get; set; } = 200;
+    /// <summary>A checkpoint not settled this long after it was due stops further deferral for the role until it is.</summary>
+    public int OverdueMs { get; set; } = 20_000;
 }
 
 /// <summary>Split: the EXP is divided evenly between the killer and the members. Full: every member gets the killer's EXP.</summary>

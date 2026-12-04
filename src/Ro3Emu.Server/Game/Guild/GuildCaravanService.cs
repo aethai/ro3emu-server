@@ -202,6 +202,8 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
                     && keys.ToHashSet().SetEquals(Keys(guildId, additionalRoles)))
                 {
                     if (characterSession.Owner is { } owner) admitted.Context.Pin(owner);
+                    // Stage C3 barrier: the character gate is held, so no kill defers meanwhile; field kills in memory are written first.
+                    if (characterSession.FieldGains is { Dirty: true } gains) await gains.FlushLockedAsync();
                     handedOff = true;
                     return new GuildGateScope(gate, admitted, characterSession.StateLock);
                 }

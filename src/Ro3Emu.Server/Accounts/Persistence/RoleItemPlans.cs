@@ -83,6 +83,9 @@ public sealed class RoleItemPlanBuilder
     private bool _asyncSubmitted;
 
     public RoleItemPlanBuilder() { }
+    /// <summary>The parts staged so far (stage C3 decides from them whether a kill can be deferred).</summary>
+    internal IReadOnlyList<DbPlan> StagedParts => _parts;
+    internal EconomyMutation? Economy => _economy;
     internal RoleItemPlanBuilder(AccountStore accounts) => _accounts = accounts;
 
     /// <summary>Capture an initiating role's lifecycle without pretending its parts changed.</summary>

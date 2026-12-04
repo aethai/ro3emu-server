@@ -78,6 +78,15 @@ public sealed partial class RoleSessionService(
                 await patience.WaitAsync();
             }
         }
+        // Stage C3: field kills applied in memory are written before anything of the role is let go. The character gate is
+        // taken directly: the attachment is already cancelled, and the handover's cleanup capability covers the write.
+        await Step("field-checkpoint", async () =>
+        {
+            if (session.FieldGains is not { Dirty: true } gains) return;
+            await session.StateLock.WaitAsync();
+            try { await gains.FlushLockedAsync(); }
+            finally { session.StateLock.Release(); }
+        });
         // Read before leaving the scene, written after the position: the position barrier goes first.
         byte[]? offlineBuffs = session.OfflineBuffsLoaded ? buffs.OfflineState(session) : null;
         session.OfflineBuffsLoaded = false;

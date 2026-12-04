@@ -1,0 +1,188 @@
+using Microsoft.Extensions.Options;
+using Ro3Emu.Server.Accounts;
+
+namespace Ro3Emu.Server.Game;
+
+/// <summary>
+/// Stage C3 (Ro3Emu:FieldKillCheckpoint): the gains of one role's deferred field kills since its last durable state.
+/// <see cref="BaseItems"/> and <see cref="BaseProgress"/> are that durable state (every other write flushes the journal
+/// first, so memory equalled SQL when the first deferred kill opened it); the sums are what the kills granted, checked
+/// against the difference before the checkpoint writes it (CharacterInventoryService.FieldGains).
+/// </summary>
+internal sealed class FieldGainsJournal(GameSession session, long roleId)
+{
+    internal GameSession Session { get; } = session;
+    internal long RoleId { get; } = roleId;
+    internal List<InvItem> BaseItems { get; private set; } = [];
+    internal RoleProgress? BaseProgress { get; private set; }
+    /// <summary>Granted goods by item/currency entry (Base/Job EXP items excluded), summed over the deferred kills.</summary>
+    internal Dictionary<int, long> Goods { get; } = [];
+    internal long BaseExp { get; private set; }
+    internal long JobExp { get; private set; }
+    internal int Kills { get; private set; }
+    internal long OpenedMs { get; private set; }
+    internal long DueMs { get; private set; }
+    /// <summary>Bumped by every deferred kill: a check that read the role's revisions also reads this (they do not move).</summary>
+    internal long Version { get; private set; }
+    /// <summary>Writers outside the character lock that hold deferral off while they capture and write.</summary>
+    internal int Holds { get; set; }
+    internal bool Dirty => Kills > 0;
+    /// <summary>Writes the journal as one checkpoint; the caller holds the character lock (CharacterInventoryService).</summary>
+    internal Func<FieldGainsJournal, Task>? Writer { get; set; }
+
+    internal Task FlushLockedAsync() => Dirty ? Writer!(this) : Task.CompletedTask;
+
+    internal void Open(IReadOnlyList<InvItem> baseItems, RoleProgress baseProgress, long nowMs, int intervalMs)
+    {
+        if (Dirty) throw new InvalidOperationException("The field gains journal is already open.");
+        BaseItems = [.. baseItems.Select(item => item.Clone())];
+        BaseProgress = baseProgress;
+        // Spread the roles' due times so a crowd that started together does not write in one burst.
+        (OpenedMs, DueMs) = (nowMs, nowMs + intervalMs * 3 / 4 + Random.Shared.Next(Math.Max(1, intervalMs / 2)));
+    }
+
+    /// <summary>A refused write (queue full) retries at <paramref name="dueMs"/>; the overdue rule still counts from
+    /// <see cref="OpenedMs"/>.</summary>
+    internal void Postpone(long dueMs) => DueMs = dueMs;
+
+    internal void Add(IEnumerable<(int Entry, long Count)> goods, long baseExp, long jobExp)
+    {
+        foreach (var (entry, count) in goods) Goods[entry] = checked(Goods.GetValueOrDefault(entry) + count);
+        BaseExp = checked(BaseExp + baseExp);
+        JobExp = checked(JobExp + jobExp);
+        Kills++;
+        Version++;
+    }
+
+    internal void Clear()
+    {
+        BaseItems = [];
+        BaseProgress = null;
+        Goods.Clear();
+        (BaseExp, JobExp, Kills, OpenedMs, DueMs) = (0, 0, 0, 0, 0);
+        Version++;
+    }
+}
+
+/// <summary>
+/// Stage C3: writes due field-kill checkpoints, and the barrier other writers use. A role's checkpoint runs under its
+/// character lock: <see cref="CharacterService.LockAsync"/> flushes a dirty journal before its caller proceeds (unless the
+/// caller only presents or syncs), and writers that do not take that lock call <see cref="HoldAsync"/> first.
+/// </summary>
+public sealed class FieldGainsService(IOptions<ServerOptions> options, GameLoop loop, TimeProvider clock, AccountStore accounts)
+    : IGameTicker
+{
+    private readonly TaskCompletionSource _primed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool _priming;
+    private readonly HashSet<GameSession> _dirty = [];
+    private readonly List<GameSession> _due = [];
+    private long _sequence;
+
+    internal FieldKillCheckpointOptions Options => options.Value.FieldKillCheckpoint;
+    internal long NowMs => clock.GetUtcNow().ToUnixTimeMilliseconds();
+
+    /// <summary>A checkpoint sequence unique in this process run (FieldCheckpointKey also carries the run).</summary>
+    internal long NextSequence() => Interlocked.Increment(ref _sequence);
+
+    internal void Opened(GameSession session) { lock (_dirty) _dirty.Add(session); }
+    internal void Closed(GameSession session) { lock (_dirty) _dirty.Remove(session); }
+
+    /// <summary>Tests: the first guid block is in hand (fetched at the first tick when checkpoints are on).</summary>
+    internal Task PrimedForTest => _primed.Task;
+
+    public void Tick(GameTime time)
+    {
+        if (!_priming && Options.Enabled)
+        {
+            _priming = true;
+            // The first kills that create a row find guids in hand instead of being written on their own.
+            var guids = accounts.ItemGuids;
+            guids.Prime();
+            guids.PendingRefill.ContinueWith(_ => _primed.TrySetResult(), TaskScheduler.Default);
+        }
+        long now = NowMs;
+        lock (_dirty)
+        {
+            if (_dirty.Count == 0) return;
+            foreach (var session in _dirty)
+                if (session.FieldGains is not { Dirty: true } journal || journal.DueMs <= now || journal.Kills >= Options.MaxKills)
+                    _due.Add(session);
+            foreach (var session in _due) _dirty.Remove(session);
+        }
+        foreach (var session in _due)
+            if (session.FieldGains is { Dirty: true }) loop.PostOwned(session, () => Started(FlushAsync(session)), "field checkpoint");
+        _due.Clear();
+    }
+
+    /// <summary>Tests: each due checkpoint the ticker started.</summary>
+    internal Action<Task>? FlushStartedForTest { get; set; }
+
+    private Task Started(Task flush)
+    {
+        FlushStartedForTest?.Invoke(flush);
+        return flush;
+    }
+
+    /// <summary>Takes the character lock, whose barrier writes the journal. A failed write re-arms the timer.</summary>
+    private async Task FlushAsync(GameSession session)
+    {
+        try { using var held = await CharacterService.LockAsync(session); }
+        catch (OperationCanceledException) { } // the role left: its cleanup flushes
+        catch (Accounts.Persistence.DbQueueFullException) { if (session.FieldGains is { Dirty: true }) Opened(session); }
+    }
+
+    /// <summary>
+    /// Barrier for a writer that does not take the character lock (market, daily rollover, guild gates holding the state
+    /// lock themselves): writes the role's journal now and keeps new kills from deferring until the hold is disposed, so
+    /// what the writer captures from memory is what SQL holds.
+    /// </summary>
+    internal static async Task<IDisposable> HoldAsync(GameSession session)
+    {
+        if (session.Role is not { } role) return NoHold.Instance;
+        // Created even when nothing is deferred yet, so that a kill during the hold sees it.
+        if (session.FieldGains is not { } journal || journal.RoleId != role.Id)
+        {
+            if (session.FieldGains is { Dirty: true }) throw new InvalidOperationException("Another role's field gains are not written.");
+            session.FieldGains = journal = new FieldGainsJournal(session, role.Id);
+        }
+        journal.Holds++;
+        var hold = new Hold(journal);
+        try
+        {
+            if (journal.Dirty) { using var held = await CharacterService.LockAsync(session); }
+            return hold;
+        }
+        catch { hold.Dispose(); throw; }
+    }
+
+    /// <summary><see cref="HoldAsync"/> for each of <paramref name="sessions"/>, released together.</summary>
+    internal static async Task<IDisposable> HoldAllAsync(IEnumerable<GameSession> sessions)
+    {
+        var holds = new Holds();
+        try { foreach (var session in sessions.Distinct().ToArray()) holds.Add(await HoldAsync(session)); }
+        catch { holds.Dispose(); throw; }
+        return holds;
+    }
+
+    private sealed class Holds : List<IDisposable>, IDisposable
+    {
+        public void Dispose() { foreach (var hold in this) hold.Dispose(); }
+    }
+
+    private sealed class Hold(FieldGainsJournal journal) : IDisposable
+    {
+        private bool _disposed;
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            journal.Holds--;
+        }
+    }
+
+    private sealed class NoHold : IDisposable
+    {
+        internal static readonly NoHold Instance = new();
+        public void Dispose() { }
+    }
+}

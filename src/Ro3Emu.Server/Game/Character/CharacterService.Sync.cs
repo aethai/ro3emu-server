@@ -205,8 +205,13 @@ public sealed partial class CharacterService
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested || stillOwner?.Invoke() == false) { return null; }
     }
 
+    /// <summary>
+    /// The character gate. Unless <paramref name="flush"/> is false, a role with deferred field kills writes them first
+    /// (stage C3 barrier): the caller then captures and writes state SQL already holds. Only presentation, held bag syncs,
+    /// regen and the kill reward itself (it decides per kill) pass false.
+    /// </summary>
     internal static async Task<IDisposable> LockAsync(GameSession session, IReadOnlyList<Ownership.ReservationKey>? additionalKeys = null,
-        CancellationToken cancellation = default)
+        bool flush = true, CancellationToken cancellation = default)
     {
         if (session.Progress == null) throw new InvalidOperationException("not in game");
         Ownership.LegacyOwnerScope? scope = null;
@@ -230,7 +235,14 @@ public sealed partial class CharacterService
             }
         }
         catch { if (acquired) session.StateLock.Release(); scope?.Dispose(); throw; }
-        return new Releaser(session.StateLock, scope);
+        var releaser = new Releaser(session.StateLock, scope);
+        if (flush && session.FieldGains is { Dirty: true } gains)
+        {
+            // A failed write refuses the caller: it would otherwise capture gains SQL does not hold.
+            try { await gains.FlushLockedAsync(); }
+            catch { releaser.Dispose(); throw; }
+        }
+        return releaser;
     }
 
     internal sealed class Releaser(SemaphoreSlim gate, IDisposable? scope = null) : IDisposable

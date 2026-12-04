@@ -60,6 +60,8 @@ public sealed partial class GuildService
                     throw new OperationCanceledException("Guild requester changed attachment.");
                 if (actor?.Owner is { } actorOwner) scope.Context.Pin(actorOwner);
                 if (scope.Context.Notices == null) notices = new OwnerNotices(scope.Context);
+                // Stage C3 barrier: the character gate is held, so no kill defers meanwhile; field kills in memory are written first.
+                if (characterGate && actor!.FieldGains is { Dirty: true } gains) await gains.FlushLockedAsync();
                 await command();
             }
             finally { notices?.Dispose(); scope.Dispose(); if (characterGate) actor!.StateLock.Release(); }
