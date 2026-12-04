@@ -42,7 +42,7 @@ public sealed class FieldKillCheckpointTests : IAsyncLifetime
         Uid = Interlocked.Increment(ref _uid), SceneEntry = s.SceneEntry, RuntimeMap = s.RuntimeMap,
         Template = new MonsterTemplate(10001, 1, 10, 0, 1, 1, 0, 0, 1, 0, 0, 100, 1, 1, 1, 1,
             false, 0, 1000, 5, 10, 0, 1000, .1f, 1000, 1, 500),
-        Group = new SpawnGroup(-1, false, 1, 0, [], []), Home = new SpawnPoint(-1, 0, 0, 0, 0, 10001), Hp = 0
+        Group = new SpawnGroup(1, false, 1, 0, [], []), Home = new SpawnPoint(1, 0, 0, 0, 0, 10001), Hp = 0 // a map group spawn
     };
 
     private Task KillAsync(GameSession s, params (int Entry, int Count)[] drops)
@@ -199,6 +199,29 @@ public sealed class FieldKillCheckpointTests : IAsyncLifetime
         Assert.Equal(1, Receipts(EconomyMutation.FieldCheckpoint));
     }
 
+    /// <summary>A write that certainly did not commit keeps the journal (sealed: later kills are written on their own,
+    /// after it) and refuses the caller; the next attempt writes it.</summary>
+    [Fact]
+    public async Task ACheckpointThatWasNotWrittenIsRetried()
+    {
+        var s = _server.Session(await _server.InWorldAsync("Retry"));
+        long role = s.Role!.Id;
+        int durable = DurableStack(role, Consumable);
+        await KillAsync(s, (Consumable, 3));
+        var accounts = _server.Service<AccountStore>();
+        accounts.BeforeOwnedCommitForTest = label => label == "economy/" + EconomyMutation.FieldCheckpoint
+            ? Task.FromException(new IOException("test: the disk refused")) : Task.CompletedTask;
+        try { await Assert.ThrowsAsync<IOException>(() => BarrierAsync(s)); }
+        finally { accounts.BeforeOwnedCommitForTest = null; }
+        Assert.True(s.FieldGains!.Dirty);
+        Assert.True(s.FieldGains.Sealed);
+        Assert.False(s.FieldGains.Abandoned);
+
+        await BarrierAsync(s);
+        Assert.Equal(1, Receipts(EconomyMutation.FieldCheckpoint));
+        Assert.Equal(durable + 3, DurableStack(role, Consumable));
+    }
+
     /// <summary>A checkpoint that fails leaves its gains unwritten for good: the role keeps refusing other writes of its
     /// bag and progress (they would carry the gains into SQL without a receipt) and reloads from SQL.</summary>
     [Fact]
@@ -210,7 +233,7 @@ public sealed class FieldKillCheckpointTests : IAsyncLifetime
         await KillAsync(s, (Consumable, 3));
         var accounts = _server.Service<AccountStore>();
         accounts.BeforeOwnedCommitForTest = label => label == "economy/" + EconomyMutation.FieldCheckpoint
-            ? Task.FromException(new IOException("test: checkpoint write fails")) : Task.CompletedTask;
+            ? Task.FromException(new RolePlanConflictException()) : Task.CompletedTask; // something wrote the role meanwhile
         try { await Assert.ThrowsAnyAsync<Exception>(() => BarrierAsync(s)); }
         finally { accounts.BeforeOwnedCommitForTest = null; }
 

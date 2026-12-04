@@ -105,9 +105,10 @@ public sealed class RewardService
         return monster.RewardCommit = CommitKillAsync(player, monster);
     }
 
-    /// <summary>A plain monster on a public field line, killed outside any dungeon attempt (stage C3 deferral).</summary>
+    /// <summary>A plain monster of one of the map's own spawn groups (m_kWorldMonsterSpawnGroups; single spawns of events,
+    /// summons and activities have group -1) on a public field line, killed outside any dungeon attempt (stage C3).</summary>
     private static bool OrdinaryFieldKill(GameSession player, MonsterUnit monster) =>
-        monster.GetType() == typeof(MonsterUnit) && monster.InstanceId == 0 && !monster.Template.IsBoss &&
+        monster.GetType() == typeof(MonsterUnit) && monster.Group.Id >= 0 && monster.InstanceId == 0 && !monster.Template.IsBoss &&
         !monster.TreasureDig && player.DungeonAttempt == null;
 
     private async Task CommitKillAsync(GameSession player, MonsterUnit monster)

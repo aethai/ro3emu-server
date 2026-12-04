@@ -31,6 +31,9 @@ internal sealed class FieldGainsJournal(GameSession session, long roleId)
     /// other write of its inventory or progress is admitted (AccountStore keeps it marked).</summary>
     internal bool Abandoned { get; private set; }
     internal void Abandon() => Abandoned = true;
+    /// <summary>A write of this journal is queued or was refused: no more kills join it (they are written on their own,
+    /// after it), so a slow writer cannot stretch the window a crash may lose.</summary>
+    internal bool Sealed { get; set; }
     /// <summary>Writes the journal as one checkpoint; the caller holds the character lock (CharacterInventoryService).</summary>
     internal Func<FieldGainsJournal, Task>? Writer { get; set; }
 
@@ -50,7 +53,7 @@ internal sealed class FieldGainsJournal(GameSession session, long roleId)
 
     /// <summary>A refused write (queue full) retries at <paramref name="dueMs"/>; the overdue rule still counts from
     /// <see cref="OpenedMs"/>.</summary>
-    internal void Postpone(long dueMs) => DueMs = dueMs;
+    internal void Postpone(long dueMs) => (DueMs, Sealed) = (dueMs, true);
 
     internal void Add(IEnumerable<(int Entry, long Count)> goods, long baseExp, long jobExp)
     {
@@ -66,7 +69,7 @@ internal sealed class FieldGainsJournal(GameSession session, long roleId)
         BaseItems = [];
         BaseProgress = null;
         Goods.Clear();
-        (BaseExp, JobExp, Kills, OpenedMs, DueMs) = (0, 0, 0, 0, 0);
+        (BaseExp, JobExp, Kills, OpenedMs, DueMs, Sealed) = (0, 0, 0, 0, 0, false);
         Version++;
     }
 }
@@ -112,15 +115,19 @@ public sealed class FieldGainsService(IOptions<ServerOptions> options, GameLoop 
         {
             if (_dirty.Count == 0) return;
             foreach (var session in _dirty)
-                if (session.FieldGains is not { Dirty: true } journal || journal.DueMs <= now || journal.Kills >= Options.MaxKills)
+                // A full journal is due at once, unless a refused write already set its retry time.
+                if (session.FieldGains is not { Dirty: true } journal || journal.DueMs <= now || !journal.Sealed && journal.Kills >= Options.MaxKills)
                     _due.Add(session);
             foreach (var session in _due) _dirty.Remove(session);
         }
         try
         {
             foreach (var session in _due)
-                if (session.FieldGains is { Dirty: true, Abandoned: false })
+                if (session.FieldGains is { Dirty: true, Abandoned: false } journal)
+                {
+                    journal.Sealed = true;
                     loop.PostOwned(session, () => Started(FlushAsync(session)), "field checkpoint");
+                }
         }
         finally { _due.Clear(); }
     }
@@ -137,9 +144,13 @@ public sealed class FieldGainsService(IOptions<ServerOptions> options, GameLoop 
     /// <summary>Takes the character lock, whose barrier writes the journal. A failed write re-arms the timer.</summary>
     private async Task FlushAsync(GameSession session)
     {
+        // The writer has logged a failure and either re-armed the journal for a retry or abandoned it; a role that left
+        // is written by its cleanup.
         try { using var held = await CharacterService.LockAsync(session); }
-        catch (OperationCanceledException) { } // the role left: its cleanup flushes
-        catch (Accounts.Persistence.DbQueueFullException) { if (session.FieldGains is { Dirty: true }) Opened(session); }
+        catch (Exception)
+        {
+            if (session.FieldGains is { Dirty: true, Abandoned: false }) Opened(session);
+        }
     }
 
     /// <summary>

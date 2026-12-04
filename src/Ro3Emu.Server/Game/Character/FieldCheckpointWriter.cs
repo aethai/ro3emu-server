@@ -21,6 +21,9 @@ public sealed class FieldCheckpointWriter(RoleStore roles, GameData data, Charac
     /// <summary>The most distinct goods one receipt may carry (EconomyMutation: costs + goods).</summary>
     private const int CheckpointAssets = 32;
     private const int ItemTypeEquip = CharacterService.ItemTypeEquip;
+    /// <summary>A bag this large is written kill by kill: a checkpoint holds every changed row, and the writer admits a
+    /// plan of a few MiB at most (DbWriter).</summary>
+    private const int MaxCheckpointRows = 2000;
 
     internal bool Defers(ExchangeRequest request) => gains.Options.Enabled &&
         request.Goods.All(g => g.Entry is not (CharacterService.BaseExpItem or CharacterService.JobExpItem)) &&
@@ -83,13 +86,14 @@ public sealed class FieldCheckpointWriter(RoleStore roles, GameData data, Charac
         if (session.IsBot) return false;
         var journal = Journal(session);
         var options = gains.Options;
-        if (journal.Abandoned || journal.Holds > 0 || journal.Kills >= options.MaxKills ||
+        if (journal.Abandoned || journal.Sealed || journal.Holds > 0 || journal.Kills >= options.MaxKills ||
             journal.Dirty && gains.NowMs > journal.OpenedMs + options.IntervalMs + options.OverdueMs)
             return false;
         if (staged.Level != before.Level || staged.JobLevel != before.JobLevel || staged.ParagonLevel != before.ParagonLevel ||
             staged.Career != before.Career || !PlainRows(beforeItems, stagedItems, out int created))
             return false;
-        if (journal.Goods.Keys.Union(mutation.Goods.Select(g => (int)g.Asset.Id)).Count() > CheckpointAssets) return false;
+        if (stagedItems.Count > MaxCheckpointRows || !mutation.Goods.All(g => IsPlainGood((int)g.Asset.Id)) ||
+            journal.Goods.Keys.Union(mutation.Goods.Select(g => (int)g.Asset.Id)).Count() > CheckpointAssets) return false;
         var guids = roles.ItemGuids;
         if (guids.Available < created) { guids.Prime(); return false; }
         var ids = new long[stagedItems.Count];
@@ -125,7 +129,8 @@ public sealed class FieldCheckpointWriter(RoleStore roles, GameData data, Charac
                 if (!IsPlainRow(item)) return false;
                 created++;
             }
-            else if (!before.TryGetValue(item.Guid, out var old) || !GrownOnly(old, item)) return false;
+            else if (!before.TryGetValue(item.Guid, out var old) || !GrownOnly(old, item) ||
+                item.Stack > old.Stack && !IsPlainRow(item)) return false; // a known card joining its stack stays durable
             else kept++;
         }
         return kept == before.Count;
@@ -168,23 +173,33 @@ public sealed class FieldCheckpointWriter(RoleStore roles, GameData data, Charac
             await roles.CommitAsync(builder, "character/field-checkpoint", _ => live.SourceRevision = after.SourceRevision);
             Close(journal);
         }
-        catch (DbQueueFullException)
+        catch (Exception error) when (Retryable(error))
         {
+            log.LogWarning(error, "Field checkpoint of role {Role} was not written; it is retried", journal.RoleId);
+            // Nothing was written (refused admission, or receipt resolution found no commit): keep the journal sealed and
+            // try again; the caller that needed it written is refused meanwhile.
             journal.Postpone(gains.NowMs + 1000);
+            gains.Opened(session);
             throw;
         }
         catch (Exception error)
         {
             log.LogError(error, "Field checkpoint of role {Role} failed after {Kills} kills; the role reloads", journal.RoleId, journal.Kills);
-            // The gains stay unwritten and the role stays marked: no later write may carry them into SQL. It reloads.
+            // The gains stay unwritten and the role stays marked: no later write may carry them into SQL. The role leaves
+            // and reloads from SQL (an unknown outcome was already put in recovery by the writer path).
             journal.Abandon();
             gains.Closed(session);
-            if (session.Owner is { } owner) owner.State = Ownership.RoleOwnerState.RecoveryRequired;
             session.CancelPendingCharacterIntents();
             session.AbortForRecovery();
             throw;
         }
     }
+
+    /// <summary>A write that certainly did not commit and may succeed later. An unknown outcome, a conflict (something
+    /// wrote the role meanwhile) or a broken invariant is not.</summary>
+    private static bool Retryable(Exception error) => error is DbQueueFullException ||
+        error is not (EconomyOutcomeUnknownException or EconomyOperationConflictException or RolePlanConflictException
+            or OwnerRevisionConflictException or InvalidOperationException);
 
     /// <summary>Base versus memory: rows grown in place and rows created under reserved guids, nothing else.</summary>
     private (List<(InvItem Before, InvItem After)> Grown, List<InvItem> Created) CheckpointRows(FieldGainsJournal journal,
