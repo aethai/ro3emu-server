@@ -221,7 +221,7 @@ public sealed partial class CombatEffectsService
     private async Task PeriodicHealAsync(GameSession p, BuffService.PeriodicEffect effect, ActiveBuff buff)
     {
         if (p.Role == null || p.Role.Id != effect.TargetId || p.Progress == null) return;
-        using var held = await CharacterService.Lock(p);
+        using var held = await CharacterService.LockAsync(p, flush: false); // HP only: no field checkpoint
         if (p.Role == null || p.Role.Id != effect.TargetId || p.Dead || p.SceneLoading) return;
         var rule = effect.Rule;
         var stats = _character.Stats(p);

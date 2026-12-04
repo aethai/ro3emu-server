@@ -70,7 +70,7 @@ public sealed partial class SkillCastingService
         try
         {
             await LandShownHitAsync(s, arrivedMs); // under a wider admission (GM !skill under Realm) it lands here
-            using var state = await CharacterService.Lock(s);
+            using var state = await CharacterService.LockAsync(s, flush: false); // runtime combat state; an item cost writes the field journal first (exchange)
             // Complete the runtime admission before any socket send can suspend. Frozen packets
             // retain the original order; an obsolete attachment cannot start a committed cast.
             if (s.Owners?.Current is { Notices: null } context) notices = new OwnerNotices(context);
@@ -761,7 +761,7 @@ public sealed partial class SkillCastingService
     internal async Task SwingAsync(GameSession s, MonsterUnit? target, int skillId, long id)
     {
         if (s.Role == null || s.Progress == null) return;
-        using var held = await CharacterService.Lock(s);
+        using var held = await CharacterService.LockAsync(s, flush: false); // a swing changes runtime state only
         // The loop ended while this swing waited for the lock (an interrupt, a sleeping bot's map): no swing after it.
         if (s.Attack == null || Bots.BotBrain.Sleeps(s)) return;
         _character.ReuseStatsInThisWork(s);

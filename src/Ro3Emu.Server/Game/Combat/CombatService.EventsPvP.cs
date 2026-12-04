@@ -40,7 +40,7 @@ public sealed partial class CombatService
     internal async Task SwingEventAsync(GameSession source, GameSession target, int skillId, long session)
     {
         if (source.Role == null || source.Progress == null) return;
-        using var held = await CharacterService.Lock(source);
+        using var held = await CharacterService.LockAsync(source, flush: false); // a swing changes runtime state only
         if (!CanPlayerHit(source, target) || !CanSee(source, target) || !SwingPlayedOut(source.SkillCast, Now)
             || EffectiveSkillRow(source, skillId) is not { } row || !Learned(source, row)
             || !SkillModeAllowed(source, row) || _buffs.HasForbidden(source, ForbiddenState.NormalAttack)) return;
