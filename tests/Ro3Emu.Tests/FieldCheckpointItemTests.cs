@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Romsg;
 using Ro3Emu.LoadTest;
 using Ro3Emu.Server.Accounts;
@@ -155,13 +156,63 @@ public sealed class FieldCheckpointItemTests : IAsyncLifetime
         var stale = durable.Clone();
         stale.Stack -= 1;
         Assert.IsType<RolePlanConflictException>(await TryCheckpoint(1, stale, reserved));
-        Assert.NotNull(await TryCheckpoint(2, durable, taken.Guid));
+        // SQLITE_CONSTRAINT_PRIMARYKEY: the insert itself refused the guid, after the stack update ran and was rolled back.
+        Assert.Equal(1555, Assert.IsType<SqliteException>(await TryCheckpoint(2, durable, taken.Guid)).SqliteExtendedErrorCode);
 
         var rows = accounts.ReadSync<List<InvItem>>(new ItemReadPlan(role));
         Assert.Equal(durable.Stack, rows.Single(i => i.Guid == durable.Guid).Stack);
         Assert.DoesNotContain(rows, i => i.Entry == Other);
         var holder = accounts.ReadSync<List<InvItem>>(new ItemReadPlan(other.Role!.Id)).Single(i => i.Guid == taken.Guid);
         Assert.Equal((Consumable, taken.Stack), (holder.Entry, holder.Stack));
+    }
+
+    /// <summary>A checkpoint's operation retried with the rows it committed replays; retried under another reserved guid
+    /// (memory would hold one guid, the database another) it is refused. A lost acknowledgement resolves to the rows.</summary>
+    [Fact]
+    public async Task ARetriedCheckpointReplaysOnlyWithTheRowsItCommitted()
+    {
+        var s = _server.Session(await _server.InWorldAsync("Retry"));
+        var character = _server.Service<CharacterService>();
+        var accounts = _server.Service<AccountStore>();
+        long role = s.Role!.Id;
+        long reserved = await accounts.WriteAsync<long>(new ItemGuidBlockPlan(4));
+        EconomyMutation? mutation = null;
+        Task<object?[]> Commit(long guid) => _server.OnLoopAsync(async () =>
+        {
+            using var owned = await CharacterService.LockAsync(s);
+            var progress = CharacterService.CloneProgress(s.Progress!);
+            mutation ??= character.RewardMutation(s, new(RewardSourceId.FieldCheckpointKey(role, 1), EconomyMutation.FieldCheckpoint),
+                progress, progress, [], [(Other, 2)], 0, 0, new ItemAutoDecomposeTipsNtf());
+            var builder = accounts.NewTransaction();
+            builder.FieldCheckpointItems(role, [], [new InvItem { Guid = guid, Entry = Other, Stack = 2, Pack = 1, Sort = 99 }]);
+            builder.Progress(role, progress);
+            builder.WithEconomy(mutation);
+            return await builder.CommitAsync(accounts, "test/field-checkpoint");
+        });
+
+        accounts.FailNextEconomyAcknowledgementForTest();
+        var first = await Record.ExceptionAsync(() => Commit(reserved));
+        var rows = accounts.ReadSync<List<InvItem>>(new ItemReadPlan(role));
+        Assert.Equal(2, rows.Single(i => i.Guid == reserved).Stack);
+        Assert.Equal([reserved], (long[])(await Commit(reserved))[0]!);
+        await Assert.ThrowsAsync<EconomyOperationConflictException>(() => Commit(reserved - 1));
+        Assert.DoesNotContain(accounts.ReadSync<List<InvItem>>(new ItemReadPlan(role)), i => i.Guid == reserved - 1);
+        Assert.True(first is null or EconomyOutcomeUnknownException, first?.ToString());
+    }
+
+    /// <summary>Taking guids on the loop fetches the next block without leaving a continuation behind on the loop.</summary>
+    [Fact]
+    public async Task TakingOnTheLoopRefillsWithoutOrphanContinuations()
+    {
+        var accounts = _server.Service<AccountStore>();
+        long orphans = _server.Loop.OrphanContinuations;
+        await _server.OnLoopAsync(() => Assert.False(accounts.ItemGuids.TryTake(out _)));
+        await accounts.ItemGuids.PendingRefill.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(ItemGuidBlocks.DefaultBlockSize, accounts.ItemGuids.Available);
+        long taken = 0;
+        await _server.OnLoopAsync(() => Assert.True(accounts.ItemGuids.TryTake(out taken)));
+        Assert.True(taken > 1000000);
+        Assert.Equal(orphans, _server.Loop.OrphanContinuations);
     }
 }
 
@@ -187,6 +238,30 @@ public sealed class ItemGuidBlocksTests
         for (int i = 0; i < 3; i++) { Assert.True(blocks.TryTake(out long g)); taken.Add(g); }
         Assert.Equal([107L, 108, 493], taken[6..]);
         Assert.Equal(2, requests.Count);
+    }
+
+    [Fact]
+    public void ABlockEndingAtTheLastGuidEmptiesInsteadOfWrapping()
+    {
+        int calls = 0;
+        // One block at the top of the range; the guid space is spent after it.
+        var blocks = new ItemGuidBlocks(_ => calls++ == 0 ? Task.FromResult(long.MaxValue)
+            : Task.FromException<long>(new OverflowException()), 2);
+        blocks.Prime();
+        Assert.True(blocks.TryTake(out long a));
+        Assert.True(blocks.TryTake(out long b));
+        Assert.Equal((long.MaxValue - 1, long.MaxValue), (a, b));
+        Assert.Equal(0, blocks.Available);
+        Assert.False(blocks.TryTake(out _));
+    }
+
+    [Fact]
+    public void AReservationEndingBelowItsSizeCountsAsAFailure()
+    {
+        var blocks = new ItemGuidBlocks(_ => Task.FromResult(3L), 8);
+        Assert.False(blocks.TryTake(out _));
+        Assert.Equal(0, blocks.Available);
+        Assert.IsType<InvalidOperationException>(blocks.LastFailure);
     }
 
     [Fact]

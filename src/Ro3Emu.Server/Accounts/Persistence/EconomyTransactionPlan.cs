@@ -60,6 +60,8 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
             if (row.GetInt32(8) < (mutation.RewardEvidence is null && mutation.CommandKind != "cd13e/daily-reset" ? 1 : 0))
                 throw new InvalidDataException("Committed economic receipt has an invalid leg count.");
             ValidateChildReceipts(original, ItemReceiptPlans.ExpectedIds(child.Parts[0]), mutation.CommandKind);
+            if (child.Parts[0] is FieldCheckpointItemPlan rows && !rows.Wrote(original[0]))
+                throw new EconomyOperationConflictException("Committed checkpoint wrote other item rows.");
             string storedRealm = row.GetString(7);
             row.Close();
             using var meta = DbSql.Command(db, tx, "SELECT realm_id FROM economy_meta WHERE singleton=1");

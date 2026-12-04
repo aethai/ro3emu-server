@@ -428,6 +428,7 @@ public sealed class RoleItemPlanBuilder
             receipts = resolved;
             accounts.RecordResolvedCommit(submitted, receipts);
         }
+        RequireCheckpointRows(receipts);
         Apply(receipts);
         return receipts;
     }
@@ -557,6 +558,7 @@ public sealed class RoleItemPlanBuilder
             writeThrough = accounts.RanStatements(submitted);
         }
         finally { EndBlobSaves(accounts, blobSaves, writeThrough); }
+        RequireCheckpointRows(receipts);
         try { Apply(receipts); publish?.Invoke(receipts); }
         catch { accounts.RequireOwnerRecovery(submitted, _economy?.OperationId ?? _economyEnvelope?.OperationId ?? _eventEconomy?.OperationId ?? _escrowEconomy?.OperationId); throw; }
         return receipts;
@@ -595,6 +597,14 @@ public sealed class RoleItemPlanBuilder
     private void Apply(object?[] receipts)
     {
         for (int i = 0; i < receipts.Length; i++) _apply[i]?.Invoke(receipts[i]);
+    }
+
+    /// <summary>A resolved or replayed checkpoint receipt names the rows this builder's checkpoint holds, or it is
+    /// another operation's outcome.</summary>
+    private void RequireCheckpointRows(object?[] receipts)
+    {
+        if (_parts.Count > 0 && _parts[0] is FieldCheckpointItemPlan rows && (receipts.Length == 0 || !rows.Wrote(receipts[0])))
+            throw new EconomyOperationConflictException("Committed checkpoint wrote other item rows.");
     }
 
     private RoleItemPlan Build(AccountStore accounts, string label, string? operationId = null, bool expect = true)

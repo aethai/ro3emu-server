@@ -163,7 +163,8 @@ public sealed partial class AccountStore : IDisposable
     private ItemGuidBlocks? _itemGuids;
     /// <summary>Stage C2: item guids the loop hands out before their rows are written (field-kill checkpoints).</summary>
     internal ItemGuidBlocks ItemGuids => LazyInitializer.EnsureInitialized(ref _itemGuids,
-        () => new(size => WriteAsync<long>(new ItemGuidBlockPlan(size))));
+        // Straight to the writer: its continuation runs on the thread pool, never back on a loop permit that has ended.
+        () => new(size => Writer.ExecuteAsync<long>(Prepare(new ItemGuidBlockPlan(size)))));
 
     /// <summary>Compatibility reads and online backup only. Runtime writes must enter DbWriter.</summary>
     internal SqliteConnection Open([System.Runtime.CompilerServices.CallerMemberName] string source = "read")

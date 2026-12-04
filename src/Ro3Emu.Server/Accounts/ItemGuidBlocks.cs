@@ -16,12 +16,17 @@ internal sealed class ItemGuidBlocks(Func<int, Task<long>> reserve, int blockSiz
     private long _next = 1, _end; // the current block is [_next, _end]; empty while _next > _end
     private long _spareFirst = 1, _spareEnd;
     private bool _refilling;
+    private volatile Task _pendingRefill = Task.CompletedTask;
     private long _failedAt;
 
     internal int BlockSize { get; } = blockSize > 0 ? blockSize : throw new ArgumentOutOfRangeException(nameof(blockSize));
 
+    private Exception? _lastFailure;
     /// <summary>The last reservation's failure, until a later one succeeds.</summary>
-    internal Exception? LastFailure { get; private set; }
+    internal Exception? LastFailure { get { lock (_gate) return _lastFailure; } }
+
+    /// <summary>Completes when the latest reservation has been settled (its block in hand, or its failure recorded).</summary>
+    internal Task PendingRefill => _pendingRefill;
 
     /// <summary>Guids left in hand, the current block and the spare.</summary>
     internal long Available { get { lock (_gate) return Left(); } }
@@ -36,7 +41,13 @@ internal sealed class ItemGuidBlocks(Func<int, Task<long>> reserve, int blockSiz
                 (_next, _end) = (_spareFirst, _spareEnd);
                 (_spareFirst, _spareEnd) = (1, 0);
             }
-            guid = _next <= _end ? _next++ : 0;
+            guid = 0;
+            if (_next <= _end)
+            {
+                guid = _next;
+                // Empty the block at its last guid instead of stepping past it (a block may end at long.MaxValue).
+                if (guid == _end) (_next, _end) = (1, 0); else _next++;
+            }
             refill = NeedsRefill();
         }
         if (refill) Refill();
@@ -67,7 +78,7 @@ internal sealed class ItemGuidBlocks(Func<int, Task<long>> reserve, int blockSiz
         Task<long> pending;
         try { pending = reserve(BlockSize); }
         catch (Exception e) { pending = Task.FromException<long>(e); }
-        pending.ContinueWith(Settle, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        _pendingRefill = pending.ContinueWith(Settle, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     private void Settle(Task<long> done)
@@ -75,15 +86,17 @@ internal sealed class ItemGuidBlocks(Func<int, Task<long>> reserve, int blockSiz
         lock (_gate)
         {
             _refilling = false;
-            if (done.IsCompletedSuccessfully)
+            if (done.IsCompletedSuccessfully && done.Result >= BlockSize)
             {
                 (_spareFirst, _spareEnd) = (done.Result - BlockSize + 1, done.Result);
-                (_failedAt, LastFailure) = (0, null);
+                (_failedAt, _lastFailure) = (0, null);
             }
             else
             {
                 _failedAt = Stopwatch.GetTimestamp();
-                LastFailure = done.Exception?.GetBaseException() ?? new TaskCanceledException();
+                _lastFailure = done.IsCompletedSuccessfully
+                    ? new InvalidOperationException($"A reserved block cannot end at guid {done.Result}.")
+                    : done.Exception?.GetBaseException() ?? new TaskCanceledException();
             }
         }
     }

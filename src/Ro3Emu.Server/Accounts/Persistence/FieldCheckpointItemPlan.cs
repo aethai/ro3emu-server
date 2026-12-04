@@ -26,15 +26,20 @@ internal sealed class FieldCheckpointItemPlan : DbPlan
         for (int i = 0; i < _grownAfter.Length; i++)
         {
             var (before, after) = (_grownBefore[i], _grownAfter[i]);
-            if (before.Guid <= 0 || after.Stack <= before.Stack || after with { Stack = before.Stack } != before)
+            if (before.Guid <= 0 || before.Entry <= 0 || before.Stack <= 0 || after.Stack <= before.Stack || after with { Stack = before.Stack } != before)
                 throw new InvalidOperationException("A checkpoint only grows an existing stack in place.");
         }
-        if (_created.Any(x => x.Guid <= 0 || x.Stack <= 0))
+        if (_created.Any(x => x.Guid <= 0 || x.Entry <= 0 || x.Stack <= 0))
             throw new InvalidOperationException("A checkpoint row needs a reserved guid and a positive stack.");
         var guids = _grownAfter.Concat(_created).Select(x => x.Guid).ToArray();
         if (guids.Distinct().Count() != guids.Length)
             throw new InvalidOperationException("A checkpoint names one item row twice.");
     }
+
+    /// <summary>Whether a committed receipt wrote exactly these rows: a retry or a resolved acknowledgement under the same
+    /// operation must not report another reserved guid than the one memory already holds.</summary>
+    internal bool Wrote(object? receipt) => receipt is long[] ids &&
+        ids.SequenceEqual(_grownAfter.Concat(_created).Select(x => x.Guid));
 
     internal override int Bytes => 128 + _grownAfter.Concat(_created).Sum(i => 160 + (i.Attrs?.Length ?? 0) * 2 +
         (i.Enchantments?.Length ?? 0) * 2 + (i.StringAttrs?.Length ?? 0) * 2);
@@ -88,7 +93,7 @@ internal sealed class ItemGuidBlockPlan(int size) : DbPlan
     internal override object Execute(SqliteConnection db, SqliteTransaction tx)
     {
         using var bump = DbSql.Command(db, tx, """
-            UPDATE sqlite_sequence SET seq = MAX(seq, IFNULL((SELECT MAX(guid) FROM item), 0)) + $n
+            UPDATE sqlite_sequence SET seq = MAX(IFNULL(seq, 0), IFNULL((SELECT MAX(guid) FROM item), 0)) + $n
             WHERE name = 'item' RETURNING seq
             """);
         bump.Parameters.AddWithValue("$n", _size);
