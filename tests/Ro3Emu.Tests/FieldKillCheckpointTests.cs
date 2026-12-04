@@ -198,4 +198,30 @@ public sealed class FieldKillCheckpointTests : IAsyncLifetime
         Assert.False(journal.Dirty);
         Assert.Equal(1, Receipts(EconomyMutation.FieldCheckpoint));
     }
+
+    /// <summary>A checkpoint that fails leaves its gains unwritten for good: the role keeps refusing other writes of its
+    /// bag and progress (they would carry the gains into SQL without a receipt) and reloads from SQL.</summary>
+    [Fact]
+    public async Task AFailedCheckpointAbandonsItsGainsAndRefusesLaterWrites()
+    {
+        var s = _server.Session(await _server.InWorldAsync("Fails"));
+        long role = s.Role!.Id;
+        int durable = DurableStack(role, Consumable);
+        await KillAsync(s, (Consumable, 3));
+        var accounts = _server.Service<AccountStore>();
+        accounts.BeforeOwnedCommitForTest = label => label == "economy/" + EconomyMutation.FieldCheckpoint
+            ? Task.FromException(new IOException("test: checkpoint write fails")) : Task.CompletedTask;
+        try { await Assert.ThrowsAnyAsync<Exception>(() => BarrierAsync(s)); }
+        finally { accounts.BeforeOwnedCommitForTest = null; }
+
+        Assert.True(s.FieldGains!.Abandoned);
+        Assert.Equal(0, Receipts(EconomyMutation.FieldCheckpoint));
+        await _server.OnLoopAsync(async () =>
+        {
+            var builder = accounts.NewTransaction();
+            builder.Progress(role, CharacterService.CloneProgress(s.Progress!));
+            await Assert.ThrowsAnyAsync<Exception>(() => builder.CommitAsync(accounts, "test/after-abandon"));
+        });
+        Assert.Equal(durable, DurableStack(role, Consumable));
+    }
 }

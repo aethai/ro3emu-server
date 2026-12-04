@@ -82,7 +82,7 @@ public sealed partial class RoleSessionService(
         // taken directly: the attachment is already cancelled, and the handover's cleanup capability covers the write.
         await Step("field-checkpoint", async () =>
         {
-            if (session.FieldGains is not { Dirty: true } gains) return;
+            if (session.FieldGains is not { Dirty: true, Abandoned: false } gains) return;
             await session.StateLock.WaitAsync();
             try { await gains.FlushLockedAsync(); }
             finally { session.StateLock.Release(); }
@@ -103,6 +103,8 @@ public sealed partial class RoleSessionService(
             if (offlineBuffs != null && snapshotRole is { } kept) roles.SaveOfflineBuffs(kept, offlineBuffs);
         });
         if (snapshotRole is { } released) roles.ReleaseLoginSnapshot(released);
+        // Abandoned field gains (a failed checkpoint) are never written; the role has left, so its writes are admitted again.
+        if (session.FieldGains is { Abandoned: true } abandoned) { roles.FieldGainsDirty(abandoned.RoleId, false); session.FieldGains = null; }
         if (failures.Count != 0) throw new AggregateException("Essential role cleanup failed.", failures);
     }
 

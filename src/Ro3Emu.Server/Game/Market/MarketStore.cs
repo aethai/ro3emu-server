@@ -106,7 +106,7 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
     {
         LegacyOwnerScope? scope = null;
         bool committed = false;
-        var holds = new Dictionary<GameSession, IDisposable>();
+        var holds = new Dictionary<(GameSession Session, long Role), IDisposable>();
         try
         {
             var role = requester?.Role;
@@ -218,17 +218,24 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
         }
     }
 
-    /// <summary>Holds every not yet held live participant; true when one of them wrote field kills (recapture).</summary>
-    private static async Task<bool> HoldParticipantsAsync(MarketTransaction tx, Dictionary<GameSession, IDisposable> holds)
+    /// <summary>Holds every not yet held live participant (by role: a session may have switched character between
+    /// captures); true when one of them wrote field kills or was leaving, so the capture is taken again.</summary>
+    private static async Task<bool> HoldParticipantsAsync(MarketTransaction tx, Dictionary<(GameSession, long), IDisposable> holds)
     {
-        bool flushed = false;
+        bool recapture = false;
         foreach (var session in tx.Participants.Select(p => p.Session).OfType<GameSession>().Distinct().ToArray())
         {
-            if (holds.ContainsKey(session)) continue;
-            flushed |= session.FieldGains is { Dirty: true };
-            holds[session] = await FieldGainsService.HoldAsync(session);
+            if (session.Role?.Id is not { } role || holds.ContainsKey((session, role))) continue;
+            recapture |= session.FieldGains is { Dirty: true };
+            try { holds[(session, role)] = await FieldGainsService.HoldAsync(session); }
+            catch (OperationCanceledException) when (session.Owner?.Detaching is { } detaching)
+            {
+                // A participant leaving writes its field kills in its own cleanup; capture again once it is gone.
+                await detaching;
+                recapture = true;
+            }
         }
-        return flushed;
+        return recapture;
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Market transaction refused because the database is busy: {Reason}")]

@@ -27,10 +27,16 @@ internal sealed class FieldGainsJournal(GameSession session, long roleId)
     /// <summary>Writers outside the character lock that hold deferral off while they capture and write.</summary>
     internal int Holds { get; set; }
     internal bool Dirty => Kills > 0;
+    /// <summary>A checkpoint failed: these gains are never written. The role reloads from SQL; until it has left, no
+    /// other write of its inventory or progress is admitted (AccountStore keeps it marked).</summary>
+    internal bool Abandoned { get; private set; }
+    internal void Abandon() => Abandoned = true;
     /// <summary>Writes the journal as one checkpoint; the caller holds the character lock (CharacterInventoryService).</summary>
     internal Func<FieldGainsJournal, Task>? Writer { get; set; }
 
-    internal Task FlushLockedAsync() => Dirty ? Writer!(this) : Task.CompletedTask;
+    internal Task FlushLockedAsync() => Abandoned
+        ? Task.FromException(new InvalidOperationException("The role's field gains were abandoned; it reloads."))
+        : Dirty ? Writer!(this) : Task.CompletedTask;
 
     internal void Open(IReadOnlyList<InvItem> baseItems, RoleProgress baseProgress, long nowMs, int intervalMs)
     {
@@ -38,7 +44,8 @@ internal sealed class FieldGainsJournal(GameSession session, long roleId)
         BaseItems = [.. baseItems.Select(item => item.Clone())];
         BaseProgress = baseProgress;
         // Spread the roles' due times so a crowd that started together does not write in one burst.
-        (OpenedMs, DueMs) = (nowMs, nowMs + intervalMs * 3 / 4 + Random.Shared.Next(Math.Max(1, intervalMs / 2)));
+        long interval = Math.Max(1, intervalMs);
+        (OpenedMs, DueMs) = (nowMs, nowMs + interval * 3 / 4 + Random.Shared.NextInt64(Math.Max(1, interval / 2)));
     }
 
     /// <summary>A refused write (queue full) retries at <paramref name="dueMs"/>; the overdue rule still counts from
@@ -109,9 +116,13 @@ public sealed class FieldGainsService(IOptions<ServerOptions> options, GameLoop 
                     _due.Add(session);
             foreach (var session in _due) _dirty.Remove(session);
         }
-        foreach (var session in _due)
-            if (session.FieldGains is { Dirty: true }) loop.PostOwned(session, () => Started(FlushAsync(session)), "field checkpoint");
-        _due.Clear();
+        try
+        {
+            foreach (var session in _due)
+                if (session.FieldGains is { Dirty: true, Abandoned: false })
+                    loop.PostOwned(session, () => Started(FlushAsync(session)), "field checkpoint");
+        }
+        finally { _due.Clear(); }
     }
 
     /// <summary>Tests: each due checkpoint the ticker started.</summary>
@@ -166,7 +177,15 @@ public sealed class FieldGainsService(IOptions<ServerOptions> options, GameLoop 
     internal static async Task<IDisposable> HoldAllAsync(IEnumerable<GameSession> sessions)
     {
         var holds = new Holds();
-        try { foreach (var session in sessions.Distinct().ToArray()) holds.Add(await HoldAsync(session)); }
+        try
+        {
+            foreach (var session in sessions.Distinct().ToArray())
+            {
+                // A player already leaving is written by its own cleanup; the caller's admission drops it.
+                try { holds.Add(await HoldAsync(session)); }
+                catch (OperationCanceledException) { }
+            }
+        }
         catch { holds.Dispose(); throw; }
         return holds;
     }

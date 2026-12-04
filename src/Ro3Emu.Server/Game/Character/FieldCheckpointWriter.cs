@@ -23,6 +23,7 @@ public sealed class FieldCheckpointWriter(RoleStore roles, GameData data, Charac
     private const int ItemTypeEquip = CharacterService.ItemTypeEquip;
 
     internal bool Defers(ExchangeRequest request) => gains.Options.Enabled &&
+        request.Goods.All(g => g.Entry is not (CharacterService.BaseExpItem or CharacterService.JobExpItem)) &&
         request.RewardSettlement is { CommandKind: "monster-kill", Deferrable: true } && request.Cost.Count == 0 &&
         request.Instances is not { Count: > 0 } && request.AttributedGoods is not { Count: > 0 } &&
         request.BoundGoods is not { Count: > 0 } && request.ExactGoods is not { Count: > 0 } && request.CurrencyGoods is not { Count: > 0 };
@@ -32,8 +33,7 @@ public sealed class FieldCheckpointWriter(RoleStore roles, GameData data, Charac
     internal Task FlushBeforeAsync(GameSession session, ExchangeRequest request)
     {
         if (session.FieldGains is not { Dirty: true } journal) return Task.CompletedTask;
-        if (Defers(request) && request.Goods.All(g => g.Entry is CharacterService.BaseExpItem or CharacterService.JobExpItem
-            || IsPlainGood(g.Entry))) return Task.CompletedTask;
+        if (Defers(request) && request.Goods.All(g => IsPlainGood(g.Entry))) return Task.CompletedTask;
         return journal.FlushLockedAsync();
     }
 
@@ -79,9 +79,11 @@ public sealed class FieldCheckpointWriter(RoleStore roles, GameData data, Charac
     internal bool TryDefer(GameSession session, ExchangeRequest request, IReadOnlyList<InvItem> beforeItems,
         IReadOnlyList<InvItem> stagedItems, RoleProgress before, RoleProgress staged, EconomyMutation mutation, Action<long[]> publish)
     {
+        // An in-process bot sleeps when no player is near and then persists nothing: its kills are written at once.
+        if (session.IsBot) return false;
         var journal = Journal(session);
         var options = gains.Options;
-        if (journal.Holds > 0 || journal.Kills >= options.MaxKills ||
+        if (journal.Abandoned || journal.Holds > 0 || journal.Kills >= options.MaxKills ||
             journal.Dirty && gains.NowMs > journal.OpenedMs + options.IntervalMs + options.OverdueMs)
             return false;
         if (staged.Level != before.Level || staged.JobLevel != before.JobLevel || staged.ParagonLevel != before.ParagonLevel ||
@@ -93,6 +95,11 @@ public sealed class FieldCheckpointWriter(RoleStore roles, GameData data, Charac
         var ids = new long[stagedItems.Count];
         for (int i = 0; i < ids.Length; i++)
             if ((ids[i] = stagedItems[i].Guid) == 0 && !guids.TryTake(out ids[i])) return false;
+        if (mutation.Goods.Count == 0 && request.BaseExp == 0 && request.JobExp == 0)
+        {
+            publish(ids); // nothing gained: nothing to write later either
+            return true;
+        }
         bool opened = !journal.Dirty;
         if (opened) Open(journal, beforeItems, before);
         try { publish(ids); }
@@ -169,7 +176,10 @@ public sealed class FieldCheckpointWriter(RoleStore roles, GameData data, Charac
         catch (Exception error)
         {
             log.LogError(error, "Field checkpoint of role {Role} failed after {Kills} kills; the role reloads", journal.RoleId, journal.Kills);
-            Close(journal);
+            // The gains stay unwritten and the role stays marked: no later write may carry them into SQL. It reloads.
+            journal.Abandon();
+            gains.Closed(session);
+            if (session.Owner is { } owner) owner.State = Ownership.RoleOwnerState.RecoveryRequired;
             session.CancelPendingCharacterIntents();
             session.AbortForRecovery();
             throw;

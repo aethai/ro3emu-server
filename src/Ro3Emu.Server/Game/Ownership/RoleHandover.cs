@@ -100,7 +100,7 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
             }
             PhaseForTest?.Invoke("BeforeFence", session);
             // Field kills only in memory would pass the revision fence unseen (they move no revision): cleanup writes them.
-            if (session.FieldGains is { Dirty: true } && session.FieldGains.RoleId == owner.RoleId)
+            if (session.FieldGains is { Dirty: true, Abandoned: false } && session.FieldGains.RoleId == owner.RoleId)
                 throw new InvalidOperationException($"Role {owner.RoleId} left with field kills not written.");
             // A bot wrote nothing since its login: no durable fence to read (one read per bot at a stop adds up).
             if (!session.IsBot)
