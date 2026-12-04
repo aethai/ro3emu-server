@@ -71,8 +71,8 @@ public sealed class FieldCheckpointCrashTests
         try
         {
             string[] mark = await RunChildUntilBarrierAsync(dir, barrier, phase);
-            long role = long.Parse(mark[0]);
-            int baseline = int.Parse(mark[1]);
+            long role = long.Parse(mark[0], System.Globalization.CultureInfo.InvariantCulture);
+            int baseline = int.Parse(mark[1], System.Globalization.CultureInfo.InvariantCulture);
             var catalog = EconomyCatalog.Load(SyntheticData.Dir);
             AssertIntegrity(dir);
             var afterCrash = S3EconomyReader.Read(dir, catalog);
@@ -137,7 +137,7 @@ public sealed class FieldCheckpointCrashTests
                 throw new Xunit.Sdk.XunitException($"The crash child did not reach its barrier. stdout={await output} stderr={await errors}");
             }
             string[] mark = File.ReadAllText(barrier).Split(':');
-            using (var testhost = Process.GetProcessById(int.Parse(mark[2])))
+            using (var testhost = Process.GetProcessById(int.Parse(mark[2], System.Globalization.CultureInfo.InvariantCulture)))
             {
                 testhost.Kill(entireProcessTree: true);
                 await testhost.WaitForExitAsync();
