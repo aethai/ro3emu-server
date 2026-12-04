@@ -266,6 +266,7 @@ internal static class Flows
             if (ServerProcess.BusyPort(ports) is { } busy)
                 throw new SetupException($"Port {busy} is already used by another program, so the server cannot start.",
                     "Close the other program (or another RO3Emu window), or start with other ports, for example --http-port 5390 --micro-port 20001 --game-port 33102 --panel-port 5391 (or --no-panel).");
+            if (ServerFailure.DriveWarning(SetupHome.DataDir) is { } risky) Ui.Warn(risky);
             server = ServerProcess.Start(serverExe, SetupHome.DataDir, ports, args, env);
             var watch = Stopwatch.StartNew();
             bool ready = await server.WaitReadyAsync(TimeSpan.FromMinutes(5),
@@ -273,12 +274,15 @@ internal static class Flows
             Ui.EndProgress();
             if (!ready)
             {
-                var tail = server.Tail();
+                var tail = server.Tail(100); // a host start failure can run past a short tail; its exception line comes first
                 SetupLog.Write("server output:\n" + tail);
                 bool exited = server.HasExited;
                 server.Dispose();
-                throw new SetupException(exited ? "The server stopped while starting:\n" + Indent(LastLines(tail, 6)) : "The server did not answer within 5 minutes.",
-                    "Run RO3Emu.exe again. If it fails the same way, run RO3Emu.exe start --reexport to export the game data again.");
+                if (!exited)
+                    throw new SetupException("The server did not answer within 5 minutes.",
+                        "Run RO3Emu.exe again. If it fails the same way, run RO3Emu.exe start --reexport to export the game data again.");
+                var (message, fix) = ServerFailure.Describe(tail, serverExe, SetupHome.DataDir);
+                throw new SetupException(message, fix);
             }
             Ui.Ok($"running (ready in {Ui.Duration(watch.Elapsed)}, log {server.LogPath})");
         }
