@@ -140,7 +140,7 @@ public sealed partial class TaskService
         using var gate = await LockTasksAsync(session);
         if (BeforeProgress is { } before) await before(session);
         session.Activities.InCutScene = false;
-        Save(session);
+        await SaveAsync(session);
     }
 
     /// <summary>31216 runs only configured server-host tracking effects for an owned active task (§1).</summary>
@@ -151,7 +151,7 @@ public sealed partial class TaskService
         if (session.Tasks == null || !Active(session, req.TaskId) || !Defs().TryGetValue(req.TaskId, out var def)) return;
         foreach (var action in def.Track)
             if (ServerOpcode(action) == 621 && action.Length == 1) session.Activities.InCutScene = true;
-        Save(session);
+        await SaveAsync(session);
     }
 
     /// <summary>

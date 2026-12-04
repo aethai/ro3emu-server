@@ -90,7 +90,7 @@ public sealed partial class TaskService
         }
         session.Tasks!.SelectBranch[req.BranchId] = true;
         session.Tasks.WaitSelectBranch.Clear(); // one choice ends the offer of the others (inferred)
-        Save(session);
+        await SaveAsync(session);
         await session.SendGameAsync(TaskSelectQuestBranch, new SelectTaskQuestBranchResp { Req = req });
         await RefreshCoreAsync(session); // 103052 "select a main story branch" (TaskService.MiscTargets.cs)
     }

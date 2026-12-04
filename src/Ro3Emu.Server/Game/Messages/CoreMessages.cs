@@ -119,7 +119,7 @@ public sealed class CoreMessages(
             (session, req) => dungeons.PlotEndedAsync(session, req.PlotId));
         routes.Map(SceneService.DialogueActionTrigger, "handler", RouteAdmission.Runtime, _ => { },
             runtimeOrigin: IgnoredReport);
-        routes.Map(TaskService.ExitCutSceneState, "tasks", RouteAdmission.Default, tasks.ExitCutSceneAsync);
+        routes.Map(TaskService.ExitCutSceneState, "tasks", RouteAdmission.Role, tasks.ExitCutSceneAsync);
         routes.Map<TaskTrackReq>(TaskService.TaskTrack, "tasks", RouteAdmission.Role, tasks.TrackAsync);
         routes.Map(TaskService.GoodsStack, "tasks", RouteAdmission.Default, tasks.GoodsStackAsync);
         routes.Map<TaskFollowReq>(TaskService.TaskFollow, "tasks", RouteAdmission.Role, tasks.FollowAsync);
