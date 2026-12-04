@@ -806,6 +806,7 @@ public sealed partial class CardService
         var newCards = next.Cards.Keys.Except(session.Profile.Library.Cards.Keys).Order().ToArray();
         long role = session.Role!.Id;
         long epoch = session.Owner?.LifecycleEpoch ?? 0;
+        bool countOnly = newCards.Length == 0 && next.Cards.Equals(session.Profile.Library.Cards);
         return new(builder =>
             {
                 if (newCards.Length == 0) { builder.RoleBlob(role, "library", next.ToByteArray()); return; } // a Codex kill only
@@ -823,7 +824,7 @@ public sealed partial class CardService
                     _loop.TrackRuntimeDetached("card library sync", () =>
                         attachment?.Cancelled == true || !ReferenceEquals(session.Attachment, attachment)
                             ? Task.CompletedTask : CharacterService.SyncAsync(session, LibrarySync, session.Profile.Library!));
-            });
+            }, countOnly);
     }
 
     /// <summary>

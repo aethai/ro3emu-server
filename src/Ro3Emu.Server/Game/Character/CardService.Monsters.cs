@@ -30,7 +30,8 @@ public sealed partial class CardService
     {
         if (npc <= 0 || _data.Row("NPCConfig", npc) is not { } row || GameData.Int(row, "_iWildMonsters") != 1) return false;
         if (!library.Monsters.TryGetValue(npc, out var entry)) library.Monsters[npc] = entry = new LibraryMonsterInfo { MonsterId = npc };
-        if (entry.KillCount < int.MaxValue) entry.KillCount++;
+        else if (entry.KillCount == int.MaxValue) return false; // saturated: nothing changes
+        entry.KillCount++;
         return true;
     }
 

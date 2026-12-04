@@ -11,6 +11,11 @@ namespace Ro3Emu.Server.Game;
 /// </summary>
 internal sealed class FieldGainsJournal(GameSession session, long roleId)
 {
+    /// <summary>A role part the deferred kills changed in memory (Codex counts, Monster Hunt, Bonus Time): the checkpoint
+    /// writes what <see cref="Capture"/> returns and then runs its acknowledgement (the part's persisted marker);
+    /// <see cref="Released"/> runs when the journal is cleared (written, or its role has left).</summary>
+    internal sealed record Part(string Column, Func<(byte[] Bytes, Action Written)> Capture, Action? Released = null);
+
     internal GameSession Session { get; } = session;
     internal long RoleId { get; } = roleId;
     internal List<InvItem> BaseItems { get; private set; } = [];
@@ -41,6 +46,20 @@ internal sealed class FieldGainsJournal(GameSession session, long roleId)
         ? Task.FromException(new InvalidOperationException("The role's field gains were abandoned; it reloads."))
         : Dirty ? Writer!(this) : Task.CompletedTask;
 
+    /// <summary>The parts touched since the journal opened, by column.</summary>
+    internal Dictionary<string, Part> Parts { get; } = new(StringComparer.Ordinal);
+    /// <summary>The Codex as it stood before the first deferred kill counted in it, and the kills counted per NPC since.</summary>
+    internal Romsg.DBLibraryInfo? LibraryBase { get; set; }
+    internal Dictionary<int, int> LibraryKills { get; } = [];
+    /// <summary>Told when a part is first touched (the store guard then covers its column too).</summary>
+    internal Action<FieldGainsJournal>? PartsChanged { get; set; }
+
+    internal void Touch(Part part)
+    {
+        if (!Parts.TryAdd(part.Column, part)) return;
+        PartsChanged?.Invoke(this);
+    }
+
     internal void Open(IReadOnlyList<InvItem> baseItems, RoleProgress baseProgress, long nowMs, int intervalMs)
     {
         if (Dirty) throw new InvalidOperationException("The field gains journal is already open.");
@@ -69,10 +88,18 @@ internal sealed class FieldGainsJournal(GameSession session, long roleId)
         BaseItems = [];
         BaseProgress = null;
         Goods.Clear();
+        foreach (var part in Parts.Values) part.Released?.Invoke();
+        Parts.Clear();
+        LibraryBase = null;
+        LibraryKills.Clear();
         (BaseExp, JobExp, Kills, OpenedMs, DueMs, Sealed) = (0, 0, 0, 0, 0, false);
         Version++;
     }
 }
+
+/// <summary>A deferrable kill turned out to need its own write while the role's journal is dirty: the reward undoes its
+/// stages, writes the journal and stages the kill again (RewardService.CommitKillAsync).</summary>
+internal sealed class FieldJournalFirstException() : Exception("The field journal is written before this kill.");
 
 /// <summary>
 /// Stage C3: writes due field-kill checkpoints, and the barrier other writers use. A role's checkpoint runs under its
@@ -171,10 +198,30 @@ public sealed class FieldGainsService(IOptions<ServerOptions> options, GameLoop 
         var hold = new Hold(journal);
         try
         {
-            if (journal.Dirty) { using var held = await CharacterService.LockAsync(session); }
+            await FlushNowAsync(session);
             return hold;
         }
         catch { hold.Dispose(); throw; }
+    }
+
+    /// <summary>How long a writer outside the character gate waits for it to write a dirty journal: another flow holding the
+    /// gate may itself wait on a gate this writer holds (Bonus Time), so the wait ends in a refusal instead of a deadlock.</summary>
+    internal static readonly TimeSpan FlushPatience = TimeSpan.FromSeconds(5);
+
+    /// <summary>Writes the role's journal now: directly when this flow holds the character gate, else under the gate,
+    /// waiting at most <see cref="FlushPatience"/> (then a TimeoutException refuses the caller).</summary>
+    internal static async Task FlushNowAsync(GameSession session)
+    {
+        if (session.FieldGains is not { Dirty: true } journal) return;
+        if (CharacterService.HoldsStateLock(session)) { await journal.FlushLockedAsync(); return; }
+        using var patience = new CancellationTokenSource(FlushPatience);
+        IDisposable held;
+        try { held = await CharacterService.LockAsync(session, cancellation: patience.Token); }
+        catch (OperationCanceledException) when (patience.IsCancellationRequested)
+        {
+            throw new TimeoutException("The character gate stayed busy; the role's field kills were not written.");
+        }
+        held.Dispose();
     }
 
     /// <summary>Runs <paramref name="work"/> under <see cref="HoldAsync"/>.</summary>

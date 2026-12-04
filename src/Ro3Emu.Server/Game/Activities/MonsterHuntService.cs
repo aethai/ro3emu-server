@@ -131,8 +131,18 @@ public sealed partial class MonsterHuntService
             priorApplied?.Invoke();
             if (!ReferenceEquals(s.Activities.AreaConcur, state)) return;
             s.Activities.AreaConcur = next;
-            s.Activities.AreaConcurPersisted = after;
             s.Activities.AreaConcurChanged = true;
+            if (settlement.Deferred && s.FieldGains is { } journal)
+            {
+                // Stage C3: a deferred kill's counters live in memory until the role's field checkpoint writes them.
+                journal.Touch(new("area_concur", () =>
+                {
+                    byte[] bytes = s.Activities.AreaConcur!.ToByteArray();
+                    return (bytes, () => s.Activities.AreaConcurPersisted = bytes);
+                }));
+                return;
+            }
+            s.Activities.AreaConcurPersisted = after;
         };
         settlement.HuntStaged = true;
         settlement.ResetHuntStage = () =>

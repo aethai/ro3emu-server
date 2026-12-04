@@ -15,7 +15,8 @@ namespace Ro3Emu.Tests;
 /// </summary>
 public sealed class FieldKillCheckpointTests : IAsyncLifetime
 {
-    private const int Consumable = 1000000, Other = 1004000, Gear = 2010121, Zeny = 1;
+    private const int Consumable = 1000000, Other = 1004000, Gear = 2010121, Zeny = 1, Wild = 16320099;
+    private long _exp;
     private TestServer _server = null!;
     private EconomyCatalog _catalog = null!;
     private List<(int Entry, int Count)> _drops = [];
@@ -28,7 +29,7 @@ public sealed class FieldKillCheckpointTests : IAsyncLifetime
         {
             var rewards = _server.Service<RewardService>();
             rewards.QualifiesForBonus = null;
-            rewards.ResolveKillForTest = (_, _) => (_drops, 0, 0);
+            rewards.ResolveKillForTest = (_, _) => (_drops, _exp, 0);
         });
         await _server.Service<FieldGainsService>().PrimedForTest;
     }
@@ -37,21 +38,23 @@ public sealed class FieldKillCheckpointTests : IAsyncLifetime
 
     private static long _uid = 9000;
 
-    private static MonsterUnit Monster(GameSession s) => new()
+    private static MonsterUnit Monster(GameSession s, int npc = 10001) => new()
     {
         Uid = Interlocked.Increment(ref _uid), SceneEntry = s.SceneEntry, RuntimeMap = s.RuntimeMap,
-        Template = new MonsterTemplate(10001, 1, 10, 0, 1, 1, 0, 0, 1, 0, 0, 100, 1, 1, 1, 1,
+        Template = new MonsterTemplate(npc, 1, 10, 0, 1, 1, 0, 0, 1, 0, 0, 100, 1, 1, 1, 1,
             false, 0, 1000, 5, 10, 0, 1000, .1f, 1000, 1, 500),
         Group = new SpawnGroup(1, false, 1, 0, [], []), Home = new SpawnPoint(1, 0, 0, 0, 0, 10001), Hp = 0 // a map group spawn
     };
 
-    private Task KillAsync(GameSession s, params (int Entry, int Count)[] drops)
+    private Task KillAsync(GameSession s, params (int Entry, int Count)[] drops) => KillNpcAsync(s, 10001, drops);
+
+    private Task KillNpcAsync(GameSession s, int npc, params (int Entry, int Count)[] drops)
     {
         var rewards = _server.Service<RewardService>();
         return _server.OnLoopAsync(async () =>
         {
             _drops = [.. drops];
-            var monster = Monster(s);
+            var monster = Monster(s, npc);
             await rewards.PrepareKilledAsync(s, monster);
             await _server.Service<CombatService>().Killed.Handlers.Single(h => h.Target == rewards)(s, monster);
         });
@@ -246,5 +249,51 @@ public sealed class FieldKillCheckpointTests : IAsyncLifetime
             await Assert.ThrowsAnyAsync<Exception>(() => builder.CommitAsync(accounts, "test/after-abandon"));
         });
         Assert.Equal(durable, DurableStack(role, Consumable));
+    }
+
+    /// <summary>A wild monster's Codex count joins the journal: counted in memory, written by the checkpoint with its kills.</summary>
+    [Fact]
+    public async Task ACodexCountIsWrittenWithTheCheckpoint()
+    {
+        var s = _server.Session(await _server.InWorldAsync("Codex"));
+        long role = s.Role!.Id;
+        var opening = S3EconomyReader.Read(_server.DataDir, _catalog);
+        int Stored() => Romsg.DBLibraryInfo.Parser.ParseFrom(_server.Service<RoleStore>().LoadLibrary(role) ?? []).Monsters
+            .GetValueOrDefault(Wild)?.KillCount ?? 0;
+        int stored = Stored();
+        await KillNpcAsync(s, Wild, (Consumable, 1));
+        await KillNpcAsync(s, Wild, (Consumable, 1));
+        Assert.Equal(0, Receipts("monster-kill"));
+        Assert.Equal(stored + 2, s.Profile.Library!.Monsters[Wild].KillCount);
+        Assert.Equal(stored, Stored());
+
+        await BarrierAsync(s);
+        Assert.Equal(1, Receipts(EconomyMutation.FieldCheckpoint));
+        Assert.Equal(stored + 2, Stored());
+        AssertExact(opening);
+    }
+
+    /// <summary>A deferrable kill that levels up is written on its own after the journal: its stages are undone, the journal
+    /// written and the kill staged again; both receipts are exact and the Codex counts both kills once each.</summary>
+    [Fact]
+    public async Task ALevelUpAfterDeferredKillsWritesTheJournalThenTheKill()
+    {
+        var s = _server.Session(await _server.InWorldAsync("LevelUp"));
+        long role = s.Role!.Id;
+        var opening = S3EconomyReader.Read(_server.DataDir, _catalog);
+        int count = s.Profile.Library!.Monsters.GetValueOrDefault(Wild)?.KillCount ?? 0;
+        await KillNpcAsync(s, Wild, (Consumable, 1));
+        int level = s.Progress!.JobLevel;
+        _exp = 1_000_000;
+        try { await KillNpcAsync(s, Wild, (Consumable, 1)); }
+        finally { _exp = 0; }
+
+        Assert.True(s.Progress.JobLevel > level || s.Progress.Level > 1);
+        Assert.Equal(1, Receipts(EconomyMutation.FieldCheckpoint));
+        Assert.Equal(1, Receipts("monster-kill"));
+        Assert.False(s.FieldGains!.Dirty);
+        Assert.Equal(count + 2, s.Profile.Library!.Monsters[Wild].KillCount);
+        Assert.Equal(count + 2, Romsg.DBLibraryInfo.Parser.ParseFrom(_server.Service<RoleStore>().LoadLibrary(role)!).Monsters[Wild].KillCount);
+        AssertExact(opening);
     }
 }

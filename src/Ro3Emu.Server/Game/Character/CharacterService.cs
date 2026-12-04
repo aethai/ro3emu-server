@@ -122,6 +122,7 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     internal TimeProvider UseClock { get; set; } = TimeProvider.System;
     /// <summary>The held bag sync of kills (KillBagSync); null in hosts that do not wire it.</summary>
     internal KillBagSync? KillBags { get; set; }
+    internal FieldCheckpointWriter? FieldCheckpoints => _inventory.FieldCheckpoints;
 
     /// <summary>What a new character finds in the bag: Beginner Potions, a Novice Dagger, a Cotton Shirt, some Zeny.</summary>
     internal static readonly (int Entry, int Count)[] StarterKit = [(1000000, 20), (2010121, 1), (2550120, 1), (ZenyId, 1000)];
@@ -142,7 +143,9 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
 
     /// <summary>The items of a committed award (quest reward, drop, gift). A GM grant or a shop exchange does not pass here.</summary>
     public SyncHook<GameSession, IReadOnlyList<(int Entry, int Count)>> ItemsAwarded { get; } = new("CharacterService.ItemsAwarded");
-    internal sealed record FirstCardSightPlan(Action<RoleItemPlanBuilder> Persist, Action Apply);
+    /// <summary><paramref name="CountOnly"/>: a kill's Codex count and nothing else (no card seen or raised), which a
+    /// deferred field kill may carry in the role's checkpoint (stage C3).</summary>
+    internal sealed record FirstCardSightPlan(Action<RoleItemPlanBuilder> Persist, Action Apply, bool CountOnly = false);
     /// <summary>CardService enlists first sight in owned award/exchange commits and, for a kill, the slain monster's Codex kill (NPC id, 0 none).</summary>
     internal Func<GameSession, IReadOnlyList<int>, int, FirstCardSightPlan?>? StageFirstCardSight { get; set; }
 

@@ -235,7 +235,8 @@ public sealed partial class CharacterService
             }
         }
         catch { if (acquired) session.StateLock.Release(); scope?.Dispose(); throw; }
-        var releaser = new Releaser(session.StateLock, scope);
+        session.StateLockOperation = scope?.Context.Operation ?? -1;
+        var releaser = new Releaser(session.StateLock, scope, session);
         if (flush && session.FieldGains is { Dirty: true } gains)
         {
             // A failed write refuses the caller: it would otherwise capture gains SQL does not hold.
@@ -245,8 +246,17 @@ public sealed partial class CharacterService
         return releaser;
     }
 
-    internal sealed class Releaser(SemaphoreSlim gate, IDisposable? scope = null) : IDisposable
+    internal sealed class Releaser(SemaphoreSlim gate, IDisposable? scope = null, GameSession? holder = null) : IDisposable
     {
-        public void Dispose() { gate.Release(); scope?.Dispose(); }
+        public void Dispose()
+        {
+            if (holder != null) holder.StateLockOperation = 0;
+            gate.Release();
+            scope?.Dispose();
+        }
     }
+
+    /// <summary>Whether the current flow is the one holding <paramref name="session"/>'s character gate (LockAsync).</summary>
+    internal static bool HoldsStateLock(GameSession session) => session.StateLock.CurrentCount == 0 &&
+        session.StateLockOperation != 0 && session.Owners?.Current is { } context && context.Operation == session.StateLockOperation;
 }

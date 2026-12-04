@@ -144,42 +144,24 @@ public sealed class RewardService
                 if (fieldAutoBattle) outcome.Note = ExplorationNotes?.Choose(player);
                 _outcomes.Add(monster, outcome);
             }
-            _character.StageKillTaskObligations?.Invoke(player, monster, settlement);
-            // A retry re-stages: the later stage is undone first, so the AFK reset never restores a stale wrapper.
-            settlement.ResetHuntStage?.Invoke();
-            var items = outcome.Items;
-            DBRestrictInfo? restrict = null;
-            if (outcome.Note is { } note && ExplorationNotes?.Spend(player, note) is { } remaining)
+            // Stage C3: a kill that cannot be deferred writes the role's field journal before any of it is staged.
+            // An Exploration Note spends a daily restriction (life_restrict): such a kill is always written on its own.
+            if (player.FieldGains is { Dirty: true } dirty && (outcome.Note != null || _character.FieldCheckpoints?.MayDefer(settlement, outcome.Items) != true))
+                await dirty.FlushLockedAsync();
+            while (true)
             {
-                items = [.. items, (note.Item, 1)];
-                restrict = player.Season.Restrictions!.Clone();
-                restrict.RestrictCount[remaining.Id] = remaining;
+                try { outcome.Granted = await StageAndExchangeAsync(player, monster, settlement, outcome); break; }
+                catch (FieldJournalFirstException)
+                {
+                    // A deferrable kill that is written on its own after all (a level change): its stages guard the bytes
+                    // the journal is about to write, so they are undone (the later one first), the journal is written and
+                    // the kill stages again from the new durable state.
+                    settlement.ResetHuntStage?.Invoke();
+                    settlement.ResetAfkStage?.Invoke();
+                    settlement.ResetTaskStage?.Invoke();
+                    await player.FieldGains!.FlushLockedAsync();
+                }
             }
-            StageAfkKill?.Invoke(player, monster, settlement, items, outcome.BaseExp, outcome.JobExp);
-            StageHuntKill?.Invoke(player, monster, settlement);
-            settlement.LibraryMonster = monster.Template.NpcId;
-            outcome.Granted = await _character.ExchangeLockedAsync(player, new ExchangeRequest
-            {
-                Goods = items,
-                Popup = false,
-                Sync = items.Count > 0,
-                BaseExp = outcome.BaseExp,
-                JobExp = outcome.JobExp,
-                RewardSettlement = settlement,
-                Persist = tx =>
-                {
-                    settlement.Enlist?.Invoke(tx);
-                    if (restrict != null) tx.RoleBlob(role.Id, "life_restrict", restrict.ToByteArray());
-                },
-                Committed = () =>
-                {
-                    settlement.Applied?.Invoke();
-                    if (restrict == null) return;
-                    player.Season.Restrictions = restrict;
-                    outcome.NoteGranted = true;
-                    outcome.Items = items;
-                },
-            }) ?? [];
             if (settlement.Committed) PostShares(outcome);
         }
         catch
@@ -217,6 +199,49 @@ public sealed class RewardService
             }
             throw;
         }
+    }
+
+    /// <summary>Stages the kill's task, AFK and Hunt records and runs its reward exchange (under the character lock).</summary>
+    private async Task<List<InvItem>> StageAndExchangeAsync(GameSession player, MonsterUnit monster, RewardSettlement settlement,
+        KillOutcome outcome)
+    {
+        var role = outcome.Role;
+        _character.StageKillTaskObligations?.Invoke(player, monster, settlement);
+        // A retry re-stages: the later stage is undone first, so the AFK reset never restores a stale wrapper.
+        settlement.ResetHuntStage?.Invoke();
+        var items = outcome.Items;
+        DBRestrictInfo? restrict = null;
+        if (outcome.Note is { } note && ExplorationNotes?.Spend(player, note) is { } remaining)
+        {
+            items = [.. items, (note.Item, 1)];
+            restrict = player.Season.Restrictions!.Clone();
+            restrict.RestrictCount[remaining.Id] = remaining;
+        }
+        StageAfkKill?.Invoke(player, monster, settlement, items, outcome.BaseExp, outcome.JobExp);
+        StageHuntKill?.Invoke(player, monster, settlement);
+        settlement.LibraryMonster = monster.Template.NpcId;
+        return await _character.ExchangeLockedAsync(player, new ExchangeRequest
+        {
+            Goods = items,
+            Popup = false,
+            Sync = items.Count > 0,
+            BaseExp = outcome.BaseExp,
+            JobExp = outcome.JobExp,
+            RewardSettlement = settlement,
+            Persist = tx =>
+            {
+                settlement.Enlist?.Invoke(tx);
+                if (restrict != null) tx.RoleBlob(role.Id, "life_restrict", restrict.ToByteArray());
+            },
+            Committed = () =>
+            {
+                settlement.Applied?.Invoke();
+                if (restrict == null) return;
+                player.Season.Restrictions = restrict;
+                outcome.NoteGranted = true;
+                outcome.Items = items;
+            },
+        }) ?? [];
     }
 
     /// <summary>The killer's own reward for a kill nobody shares.</summary>

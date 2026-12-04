@@ -1,3 +1,4 @@
+using Google.Protobuf;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Ro3Emu.Server.Accounts;
@@ -40,13 +41,11 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
         return journal.FlushLockedAsync();
     }
 
-    /// <summary>A deferrable kill that turned out to be written on its own (a level change) goes after the journal: the
-    /// journal is written, then <paramref name="exchange"/> stages the kill again (its plain goods stage the same).</summary>
-    internal static async Task<List<InvItem>?> AfterJournalAsync(GameSession session, Func<Task<List<InvItem>?>> exchange)
-    {
-        if (session.FieldGains is { Dirty: true } journal) await journal.FlushLockedAsync();
-        return await exchange();
-    }
+    /// <summary>Before a kill stages anything: whether it may be deferred at all (else a dirty journal is written first,
+    /// so the kill's own stages guard the durable state the journal leaves).</summary>
+    internal bool MayDefer(RewardSettlement settlement, IEnumerable<(int Entry, int Count)> drops) => gains.Options.Enabled &&
+        settlement is { CommandKind: "monster-kill", Deferrable: true } &&
+        drops.All(g => g.Entry is not (CharacterService.BaseExpItem or CharacterService.JobExpItem) && IsPlainGood(g.Entry));
 
     /// <summary>A good that never has an instance of its own: a currency, or a stackable that is not equipment, a card, an
     /// emblem or a totem and carries no time bound.</summary>
@@ -74,46 +73,74 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
         return session.FieldGains = new FieldGainsJournal(session, role);
     }
 
+    /// <summary>A staged kill as the exchange built it, offered for deferral.</summary>
+    internal sealed record Candidate(GameSession Session, ExchangeRequest Request, IReadOnlyList<DbPlan> Parts,
+        CharacterService.FirstCardSightPlan? CardSight, IReadOnlyList<InvItem> BeforeItems, IReadOnlyList<InvItem> StagedItems,
+        RoleProgress Before, RoleProgress Staged, EconomyMutation Mutation);
+
+    /// <summary>The role parts a deferred kill may carry besides its items and progress, as the checkpoint writes them.</summary>
+    private static readonly string[] JournalColumns = ["wild_afk", "area_concur", "library"];
+
+    /// <summary>Items and progress, then at most one each of Bonus Time, Monster Hunt and (a count-only card sight) the Codex.</summary>
+    private static bool DeferrableParts(Candidate c) => c.Parts is [ItemDeltaWritePlan, RoleProgressWritePlan, ..] &&
+        (c.CardSight is null or { CountOnly: true }) && c.Parts.Skip(2).All(p => p is RoleBlobWritePlan blob &&
+            JournalColumns.Contains(blob.Column) && (blob.Column != "library" || c.CardSight != null)) &&
+        c.Parts.Skip(2).OfType<RoleBlobWritePlan>().Select(b => b.Column).Distinct().Count() == c.Parts.Count - 2;
+
     /// <summary>
-    /// A staged kill whose only parts are items and progress (checked by the caller) is applied without a write when its
-    /// rows are plain gains, no level changes and the journal has room: guids for new rows come from the reserved blocks,
-    /// <paramref name="publish"/> installs the staged state as a commit would, and the kill joins the journal.
+    /// A staged kill (checked by the caller for cost, life use and conversion) is applied without a write when its parts are
+    /// deferrable, its rows plain gains, no level changes and the journal has room: guids for new rows come from the reserved
+    /// blocks, <paramref name="publish"/> installs the staged state as a commit would (the stages see the settlement's
+    /// Deferred flag and register their parts), and the kill joins the journal.
     /// </summary>
-    internal bool TryDefer(GameSession session, ExchangeRequest request, IReadOnlyList<InvItem> beforeItems,
-        IReadOnlyList<InvItem> stagedItems, RoleProgress before, RoleProgress staged, EconomyMutation mutation, Action<long[]> publish)
+    internal bool TryDefer(Candidate c, Action<long[]> publish)
     {
+        var (session, request, mutation) = (c.Session, c.Request, c.Mutation);
         // An in-process bot sleeps when no player is near and then persists nothing: its kills are written at once.
-        if (session.IsBot) return false;
+        if (session.IsBot || !DeferrableParts(c)) return false;
         var journal = Journal(session);
         var options = gains.Options;
         if (journal.Abandoned || journal.Sealed || journal.Holds > 0 || journal.Kills >= options.MaxKills ||
             journal.Dirty && gains.NowMs > journal.OpenedMs + options.IntervalMs + options.OverdueMs)
             return false;
-        if (staged.Level != before.Level || staged.JobLevel != before.JobLevel || staged.ParagonLevel != before.ParagonLevel ||
-            staged.Career != before.Career || !PlainRows(beforeItems, stagedItems, out int created))
+        if (c.Staged.Level != c.Before.Level || c.Staged.JobLevel != c.Before.JobLevel || c.Staged.ParagonLevel != c.Before.ParagonLevel ||
+            c.Staged.Career != c.Before.Career || !PlainRows(c.BeforeItems, c.StagedItems, out int created))
             return false;
-        if (stagedItems.Count > MaxCheckpointRows || !mutation.Goods.All(g => IsPlainGood((int)g.Asset.Id)) ||
+        if (c.StagedItems.Count > MaxCheckpointRows || !mutation.Goods.All(g => IsPlainGood((int)g.Asset.Id)) ||
             journal.Goods.Keys.Union(mutation.Goods.Select(g => (int)g.Asset.Id)).Count() > CheckpointAssets) return false;
         var guids = roles.ItemGuids;
         if (guids.Available < created) { guids.Prime(); return false; }
-        var ids = new long[stagedItems.Count];
+        var ids = new long[c.StagedItems.Count];
         for (int i = 0; i < ids.Length; i++)
-            if ((ids[i] = stagedItems[i].Guid) == 0 && !guids.TryTake(out ids[i])) return false;
-        if (mutation.Goods.Count == 0 && request.BaseExp == 0 && request.JobExp == 0)
+            if ((ids[i] = c.StagedItems[i].Guid) == 0 && !guids.TryTake(out ids[i])) return false;
+        if (mutation.Goods.Count == 0 && request.BaseExp == 0 && request.JobExp == 0 && c.Parts.Count == 2)
         {
-            publish(ids); // nothing gained: nothing to write later either
+            publish(ids); // nothing gained and no part changed: nothing to write later either
             return true;
         }
         bool opened = !journal.Dirty;
-        if (opened) Open(journal, beforeItems, before);
+        if (opened) Open(journal, c.BeforeItems, c.Before);
+        var settlement = request.RewardSettlement!;
+        if (c.CardSight != null) journal.LibraryBase ??= session.Profile.Library!.Clone();
+        settlement.Deferred = true;
         try { publish(ids); }
         catch
         {
+            settlement.Deferred = false;
             if (opened) Close(journal);
             throw;
         }
+        if (c.CardSight != null) CountLibrary(journal, settlement.LibraryMonster);
         journal.Add(mutation.Goods.Select(g => ((int)g.Asset.Id, g.Quantity)), request.BaseExp, request.JobExp);
         return true;
+    }
+
+    /// <summary>The Codex counted the kill in memory (CardSight.Apply): the checkpoint writes the Codex as it then stands.</summary>
+    private static void CountLibrary(FieldGainsJournal journal, int npc)
+    {
+        journal.LibraryKills[npc] = journal.LibraryKills.GetValueOrDefault(npc) + 1;
+        var session = journal.Session;
+        journal.Touch(new("library", () => (session.Profile.Library!.ToByteArray(), () => { })));
     }
 
     /// <summary>Every staged row is an existing one grown in place or a new plain stackable; none left the bag.</summary>
@@ -140,15 +167,16 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
     {
         journal.Open(beforeItems, CharacterService.CloneProgress(before), gains.NowMs, gains.Options.IntervalMs);
         journal.Writer = WriteAsync;
+        journal.PartsChanged = j => roles.FieldGainsDirty(j.RoleId, j.Parts.Keys);
         gains.Opened(journal.Session);
-        roles.FieldGainsDirty(journal.RoleId, true);
+        roles.FieldGainsDirty(journal.RoleId, []);
     }
 
     private void Close(FieldGainsJournal journal)
     {
         journal.Clear();
         gains.Closed(journal.Session);
-        roles.FieldGainsDirty(journal.RoleId, false);
+        roles.FieldGainsDirty(journal.RoleId, null);
     }
 
     /// <summary>
@@ -165,12 +193,20 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
                 throw new InvalidOperationException("Field gains outlived their role.");
             var (grown, created) = CheckpointRows(journal, session.Items);
             CheckProgress(journal, live, grown, created);
+            CheckLibrary(journal, session.Profile.Library);
             var after = CharacterService.CloneProgress(live);
             var builder = roles.NewTransaction();
             builder.FieldCheckpointItems(journal.RoleId, grown, created);
             builder.Progress(journal.RoleId, after);
+            // The parts as they stand now; each acknowledges exactly what was captured once it is written.
+            var parts = journal.Parts.Values.Select(part => (part.Column, Capture: part.Capture())).ToArray();
+            foreach (var (column, capture) in parts) builder.RoleBlob(journal.RoleId, column, capture.Bytes);
             builder.WithEconomy(CheckpointMutation(session, journal, after));
-            await roles.CommitAsync(builder, "character/field-checkpoint", _ => live.SourceRevision = after.SourceRevision);
+            await roles.CommitAsync(builder, "character/field-checkpoint", _ =>
+            {
+                live.SourceRevision = after.SourceRevision;
+                foreach (var (_, capture) in parts) capture.Written();
+            });
             Close(journal);
         }
         catch (Exception error) when (Retryable(error))
@@ -228,6 +264,19 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
         }
         if (kept != before.Count) throw new InvalidOperationException("An item left the bag outside its field kills.");
         return (grown, created);
+    }
+
+    /// <summary>The Codex differs from its base only by the deferred kills' counts (an entry they created included).</summary>
+    private static void CheckLibrary(FieldGainsJournal journal, Romsg.DBLibraryInfo? library)
+    {
+        if (journal.LibraryBase is not { } expected) return;
+        expected = expected.Clone();
+        foreach (var (npc, kills) in journal.LibraryKills)
+        {
+            if (!expected.Monsters.TryGetValue(npc, out var entry)) expected.Monsters[npc] = entry = new Romsg.LibraryMonsterInfo { MonsterId = npc };
+            entry.KillCount = (int)Math.Min(int.MaxValue, (long)entry.KillCount + kills);
+        }
+        if (!expected.Equals(library)) throw new InvalidOperationException("The Codex changed outside its field kills.");
     }
 
     /// <summary>The progress row the checkpoint rewrites differs from the base only in EXP and currencies, and those, with

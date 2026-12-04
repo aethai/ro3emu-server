@@ -74,7 +74,7 @@ public sealed class RoleStore(AccountStore accounts)
     internal ItemGuidBlocks ItemGuids => _accounts.ItemGuids;
     /// <summary>Stage C3: whether the role has field kills applied in memory and not written (AccountStore.Prepare refuses
     /// any other inventory or progress write for it).</summary>
-    internal void FieldGainsDirty(long role, bool dirty) => _accounts.FieldGainsDirty(role, dirty);
+    internal void FieldGainsDirty(long role, IEnumerable<string>? parts) => _accounts.FieldGainsDirty(role, parts);
 
     /// <summary>The selection of <paramref name="role"/> stages its login blobs (see AccountStore.Staging).</summary>
     internal void BeginLoginStaging(long role) => _accounts.BeginStaging(role);
