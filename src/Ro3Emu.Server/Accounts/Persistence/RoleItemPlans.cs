@@ -356,6 +356,8 @@ public sealed class RoleItemPlanBuilder
         var plan = Build(accounts, label, expect: !HasEconomy);
         if (_economy?.IsProgression == true)
             _economy = _economy.BindProgressionPlan(EventPlanFingerprint.Capture(plan));
+        if (_economy?.CommandKind == EconomyMutation.FieldCheckpoint)
+            _economy = _economy.BindCheckpointPlan(EventPlanFingerprint.Capture(plan));
         if (_escrowEconomy is not null)
         {
             var escrowSubmitted = new EscrowEconomyTransactionPlan(plan, _escrowEconomy, accounts.EscrowCatalog,
@@ -533,6 +535,8 @@ public sealed class RoleItemPlanBuilder
                 // Family, NPC and field-checkpoint envelopes own their receipt and resolve ambiguous acknowledgements by
                 // reading it (a checkpoint's in-memory gains cannot be reloaded from anywhere else).
                 var child = Build(accounts, label, expect: false);
+                if (_economy.CommandKind == EconomyMutation.FieldCheckpoint)
+                    _economy = _economy.BindCheckpointPlan(EventPlanFingerprint.Capture(child));
                 bool fault = accounts.ConsumeEconomyAcknowledgementFaultForTest();
                 submitted = _economy.IsFamily
                     ? new FamilyEconomyTransactionPlan(child, _economy, fault)
