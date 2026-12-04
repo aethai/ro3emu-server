@@ -474,6 +474,11 @@ public sealed class TestingOptions
     /// disk such as a VPS one, so loop waits on the writer reproduce on a fast local disk. 0 is off.</summary>
     public int WriterCommitDelayMs { get; set; }
 
+    /// <summary>Load tests only: the game's local time zone as a fixed offset from UTC, in minutes (-840 to 840), instead
+    /// of the machine's. Like starting the server with TZ=Etc/GMT-N, but to the minute, so the 05:00 daily reset can be put
+    /// inside a measurement window. UTC is unchanged. Null keeps the machine's zone.</summary>
+    public int? LocalUtcOffsetMinutes { get; set; }
+
     /// <summary>Tests only: every reuse of a memoized stat sheet (CharacterStatsService.Stats) is compared with a fresh
     /// build and a difference throws, so a state change the memo does not notice fails the test that makes it.</summary>
     public bool VerifyStatsCache { get; set; }
