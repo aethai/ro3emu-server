@@ -160,6 +160,26 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
         return true;
     }
 
+    /// <summary>
+    /// Stage C3.5: a party member's EXP share of an ordinary field kill joins the member's journal (opening it when clean:
+    /// memory then equals SQL) instead of its own commit, unless it changes a level. The caller holds the member's gate and
+    /// installs <paramref name="staged"/> on true.
+    /// </summary>
+    internal bool TryDeferShare(GameSession session, RoleProgress live, RoleProgress staged, long baseExp, long jobExp)
+    {
+        var options = gains.Options;
+        if (!options.Enabled || session.IsBot || session.Role is null || baseExp + jobExp <= 0 ||
+            staged.Level != live.Level || staged.JobLevel != live.JobLevel || staged.ParagonLevel != live.ParagonLevel)
+            return false;
+        var journal = Journal(session);
+        if (journal.Abandoned || journal.Sealed || journal.Holds > 0 ||
+            journal.Dirty && gains.NowMs > journal.OpenedMs + options.IntervalMs + options.OverdueMs)
+            return false;
+        if (!journal.Dirty) Open(journal, session.Items, live);
+        journal.AddExp(baseExp, jobExp);
+        return true;
+    }
+
     /// <summary>The Codex counted the kill in memory (CardSight.Apply): the checkpoint writes the Codex as it then stands.</summary>
     private static void CountLibrary(FieldGainsJournal journal, int npc)
     {

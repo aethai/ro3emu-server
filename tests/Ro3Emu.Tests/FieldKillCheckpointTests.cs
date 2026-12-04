@@ -296,4 +296,29 @@ public sealed class FieldKillCheckpointTests : IAsyncLifetime
         Assert.Equal(count + 2, Romsg.DBLibraryInfo.Parser.ParseFrom(_server.Service<RoleStore>().LoadLibrary(role)!).Monsters[Wild].KillCount);
         AssertExact(opening);
     }
+
+    /// <summary>A party member's EXP share of a field kill opens (or joins) the member's journal instead of its own commit;
+    /// the barrier writes it as a checkpoint with EXP and no goods, which passes the exactness check.</summary>
+    [Fact]
+    public async Task APartyShareOfAFieldKillJoinsTheMembersJournal()
+    {
+        var s = _server.Session(await _server.InWorldAsync("Share"));
+        var opening = S3EconomyReader.Read(_server.DataDir, _catalog);
+        var character = _server.Service<CharacterService>();
+        int level = s.Progress!.Level, job = s.Progress.JobLevel;
+        long exp = s.Progress.Exp;
+        await _server.OnLoopAsync(async () => { await character.AddExpAsync(s, 1, 0, fieldShare: true); });
+        if (s.Progress.Level != level || s.Progress.JobLevel != job)
+        {
+            Assert.Equal(1, Receipts("cd13e/character-exp")); // a level change is written on its own
+            return;
+        }
+        Assert.Equal(0, Receipts("cd13e/character-exp"));
+        Assert.True(s.FieldGains!.Dirty);
+        Assert.True(s.Progress.Exp > exp || s.Progress.JobExp > 0);
+
+        await BarrierAsync(s);
+        Assert.Equal(1, Receipts(EconomyMutation.FieldCheckpoint));
+        AssertExact(opening);
+    }
 }

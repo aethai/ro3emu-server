@@ -198,10 +198,10 @@ public sealed partial class CharacterService
         }
     }
 
-    private static async Task<IDisposable?> LockIntentAsync(GameSession session, Func<bool>? stillOwner)
+    private static async Task<IDisposable?> LockIntentAsync(GameSession session, Func<bool>? stillOwner, bool flush = true)
     {
         var cancellation = stillOwner == null ? CancellationToken.None : session.PendingCharacterIntent;
-        try { return await LockAsync(session, cancellation: cancellation); }
+        try { return await LockAsync(session, flush: flush, cancellation: cancellation); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested || stillOwner?.Invoke() == false) { return null; }
     }
 
