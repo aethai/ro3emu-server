@@ -181,7 +181,8 @@ public sealed class RewardService
             // ambiguous/failed live state; restart and login reload the durable bag and progression.
             try
             {
-                if (await _character.RewardSourceCommittedAsync(settlement.SourceKey))
+                // Committed already set: this kill's reward was published, so it is never re-staged for another kill.
+                if (settlement.Committed || await _character.RewardSourceCommittedAsync(settlement.SourceKey))
                 {
                     settlement.Committed = true;
                     // Failed Apply cannot safely run room/quest callbacks on an old owner snapshot.

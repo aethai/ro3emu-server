@@ -317,7 +317,7 @@ public sealed partial class AccountStore : IDisposable
         return result;
     }
     internal async Task<object?[]> WriteFamilyEconomyAsync(DbPlan plan, EconomyMutation mutation, int expectedIds,
-        int expectedChildren)
+        int expectedChildren, FieldCheckpointItemPlan? checkpointRows = null)
     {
         plan = Prepare(plan);
         if (_loop?.IsOnLoop == true && _loop.Owners is { } owners)
@@ -345,7 +345,7 @@ public sealed partial class AccountStore : IDisposable
                 if (BeforeEconomyResolveForTest is { } beforeResolve)
                     await beforeResolve(mutation.OperationId);
                 resolved = await ReadAsync<object?[]?>(new EconomyReceiptResolveReadPlan(mutation, expectedIds,
-                    expectedChildren));
+                    expectedChildren, checkpointRows));
             }
             catch (EconomyOperationConflictException) { throw; }
             catch (Exception readError)

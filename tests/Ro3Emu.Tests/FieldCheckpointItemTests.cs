@@ -197,7 +197,13 @@ public sealed class FieldCheckpointItemTests : IAsyncLifetime
         Assert.Equal([reserved], (long[])(await Commit(reserved))[0]!);
         await Assert.ThrowsAsync<EconomyOperationConflictException>(() => Commit(reserved - 1));
         Assert.DoesNotContain(accounts.ReadSync<List<InvItem>>(new ItemReadPlan(role)), i => i.Guid == reserved - 1);
-        Assert.True(first is null or EconomyOutcomeUnknownException, first?.ToString());
+        // The checkpoint owns its receipt: a lost acknowledgement resolves by reading it, the caller sees the commit.
+        Assert.Null(first);
+        // A resolution for the same operation under another guid is another operation's outcome.
+        Assert.Throws<EconomyOperationConflictException>(() => accounts.ReadSync<object?[]?>(new EconomyReceiptResolveReadPlan(
+            mutation!, 1, 0, new FieldCheckpointItemPlan(role, [], [new InvItem { Guid = reserved - 1, Entry = Other, Stack = 2, Pack = 1, Sort = 99 }]))));
+        Assert.NotNull(accounts.ReadSync<object?[]?>(new EconomyReceiptResolveReadPlan(
+            mutation!, 1, 0, new FieldCheckpointItemPlan(role, [], [new InvItem { Guid = reserved, Entry = Other, Stack = 2, Pack = 1, Sort = 99 }]))));
     }
 
     /// <summary>Taking guids on the loop fetches the next block without leaving a continuation behind on the loop.</summary>
