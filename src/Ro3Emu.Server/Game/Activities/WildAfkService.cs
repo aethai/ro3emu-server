@@ -738,7 +738,8 @@ public sealed partial class WildAfkService : IGameTicker
             state.Persisted = bytes;
             state.LazyMarked = null;
             _lazySave.PersistedUpTo(s, version, capturedAt);
-        });
+        }
+        );
     }));
 
     private void StageAfkKill(GameSession s, MonsterUnit monster, RewardSettlement settlement,
