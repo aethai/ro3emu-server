@@ -117,7 +117,8 @@ public sealed partial class WorldCoreService
         { await ErrorAsync(s, FlySwitch, ErrorCodes.Parameter); return; }
         if (!req.IsFly)
         {
-            if (s.WorldState.Flying) await LandAsync(s, s.Position, s.Face);
+            // On the ground below or around, like any landing the client did not aim (s.Position may be over a roof).
+            await ForceLandAsync(s);
             return;
         }
         // (inferred) Height is a desired offset; cap each takeoff to the same one-second flight budget.
@@ -171,14 +172,15 @@ public sealed partial class WorldCoreService
     /// the nearest ground around (MountFlight.GroundBelow), so a rider over trees or roofs is not left in the air.
     /// </summary>
     private Task ForceLandAsync(GameSession s) => !s.WorldState.Flying ? Task.CompletedTask
-        : LandAsync(s, MountFlight.GroundBelow(_worldData.Map(s.SceneEntry), s.Position) ?? s.Position, s.Face);
+        : LandAsync(s, MountFlight.GroundBelow(_worldData.Map(s.SceneEntry), s.Position) ?? s.Position, s.Face, forced: true);
 
-    private async Task LandAsync(GameSession s, Vec3 requested, float face)
+    /// <param name="forced">A landing the server starts always ends the flight, even on a spot it cannot prove walkable:
+    /// a rider kept in flight without its mount cannot move until it reconnects.</param>
+    private async Task LandAsync(GameSession s, Vec3 requested, float face, bool forced = false)
     {
         var map = _worldData.Map(s.SceneEntry);
-        if (map == null) return;
-        var at = map.Grounded(new MapPoint(requested.X, requested.Y, requested.Z, face));
-        if (!map.IsWalkable(at.X, at.Y, at.Z)) { await ErrorAsync(s, FreeFall, ErrorCodes.Parameter); return; }
+        var at = map?.Grounded(new MapPoint(requested.X, requested.Y, requested.Z, face)) ?? new MapPoint(requested.X, requested.Y, requested.Z, face);
+        if (!forced && (map == null || !map.IsWalkable(at.X, at.Y, at.Z))) { await ErrorAsync(s, FreeFall, ErrorCodes.Parameter); return; }
         s.WorldState.Flying = false;
         await EndMountFlightAsync(s);
         await MoveFlightAsync(s, new Vec3 { X = at.X, Y = at.Y, Z = at.Z }, face, new Vec3(), true, MovementTransitionType.MoveTransLanding);
