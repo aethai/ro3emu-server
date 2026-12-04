@@ -295,6 +295,9 @@ public sealed partial class MountService : IGameTicker
         var next = s.Mounts!.Clone();
         if (next.MountIds.TryGetValue(SystemSlot, out var choice)) choice.IsRiding = false;
         var state = CopyState(s); state.QuestMount = 0;
+        // The cast holds the character gate without the field barrier (stage C3): the dismount writes the bag state, so the
+        // role's field kills are written first.
+        await FieldGainsService.FlushNowAsync(s);
         await CommitAsync(s, next, state);
         return DismountMs;
     }
