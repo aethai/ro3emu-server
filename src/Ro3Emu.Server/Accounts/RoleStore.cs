@@ -561,6 +561,17 @@ public sealed class RoleStore(AccountStore accounts)
             : transaction.ReadRoleBlob(_accounts, id, column);
     }
 
+    /// <summary>The checks of <see cref="SaveBlob"/> before its write: staged during the role's selection, or unchanged.</summary>
+    private bool MustWrite(long id, string column, byte[] value)
+    {
+        if (_accounts.TryStage(id, column, value,
+            () => _accounts.Snapshots.Unchanged(id, column, value) || _accounts.Snapshots.PersistedEqual(id, column, value)))
+            return false;
+        if (!_accounts.Snapshots.Unchanged(id, column, value) && !_accounts.Snapshots.PersistedEqual(id, column, value)) return true;
+        SnapshotVerify.Same(value, () => _accounts.ReadSync<byte[]?>(new RoleBlobReadPlan(id, column)), $"role {id} {column} unchanged save");
+        return false;
+    }
+
     private void SaveBlob(long id, string column, byte[] value, RoleItemPlanBuilder? transaction = null, bool force = false)
     {
         // During the role's selection its default blobs are staged and committed together at the end. A forced barrier is
@@ -606,6 +617,24 @@ public sealed class RoleStore(AccountStore accounts)
     public byte[]? LoadTaskRuntime(long id) => LoadBlob(id, "task_runtime");
 
     public void SaveTaskRuntime(long id, byte[] runtime) => SaveBlob(id, "task_runtime", runtime);
+
+    /// <summary>The quests (unless <paramref name="tasks"/> is null) and their runtime as <see cref="SaveTasks"/> and
+    /// <see cref="SaveTaskRuntime"/> save them, without the loop waiting on SQLite: the caller awaits the commit. Both
+    /// columns go in one transaction, so a full queue or a crash never keeps one without the other.</summary>
+    internal async Task SaveTaskBlobsAsync(long id, byte[]? tasks, byte[] runtime)
+    {
+        var dirty = new List<(string Column, byte[] Value)>(2);
+        if (tasks != null && MustWrite(id, "tasks", tasks)) dirty.Add(("tasks", tasks));
+        if (MustWrite(id, "task_runtime", runtime)) dirty.Add(("task_runtime", runtime));
+        if (dirty.Count == 0) return;
+        var builder = NewTransaction();
+        // The legacy save's snapshot write-through, per column (as the login's staged blobs).
+        var saves = dirty.Select(d => (d.Column, Token: _accounts.Snapshots.BeginSave(id, d.Column), d.Value)).ToArray();
+        foreach (var (column, _, value) in saves) builder.RoleBlob(id, column, value);
+        bool committed = false;
+        try { await CommitAsync(builder, "task/book"); committed = true; }
+        finally { foreach (var (column, token, value) in saves) _accounts.Snapshots.EndSave(id, column, token, value, committed); }
+    }
 
     /// <summary>The library and its mandatory quest debt share one durable boundary. The source is
     /// the role lifecycle, card id and unlock variant; a replay cannot create another obligation.</summary>

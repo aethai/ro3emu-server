@@ -197,7 +197,7 @@ public sealed partial class TaskService
         EvaluatePassive(session);
         // The full sync needs non-empty maps (they decode as nil otherwise and AllTaskInfo stays unset).
         if (session.Tasks.CompleteTaskNum.Count == 0) session.Tasks.CompleteTaskNum[FirstTask] = 0;
-        Save(session);
+        await SaveAsync(session);
         if (!session.Profile.DeferTaskSync) await SyncTasksAsync(session);
         // Deliveries found at login (e.g. a level target already met) are handled like any other change.
         await SettleAsync(session);
@@ -438,6 +438,7 @@ public sealed partial class TaskService
         if (BeforeProgress is { } before) await before(session);
         bool ok = session.Tasks?.Infos.TryGetValue(req.Id, out var info) == true;
         if (ok) session.Tasks!.Infos[req.Id].Follow = req.Follow;
+        if (ok) await SaveAsync(session); // committed before the reply; FlushAsync then finds it saved
         await session.SendGameAsync(TaskFollow, new TaskFollowResp { Result = ok ? 0 : session.Tasks == null ? ErrorCodes.Unknown : ErrorCodes.TaskMissing, Id = req.Id, Follow = req.Follow });
         if (ok) await FlushAsync(session);
     }
@@ -460,6 +461,7 @@ public sealed partial class TaskService
         bool ok = result == 0;
         if (ok) Accept(session, req.Id);
         _log.LogInformation("{Name} accepts task {Task}: {Result}", session.Role?.Name, req.Id, ok ? "ok" : "refused");
+        if (ok) await SaveAsync(session);
         await session.SendGameAsync(TaskAccept, new TaskAcceptResp { Result = result, Id = req.Id, NpcId = req.NpcId });
         if (ok) await SettleAsync(session);
     }
@@ -508,6 +510,7 @@ public sealed partial class TaskService
             : GameData.Int(row, "_iIfGiveUp") != 1 ? ErrorCodes.TaskNoGiveUp : 0;
         bool ok = result == 0;
         if (ok) session.Tasks!.Infos.Remove(req.Id);
+        if (ok) await SaveAsync(session);
         await session.SendGameAsync(TaskGiveUp, new TaskGiveUpResp { Result = result, Id = req.Id });
         if (ok) await FlushAsync(session);
     }
@@ -692,7 +695,9 @@ public sealed partial class TaskService
         if (saved) { /* the caller committed the quests (EnsureDailyTrackingCoreAsync): sync and fan out only */ }
         else if (settled && _roles.HasTaskFollowup(session.Role!.Id))
             await _roles.SaveSettledTasksAsync(session.Role.Id, session.Tasks!.ToByteArray(), JsonSerializer.SerializeToUtf8Bytes(session.Activities.TaskRuntime));
-        else Save(session);
+        else await SaveAsync(session);
+        // Built while the write was pending: drop it again (a failed write leaves memory ahead of SQL).
+        if (fanOut) session.DropStatsMemo();
         if (!session.Profile.DeferTaskSync)
         {
             await SyncTasksAsync(session);
@@ -875,15 +880,16 @@ public sealed partial class TaskService
     }
 
     /// <summary>Persists non-reward progress. Deliveries use the atomic award boundary instead; its SQL check
-    /// compares the stored quests (CharacterService.StageAwardGrants), so a skipped derived change is safe there.</summary>
-    private void Save(GameSession session)
+    /// compares the stored quests (CharacterService.StageAwardGrants), so a skipped derived change is safe there.
+    /// The write runs on the writer thread and the caller awaits it before it replies (A6: a synchronous write per player
+    /// stalled the loop at the daily reset); the caller holds the task gate, whose role reservation keeps the role's
+    /// other writers out until it has committed.</summary>
+    private Task SaveAsync(GameSession session)
     {
-        if (session.Role is { } role && session.Tasks != null)
-        {
-            byte[] tasks = session.Tasks.ToByteArray();
-            if (!OnlyDerivedProgressChanged(session, role.Id, tasks)) _roles.SaveTasks(role.Id, tasks);
-            _roles.SaveTaskRuntime(role.Id, JsonSerializer.SerializeToUtf8Bytes(session.Activities.TaskRuntime));
-        }
+        if (session.Role is not { } role || session.Tasks == null) return Task.CompletedTask;
+        byte[] tasks = session.Tasks.ToByteArray();
+        return _roles.SaveTaskBlobsAsync(role.Id, OnlyDerivedProgressChanged(session, role.Id, tasks) ? null : tasks,
+            JsonSerializer.SerializeToUtf8Bytes(session.Activities.TaskRuntime));
     }
 
     /// <summary>
