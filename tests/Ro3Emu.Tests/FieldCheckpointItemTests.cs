@@ -1,3 +1,4 @@
+using Google.Protobuf;
 using Microsoft.Data.Sqlite;
 using Romsg;
 using Ro3Emu.LoadTest;
@@ -197,7 +198,45 @@ public sealed class FieldCheckpointItemTests : IAsyncLifetime
         Assert.Equal([reserved], (long[])(await Commit(reserved))[0]!);
         await Assert.ThrowsAsync<EconomyOperationConflictException>(() => Commit(reserved - 1));
         Assert.DoesNotContain(accounts.ReadSync<List<InvItem>>(new ItemReadPlan(role)), i => i.Guid == reserved - 1);
-        Assert.True(first is null or EconomyOutcomeUnknownException, first?.ToString());
+        // The checkpoint owns its receipt: a lost acknowledgement resolves by reading it, the caller sees the commit.
+        Assert.Null(first);
+        // A resolution for the same operation under another guid is another operation's outcome.
+        Assert.Throws<EconomyOperationConflictException>(() => accounts.ReadSync<object?[]?>(new EconomyReceiptResolveReadPlan(
+            mutation!, 1, 0, new FieldCheckpointItemPlan(role, [], [new InvItem { Guid = reserved - 1, Entry = Other, Stack = 2, Pack = 1, Sort = 99 }]))));
+    }
+
+    /// <summary>The checkpoint's intent binds its whole plan: retried with the same total but stacks split otherwise over the
+    /// same guids, or with another part, it is a conflict, never the earlier receipt accepted as this plan's outcome.</summary>
+    [Fact]
+    public async Task ARetryWithAnotherPlanUnderTheSameOperationIsAConflict()
+    {
+        var s = _server.Session(await _server.InWorldAsync("Split"));
+        var character = _server.Service<CharacterService>();
+        var accounts = _server.Service<AccountStore>();
+        long role = s.Role!.Id;
+        long last = await accounts.WriteAsync<long>(new ItemGuidBlockPlan(4));
+        EconomyMutation? mutation = null;
+        Task<object?[]> Commit(int first, bool hunt) => _server.OnLoopAsync(async () =>
+        {
+            using var owned = await CharacterService.LockAsync(s);
+            var progress = CharacterService.CloneProgress(s.Progress!);
+            mutation ??= character.RewardMutation(s, new(RewardSourceId.FieldCheckpointKey(role, 1), EconomyMutation.FieldCheckpoint),
+                progress, progress, [], [(Other, 3)], 0, 0, new ItemAutoDecomposeTipsNtf());
+            var builder = accounts.NewTransaction();
+            builder.FieldCheckpointItems(role, [], [new InvItem { Guid = last - 1, Entry = Other, Stack = first, Pack = 1, Sort = 98 },
+                new InvItem { Guid = last, Entry = Other, Stack = 3 - first, Pack = 1, Sort = 99 }]);
+            builder.Progress(role, progress);
+            if (hunt) builder.RoleBlob(role, "area_concur", new DBAreaConcurInfo().ToByteArray());
+            builder.WithEconomy(mutation);
+            return await builder.CommitAsync(accounts, "test/field-checkpoint");
+        });
+
+        await Commit(1, hunt: false);
+        await Assert.ThrowsAsync<EconomyOperationConflictException>(() => Commit(2, hunt: false));
+        await Assert.ThrowsAsync<EconomyOperationConflictException>(() => Commit(1, hunt: true));
+        Assert.Equal([last - 1, last], (long[])(await Commit(1, hunt: false))[0]!);
+        var rows = accounts.ReadSync<List<InvItem>>(new ItemReadPlan(role)).Where(i => i.Entry == Other).OrderBy(i => i.Guid);
+        Assert.Equal([1, 2], rows.Select(i => i.Stack));
     }
 
     /// <summary>Taking guids on the loop fetches the next block without leaving a continuation behind on the loop.</summary>

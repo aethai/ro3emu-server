@@ -356,6 +356,8 @@ public sealed class RoleItemPlanBuilder
         var plan = Build(accounts, label, expect: !HasEconomy);
         if (_economy?.IsProgression == true)
             _economy = _economy.BindProgressionPlan(EventPlanFingerprint.Capture(plan));
+        if (_economy?.CommandKind == EconomyMutation.FieldCheckpoint)
+            _economy = _economy.BindCheckpointPlan(EventPlanFingerprint.Capture(plan));
         if (_escrowEconomy is not null)
         {
             var escrowSubmitted = new EscrowEconomyTransactionPlan(plan, _escrowEconomy, accounts.EscrowCatalog,
@@ -417,7 +419,7 @@ public sealed class RoleItemPlanBuilder
                 resolved = _economyEnvelope is { } e05
                     ? accounts.ReadSync<object?[]?>(new EconomyEnvelopeResolveReadPlan(e05, _parts.Count))
                     : accounts.ReadSync<object?[]?>(new EconomyReceiptResolveReadPlan(_economy!, expectedIds,
-                        _economy!.IsFamily || _economy.IsProgression ? _parts.Count : 0));
+                        _economy!.IsFamily || _economy.IsProgression ? _parts.Count : 0, CheckpointRows));
             }
             catch (EconomyOperationConflictException) { throw; }
             catch (Exception readError)
@@ -528,10 +530,13 @@ public sealed class RoleItemPlanBuilder
                 receipts = await accounts.WriteFamilyEconomyAsync(submitted, _economy,
                     ((ItemDeltaWritePlan)_parts[0]).ExpectedReceiptCount, _parts.Count);
             }
-            else if (_economy.IsFamily || _economy.CommandKind == "npc-shop-buy")
+            else if (_economy.IsFamily || _economy.CommandKind is "npc-shop-buy" or EconomyMutation.FieldCheckpoint)
             {
-                // Family and NPC economy envelopes keep their original receipt shapes and resolve ambiguous acknowledgements.
+                // Family, NPC and field-checkpoint envelopes own their receipt and resolve ambiguous acknowledgements by
+                // reading it (a checkpoint's in-memory gains cannot be reloaded from anywhere else).
                 var child = Build(accounts, label, expect: false);
+                if (_economy.CommandKind == EconomyMutation.FieldCheckpoint)
+                    _economy = _economy.BindCheckpointPlan(EventPlanFingerprint.Capture(child));
                 bool fault = accounts.ConsumeEconomyAcknowledgementFaultForTest();
                 submitted = _economy.IsFamily
                     ? new FamilyEconomyTransactionPlan(child, _economy, fault)
@@ -539,7 +544,7 @@ public sealed class RoleItemPlanBuilder
                 if (_expected.Count != 0) submitted.Expect(_expected.Values);
                 if (_entities.Count != 0) submitted.ExpectEntities(_entities.Values);
                 receipts = await accounts.WriteFamilyEconomyAsync(submitted, _economy,
-                    ((ItemDeltaWritePlan)_parts[0]).ExpectedReceiptCount, _economy.IsFamily ? _parts.Count : 0);
+                    ItemReceiptPlans.ExpectedIds(_parts[0]), _economy.IsFamily ? _parts.Count : 0, CheckpointRows);
             }
             else
             {
@@ -601,6 +606,8 @@ public sealed class RoleItemPlanBuilder
 
     /// <summary>A resolved or replayed checkpoint receipt names the rows this builder's checkpoint holds, or it is
     /// another operation's outcome.</summary>
+    private FieldCheckpointItemPlan? CheckpointRows => _parts.Count > 0 ? _parts[0] as FieldCheckpointItemPlan : null;
+
     private void RequireCheckpointRows(object?[] receipts)
     {
         if (_parts.Count > 0 && _parts[0] is FieldCheckpointItemPlan rows && (receipts.Length == 0 || !rows.Wrote(receipts[0])))

@@ -1316,10 +1316,10 @@ public static class EconomyLedgerReader
             root.GetProperty("EffectiveUtcMs").GetInt64() != effective ||
             !IntentOutcomeMatches(root, outcome))
             throw new InvalidDataException("Canonical intent differs from committed receipt fields or outcome.");
-        if (EconomyMutation.IsProgressionKind(command) &&
+        if ((EconomyMutation.IsProgressionKind(command) || command == EconomyMutation.FieldCheckpoint) &&
             (!root.TryGetProperty("PlanFingerprint", out var planHash) || planHash.GetString() is not { Length: 64 } hashValue ||
              !hashValue.All(c => c is >= '0' and <= '9' or >= 'A' and <= 'F')))
-            throw new InvalidDataException("C/D 13c receipt lacks its frozen plan fingerprint.");
+            throw new InvalidDataException("Receipt lacks its frozen plan fingerprint.");
         var costs = root.GetProperty("Costs").Deserialize<EconomyQuantity[]>()
             ?? throw new InvalidDataException("Intent costs are absent.");
         var goods = root.GetProperty("Goods").Deserialize<EconomyQuantity[]>()

@@ -244,6 +244,8 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
         var taskProgress = child.Parts.OfType<KillTaskProgressPlan>().SingleOrDefault();
         var requiredRoles = new[] { mutation.ActorRoleId }
             .Concat(taskProgress?.CreditedRoles ?? []).Distinct().Order().ToArray();
+        if (mutation.CommandKind == EconomyMutation.FieldCheckpoint && mutation.PlanFingerprint != EventPlanFingerprint.Capture(child))
+            throw new InvalidOperationException("A field checkpoint's intent does not bind its plan.");
         // Only a checkpoint writes its items through FieldCheckpointItemPlan (rows its kills already changed in memory).
         bool items = child.Parts.Count > 0 && (child.Parts[0] is ItemDeltaWritePlan ||
             child.Parts[0] is FieldCheckpointItemPlan && mutation.CommandKind == EconomyMutation.FieldCheckpoint);

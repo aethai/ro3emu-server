@@ -48,6 +48,12 @@ public sealed class EconomyMutation
         ? throw new InvalidOperationException("Only C/D 13c binds progression plans.")
         : new(OperationId, ActorAccount, ActorRoleId, CommandKind, RequestFingerprint, SourceKey,
             EffectiveUtcMs, Costs, Goods, Outcome, progressionCatalog: ProgressionCatalog, planFingerprint: fingerprint);
+    /// <summary>A field checkpoint binds its whole child plan (rows, stacks, parts): a retry of the same operation with any
+    /// other plan then differs in intent and is refused as a conflict, on replay and on receipt resolution alike.</summary>
+    internal EconomyMutation BindCheckpointPlan(string fingerprint) => CommandKind != FieldCheckpoint
+        ? throw new InvalidOperationException("Only a field checkpoint binds its reward plan.")
+        : new(OperationId, ActorAccount, ActorRoleId, CommandKind, RequestFingerprint, SourceKey,
+            EffectiveUtcMs, Costs, Goods, Outcome, RewardEvidence, planFingerprint: fingerprint);
     public string ActorAccount { get; }
     public long ActorRoleId { get; }
     public string CommandKind { get; }
@@ -76,7 +82,7 @@ public sealed class EconomyMutation
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(actorRoleId);
         ActorRoleId = actorRoleId;
         CommandKind = Required(commandKind, 128, nameof(commandKind));
-        if (!IsProgression && (progressionCatalog != null || planFingerprint != null))
+        if (!IsProgression && (progressionCatalog != null || planFingerprint != null && commandKind != FieldCheckpoint))
             throw new ArgumentException("Progression evidence cannot authorize another family.");
         ProgressionCatalog = progressionCatalog;
         PlanFingerprint = planFingerprint;
