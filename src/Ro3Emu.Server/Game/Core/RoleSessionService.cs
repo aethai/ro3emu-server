@@ -103,9 +103,10 @@ public sealed partial class RoleSessionService(
             if (offlineBuffs != null && snapshotRole is { } kept) roles.SaveOfflineBuffs(kept, offlineBuffs);
         });
         if (snapshotRole is { } released) roles.ReleaseLoginSnapshot(released);
+        // A failed cleanup leaves the role for recovery with its writes still refused.
+        if (failures.Count != 0) throw new AggregateException("Essential role cleanup failed.", failures);
         // Abandoned field gains (a failed checkpoint) are never written; the role has left, so its writes are admitted again.
         if (session.FieldGains is { Abandoned: true } abandoned) { roles.FieldGainsDirty(abandoned.RoleId, null); session.FieldGains = null; }
-        if (failures.Count != 0) throw new AggregateException("Essential role cleanup failed.", failures);
     }
 
     internal async Task CreateRoleAsync(GameSession session, AccountLoginCreateRoleReq req)
