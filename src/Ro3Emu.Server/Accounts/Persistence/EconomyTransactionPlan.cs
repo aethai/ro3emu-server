@@ -59,8 +59,9 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
             object?[] original = DecodeChildReceipts((byte[])row.GetValue(5));
             if (row.GetInt32(8) < (mutation.RewardEvidence is null && mutation.CommandKind != "cd13e/daily-reset" ? 1 : 0))
                 throw new InvalidDataException("Committed economic receipt has an invalid leg count.");
-            ValidateChildReceipts(original, child.Parts[0] is ItemDeltaWritePlan replayDelta
-                ? replayDelta.ExpectedReceiptCount : -1, mutation.CommandKind);
+            ValidateChildReceipts(original, ItemReceiptPlans.ExpectedIds(child.Parts[0]), mutation.CommandKind);
+            if (child.Parts[0] is FieldCheckpointItemPlan rows && !rows.Wrote(original[0]))
+                throw new EconomyOperationConflictException("Committed checkpoint wrote other item rows.");
             string storedRealm = row.GetString(7);
             row.Close();
             using var meta = DbSql.Command(db, tx, "SELECT realm_id FROM economy_meta WHERE singleton=1");
@@ -99,8 +100,7 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
         EconomyRoleProgress? beforeProgress = mutation.RewardEvidence is null
             ? null : EconomyRoleProgressRead.Read(db, tx, mutation.ActorRoleId);
         var receipts = (object?[])child.Execute(db, tx);
-        ValidateChildReceipts(receipts, child.Parts[0] is ItemDeltaWritePlan committedDelta
-            ? committedDelta.ExpectedReceiptCount : -1, mutation.CommandKind);
+        ValidateChildReceipts(receipts, ItemReceiptPlans.ExpectedIds(child.Parts[0]), mutation.CommandKind);
         var after = EconomyRoleAssetRead.Read(db, tx, mutation.ActorRoleId);
         if (child.Parts.Skip(2).OfType<DungeonObligationActivatePlan>().SingleOrDefault() is { } activation)
         {
@@ -244,8 +244,11 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
         var taskProgress = child.Parts.OfType<KillTaskProgressPlan>().SingleOrDefault();
         var requiredRoles = new[] { mutation.ActorRoleId }
             .Concat(taskProgress?.CreditedRoles ?? []).Distinct().Order().ToArray();
+        // Only a checkpoint writes its items through FieldCheckpointItemPlan (rows its kills already changed in memory).
+        bool items = child.Parts.Count > 0 && (child.Parts[0] is ItemDeltaWritePlan ||
+            child.Parts[0] is FieldCheckpointItemPlan && mutation.CommandKind == EconomyMutation.FieldCheckpoint);
         if (!EconomyMutation.IsRewardCommand(mutation.CommandKind) || child.Parts.Count < 2 ||
-            child.Parts[0] is not ItemDeltaWritePlan || child.Parts[1] is not RoleProgressWritePlan ||
+            !items || child.Parts[1] is not RoleProgressWritePlan ||
             !RolePins.Order().SequenceEqual(requiredRoles) ||
             (taskProgress != null && (mutation.CommandKind != "monster-kill" ||
                 child.Parts[^1] != taskProgress || taskProgress.SourceKey != mutation.SourceKey)) ||

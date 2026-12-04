@@ -277,6 +277,9 @@ public sealed class RoleItemPlanBuilder
     internal int Items(long role, IReadOnlyList<InvItem> value) => Add(new ItemSnapshotWritePlan(role, value));
     internal int ItemDelta(long role, IReadOnlyList<InvItem> before, IReadOnlyList<InvItem> after) =>
         Add(new ItemDeltaWritePlan(role, before, after));
+    /// <summary>Stage C2: the bag rows of a field-kill checkpoint, valid only under its economy envelope.</summary>
+    internal int FieldCheckpointItems(long role, IReadOnlyList<(InvItem Before, InvItem After)> grown, IReadOnlyList<InvItem> created) =>
+        Add(new FieldCheckpointItemPlan(role, grown, created));
     internal int ItemUpdate(InvItem value) => Add(new ItemWritePlan(ItemWriteKind.Update, items: [value]));
     internal int FriendMetadata(long role, byte[] value) => Add(new FriendGiftWritePlan(role, 0, value, 0));
     internal int FriendIntimacy(long role, long other, int value) => Add(new FriendGiftWritePlan(role, other, null, value));
@@ -410,8 +413,7 @@ public sealed class RoleItemPlanBuilder
             {
                 if (accounts.ConsumeEconomyResolutionFaultForTest())
                     throw new IOException("Test-only economy receipt resolution failure.");
-                int expectedIds = _parts.Count > 0 && _parts[0] is ItemDeltaWritePlan delta
-                    ? delta.ExpectedReceiptCount : -1;
+                int expectedIds = ItemReceiptPlans.ExpectedIds(_parts.Count > 0 ? _parts[0] : null);
                 resolved = _economyEnvelope is { } e05
                     ? accounts.ReadSync<object?[]?>(new EconomyEnvelopeResolveReadPlan(e05, _parts.Count))
                     : accounts.ReadSync<object?[]?>(new EconomyReceiptResolveReadPlan(_economy!, expectedIds,
@@ -426,6 +428,7 @@ public sealed class RoleItemPlanBuilder
             receipts = resolved;
             accounts.RecordResolvedCommit(submitted, receipts);
         }
+        RequireCheckpointRows(receipts);
         Apply(receipts);
         return receipts;
     }
@@ -547,7 +550,7 @@ public sealed class RoleItemPlanBuilder
                 if (_entities.Count != 0) submitted.ExpectEntities(_entities.Values);
                 receipts = _economy.CommandKind.StartsWith("cd13e/", StringComparison.Ordinal)
                     ? await accounts.WriteFamilyEconomyAsync(submitted, _economy,
-                        _parts[0] is ItemDeltaWritePlan ownedDelta ? ownedDelta.ExpectedReceiptCount : -1, _parts.Count)
+                        ItemReceiptPlans.ExpectedIds(_parts[0]), _parts.Count)
                     : await accounts.WriteOwnedAsync<object?[]>(submitted);
             }
             // Only a commit that ran this transaction's statements wrote its declared bytes: a replayed or receipt-resolved
@@ -555,6 +558,7 @@ public sealed class RoleItemPlanBuilder
             writeThrough = accounts.RanStatements(submitted);
         }
         finally { EndBlobSaves(accounts, blobSaves, writeThrough); }
+        RequireCheckpointRows(receipts);
         try { Apply(receipts); publish?.Invoke(receipts); }
         catch { accounts.RequireOwnerRecovery(submitted, _economy?.OperationId ?? _economyEnvelope?.OperationId ?? _eventEconomy?.OperationId ?? _escrowEconomy?.OperationId); throw; }
         return receipts;
@@ -595,8 +599,20 @@ public sealed class RoleItemPlanBuilder
         for (int i = 0; i < receipts.Length; i++) _apply[i]?.Invoke(receipts[i]);
     }
 
+    /// <summary>A resolved or replayed checkpoint receipt names the rows this builder's checkpoint holds, or it is
+    /// another operation's outcome.</summary>
+    private void RequireCheckpointRows(object?[] receipts)
+    {
+        if (_parts.Count > 0 && _parts[0] is FieldCheckpointItemPlan rows && (receipts.Length == 0 || !rows.Wrote(receipts[0])))
+            throw new EconomyOperationConflictException("Committed checkpoint wrote other item rows.");
+    }
+
     private RoleItemPlan Build(AccountStore accounts, string label, string? operationId = null, bool expect = true)
     {
+        if (_parts.Any(part => part is FieldCheckpointItemPlan) &&
+            (_economy?.CommandKind != EconomyMutation.FieldCheckpoint || _parts[0] is not FieldCheckpointItemPlan ||
+                _parts.Count(part => part is FieldCheckpointItemPlan) != 1))
+            throw new InvalidOperationException("Checkpoint item rows are written only as the first part of a field checkpoint.");
         var plan = new RoleItemPlan(_parts, label, _guards, operationId);
         plan.ResolveRoleWrites(accounts);
         if (plan.RolePins.Any(role => !_expected.ContainsKey(role)) ||
