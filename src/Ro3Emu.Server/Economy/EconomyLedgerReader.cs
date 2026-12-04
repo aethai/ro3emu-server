@@ -1029,6 +1029,9 @@ public static class EconomyLedgerReader
             "gather-yield" => 5 + (library ? 1 : 0) + (followup ? 1 : 0),
             "dungeon-reward" => 4 + (bParts.ContainsKey("auction_order") ? 1 : 0) +
                 (library ? 1 : 0) + (followup ? 1 : 0),
+            // One child per written part (item delta, progress, then each optional blob); one role only.
+            EconomyMutation.FieldCheckpoint => b.TryGetProperty("participants", out _) || a.TryGetProperty("participants", out _)
+                ? -1 : bParts.Count,
             _ => childReceipts.Length
         };
         bool creditedKill = commandKind == "monster-kill" && childReceipts.Length > 2 &&
@@ -1340,6 +1343,13 @@ public static class EconomyLedgerReader
         if (evidence is not null)
         {
             EconomyMutation.ValidateRewardEvidence(evidence, goods);
+            if (command == EconomyMutation.FieldCheckpoint)
+                try
+                {
+                    EconomyMutation.ValidateFieldCheckpoint(root.GetProperty("SourceKey").GetString() ?? "",
+                        root.GetProperty("ActorRoleId").GetInt64(), evidence);
+                }
+                catch (ArgumentException error) { throw new InvalidDataException(error.Message, error); }
             if (command == "world-revive" && goods.Length != 0 ||
                 command != "world-revive" && !EconomyMutation.IsOwnedExchangeCommand(command) && costs.Length != 0)
                 throw new InvalidDataException("Reward command has unsupported cost or goods amounts.");

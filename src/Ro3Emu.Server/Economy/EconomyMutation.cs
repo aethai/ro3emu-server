@@ -96,6 +96,7 @@ public sealed class EconomyMutation
             throw new ArgumentException("Economy quantities must be bounded, positive catalog item/currency amounts.");
         RewardEvidence = rewardEvidence is null ? null : Freeze(rewardEvidence);
         if (RewardEvidence is not null) ValidateRewardEvidence(RewardEvidence, Goods);
+        if (commandKind == FieldCheckpoint) ValidateFieldCheckpoint(SourceKey, ActorRoleId, RewardEvidence!);
         this.outcome = (byte[])(outcome ?? throw new ArgumentNullException(nameof(outcome))).Clone();
         if (this.outcome.Length > 16 * 1024) throw new ArgumentException("Resolved outcome exceeds E01 receipt limit.", nameof(outcome));
         intentPayload = Canonical(legacy: false);
@@ -158,6 +159,23 @@ public sealed class EconomyMutation
         ConvertedInputs = Array.AsReadOnly((value.ConvertedInputs ?? []).ToArray()),
         ConvertedOutputs = Array.AsReadOnly((value.ConvertedOutputs ?? []).ToArray())
     };
+
+    /// <summary>A field-kill checkpoint names its own role in its key, and its batch never changes a level or converts a
+    /// drop (EXP at a cap is fine: the summed cap discard telescopes exactly). Checked on write and on read.</summary>
+    private static readonly System.Buffers.SearchValues<char> LowerHex = System.Buffers.SearchValues.Create("0123456789abcdef"),
+        Digits = System.Buffers.SearchValues.Create("0123456789");
+
+    public static void ValidateFieldCheckpoint(string sourceKey, long actorRoleId, EconomyRewardEvidence e)
+    {
+        string prefix = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{FieldCheckpoint}/{actorRoleId}/");
+        var rest = sourceKey.AsSpan();
+        bool keyValid = rest.StartsWith(prefix, StringComparison.Ordinal) && (rest = rest[prefix.Length..]).Length >= 34
+            && rest[32] == '/' && rest[..32].IndexOfAnyExcept(LowerHex) < 0 && rest[33..].IndexOfAnyExcept(Digits) < 0;
+        if (!keyValid) throw new ArgumentException("A field-kill checkpoint key must name its own role, a process run and a sequence.");
+        if (e.AfterBaseLevel != e.BeforeBaseLevel || e.AfterJobLevel != e.BeforeJobLevel ||
+            (e.ConvertedInputs?.Count ?? 0) + (e.ConvertedOutputs?.Count ?? 0) != 0)
+            throw new ArgumentException("A field-kill checkpoint never carries a level change or a converted drop.");
+    }
 
     public static void ValidateRewardEvidence(EconomyRewardEvidence e, IReadOnlyList<EconomyQuantity> finalGoods)
     {
