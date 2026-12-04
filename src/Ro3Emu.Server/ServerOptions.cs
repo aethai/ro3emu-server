@@ -377,7 +377,8 @@ public sealed class ServerOptions
     /// Field-kill checkpoints (Ro3Emu:FieldKillCheckpoint, architecture stage C, inferred server tuning): an ordinary field
     /// kill that only adds stackable drops, currencies and EXP without a level change applies in memory at once and is
     /// written with the role's other such kills in one receipt every <see cref="FieldKillCheckpointOptions.IntervalMs"/>.
-    /// A hard crash can lose that window; every trade, award, level change and logout writes it first. Off by default.
+    /// A hard crash can lose that window; every trade, award, level change and logout writes it first. On by default;
+    /// Ro3Emu__FieldKillCheckpoint__Enabled=false writes every kill on its own (each with its own receipt).
     /// </summary>
     public FieldKillCheckpointOptions FieldKillCheckpoint { get; set; } = new();
 
@@ -872,7 +873,7 @@ public sealed class PartyExpShareOptions
 /// <summary><see cref="ServerOptions.FieldKillCheckpoint"/>.</summary>
 public sealed class FieldKillCheckpointOptions
 {
-    public bool Enabled { get; set; }
+    public bool Enabled { get; set; } = true;
     /// <summary>A role's deferred kills are written this long after the first of them.</summary>
     public int IntervalMs { get; set; } = 10_000;
     /// <summary>... or once this many kills are waiting.</summary>
