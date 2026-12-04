@@ -88,7 +88,8 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         _log = log;
         _metrics = metrics;
         _time = time ?? TimeProvider.System;
-        _systemClock = ReferenceEquals(_time, TimeProvider.System);
+        // A test zone (Ro3Emu:Testing:LocalUtcOffsetMinutes) changes only the local zone: the time is the system's.
+        _systemClock = ReferenceEquals(_time, TimeProvider.System) || _time is TestZoneClock;
         _orphan = new WorkPermit(this, 0, "orphan continuation", false, 0) { RefCount = int.MaxValue / 2 };
         _context = new LoopContext(this);
         _thread = new Thread(Run) { IsBackground = true, Name = "game-loop" };
