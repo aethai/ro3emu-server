@@ -288,6 +288,8 @@ public sealed partial class WildAfkService : IGameTicker
             Save(s); // disconnected: preserve the ending period until login can settle its held award
             return;
         }
+        // Stage C3: the ending day's deferred kill records are written before the new day replaces them.
+        if (reset && publish && s.FieldGains?.Parts.ContainsKey("wild_afk") == true) await FieldGainsService.FlushNowAsync(s);
         if (reset)
         {
             Restore(state, now);
@@ -366,9 +368,9 @@ public sealed partial class WildAfkService : IGameTicker
     /// is marked saved once it committed. A write still in flight is overtaken synchronously, as Save does.</summary>
     private async Task CheckpointAsync(GameSession s, State state)
     {
-        // Stage C3: deferred kills' records are in the state; the role's field checkpoint writes it with them, and no other
-        // write of the part is admitted until then.
-        if (s.FieldGains?.Parts.ContainsKey("wild_afk") == true) return;
+        // Stage C3: deferred kills' records are in the state; the role's field checkpoint writes it with them, now (it is
+        // the only write of the part admitted until then).
+        if (s.FieldGains?.Parts.ContainsKey("wild_afk") == true) { await FieldGainsService.FlushNowAsync(s); return; }
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(state);
         if (state.Persisted is { } last && last.AsSpan().SequenceEqual(bytes) && !_lazySave.IsDirty(s)) return;
         if (_lazySave.InFlight(s) || s.Role is not { } role) { Save(s); return; }
@@ -753,7 +755,8 @@ public sealed partial class WildAfkService : IGameTicker
         // dirty needs no write of its own: it is part of the record written with the reward. (A durable write here on
         // every field kill while Bonus Time runs made each kill wait on SQLite, #484.) The reward awaits an in-flight write
         // first (SettleLazyClockAsync), so this only remains for a write that started meanwhile.
-        if (_lazySave.InFlight(s)) Save(s);
+        // Not while the field journal holds the part: the write in flight was overtaken before the journal took it.
+        if (_lazySave.InFlight(s) && s.FieldGains?.Parts.ContainsKey("wild_afk") != true) Save(s);
         long at = Now;
         // The record below captures the whole current state: once it commits, every change made so far is durable.
         long version = _lazySave.Version(s), capturedAt = System.Diagnostics.Stopwatch.GetTimestamp();

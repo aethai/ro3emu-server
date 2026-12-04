@@ -457,6 +457,8 @@ public sealed partial class RoleSessionService(
                 await session.SendGameAsync(MsgId.SaveSetting, new SaveSettingResp { Result = ErrorCodes.Parameter });
                 return;
             }
+            // Stage C3: a Bonus Time preference is saved with its reconciliation; field kills in memory are written first.
+            using var fieldHold = req.Type.Contains(SettingType.WildAfk) ? await FieldGainsService.HoldAsync(session) : null;
             MergeSettings(stored, wire);
             bool repaired = RepairClassicMovement(stored);
             if (req.Type.Contains(SettingType.WildAfk) && stored.WildAFKInfo != null)

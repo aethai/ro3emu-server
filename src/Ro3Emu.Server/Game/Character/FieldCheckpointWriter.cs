@@ -113,6 +113,11 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
         var ids = new long[c.StagedItems.Count];
         for (int i = 0; i < ids.Length; i++)
             if ((ids[i] = c.StagedItems[i].Guid) == 0 && !guids.TryTake(out ids[i])) return false;
+        if (mutation.Goods.Count == 0 && request.BaseExp == 0 && request.JobExp == 0 && c.Parts.Count == 2)
+        {
+            publish(ids); // nothing gained and no part changed: nothing to write later either
+            return true;
+        }
         bool opened = !journal.Dirty;
         if (opened) Open(journal, c.BeforeItems, c.Before);
         var settlement = request.RewardSettlement!;

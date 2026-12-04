@@ -145,7 +145,8 @@ public sealed class RewardService
                 _outcomes.Add(monster, outcome);
             }
             // Stage C3: a kill that cannot be deferred writes the role's field journal before any of it is staged.
-            if (player.FieldGains is { Dirty: true } dirty && _character.FieldCheckpoints?.MayDefer(settlement, outcome.Items) != true)
+            // An Exploration Note spends a daily restriction (life_restrict): such a kill is always written on its own.
+            if (player.FieldGains is { Dirty: true } dirty && (outcome.Note != null || _character.FieldCheckpoints?.MayDefer(settlement, outcome.Items) != true))
                 await dirty.FlushLockedAsync();
             while (true)
             {

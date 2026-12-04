@@ -198,10 +198,30 @@ public sealed class FieldGainsService(IOptions<ServerOptions> options, GameLoop 
         var hold = new Hold(journal);
         try
         {
-            if (journal.Dirty) { using var held = await CharacterService.LockAsync(session); }
+            await FlushNowAsync(session);
             return hold;
         }
         catch { hold.Dispose(); throw; }
+    }
+
+    /// <summary>How long a writer outside the character gate waits for it to write a dirty journal: another flow holding the
+    /// gate may itself wait on a gate this writer holds (Bonus Time), so the wait ends in a refusal instead of a deadlock.</summary>
+    internal static readonly TimeSpan FlushPatience = TimeSpan.FromSeconds(5);
+
+    /// <summary>Writes the role's journal now: directly when this flow holds the character gate, else under the gate,
+    /// waiting at most <see cref="FlushPatience"/> (then a TimeoutException refuses the caller).</summary>
+    internal static async Task FlushNowAsync(GameSession session)
+    {
+        if (session.FieldGains is not { Dirty: true } journal) return;
+        if (CharacterService.HoldsStateLock(session)) { await journal.FlushLockedAsync(); return; }
+        using var patience = new CancellationTokenSource(FlushPatience);
+        IDisposable held;
+        try { held = await CharacterService.LockAsync(session, cancellation: patience.Token); }
+        catch (OperationCanceledException) when (patience.IsCancellationRequested)
+        {
+            throw new TimeoutException("The character gate stayed busy; the role's field kills were not written.");
+        }
+        held.Dispose();
     }
 
     /// <summary>Runs <paramref name="work"/> under <see cref="HoldAsync"/>.</summary>
