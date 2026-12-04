@@ -160,6 +160,11 @@ public sealed partial class AccountStore : IDisposable
         Interlocked.Exchange(ref _failNextEconomyResolutionForTest, 0) != 0;
     internal RoleItemPlanBuilder NewTransaction() => new(this);
 
+    private ItemGuidBlocks? _itemGuids;
+    /// <summary>Stage C2: item guids the loop hands out before their rows are written (field-kill checkpoints).</summary>
+    internal ItemGuidBlocks ItemGuids => LazyInitializer.EnsureInitialized(ref _itemGuids,
+        () => new(size => WriteAsync<long>(new ItemGuidBlockPlan(size))));
+
     /// <summary>Compatibility reads and online backup only. Runtime writes must enter DbWriter.</summary>
     internal SqliteConnection Open([System.Runtime.CompilerServices.CallerMemberName] string source = "read")
     {

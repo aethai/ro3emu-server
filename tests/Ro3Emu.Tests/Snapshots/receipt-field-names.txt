@@ -224,6 +224,10 @@ Ro3Emu.Server.Accounts.Persistence.FestivalRewardInsertPlan/<source>P
 Ro3Emu.Server.Accounts.Persistence.FestivalRewardInsertPlan/_grants
 Ro3Emu.Server.Accounts.Persistence.FestivalRoundWritePlan/<cycle>P
 Ro3Emu.Server.Accounts.Persistence.FestivalRoundWritePlan/_state
+Ro3Emu.Server.Accounts.Persistence.FieldCheckpointItemPlan/_created
+Ro3Emu.Server.Accounts.Persistence.FieldCheckpointItemPlan/_grownAfter
+Ro3Emu.Server.Accounts.Persistence.FieldCheckpointItemPlan/_grownBefore
+Ro3Emu.Server.Accounts.Persistence.FieldCheckpointItemPlan/_role
 Ro3Emu.Server.Accounts.Persistence.FinancialMailAppendPlan/_key
 Ro3Emu.Server.Accounts.Persistence.FinancialMailAppendPlan/_letter
 Ro3Emu.Server.Accounts.Persistence.FinancialMailAppendPlan/_role
@@ -309,6 +313,7 @@ Ro3Emu.Server.Accounts.Persistence.ItemDeltaWritePlan/_role
 Ro3Emu.Server.Accounts.Persistence.ItemExchangeWritePlan/_after
 Ro3Emu.Server.Accounts.Persistence.ItemExchangeWritePlan/_before
 Ro3Emu.Server.Accounts.Persistence.ItemExchangeWritePlan/_role
+Ro3Emu.Server.Accounts.Persistence.ItemGuidBlockPlan/_size
 Ro3Emu.Server.Accounts.Persistence.ItemSnapshotWritePlan/_items
 Ro3Emu.Server.Accounts.Persistence.ItemSnapshotWritePlan/_role
 Ro3Emu.Server.Accounts.Persistence.ItemTalentCostPlan/_removed
