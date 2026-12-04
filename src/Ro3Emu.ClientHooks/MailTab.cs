@@ -39,7 +39,8 @@ namespace Ro3Emu.ClientHooks
         /// a failure here leaves the mail as the client has it and never stops the hooks installed after this one.</summary>
         internal static void Install(LA_LuaManager manager, Obf_R.Obf_ff global, Obf_R.Obf_ff functionHelper)
         {
-            _icon = null; _next = null; _info = null; _show = null; _mail = null; _isOpen = null; _pending = 0; _inShow = false;
+            if (_icon != null) UnityEngine.Object.Destroy(_icon.gameObject);
+            _icon = null; _next = null; _info = null; _show = null; _mail = null; _isOpen = null; _pending = 0; _inShow = false; _logs = 0;
             _global = global;
             try
             {
@@ -57,7 +58,7 @@ namespace Ro3Emu.ClientHooks
                 _show = widget?.Obf_RuA<Obf_R.Obf_Ef>("_refreshMailUIShow");
                 if (_info != null) widget.Obf_luA<string, OpenMethod>("_refreshMailInfo", InfoWrapper);
                 if (_show != null) widget.Obf_luA<string, OpenMethod>("_refreshMailUIShow", ShowWrapper);
-                Debug.Log("[Ro3Emu.MailTab] mail envelope " + (_info != null && _show != null && _mail != null ? "on" : "parts missing"));
+                Debug.Log("[Ro3Emu.MailTab] mail envelope " + (_info != null && _show != null && _mail != null && _isOpen != null ? "on" : "parts missing"));
             }
             catch (Exception e) { Debug.LogWarning("[Ro3Emu.MailTab] not installed: " + e.Message); }
         }
@@ -69,8 +70,7 @@ namespace Ro3Emu.ClientHooks
             var manager = _global?.Obf_RuA<Obf_R.Obf_ff>("LC_OperationModeManager");
             object mode = First(manager?.Obf_RuA<Obf_R.Obf_Ef>("GetUIModeType")?.Obf_HuA(manager));
             object pc = _global?.Obf_LuA<object>("enum_GameOperatingMode.PCMode");
-            return mode != null && pc != null && Convert.ToInt64(mode, System.Globalization.CultureInfo.InvariantCulture)
-                == Convert.ToInt64(pc, System.Globalization.CultureInfo.InvariantCulture);
+            return mode != null && pc != null && LuaPatches.ToLong(mode) == LuaPatches.ToLong(pc);
         }
 
         /// <summary>Opens the client's mailbox: Lua_UIManagerNewIns:OpenOrClosePanel(UILayers.WINDOW, UINames.UI_Sys_MailPanel).
@@ -95,59 +95,67 @@ namespace Ro3Emu.ClientHooks
             catch (Exception e) { Debug.LogWarning("[Ro3Emu.MailTab] mailbox failed: " + e.Message); }
         }
 
+        /// <summary>LC_FunctionHelper.CheckFunctionIsOpen(47); closed when it could not be read at install.</summary>
         private static bool MailOpen()
         {
             var open = _isOpen?.Obf_HuA(MailFunction, false);
-            return _isOpen == null || (open != null && open.Length > 0 && open[0] is bool on && on);
+            return open != null && open.Length > 0 && open[0] is bool on && on;
         }
 
-        /// <summary>After the original (which on PC only shows the button): ask for the mail list, then show the icon.</summary>
+        /// <summary>After the original (which on PC only shows the button, m_kOpenFunction): the same refresh as
+        /// OnMailShow, so mail marked new while function 47 was closed is fetched when it opens again.</summary>
         private static void OnMailInfo(Obf_R.Obf_ff self, object a, object b, object c)
         {
             _info?.Obf_HuA(self, a, b, c);
-            try
-            {
-                if (self == null || !PcMode()) return;
-                if (!MailOpen()) { HideIcon(); return; }
-                self.Obf_RuA<Obf_R.Obf_Ef>("_tryGetMailInfo")?.Obf_HuA(self);
-                ShowIcon(self);
-            }
-            catch (Exception e) { Debug.LogWarning("[Ro3Emu.MailTab] mail info failed: " + e.Message); }
+            Refresh(self);
         }
 
-        /// <summary>After the original: show the icon and count. Mail that arrives while online only marks its category new
-        /// (LC_DAL_Mail._notifyNewMail / _notifyGroupMail set m_kMailTypeIsNewMap[category] = 0); the client fetches it when
-        /// its mail panel is open (UI_Sys_MailPanelModel._refreshMailReqInfo: every category not -1). With the mailbox
-        /// closed the icon would miss it, so the categories marked 0 are fetched here. Not through GetMailTypeIsNew: it is
-        /// true for -1 as well (not not value), and each fetch's ChangeMailIsNewType(false) refreshes this widget again.</summary>
+        /// <summary>After the original (m_kGetMailsInfo, m_kMailReqInfo): show the icon and its count.</summary>
         private static void OnMailShow(Obf_R.Obf_ff self, object a, object b, object c)
         {
             _show?.Obf_HuA(self, a, b, c);
+            Refresh(self);
+        }
+
+        /// <summary>PC mode with function 47 open: fetch the categories marked new, show the icon, count. Otherwise the
+        /// icon hides (mobile mode keeps the client's own envelope). A fetch refreshes this widget synchronously
+        /// (ChangeMailIsNewType updates MailReqInfo), so a refresh inside one does nothing.</summary>
+        private static void Refresh(Obf_R.Obf_ff self)
+        {
             if (_inShow) return;
             _inShow = true;
             try
             {
-                if (self == null || !PcMode()) return;
-                if (!MailOpen()) { HideIcon(); return; }
+                if (self == null || !PcMode() || !MailOpen()) { HideIcon(); return; }
                 FetchNewCategories();
                 ShowIcon(self);
-                _pending = PendingMail();
+                int pending = PendingMail();
+                if (pending >= 0) _pending = pending;
             }
-            catch (Exception e) { Debug.LogWarning("[Ro3Emu.MailTab] envelope failed: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[Ro3Emu.MailTab] refresh failed: " + e.Message); }
             finally { _inShow = false; }
         }
 
-        /// <summary>LC_DAL_Mail.SendReqMailsInfoByCategory for each category the server marked new (0 in
-        /// GetMailReqInfo().m_kMailTypeIsNewMap); the request sets it back to -1.</summary>
+        /// <summary>Mail that arrives while online only marks its category new (LC_DAL_Mail._notifyNewMail /
+        /// _notifyGroupMail set m_kMailTypeIsNewMap[category] = 0; login starts System and Guild at 0). The client fetches
+        /// it when its mail panel is open (UI_Sys_MailPanelModel._refreshMailReqInfo: every category not -1), or once on
+        /// mobile (_tryGetMailInfo). With the mailbox closed the PC icon would miss it, so each category still at 0 is
+        /// fetched here through SendReqMailsInfoByCategory, which sets it to -1. Not through GetMailTypeIsNew: that is
+        /// true for -1 as well (not not value). Each mark is read again right before its request, since the previous
+        /// request may have let the open mail panel fetch it already. A group mail's SyncGroupMail is left to the
+        /// panel, as in the client (inferred: this server lists group mail with the categories).</summary>
         private static void FetchNewCategories()
         {
             var info = First(_mail?.Obf_RuA<Obf_R.Obf_Ef>("GetMailReqInfo")?.Obf_HuA()) as Obf_R.Obf_ff;
             var marks = info?.Obf_RuA<Obf_R.Obf_ff>("m_kMailTypeIsNewMap");
             var request = _mail?.Obf_RuA<Obf_R.Obf_Ef>("SendReqMailsInfoByCategory");
             if (marks == null || request == null || _next == null) return;
-            foreach (var (category, mark) in Pairs(marks))
-                if (mark != null && Convert.ToInt64(mark, System.Globalization.CultureInfo.InvariantCulture) == 0)
-                    request.Obf_HuA(category);
+            foreach (var (category, _) in Pairs(marks))
+            {
+                var live = First(_mail.Obf_RuA<Obf_R.Obf_Ef>("GetMailReqInfo")?.Obf_HuA()) as Obf_R.Obf_ff;
+                object mark = live?.Obf_RuA<Obf_R.Obf_ff>("m_kMailTypeIsNewMap")?.Obf_ruA<object, object>(category);
+                if (mark != null && LuaPatches.ToLong(mark) == 0) request.Obf_HuA(category);
+            }
         }
 
         private static void HideIcon()
@@ -165,19 +173,25 @@ namespace Ro3Emu.ClientHooks
             if (envelope == null || _mail == null) return;
             Invoke(envelope, "SwitchImageSprite", 1); // the "new mail" envelope (the mobile branch's unread sprite)
             Invoke(envelope, "SetActive", false);
-            if (_icon != null) { _icon.gameObject.SetActive(true); return; }
             var source = GameObjectOf(envelope)?.transform as RectTransform;
             var button = GameObjectOf(self.Obf_LuA<object>("View.m_kBTN_Mail"))?.transform;
             if (source == null || button == null || button.parent == null) { Log("mail icon parts missing"); return; }
-            _icon = MailIcon.Create(source, button, _dot ??= Circle());
+            // The widget is an Adaptation widget: a mode switch shows another instance and pools the old one, so an icon
+            // made for another instance is replaced rather than shown inside the pool.
+            if (_icon != null && _icon.BelongsTo(source, button.parent)) { _icon.gameObject.SetActive(true); return; }
+            if (_icon != null) UnityEngine.Object.Destroy(_icon.gameObject);
+            if (_dot == null || _dot.texture == null) _dot = Circle();
+            _icon = MailIcon.Create(source, button, _dot);
             Log("mail icon placed beside the friend icon");
         }
 
-        /// <summary>A smooth white disc (tinted red for the badge), drawn once per process.</summary>
+        /// <summary>A smooth white disc (tinted red for the badge), drawn once per process and kept through
+        /// Resources.UnloadUnusedAssets.</summary>
         private static Sprite Circle()
         {
             const int size = 64;
-            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            { filterMode = FilterMode.Bilinear, hideFlags = HideFlags.DontUnloadUnusedAsset };
             var pixels = new Color32[size * size];
             float r = size / 2f;
             for (int y = 0; y < size; y++)
@@ -188,7 +202,9 @@ namespace Ro3Emu.ClientHooks
                 }
             texture.SetPixels32(pixels);
             texture.Apply();
-            return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f));
+            var sprite = Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f));
+            sprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
+            return sprite;
         }
 
         private static GameObject GameObjectOf(object value)
@@ -256,9 +272,16 @@ namespace Ro3Emu.ClientHooks
             private Transform _holder; // Mail_RTransform, the widget part whose hover shows the Friends tooltip; null if absent
             private GameObject _badge, _tip;
             private TextMeshProUGUI _count, _tipLabel;
+            private Image _image;
             private Vector3 _scale = Vector3.one;
-            private bool _placed;
+            private bool _logged;
+            private Matrix4x4 _lastMatrix;
+            private Vector3 _lastParentScale;
+            private Vector2 _lastSize;
+            private int _shown;
             private float _nextCount;
+
+            internal bool BelongsTo(RectTransform source, Transform parent) => _source == source && transform.parent == parent;
 
             internal static MailIcon Create(RectTransform source, Transform button, Sprite dot)
             {
@@ -274,6 +297,7 @@ namespace Ro3Emu.ClientHooks
                 image.sprite = sourceImage != null ? sourceImage.sprite : null;
                 image.preserveAspect = true;
                 image.raycastTarget = true;
+                image.enabled = false; // until placed: a fresh RectTransform would show it at 100x100 in the parent's centre
                 // A real Button, like the game's own (PassButton clones one): the client's input only clicks objects that
                 // take the press too; a bare IPointerClickHandler on this icon never received its clicks.
                 var click = go.AddComponent<Button>();
@@ -282,6 +306,7 @@ namespace Ro3Emu.ClientHooks
                 var icon = go.AddComponent<MailIcon>();
                 icon._source = source;
                 icon._holder = holder;
+                icon._image = image;
                 TMP_FontAsset font = null;
                 foreach (var text in (holder ?? button.parent).GetComponentsInChildren<TMP_Text>(true)) if (text.font != null) { font = text.font; break; }
                 icon.Build(font, dot);
@@ -332,9 +357,10 @@ namespace Ro3Emu.ClientHooks
                 return label;
             }
 
-            /// <summary>Placed once the layout has sized the client's envelope: the same size and scale, beside the friend
-            /// icon (right by EnvelopeRight and up by EnvelopeUp envelope sizes from the envelope's badge spot). Retried while
-            /// the HUD is still scaling in (a zero scale would divide by zero).</summary>
+            /// <summary>Follows the client's (hidden) envelope every frame: the same size and scale, beside the friend icon
+            /// (right by EnvelopeRight and up by EnvelopeUp envelope sizes from the envelope's badge spot), so the HUD's
+            /// scale-in and mode-switch animations, window resizes and canvas rescales carry it along. False while the
+            /// envelope has no size or a zero scale (that would divide by zero).</summary>
             private bool Place()
             {
                 var parent = transform.parent;
@@ -344,6 +370,10 @@ namespace Ro3Emu.ClientHooks
                 var sourceScale = _source.lossyScale;
                 if (size.x <= 0f || size.y <= 0f || Mathf.Abs(parentScale.x) < 1e-4f || Mathf.Abs(parentScale.y) < 1e-4f
                     || Mathf.Abs(sourceScale.x) < 1e-4f || Mathf.Abs(sourceScale.y) < 1e-4f) return false;
+                // Written only when something moved, so a still HUD does not dirty its canvas every frame.
+                var matrix = _source.localToWorldMatrix;
+                if (_logged && matrix == _lastMatrix && parentScale == _lastParentScale && size == _lastSize) return true;
+                _lastMatrix = matrix; _lastParentScale = parentScale; _lastSize = size;
                 var rect = (RectTransform)transform;
                 rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
                 rect.sizeDelta = size;
@@ -361,7 +391,8 @@ namespace Ro3Emu.ClientHooks
                 tipRect.sizeDelta = new Vector2(size.y * 1.9f, size.y * 0.8f);
                 tipRect.anchoredPosition = new Vector2(0f, size.y * 0.15f);
                 if (_tipLabel != null) _tipLabel.fontSize = size.y * 0.5f;
-                Log("mail icon at " + transform.position + " size " + size + " scale " + _scale);
+                if (!_logged) Log("mail icon at " + transform.position + " size " + size + " scale " + _scale);
+                _logged = true;
                 return true;
             }
 
@@ -369,24 +400,25 @@ namespace Ro3Emu.ClientHooks
             {
                 try
                 {
-                    if (!_placed && !(_placed = Place())) return;
-                    // The count comes from _refreshMailUIShow (OnMailShow); a slow refresh catches a letter read elsewhere.
+                    bool placed = Place();
+                    if (_image != null) _image.enabled = placed;
+                    if (!placed) { if (_badge != null) _badge.SetActive(false); return; }
+                    // The count comes from the widget's refreshes; a slow refresh catches a letter read elsewhere.
                     if (Time.unscaledTime >= _nextCount)
                     {
                         _nextCount = Time.unscaledTime + 5f;
-                        _pending = PendingMail();
+                        int pending = PendingMail();
+                        if (pending >= 0) _pending = pending;
                     }
-                    _badge.SetActive(_pending > 0);
-                    if (_pending > 0) _count.text = _pending > 99 ? "99+" : _pending.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if (_badge.activeSelf != _pending > 0) _badge.SetActive(_pending > 0);
+                    if (_pending > 0 && _pending != _shown)
+                        _count.text = _pending > 99 ? "99+" : _pending.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    _shown = _pending;
                     // Pulses only while there are new letters; still otherwise.
-                    float pulse = _pending > 0 ? 1f + 0.12f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 3f)) : 1f;
-                    transform.localScale = _scale * pulse;
+                    var scale = _pending > 0 ? _scale * (1f + 0.12f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 3f))) : _scale;
+                    if (transform.localScale != scale) transform.localScale = scale;
                 }
-                catch (Exception e)
-                {
-                    _placed = false;
-                    Log("mail icon update failed: " + e.Message);
-                }
+                catch (Exception e) { Log("mail icon update failed: " + e.Message); }
             }
 
             private readonly List<Behaviour> _muted = new List<Behaviour>();
