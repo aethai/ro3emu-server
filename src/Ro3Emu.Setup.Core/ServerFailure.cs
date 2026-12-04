@@ -60,6 +60,7 @@ internal static class ServerFailure
                 $"{char.ToUpperInvariant(SafeDrive[0])}{SafeDrive[1..]} is safer; otherwise always stop the server with Q and eject the drive before unplugging it.";
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
-            or InvalidOperationException or PlatformNotSupportedException) { return null; }
+            or InvalidOperationException or PlatformNotSupportedException)
+        { return null; }
     }
 }
