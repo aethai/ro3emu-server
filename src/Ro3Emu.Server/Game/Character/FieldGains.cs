@@ -83,6 +83,14 @@ internal sealed class FieldGainsJournal(GameSession session, long roleId)
         Version++;
     }
 
+    /// <summary>A good the kills' follow-up granted into an open journal (a kill's Pass EXP): no kill of its own.</summary>
+    internal void AddGoods(int entry, long count)
+    {
+        if (!Dirty) throw new InvalidOperationException("Goods join an open field gains journal only.");
+        Goods[entry] = checked(Goods.GetValueOrDefault(entry) + count);
+        Version++;
+    }
+
     internal void Clear()
     {
         BaseItems = [];

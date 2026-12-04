@@ -5,6 +5,9 @@ using Ro3Emu.Bot;
 using Ro3Emu.Server;
 using Ro3Emu.Server.Data;
 using Ro3Emu.Server.Game;
+using Ro3Emu.Server.Economy;
+using Ro3Emu.Server.Maps;
+using Ro3Emu.LoadTest;
 
 namespace Ro3Emu.Tests;
 
@@ -41,6 +44,8 @@ public sealed class PassPlayTests : IAsyncLifetime
             o.OpenContent.Enabled = true;
             o.Pass.FreePremium = true;
             o.Pass.Play = true;
+            // Stage C3.3: only a kill test opens a field journal; the pass events of the other tests see none.
+            o.FieldKillCheckpoint.Enabled = true;
         }, _clock);
         await _app.StartAsync();
         _http = $"http://127.0.0.1:{httpPort}";
@@ -172,6 +177,50 @@ public sealed class PassPlayTests : IAsyncLifetime
         Assert.Equal(balance, pass.Level * 2000L + pass.Exp); // below the first level's 2000 EXP
         // The grant's commit carried the pass's level, EXP and balance, so ReconcilePassAsync wrote no award state after it.
         Assert.Equal(before, AwardStateWrites());
+    }
+
+    /// <summary>Stage C3.3: with the role's field journal open (a deferred kill), a kill's Pass EXP joins it instead of its
+    /// own award commit; the barrier then writes both in one checkpoint receipt that passes the exactness check.</summary>
+    [ClientDataFact]
+    public async Task AKillsPassExpJoinsTheOpenFieldJournal()
+    {
+        await using var alice = await InWorld("Alice");
+        await Service<NewActivityService>().ReconcileAsync(Session(alice));
+        await Event(alice, []);
+        var s = Session(alice);
+        await Service<FieldGainsService>().PrimedForTest;
+        var catalog = EconomyCatalog.Load(Path.Combine(ClientData.RepoRoot, "data"));
+        var opening = S3EconomyReader.Read(_dataDir, catalog);
+        var rewards = Service<RewardService>();
+        await Service<GameLoop>().InvokeAsync(async () =>
+        {
+            rewards.QualifiesForBonus = null;
+            rewards.ResolveKillForTest = (_, _) => ([(1, 5)], 0, 0); // Zeny only: a plain field kill
+            var monster = new MonsterUnit
+            {
+                Uid = 990001, SceneEntry = s.SceneEntry, RuntimeMap = s.RuntimeMap,
+                Template = new MonsterTemplate(10001, 1, 10, 0, 1, 1, 0, 0, 1, 0, 0, 100, 1, 1, 1, 1,
+                    false, 0, 1000, 5, 10, 0, 1000, .1f, 1000, 1, 500),
+                Group = new SpawnGroup(1, false, 1, 0, [], []), Home = new SpawnPoint(1, 0, 0, 0, 0, 10001), Hp = 0,
+            };
+            await rewards.PrepareKilledAsync(s, monster);
+        });
+        Assert.True(await OnLoop(() => s.FieldGains is { Dirty: true }));
+        long balance = await Currency(alice, NewActivityService.PassExpCurrency), writes = AwardStateWrites();
+
+        await OnLoop(() => { Service<NewActivityService>().PassEvent(s, [(ActivityPassService.PassGoal.Kills, 1)], kills: 1); return 0; });
+        await Until(() => OnLoop(() => s.FieldGains?.Goods.ContainsKey(NewActivityService.PassExpCurrency) == true),
+            "the kill's Pass EXP joined the journal");
+        Assert.True(await Currency(alice, NewActivityService.PassExpCurrency) > balance);
+        Assert.Equal(writes, AwardStateWrites());
+
+        await Service<GameLoop>().InvokeAsync(async () => { using var held = await CharacterService.LockAsync(s); });
+        Assert.False(await OnLoop(() => s.FieldGains!.Dirty));
+        var closing = S3EconomyReader.Read(_dataDir, catalog);
+        var ledger = S3EconomyReader.ReadLedger(_dataDir, catalog, opening, closing)!;
+        var check = EconomyExactnessChecker.Check(opening, closing, ledger);
+        Assert.True(check.Issues.Count == 0, string.Join("; ", check.Issues.Select(x => x.Kind + " " + x.Key + " " + x.Detail)));
+        Assert.Single(ledger.Receipts, r => r.CommandKind == EconomyMutation.FieldCheckpoint);
     }
 
     private long AwardStateWrites() => Service<Ro3Emu.Server.Accounts.AccountStore>().AccessMetrics.LabelTotals().Writer
