@@ -15,13 +15,16 @@ using Ro3Emu.Server.Maps;
 namespace Ro3Emu.Tests;
 
 /// <summary>OnHook requests and 5035/5027/5004 through the real game gate; clock/HP fixtures shorten long fights/days.</summary>
-public sealed class WildAfkTests : IAsyncLifetime
+public class WildAfkTests : IAsyncLifetime
 {
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), "ro3emu-afk-" + Guid.NewGuid().ToString("N"));
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
     private WebApplication _app = null!;
     private string _http = "";
-    private T Service<T>() where T : notnull => _app.Services.GetRequiredService<T>();
+    private protected T Service<T>() where T : notnull => _app.Services.GetRequiredService<T>();
+
+    /// <summary>Stage C3: field kills deferred to the role's checkpoint (WildAfkCheckpointTests runs every test so).</summary>
+    protected virtual bool Checkpoint => false;
 
     public async Task InitializeAsync()
     {
@@ -30,6 +33,7 @@ public sealed class WildAfkTests : IAsyncLifetime
         {
             o.DataDir = _dataDir; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
             o.HttpPort = hp; o.MicroGatePort = mp; o.GameGatePort = gp;
+            o.FieldKillCheckpoint.Enabled = Checkpoint;
         });
         Service<SeasonService>().SetPlayBook(101);
         SureHitRolls.Install(_app); // lethal hits are prepared; a FLEE miss would only be noise
@@ -44,7 +48,7 @@ public sealed class WildAfkTests : IAsyncLifetime
         try { Directory.Delete(_dataDir, true); } catch (IOException) { }
     }
 
-    private async Task<BotClient> InWorld(string name = "Alice", bool create = true)
+    private protected async Task<BotClient> InWorld(string name = "Alice", bool create = true)
     {
         var bot = new BotClient(_http, File.ReadAllText(Path.Combine(_dataDir, "gate_rsa_public.pem")));
         await bot.LoginAsync(name.ToLowerInvariant(), "pw");
@@ -66,17 +70,17 @@ public sealed class WildAfkTests : IAsyncLifetime
         (await client.PostAsync($"{_http}/ro3emu/gm?account={bot.Account}", Operator.Command(command))).EnsureSuccessStatusCode();
     }
 
-    private GameSession Session(BotClient bot) => Service<SessionRegistry>().All().Single(s => s.Account == bot.Account && s.Role != null);
-    private Task OnLoop(Func<Task> work) => Service<GameLoop>().InvokeAsync(work);
+    private protected GameSession Session(BotClient bot) => Service<SessionRegistry>().All().Single(s => s.Account == bot.Account && s.Role != null);
+    private protected Task OnLoop(Func<Task> work) => Service<GameLoop>().InvokeAsync(work);
     private Task OnOwnedLoop(BotClient bot, string origin, Func<GameSession, Task> work)
     {
         var session = Session(bot);
         return OnLoop(() => Service<OwnerRegistry>().RunSessionAsync(origin,
             [ReservationKey.Role(session.Role!.Id)], session, () => work(session)));
     }
-    private Task<T> State<T>(BotClient bot, Func<GameSession, T> read) => Service<GameLoop>().InvokeAsync(() => Task.FromResult(read(Session(bot))));
+    private protected Task<T> State<T>(BotClient bot, Func<GameSession, T> read) => Service<GameLoop>().InvokeAsync(() => Task.FromResult(read(Session(bot))));
 
-    private async Task Eligible(BotClient bot)
+    private protected async Task Eligible(BotClient bot)
     {
         await Gm(bot, "!lvl 37");
         await Gm(bot, "!quest done 10105090");
@@ -136,7 +140,7 @@ public sealed class WildAfkTests : IAsyncLifetime
         Assert.True(await State(bot, s => s.Activities.WildAfk!.Info.IsHighMagnification && s.Activities.WildAfk.Info.IsSuspended));
     }
 
-    private async Task Warp(BotClient bot, int scene)
+    private protected async Task Warp(BotClient bot, int scene)
     {
         await Gm(bot, $"!warp {scene}");
         var sw = await Next(bot, MsgId.SwitchSceneLine, SwitchSceneLineResp.Parser);
@@ -151,7 +155,7 @@ public sealed class WildAfkTests : IAsyncLifetime
         return (await Next(bot, WildAfkService.Info, WildAFKInfoRsp.Parser)).CurAfkTime;
     }
 
-    private async Task Auto(BotClient bot, bool enabled)
+    private protected async Task Auto(BotClient bot, bool enabled)
     {
         await bot.SendGameAsync(31054, new SetAutoBattleReq { IsAutoBattle = enabled });
         await Query(bot); // request/response barrier for NullArg 31054
@@ -188,7 +192,7 @@ public sealed class WildAfkTests : IAsyncLifetime
         Assert.False(oldSession.Combat.AutoBattle);
     }
 
-    private async Task<int> Kill(BotClient bot)
+    private protected async Task<int> Kill(BotClient bot)
     {
         var (npc, resumed) = await KillRecorded(bot);
         // LC_DAL_OnHook applies optional increment scalars: resuming must explicitly carry false.
@@ -197,7 +201,7 @@ public sealed class WildAfkTests : IAsyncLifetime
         return npc;
     }
 
-    private async Task<(int Npc, DBWildAFKInfoIncrement Sync)> KillRecorded(BotClient bot)
+    private protected async Task<(int Npc, DBWildAFKInfoIncrement Sync)> KillRecorded(BotClient bot)
     {
         long uid = 0;
         int npc = 0;
@@ -393,7 +397,7 @@ public sealed class WildAfkTests : IAsyncLifetime
         return Task.CompletedTask;
     });
 
-    private WildAfkService.State StoredAfk(long role) => JsonSerializer.Deserialize<WildAfkService.State>(Service<RoleStore>().LoadWildAfk(role)!)!;
+    private protected WildAfkService.State StoredAfk(long role) => JsonSerializer.Deserialize<WildAfkService.State>(Service<RoleStore>().LoadWildAfk(role)!)!;
 
     [ClientDataFact]
     public async Task RunningClockIsSavedLazilyWithoutALoopWriteEachSecond()
@@ -438,6 +442,7 @@ public sealed class WildAfkTests : IAsyncLifetime
     [ClientDataFact]
     public async Task AKillAndLeavingWriteAClockTheLazySaveHasNotReached()
     {
+        if (Checkpoint) return; // each kill writes its own clock: the contract without field checkpoints
         await using var bot = await InWorld();
         await Eligible(bot);
         await Warp(bot, 10111);
@@ -480,6 +485,7 @@ public sealed class WildAfkTests : IAsyncLifetime
     [ClientDataFact]
     public async Task AFieldKillWritesTheUnsavedClockWithItsRewardWithoutALoopWrite()
     {
+        if (Checkpoint) return; // each kill writes its own clock: the contract without field checkpoints
         await using var bot = await InWorld();
         await Eligible(bot);
         await Warp(bot, 10111);
@@ -510,6 +516,7 @@ public sealed class WildAfkTests : IAsyncLifetime
     [ClientDataFact]
     public async Task AFieldKillWaitsForAnInFlightLazyClockWriteInsteadOfOvertakingIt()
     {
+        if (Checkpoint) return; // each kill writes its own clock: the contract without field checkpoints
         await using var bot = await InWorld();
         await Eligible(bot);
         await Warp(bot, 10111);
@@ -561,6 +568,7 @@ public sealed class WildAfkTests : IAsyncLifetime
     [ClientDataFact]
     public async Task AFieldKillLeavesTheClockItWroteClean()
     {
+        if (Checkpoint) return; // each kill writes its own clock: the contract without field checkpoints
         await using var bot = await InWorld();
         await Eligible(bot);
         await Warp(bot, 10111);
@@ -601,6 +609,7 @@ public sealed class WildAfkTests : IAsyncLifetime
     [ClientDataFact]
     public async Task NoLazyClockWriteStartsWhileAKillWaitsForTheOneInFlight()
     {
+        if (Checkpoint) return; // each kill writes its own clock: the contract without field checkpoints
         await using var bot = await InWorld();
         await Eligible(bot);
         await Warp(bot, 10111);
@@ -666,6 +675,7 @@ public sealed class WildAfkTests : IAsyncLifetime
     [ClientDataFact]
     public async Task AFieldKillWhoseRewardIsNotCommittedUndoesItsAfkStage()
     {
+        if (Checkpoint) return; // each kill writes its own clock: the contract without field checkpoints
         await using var bot = await InWorld();
         await Eligible(bot);
         await Warp(bot, 10111);
@@ -1095,6 +1105,7 @@ public sealed class WildAfkTests : IAsyncLifetime
     [ClientDataFact]
     public async Task TheAfkClockResettingThePeriodWritesNothingOnTheLoopAndKeepsAnActiveClockRunning()
     {
+        if (Checkpoint) return; // each kill writes its own clock: the contract without field checkpoints
         await using var bot = await InWorld();
         await Eligible(bot);
         await Warp(bot, 10111);
