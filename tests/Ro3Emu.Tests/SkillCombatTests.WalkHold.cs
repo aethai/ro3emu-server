@@ -87,4 +87,36 @@ public sealed partial class SkillCombatTests
             c => c.EntityUuid == (ulong)a.Role!.Id && c.ForbidInfo is { } f && f.Data.Values.All(v => (v & WalkForbidden) == 0));
         Assert.Equal(0, await Loop.InvokeAsync(() => Task.FromResult(a.Combat.CastWalkLockUntilMs)));
     }
+
+    /// <summary>
+    /// A normal attack holds no walk budget: a client on auto battle walks off its swing to the next target and reports that
+    /// leg whole. Holding the budget for the swing refused that leg (a reported "too fast (6.4 m, 1.9 m allowed at 7.0 m/s)")
+    /// and put the player back, swing after swing, until it relogged; most often mounted, where a swing first waits the
+    /// dismount. Here the swing is mounted, and the leg walked off it right after the hit passes.
+    /// </summary>
+    [ClientDataFact]
+    public async Task AWalkOffAMountedSwingIsNotPutBack()
+    {
+        await using var alice = await MountedNovice();
+        var a = Session("alice");
+        var target = await Target("alice", stationary: true);
+        await Loop.InvokeAsync(() => { target.Hp = 1_000_000; return Task.CompletedTask; });
+        await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = NoviceAttack, TargetId = target.Uid });
+        Assert.Equal(0, (await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
+        await alice.Inbox.WaitAsync(e => e.IsGame(CombatService.SkillHit), Wait);
+
+        var cheats = _app.Services.GetRequiredService<CheatMonitor>();
+        long refusedBefore = cheats.LoggedCount("alice", CheatMonitor.Walk);
+        var from = await Loop.InvokeAsync(() => Task.FromResult(a.Position.Clone()));
+        // One leg (0.9 s at the walking speed) in a direction the nav grid lets it walk.
+        float leg = (float)(SceneService.WalkSpeed(a) * 0.9);
+        var nav = _app.Services.GetRequiredService<Ro3Emu.Server.Maps.WorldData>().Map(a.SceneEntry)!.Nav!;
+        var (x, z) = Enumerable.Range(0, 24).Select(i => i * MathF.PI / 12)
+            .Select(angle => (X: from.X + leg * MathF.Cos(angle), Z: from.Z + leg * MathF.Sin(angle)))
+            .First(to => nav.CanWalk(from.X, from.Y, from.Z, to.X, to.Z) && nav.NearestWalkable(to.X, to.Z, from.Y) != null);
+        await alice.SendGameAsync(MsgId.Walk, new WalkReq { Pos = new() { X = x, Y = from.Y, Z = z }, BStop = true, SpeedRate = 1 });
+        await alice.HeartbeatAsync();
+        Assert.Equal(refusedBefore, cheats.LoggedCount("alice", CheatMonitor.Walk));
+        Assert.Equal(x, await Loop.InvokeAsync(() => Task.FromResult(a.Position.X)), 1);
+    }
 }

@@ -127,6 +127,22 @@ public sealed class AntiCheatTests
         Assert.True(walking.TrySpend(t.AddSeconds(7.1), Speed, Speed));
     }
 
+    [Fact]
+    public void GettingOffAMountKeepsWhatTheRideSavedUp()
+    {
+        // Riding at 10.5 m/s, then off at 7 m/s: the second the ride lasted counts at the riding speed (15.75 m saved, the
+        // walking speed would have saved 10.5 m).
+        var budget = new WalkAllowance();
+        var t = new DateTime(2026, 12, 4, 22, 0, 0, DateTimeKind.Utc);
+        Assert.True(budget.TrySpend(t, 10.5, budget.Available(t, 10.5)));
+        budget.Bank(t.AddSeconds(1), 10.5);
+        Assert.True(budget.TrySpend(t.AddSeconds(1), Speed, 12));
+        // Without it the same leg would be judged at the walking speed.
+        var unbanked = new WalkAllowance();
+        Assert.True(unbanked.TrySpend(t, 10.5, unbanked.Available(t, 10.5)));
+        Assert.False(unbanked.TrySpend(t.AddSeconds(1), Speed, 12));
+    }
+
     // ---------------------------------------------------------------- walks on the gate
 
     [Fact]
