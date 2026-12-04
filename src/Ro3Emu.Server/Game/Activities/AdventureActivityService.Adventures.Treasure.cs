@@ -134,6 +134,8 @@ public sealed partial class AdventureActivityService
         var c = session.Activities.ActivityRuntime.AdventureTreasure;
         if (c.PointId != 0 && c.Began + TreasureHuntSeconds <= Now)
         {
+            // Stage C3.3: a field checkpoint may hold activity_runtime; it is written first.
+            using var fieldHold = await FieldGainsService.HoldAsync(session);
             var runtime = CloneRuntime(session);
             runtime.AdventureTreasure = new AdventureTreasureCursor();
             var transaction = _roles.NewTransaction();

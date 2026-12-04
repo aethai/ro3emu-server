@@ -135,6 +135,51 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
         return true;
     }
 
+    /// <summary>
+    /// Stage C3.3: a kill's Pass EXP (a currency) joins the role's open journal instead of its own award commit, with the
+    /// pass state it moves (new_activities, activity_runtime). <paramref name="apply"/> installs it in memory; the caller
+    /// holds the character gate. False when the journal cannot take it (the caller then commits as before).
+    /// </summary>
+    internal bool TryDeferPassExp(GameSession session, int entry, long exp, Action apply)
+    {
+        var options = gains.Options;
+        if (!options.Enabled || session.IsBot || exp <= 0 || !character.IsCurrency(entry) ||
+            session.FieldGains is not { Dirty: true } journal || journal.Abandoned || journal.Sealed || journal.Holds > 0 ||
+            gains.NowMs > journal.OpenedMs + options.IntervalMs + options.OverdueMs ||
+            !journal.Goods.ContainsKey(entry) && journal.Goods.Count >= CheckpointAssets)
+            return false;
+        apply();
+        journal.AddGoods(entry, exp);
+        journal.Touch(new("new_activities", () => (session.Activities.NewActivities!.ToByteArray(), () => { })));
+        journal.Touch(new("activity_runtime", () =>
+        {
+            // What was unsaved of the pass play is in this capture.
+            if (session.Activities.ActivityRuntime?.PassPlay is { } play) play.Unsaved = 0;
+            return (JsonSerializer.SerializeToUtf8Bytes(session.Activities.ActivityRuntime), () => { });
+        }));
+        return true;
+    }
+
+    /// <summary>
+    /// Stage C3.5: a party member's EXP share of an ordinary field kill joins the member's journal (opening it when clean:
+    /// memory then equals SQL) instead of its own commit, unless it changes a level. The caller holds the member's gate and
+    /// installs <paramref name="staged"/> on true.
+    /// </summary>
+    internal bool TryDeferShare(GameSession session, RoleProgress live, RoleProgress staged, long baseExp, long jobExp)
+    {
+        var options = gains.Options;
+        if (!options.Enabled || session.IsBot || session.Role is null || baseExp + jobExp <= 0 ||
+            staged.Level != live.Level || staged.JobLevel != live.JobLevel || staged.ParagonLevel != live.ParagonLevel)
+            return false;
+        var journal = Journal(session);
+        if (journal.Abandoned || journal.Sealed || journal.Holds > 0 ||
+            journal.Dirty && gains.NowMs > journal.OpenedMs + options.IntervalMs + options.OverdueMs)
+            return false;
+        if (!journal.Dirty) Open(journal, session.Items, live);
+        journal.AddExp(baseExp, jobExp);
+        return true;
+    }
+
     /// <summary>The Codex counted the kill in memory (CardSight.Apply): the checkpoint writes the Codex as it then stands.</summary>
     private static void CountLibrary(FieldGainsJournal journal, int npc)
     {

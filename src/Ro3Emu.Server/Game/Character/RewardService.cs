@@ -347,7 +347,8 @@ public sealed class RewardService
                 && member.Attachment?.Cancelled != true;
             _loop.PostOwned(member, async () =>
             {
-                await _character.AddExpAsync(member, exp, 0, Current);
+                // A share of an ordinary field kill may join the member's field journal (stage C3.5).
+                await _character.AddExpAsync(member, exp, 0, Current, fieldShare: monster.RewardSettlement?.Deferrable == true);
                 if (Current()) await PartyShareGranted.InvokeAsync(member, monster);
             }, "party exp share");
         }

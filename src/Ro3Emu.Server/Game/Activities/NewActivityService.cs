@@ -570,6 +570,8 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         byte[] info = next.ToByteArray();
         bool changed = before == null || !info.AsSpan().SequenceEqual(before);
         if (!changed && !initializeRuntime) return;
+        // Stage C3.3: a field checkpoint may hold these parts; it is written first.
+        using var fieldHold = await FieldGainsService.HoldAsync(session);
         var tx = _roles.NewTransaction();
         if (changed) tx.RoleBlob(session.Role!.Id, "new_activities", info);
         if (initializeRuntime) tx.RoleBlob(session.Role!.Id, "activity_runtime",

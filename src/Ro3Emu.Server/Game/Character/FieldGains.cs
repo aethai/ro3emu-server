@@ -31,7 +31,8 @@ internal sealed class FieldGainsJournal(GameSession session, long roleId)
     internal long Version { get; private set; }
     /// <summary>Writers outside the character lock that hold deferral off while they capture and write.</summary>
     internal int Holds { get; set; }
-    internal bool Dirty => Kills > 0;
+    /// <summary>Open: memory holds gains SQL does not (kills, or a party share's EXP alone).</summary>
+    internal bool Dirty => BaseProgress != null;
     /// <summary>A checkpoint failed: these gains are never written. The role reloads from SQL; until it has left, no
     /// other write of its inventory or progress is admitted (AccountStore keeps it marked).</summary>
     internal bool Abandoned { get; private set; }
@@ -80,6 +81,22 @@ internal sealed class FieldGainsJournal(GameSession session, long roleId)
         BaseExp = checked(BaseExp + baseExp);
         JobExp = checked(JobExp + jobExp);
         Kills++;
+        Version++;
+    }
+
+    /// <summary>EXP a party member's share of a field kill brought (no kill of its own).</summary>
+    internal void AddExp(long baseExp, long jobExp)
+    {
+        if (!Dirty) throw new InvalidOperationException("EXP joins an open field gains journal only.");
+        (BaseExp, JobExp) = (checked(BaseExp + baseExp), checked(JobExp + jobExp));
+        Version++;
+    }
+
+    /// <summary>A good the kills' follow-up granted into an open journal (a kill's Pass EXP): no kill of its own.</summary>
+    internal void AddGoods(int entry, long count)
+    {
+        if (!Dirty) throw new InvalidOperationException("Goods join an open field gains journal only.");
+        Goods[entry] = checked(Goods.GetValueOrDefault(entry) + count);
         Version++;
     }
 
