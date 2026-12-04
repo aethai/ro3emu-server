@@ -254,7 +254,7 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
             });
             Close(journal);
         }
-        catch (Exception error) when (Retryable(error))
+        catch (Exception error) when (Retryable(error) && !roles.IsWriterFailed) // a failed writer (a full disk) takes no retry
         {
             LogRetried(log, error, journal.RoleId);
             // Nothing was written (refused admission, or receipt resolution found no commit): keep the journal sealed and

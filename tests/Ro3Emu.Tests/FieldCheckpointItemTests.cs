@@ -18,7 +18,8 @@ public sealed class FieldCheckpointItemTests : IAsyncLifetime
     private const int Consumable = 1000000, Other = 1004000;
     private TestServer _server = null!;
 
-    public async Task InitializeAsync() => _server = await TestServer.StartSyntheticAsync();
+    // The plans are driven by hand: no ticker primes guid blocks between the test's own reservations.
+    public async Task InitializeAsync() => _server = await TestServer.StartSyntheticAsync(o => o.FieldKillCheckpoint.Enabled = false);
 
     public Task DisposeAsync() => _server.DisposeAsync().AsTask();
 

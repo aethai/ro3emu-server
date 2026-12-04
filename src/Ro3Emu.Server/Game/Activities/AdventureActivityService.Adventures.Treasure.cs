@@ -308,6 +308,8 @@ public sealed partial class AdventureActivityService
                     _treasureHelpers.TryRemove(dead.Uid, out _);
                     return;
                 }
+                // A field checkpoint may hold activity_runtime: it is written before the copy below.
+                using var fieldHold = await FieldGainsService.HoldAsync(owner);
                 var runtime = CloneRuntime(owner);
                 runtime.AdventureTreasure = new AdventureTreasureCursor { GroupId = cursor.GroupId };
                 // MailConfig 11603 (boss) / 1095 (elite): "Dig Rewards", claimed from the attachment.

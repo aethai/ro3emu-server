@@ -43,6 +43,9 @@ public sealed partial class AdventureActivityService
             if (!_deadlines.IsCurrent(session, lease) || session.Role?.Id != roleId) return;
             var global = ReadEveGlobal(session, activityId);
             AdvanceEveGlobal(session, activityId, global);
+            // A field checkpoint may hold new_activities and activity_runtime (a kill's Pass EXP): it is written before the
+            // copies below, and none joins it until this settlement has committed.
+            using var fieldHold = await FieldGainsService.HoldAsync(session);
             var next = session.Activities.NewActivities.Clone();
             var runtime = CloneRuntime(session);
             runtime.EveSettledCycleStart = info.CycleStartTime;

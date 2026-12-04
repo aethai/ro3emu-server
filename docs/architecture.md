@@ -276,11 +276,15 @@ What is saved later instead:
   stackable drops, currencies and EXP without a level change, with its Codex count, Monster Hunt counters, Bonus Time
   record, Pass EXP and the party's EXP shares, applies in memory at once (`FieldGainsJournal`). The role's checkpoint
   writes them as one receipt 7.5-12.5 s after the first of them, or after 200 kills (`FieldCheckpointWriter`, checked
-  against the journal's sums before it writes). Every other write of the role writes the journal first: the barrier in
-  `CharacterService.LockAsync`, `FieldGainsService.HoldAsync` for writers outside it (market, daily reset, guild
-  gates), the role's cleanup on logout, handover and shutdown. `AccountStore.RequireFieldGainsWritten` refuses a write
-  of the role's inventory, progress or a journal part that bypassed the barrier. A crash can lose that window of field
-  gains, never part of a checkpoint (`FieldCheckpointCrashTests`).
+  against the journal's sums before it writes). A kill that drops anything else (equipment, a card, an emblem or totem,
+  a timed item, an Exploration Note), levels up or moves quest progress writes the journal first and then itself, as
+  before. Every other write of the role writes the journal first: the barrier in `CharacterService.LockAsync`,
+  `FieldGainsService.HoldAsync` for writers outside it (for example the market, the daily reset, timed-battle
+  settlements, guild, activity and Bonus Time writes), the role's cleanup on logout, handover and shutdown.
+  `AccountStore.RequireFieldGainsWritten` refuses a write of the role's inventory, progress or a journal part that
+  bypassed the barrier. A crash can lose that window of field gains (up to `IntervalMs + OverdueMs`, 30 s, while the
+  writer is behind: no kill joins a journal older than that), never part of a checkpoint (`FieldCheckpointCrashTests`).
+  Bots (SoloWorld) are not deferred.
 
 ### The economy ledger
 
