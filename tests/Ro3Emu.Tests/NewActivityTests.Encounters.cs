@@ -320,7 +320,8 @@ public sealed partial class NewActivityTests
             using var editor = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(ClientData.RepoRoot, "data", "sceneeditor", "sc_prontera_001_dg01_sceneeditor.json")));
             var center = editor.RootElement.GetProperty("m_kRegins").GetProperty(answer == 1 ? "27" : "28").GetProperty("center");
             var answerPosition = new Vec3
-            { X = center.GetProperty("x").GetSingle(), Y = center.GetProperty("y").GetSingle(), Z = center.GetProperty("z").GetSingle() };
+            { X = center.GetProperty("x").GetSingle(), Y = center.GetProperty("y").GetSingle(), Z = center.GetProperty("z").GetSingle() + 4 };
+            // 4 m off the centre: inside the shapeType 1 circle (radius length 5.8), outside a 5.8 square.
             await bot.SendGameAsync(MsgId.Walk, new WalkReq { BStop = true, SpeedRate = 1, Pos = answerPosition });
             // Sending a frame only queues it. The direct ReconcileAsync call below can otherwise
             // overtake WalkAsync on the game loop and judge the old position at the answer deadline.
