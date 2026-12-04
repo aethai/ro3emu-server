@@ -160,10 +160,12 @@ public sealed partial class AccountStore : IDisposable
         Interlocked.Exchange(ref _failNextEconomyResolutionForTest, 0) != 0;
     internal RoleItemPlanBuilder NewTransaction() => new(this);
 
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, byte> _fieldGainsDirty = new();
-    internal void FieldGainsDirty(long role, bool dirty)
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, string[]> _fieldGainsDirty = new();
+    /// <summary>A role with field kills in memory and the role parts (besides inventory and progress) they touched; null
+    /// when they are written.</summary>
+    internal void FieldGainsDirty(long role, IEnumerable<string>? parts)
     {
-        if (dirty) _fieldGainsDirty[role] = 0;
+        if (parts != null) _fieldGainsDirty[role] = [.. parts];
         else _fieldGainsDirty.TryRemove(role, out _);
     }
 
@@ -173,7 +175,8 @@ public sealed partial class AccountStore : IDisposable
     {
         if (_fieldGainsDirty.IsEmpty || plan is EconomyTransactionPlan { IsFieldCheckpoint: true }) return;
         foreach (var key in plan.RoleWrites)
-            if (key.Part is RevisionStore.Inventory or RevisionStore.Progress && _fieldGainsDirty.ContainsKey(key.RoleId))
+            if (_fieldGainsDirty.TryGetValue(key.RoleId, out var parts) &&
+                (key.Part is RevisionStore.Inventory or RevisionStore.Progress || parts.Contains(key.Part)))
                 throw new InvalidOperationException($"{plan.Label} writes role {key.RoleId} before its field kills are written.");
     }
 

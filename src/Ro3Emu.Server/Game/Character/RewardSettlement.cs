@@ -31,6 +31,9 @@ public sealed class RewardSettlement(string sourceKey, string commandKind, bool 
     /// <summary>Stage C3: an ordinary field kill (no boss, dig, war machine, instance or dungeon), which may be applied
     /// in memory and written with the role's field checkpoint when its staged result is plain gains.</summary>
     internal bool Deferrable { get; set; }
+    /// <summary>Set while a deferred kill publishes: its stages install their state in memory and register it with the
+    /// role's field journal instead of marking it persisted (stage C3).</summary>
+    internal bool Deferred { get; set; }
     internal Func<Task>? Presentation { get; set; }
     internal List<(int Entry, int Count)> AdditionalGoods { get; } = [];
     internal Action? BeforeAdditionalGoods { get; set; }

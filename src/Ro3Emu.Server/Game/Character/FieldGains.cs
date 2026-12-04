@@ -11,6 +11,11 @@ namespace Ro3Emu.Server.Game;
 /// </summary>
 internal sealed class FieldGainsJournal(GameSession session, long roleId)
 {
+    /// <summary>A role part the deferred kills changed in memory (Codex counts, Monster Hunt, Bonus Time): the checkpoint
+    /// writes what <see cref="Capture"/> returns and then runs its acknowledgement (the part's persisted marker);
+    /// <see cref="Released"/> runs when the journal is cleared (written, or its role has left).</summary>
+    internal sealed record Part(string Column, Func<(byte[] Bytes, Action Written)> Capture, Action? Released = null);
+
     internal GameSession Session { get; } = session;
     internal long RoleId { get; } = roleId;
     internal List<InvItem> BaseItems { get; private set; } = [];
@@ -41,6 +46,20 @@ internal sealed class FieldGainsJournal(GameSession session, long roleId)
         ? Task.FromException(new InvalidOperationException("The role's field gains were abandoned; it reloads."))
         : Dirty ? Writer!(this) : Task.CompletedTask;
 
+    /// <summary>The parts touched since the journal opened, by column.</summary>
+    internal Dictionary<string, Part> Parts { get; } = new(StringComparer.Ordinal);
+    /// <summary>The Codex as it stood before the first deferred kill counted in it, and the kills counted per NPC since.</summary>
+    internal Romsg.DBLibraryInfo? LibraryBase { get; set; }
+    internal Dictionary<int, int> LibraryKills { get; } = [];
+    /// <summary>Told when a part is first touched (the store guard then covers its column too).</summary>
+    internal Action<FieldGainsJournal>? PartsChanged { get; set; }
+
+    internal void Touch(Part part)
+    {
+        if (!Parts.TryAdd(part.Column, part)) return;
+        PartsChanged?.Invoke(this);
+    }
+
     internal void Open(IReadOnlyList<InvItem> baseItems, RoleProgress baseProgress, long nowMs, int intervalMs)
     {
         if (Dirty) throw new InvalidOperationException("The field gains journal is already open.");
@@ -69,6 +88,10 @@ internal sealed class FieldGainsJournal(GameSession session, long roleId)
         BaseItems = [];
         BaseProgress = null;
         Goods.Clear();
+        foreach (var part in Parts.Values) part.Released?.Invoke();
+        Parts.Clear();
+        LibraryBase = null;
+        LibraryKills.Clear();
         (BaseExp, JobExp, Kills, OpenedMs, DueMs, Sealed) = (0, 0, 0, 0, 0, false);
         Version++;
     }

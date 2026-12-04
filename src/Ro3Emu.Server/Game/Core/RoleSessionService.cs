@@ -104,7 +104,7 @@ public sealed partial class RoleSessionService(
         });
         if (snapshotRole is { } released) roles.ReleaseLoginSnapshot(released);
         // Abandoned field gains (a failed checkpoint) are never written; the role has left, so its writes are admitted again.
-        if (session.FieldGains is { Abandoned: true } abandoned) { roles.FieldGainsDirty(abandoned.RoleId, false); session.FieldGains = null; }
+        if (session.FieldGains is { Abandoned: true } abandoned) { roles.FieldGainsDirty(abandoned.RoleId, null); session.FieldGains = null; }
         if (failures.Count != 0) throw new AggregateException("Essential role cleanup failed.", failures);
     }
 
