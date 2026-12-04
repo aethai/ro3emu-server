@@ -454,7 +454,7 @@ public sealed partial class DbWriter : IDisposable
             {
                 try
                 {
-                    if (job.Plan.OperationId != null) AfterCommitForTest?.Invoke(job.Plan.Label);
+                    AfterCommitForTest?.Invoke(job.Plan.Label); // every committed job: tests pick theirs by label
                     success = true;
                     job.Plan.AfterCommit();
                 }
