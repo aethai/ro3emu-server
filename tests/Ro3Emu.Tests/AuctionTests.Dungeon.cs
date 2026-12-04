@@ -87,6 +87,13 @@ public sealed partial class AuctionContentTests : AuctionTestsHost
             .Select(e => DungeonAuctionItemChangeNotify.Parser.ParseFrom(e.Body)).Where(n => n.IsFix)
             .Select(n => n.AuctionId).ToHashSet();
         Assert.All(rows, r => Assert.Contains(r.Id, fixes));
+
+        // A role that was never eligible for a dungeon lot gets no isFix notice: only the lots of its own runs.
+        int quiet = outsider.Inbox.Snapshot().Count;
+        await outsider.SendGameAsync(AuctionService.Self, new QuerySelfAuctionReq { AuctionType = AuctionType.Dungeon });
+        await outsider.SendGameAsync(AuctionService.Self, new QuerySelfAuctionReq { AuctionType = AuctionType.World });
+        await Next(outsider, AuctionService.Self, QuerySelfAuctionRes.Parser, r => r.AuctionType == AuctionType.World);
+        Assert.DoesNotContain(outsider.Inbox.Snapshot().Skip(quiet), e => e.IsGame(AuctionService.DungeonChanged));
     }
 
     [ClientDataFact]

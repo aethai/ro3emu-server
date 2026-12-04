@@ -405,7 +405,7 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
         long requestRole = s.Role?.Id ?? 0;
         var requestLease = s.Attachment;
         QuerySelfAuctionRes res;
-        long[] unlisted = [];
+        IReadOnlyList<long> unlisted = [];
         using (var scope = await EnterSessionAuctionAsync(s, "auction/self-read", role =>
         {
             long? guildId = req.AuctionType == AuctionType.Guild ? guilds.GuildIdOf(role) : null;
@@ -418,7 +418,7 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
             res.SelfAuctions.Add(store.SelfCandidates(req.AuctionType, roleId).Where(r => SelfListed(r, roleId) && Visible(s, r, guildId))
                 .OrderByDescending(r => r.LastBid).Select(r => View(s, r)));
             if (req.AuctionType == AuctionType.Dungeon && res.SelfAuctions.Count == 0)
-                unlisted = UnlistedDungeonLots(res);
+                unlisted = store.RecentDungeonLots(roleId, RecordLimit);
         }
         // The recovered no_decode_default_array client Lua iterates nil for a truly empty repeated field.
         // No valid server-side encoding can force a zero-length repeated field to be present; never mint a dummy row.
@@ -436,15 +436,6 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
             return;
         }
         await SendSessionAuctionAsync(s, requestRole, requestLease, Self, res);
-    }
-
-    /// <summary>The newest dungeon lots (up to the record limit) a self list without rows leaves out: settled lots and open
-    /// lots the role no longer sees, such as those of a party a restart dissolved.</summary>
-    private long[] UnlistedDungeonLots(QuerySelfAuctionRes res)
-    {
-        var listed = res.SelfAuctions.Select(a => a.AuctionId).ToHashSet();
-        return [.. store.ItemsOfType(AuctionType.Dungeon).Select(r => r.Id).Where(id => !listed.Contains(id))
-            .OrderByDescending(id => id).Take(RecordLimit)];
     }
 
     /// <summary>
