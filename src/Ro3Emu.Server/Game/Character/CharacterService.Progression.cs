@@ -91,7 +91,14 @@ public sealed partial class CharacterService
         if (fieldShare && FieldCheckpoints?.TryDeferShare(session, p, staged, baseExp, jobExp) == true) CopyProgress(p, staged);
         else
         {
-            if (fieldShare) await FieldGainsService.FlushNowAsync(session); // its own commit goes after the journal
+            if (fieldShare && session.FieldGains is { Dirty: true })
+            {
+                // Its own commit goes after the journal, from the progress (and revision) the journal left.
+                await FieldGainsService.FlushNowAsync(session);
+                if (stillOwner?.Invoke() == false || session.Attachment?.Cancelled == true) return string.Empty;
+                staged = CloneProgress(p);
+                ApplyExp(staged, baseExp, jobExp);
+            }
             var builder = roles.NewTransaction();
             builder.ItemDelta(session.Role!.Id, session.Items, session.Items);
             builder.Progress(session.Role!.Id, staged);

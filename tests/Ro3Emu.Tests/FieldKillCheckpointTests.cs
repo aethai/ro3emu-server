@@ -321,4 +321,22 @@ public sealed class FieldKillCheckpointTests : IAsyncLifetime
         Assert.Equal(1, Receipts(EconomyMutation.FieldCheckpoint));
         AssertExact(opening);
     }
+
+    /// <summary>A share that levels the member up while the member's journal is open writes the journal first and then
+    /// commits from the progress the journal left (no stale revision).</summary>
+    [Fact]
+    public async Task AShareThatLevelsUpWritesTheJournalThenItself()
+    {
+        var s = _server.Session(await _server.InWorldAsync("ShareUp"));
+        var opening = S3EconomyReader.Read(_server.DataDir, _catalog);
+        var character = _server.Service<CharacterService>();
+        await KillAsync(s, (Consumable, 1)); // the journal is open
+        int level = s.Progress!.Level, job = s.Progress.JobLevel;
+        await _server.OnLoopAsync(async () => { await character.AddExpAsync(s, 1_000_000, 0, fieldShare: true); });
+        Assert.True(s.Progress.Level > level || s.Progress.JobLevel > job);
+        Assert.Equal(1, Receipts(EconomyMutation.FieldCheckpoint));
+        Assert.Equal(1, Receipts("cd13e/character-exp"));
+        Assert.False(s.FieldGains!.Dirty);
+        AssertExact(opening);
+    }
 }
