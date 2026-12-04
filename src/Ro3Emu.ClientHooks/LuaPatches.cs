@@ -103,6 +103,7 @@ namespace Ro3Emu.ClientHooks
                 PatchCountdowns(manager, global);
                 var functionHelper = Module(manager, global, "lc_functionhelper");
                 FeedbackButton.Install(global, functionHelper);
+                MailTab.Install(manager, global, functionHelper);
                 PassChallenges.Install(global);
                 AfkExpLabels.Install(global);
                 TitleButton.Install(manager, global);
