@@ -47,6 +47,10 @@ public sealed partial class TimedBattleService
         FrozenRecipient[] frozen;
         var matchId = match.Room.Id;
         var keys = SettlementKeys(match, matchId);
+        // Stage C3 barrier: the settlement may rewrite the players' progress (paid costs); before its reservation, field
+        // kills in memory are written and none defers until it commits.
+        using var fieldHolds = await FieldGainsService.HoldAllAsync(match.Players.Where(p =>
+            !match.Absent.Contains(p) && match.Participants.TryGetValue(p, out var entered) && p.Role?.Id == entered.Id));
         using (var scope = _loop.Owners is { } owners
             ? await owners.EnterAsync("timed battle settlement", keys) : null)
         {

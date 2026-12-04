@@ -58,7 +58,7 @@ public sealed partial class CombatService
     internal async Task HealPlayerAsync(GameSession p, Role role, long amount)
     {
         if (!ReferenceEquals(p.Role, role) || p.Progress == null) return;
-        using var held = await CharacterService.Lock(p);
+        using var held = await CharacterService.LockAsync(p, flush: false); // HP only: no field checkpoint
         if (!ReferenceEquals(p.Role, role) || p.Dead || p.SceneLoading) return;
         var stats = _character.Stats(p);
         long actual = Math.Min(ModifiedHealing(HealerAttributes(p), stats, amount), Math.Max(0, stats[AttributeId.MaxHp] - stats[AttributeId.Hp]));

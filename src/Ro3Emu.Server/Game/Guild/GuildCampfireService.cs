@@ -161,6 +161,8 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
                 else
                 {
                     if (session.Owner is { } owner) admitted.Context.Pin(owner);
+                    // Stage C3 barrier: the character gate is held, so no kill defers meanwhile; field kills in memory are written first.
+                    if (session.FieldGains is { Dirty: true } gains) await gains.FlushLockedAsync();
                     handedOff = true;
                     return new FuelScope(guildGate, session.StateLock, admitted);
                 }

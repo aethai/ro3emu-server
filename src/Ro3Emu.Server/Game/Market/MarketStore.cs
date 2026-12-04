@@ -106,6 +106,7 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
     {
         LegacyOwnerScope? scope = null;
         bool committed = false;
+        var holds = new Dictionary<(GameSession Session, long Role), IDisposable>();
         try
         {
             var role = requester?.Role;
@@ -145,6 +146,9 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
                     await boundaryOwners.Reservations.Changed;
                     continue;
                 }
+                // Stage C3 barrier: a live participant keeps its field kills from deferring for the rest of this operation,
+                // and one that had kills in memory writes them first; the capture is then taken again from that state.
+                if (code == 0 && tx.HasWrites && await HoldParticipantsAsync(tx, holds)) continue;
                 // A successful capture that writes nothing (a query) is final as read. Its reads were
                 // synchronous on the loop, so they saw one committed state; reserving and committing guards for it only
                 // queued queries behind market writers and the writer (32602 p99 0.9 s at 500 players). A refusal still
@@ -210,7 +214,28 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
         finally
         {
             scope?.Dispose();
+            foreach (var hold in holds.Values) hold.Dispose();
         }
+    }
+
+    /// <summary>Holds every not yet held live participant (by role: a session may have switched character between
+    /// captures); true when one of them wrote field kills or was leaving, so the capture is taken again.</summary>
+    private static async Task<bool> HoldParticipantsAsync(MarketTransaction tx, Dictionary<(GameSession, long), IDisposable> holds)
+    {
+        bool recapture = false;
+        foreach (var session in tx.Participants.Select(p => p.Session).OfType<GameSession>().Distinct().ToArray())
+        {
+            if (session.Role?.Id is not { } role || holds.ContainsKey((session, role))) continue;
+            recapture |= session.FieldGains is { Dirty: true };
+            try { holds[(session, role)] = await FieldGainsService.HoldAsync(session); }
+            catch (OperationCanceledException) when (session.Owner?.Detaching is { } detaching)
+            {
+                // A participant leaving writes its field kills in its own cleanup; capture again once it is gone.
+                await detaching;
+                recapture = true;
+            }
+        }
+        return recapture;
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Market transaction refused because the database is busy: {Reason}")]

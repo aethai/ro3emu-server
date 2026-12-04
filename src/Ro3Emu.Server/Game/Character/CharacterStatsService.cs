@@ -29,13 +29,15 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
     /// Recomputes what ENTITYSELF and AOI bases show of this player (RoleSessionService.PlayerEntity reads it from the
     /// session): the property list (base stats, derived stats, HP/SP, level) and the equipment look.
     /// </summary>
-    public void Refresh(GameSession session) => RefreshSheet(session);
+    public void Refresh(GameSession session) => RefreshSheet(session, keepBase: false);
 
     /// <summary><see cref="Refresh"/>, returning the sheet it published: built from the inputs, and kept as the memo for
     /// the combat paths that read it next (a buff change refreshed, then rebuilt twice more).</summary>
-    private StatSheet RefreshSheet(GameSession session)
+    /// <param name="keepBase">A refresh after a change of buffs only (<see cref="RefreshBuffStatsAsync"/>): the base layer
+    /// is kept while its inputs are unchanged.</param>
+    private StatSheet RefreshSheet(GameSession session, bool keepBase)
     {
-        var stats = Sheet(session, fresh: true, out _);
+        var stats = Sheet(session, fresh: true, out _, keepBase);
         session.EntityProperties = EntityPropertiesOf(stats);
         session.Profile.EquipLook = EquipInfo(session);
         session.Speed = stats[Speed];
@@ -100,7 +102,7 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
     internal StatSheet Stats(GameSession session, out bool readsHp) => Sheet(session, fresh: false, out readsHp);
 
     /// <param name="fresh">A <see cref="Refresh"/>: always from the inputs, and kept as the memo in any work item.</param>
-    private StatSheet Sheet(GameSession session, bool fresh, out bool readsHp)
+    private StatSheet Sheet(GameSession session, bool fresh, out bool readsHp, bool keepBase = false)
     {
         var p = session.Progress!;
         long serial = character.WorkSerial?.Invoke() ?? -1;
@@ -118,7 +120,12 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
         }
         else
         {
-            sheet = TrackedBuild(session, p, out readsHp);
+            // The base layer: kept on a combat path and across a refresh after a buff change; rebuilt by any other refresh.
+            var mode = nested ? BaseMode.Off : fresh ? (keepBase ? BaseMode.Reuse : BaseMode.Rebuild)
+                : reuse ? BaseMode.Reuse : BaseMode.Off;
+            if (mode != BaseMode.Off) session.StatsBaseReused = false; // a match build (Survivor Battle) reads no layer
+            sheet = TrackedBuild(session, p, out readsHp, mode: mode);
+            if (_verifyMemo && mode != BaseMode.Off && session.StatsBaseReused) VerifyBaseSheet(session, p, sheet, readsHp, now);
             // A Survivor Battle build reads the match's own career and pack, which the memo does not track.
             if ((reuse || fresh && !nested) && character.MatchAttributes?.Invoke(session) == null)
                 session.StatsMemo = Memo(session, p, now, readsHp, sheet.Clone());
@@ -143,7 +150,7 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
         sheet[Sp] = Math.Clamp(session.CurrentSp ?? maxSp, 0, maxSp);
     }
 
-    private StatSheet BuildStats(GameSession session, RoleProgress p)
+    private StatSheet BuildStats(GameSession session, RoleProgress p, BaseMode mode)
     {
         var raw = new Dictionary<int, double>();
         void Add(long id, double v) => raw[(int)id] = raw.GetValueOrDefault((int)id) + v;
@@ -157,7 +164,7 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
             foreach (var buff in session.Buffs)
                 foreach (var (id, v) in buff.Changes) Add(id, v);
         }
-        else AddOwnAttributes(session, p, Add);
+        else AddOwnAttributes(session, p, Add, mode);
         foreach (int grouped in GroupedAttributes)
             if (AttributeConversionConfig.Get(data, grouped) is { } conversion) AddGroupedConversion(raw, grouped, conversion);
         if (!raw.ContainsKey(Speed)) raw[Speed] = RoleSessionService.DefaultSpeed;
@@ -212,34 +219,73 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
         }
     }
 
-    /// <summary>The character's own raw contributions (gear, cards, talents, buffs, level and job rows, conversions).</summary>
-    private void AddOwnAttributes(GameSession session, RoleProgress p, Action<long, double> Add)
+    /// <summary>
+    /// The character's own raw contributions, in the order they were always added (a different order can move a
+    /// fractional sum across a floor): gear, enchants, stunts, grids, cards and worn echoes; season talents; the attribute
+    /// providers in their order; buffs; STR..LUK; the level and job rows; then the conversions of STR..LUK. What buffs do
+    /// not change comes from the base layer (<see cref="BaseLayer"/>): the first group as partial sums, each base
+    /// provider's output and the rows. Talents, volatile providers and buffs are read on every build.
+    /// </summary>
+    private void AddOwnAttributes(GameSession session, RoleProgress p, Action<long, double> Add, BaseMode mode)
     {
-        var inv = character.Inventory;
-        var baseStats = new double[6];
-        for (int i = 0; i < 6; i++) baseStats[i] = p.Stats[i];
-        foreach (var item in CharacterInventoryService.Equipped(session))
-        {
-            if (inv.EquipRow(item.Entry) is not { } equip) continue;
-            foreach (var (id, v) in CharacterInventoryService.BaseAttributes(item, equip).Concat(EquipmentAffixes.Entries(item)))
-            {
-                if (id is >= 1 and <= 6) baseStats[id - 1] += v;
-                else Add(id, v);
-            }
-            // enchant stats are per instance; base stats also feed their derived conversions.
-            foreach (var (enchantId, enchant) in item.Enchantments)
-                foreach (var (id, v) in enchant.Attr.Select(a => (a.Key, (double)a.Value))
-                    .Concat(EnchantService.SkillAttributes(session, enchantId, data).Select(a => (a.Id, a.Value))))
-                {
-                    if (id is >= 1 and <= 6) baseStats[id - 1] += v;
-                    else Add(id, v);
-                }
-        }
-        foreach (var (id, value) in EquipmentStunts.FlatAttributes(session, data))
+        var layer = BaseLayer(session, p, mode);
+        foreach (var (id, v) in layer.Raw) Add(id, v); // the first contributions to an empty raw: the same sums
+        var baseStats = (double[])layer.Eligible.Clone();
+        void AddEligible(long id, double value)
         {
             if (id is >= 1 and <= 6) baseStats[id - 1] += value;
             else Add(id, value);
         }
+        // LC_SeasonTalent's property overview reads the selected plan's target-level effect once.
+        // Base stats 1..6 must feed conversion below; other attrs enter StatCalculator as raw contributions (inferred).
+        foreach (var (id, value) in character.TalentAttributes?.Invoke(session) ?? []) AddEligible(id, value);
+        var providers = layer.Handlers; // the layer's own snapshot: its Providers are indexed by it
+        for (int i = 0; i < providers.Length; i++)
+            foreach (var (id, value) in layer.Providers[i] ?? providers[i](session)) AddEligible(id, value);
+        // (inferred) STR..LUK from a buff count like gear's toward the conversions below (owner's decision 2.11).
+        foreach (var buff in session.Buffs)
+            foreach (var (id, v) in buff.Changes) AddEligible(id, v);
+        for (int i = 0; i < 6; i++) Add(i + 1, baseStats[i]);
+        foreach (var (id, v) in layer.Rows) Add(id, v);
+        bool ranged = data.Row("JobConfig", p.Career) is { } job && GameData.Int(job, "_iDistanceType") == 2;
+        for (int stat = 1; stat <= 6; stat++)
+        {
+            if (data.Row("AttributeConversionConfig", stat) is not { } conversion) continue;
+            foreach (var (id, perPoint) in GameData.Pairs(conversion, ranged ? "_kAttribute2" : "_kAttribute1")) Add(id, perPoint * Math.Max(0, baseStats[stat - 1]));
+        }
+    }
+
+    /// <summary>
+    /// What buffs do not change: the raw partial sums and the six STR..LUK conversion inputs (allocated stats and every
+    /// eligible contribution) of gear, enchants, stunts, grids, cards and worn echoes; the output of each base attribute
+    /// provider by its position in <see cref="CharacterService.ExtraAttributes"/> (null for a volatile one,
+    /// <see cref="CharacterService.VolatileAttributeProviders"/>); the level and job rows, which go straight to raw after
+    /// STR..LUK and never fed the conversions.
+    /// </summary>
+    private sealed class BaseContributions
+    {
+        internal Dictionary<int, double> Raw { get; } = [];
+        internal double[] Eligible { get; } = new double[6];
+        internal required System.Collections.Immutable.ImmutableArray<Func<GameSession, IEnumerable<(long Id, double Value)>>> Handlers { get; init; }
+        internal required (long Id, double Value)[]?[] Providers { get; init; }
+        internal List<(long Id, double Value)> Rows { get; } = [];
+
+        internal void Add(long id, double value) => Raw[(int)id] = Raw.GetValueOrDefault((int)id) + value;
+
+        internal void AddEligible(long id, double value)
+        {
+            if (id is >= 1 and <= 6) Eligible[id - 1] += value;
+            else Add(id, value);
+        }
+    }
+
+    private BaseContributions BuildBase(GameSession session, RoleProgress p)
+    {
+        var inv = character.Inventory;
+        var handlers = character.ExtraAttributes.Handlers;
+        var b = new BaseContributions { Handlers = handlers, Providers = new (long, double)[]?[handlers.Length] };
+        for (int i = 0; i < 6; i++) b.Eligible[i] = p.Stats[i];
+        AddGear(session, b);
         // Grid levels: StrengthenTable / RefiningTable _kAttr are totals at a level, counted for a
         // worn grid (inferred; a two-handed weapon wears grid 2 too); resonance (§5) adds the reached
         // Strengthen/RefiningEffectTable row's _kEffect.
@@ -252,69 +298,57 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
             };
             foreach (var row in equipRows)
                 if (row is { } r)
-                    foreach (var (id, v) in GameData.Pairs(r, "_kAttr")) Add(id, v);
+                    foreach (var (id, v) in GameData.Pairs(r, "_kAttr")) b.Add(id, v);
         }
         foreach (var table in new[] { "StrengthenEffectTable", "RefiningEffectTable" })
             if (inv.ResonanceRow(session, table) is { } effect)
-                foreach (var (id, v) in GameData.Pairs(effect, "_kEffect")) Add(id, v);
+                foreach (var (id, v) in GameData.Pairs(effect, "_kEffect")) b.Add(id, v);
+        AddCards(session, b);
+        // The active Soul Echo plan contributes raw attributes; applying the shared final-stat
+        // pipeline is inferred because the original server aggregation order is not captured.
+        foreach (var emblem in EmblemService.Worn(session))
+            foreach (var (id, value) in EmblemService.Attributes(emblem, data)) b.AddEligible(id, value);
+        for (int i = 0; i < handlers.Length; i++)
+            if (!character.VolatileAttributeProviders.ContainsKey(handlers[i])) b.Providers[i] = [.. handlers[i](session)];
+        if (BaseRow(p.Career, p.Level) is { } flat) b.Rows.AddRange(GameData.Pairs(flat, "_kAttri"));
+        foreach (var (id, v) in data.JobAttributes(p.Career)) b.Rows.Add((id, v));
+        return b;
+    }
+
+    /// <summary>Worn gear: base attributes and affixes, enchants (per instance; base stats also feed their derived
+    /// conversions) and the stunts' flat attributes.</summary>
+    private void AddGear(GameSession session, BaseContributions b)
+    {
+        var inv = character.Inventory;
+        foreach (var item in CharacterInventoryService.Equipped(session))
+        {
+            if (inv.EquipRow(item.Entry) is not { } equip) continue;
+            foreach (var (id, v) in CharacterInventoryService.BaseAttributes(item, equip).Concat(EquipmentAffixes.Entries(item)))
+                b.AddEligible(id, v);
+            foreach (var (enchantId, enchant) in item.Enchantments)
+                foreach (var (id, v) in enchant.Attr.Select(a => (a.Key, (double)a.Value))
+                    .Concat(EnchantService.SkillAttributes(session, enchantId, data).Select(a => (a.Id, a.Value))))
+                    b.AddEligible(id, v);
+        }
+        foreach (var (id, value) in EquipmentStunts.FlatAttributes(session, data)) b.AddEligible(id, value);
+    }
+
+    /// <summary>Active cards: their basic attributes and their upgrade row's.</summary>
+    private void AddCards(GameSession session, BaseContributions b)
+    {
+        var inv = character.Inventory;
         foreach (var card in EquipmentStunts.ActiveCards(session, data))
         {
             int tier = (int)(card.Attrs?.GetValueOrDefault(CharacterInventoryService.AttrCardStar) ?? 0);
             int level = (int)(card.Attrs?.GetValueOrDefault(CharacterInventoryService.AttrCardLevel) ?? 0);
             if (inv.CardRow(card.Entry, tier) is not { } cardRow) continue;
-            foreach (var (id, v) in GameData.Pairs(cardRow, "_kBasicAttribute"))
-            {
-                if (id is >= 1 and <= 6) baseStats[id - 1] += v;
-                else Add(id, v);
-            }
+            foreach (var (id, v) in GameData.Pairs(cardRow, "_kBasicAttribute")) b.AddEligible(id, v);
             if (data.Row("ItemConfig", card.Entry) is { } itemRow)
             {
                 long part = GameData.Int(itemRow, "_iCardPart"), quality = GameData.Int(itemRow, "_iQuality");
                 if (inv.CardUpgradeRow(level, part, quality) is { } upgrade)
-                    foreach (var (id, v) in GameData.Pairs(upgrade, "_iAttr"))
-                    {
-                        if (id is >= 1 and <= 6) baseStats[id - 1] += v;
-                        else Add(id, v);
-                    }
+                    foreach (var (id, v) in GameData.Pairs(upgrade, "_iAttr")) b.AddEligible(id, v);
             }
-        }
-        // The active Soul Echo plan contributes raw attributes; applying the shared final-stat
-        // pipeline is inferred because the original server aggregation order is not captured.
-        foreach (var emblem in EmblemService.Worn(session))
-            foreach (var (id, value) in EmblemService.Attributes(emblem, data))
-            {
-                if (id is >= 1 and <= 6) baseStats[id - 1] += value;
-                else Add(id, value);
-            }
-        // LC_SeasonTalent's property overview reads the selected plan's target-level effect once.
-        // Base stats 1..6 must feed conversion below; other attrs enter StatCalculator as raw contributions (inferred).
-        foreach (var (id, value) in character.TalentAttributes?.Invoke(session) ?? [])
-        {
-            if (id is >= 1 and <= 6) baseStats[id - 1] += value;
-            else Add(id, value);
-        }
-        foreach (var provider in character.ExtraAttributes.Handlers)
-            foreach (var (id, value) in provider(session))
-            {
-                if (id is >= 1 and <= 6) baseStats[id - 1] += value;
-                else Add(id, value);
-            }
-        // (inferred) STR..LUK from a buff count like gear's toward the conversions below (owner's decision 2.11).
-        foreach (var buff in session.Buffs)
-            foreach (var (id, v) in buff.Changes)
-            {
-                if (id is >= 1 and <= 6) baseStats[id - 1] += v;
-                else Add(id, v);
-            }
-        for (int i = 0; i < 6; i++) Add(i + 1, baseStats[i]);
-        if (BaseRow(p.Career, p.Level) is { } flat)
-            foreach (var (id, v) in GameData.Pairs(flat, "_kAttri")) Add(id, v);
-        foreach (var (id, v) in data.JobAttributes(p.Career)) Add(id, v);
-        bool ranged = data.Row("JobConfig", p.Career) is { } job && GameData.Int(job, "_iDistanceType") == 2;
-        for (int stat = 1; stat <= 6; stat++)
-        {
-            if (data.Row("AttributeConversionConfig", stat) is not { } conversion) continue;
-            foreach (var (id, perPoint) in GameData.Pairs(conversion, ranged ? "_kAttribute2" : "_kAttribute1")) Add(id, perPoint * Math.Max(0, baseStats[stat - 1]));
         }
     }
 
@@ -340,6 +374,10 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
     /// <summary>Stats changed outside this service (buffs): the window, HP bars and the AOI.</summary>
     public Task RefreshStatsAsync(GameSession session) => SendStatsAsync(session);
 
+    /// <summary><see cref="RefreshStatsAsync"/> after a change of buffs only: the sheet is built again, but the base layer
+    /// (gear, cards, echoes, the base providers) is kept while its inputs are unchanged.</summary>
+    public Task RefreshBuffStatsAsync(GameSession session) => SendStatsAsync(session, keepBase: true);
+
     /// <summary>
     /// EAttrModType.EAttrModTypeBase in 31008 attrModTypes: the client (LC_DAL_PlayerInfo._changeProperty) then floats
     /// each changed attribute ("HP 37" with an up arrow, UI_Sys_Main_PowerChangeWidget). It shows the popups only for
@@ -348,10 +386,10 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
     private const int AttrModTypeBase = 0;
 
     /// <param name="showChange">Base level up or committed stat points: the client floats the attribute changes.</param>
-    internal async Task SendStatsAsync(GameSession session, bool showChange = false)
+    internal async Task SendStatsAsync(GameSession session, bool showChange = false, bool keepBase = false)
     {
         var oldIds = session.EntityProperties.Select(p => (int)p.Id).ToHashSet();
-        var stats = RefreshSheet(session);
+        var stats = RefreshSheet(session, keepBase);
         var all = new AllProperty { EntityID = session.Role!.Id };
         foreach (var id in PropertyIds(stats).Union(oldIds).Union(session.Profile.SentPropertyIds).Order())
         {

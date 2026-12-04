@@ -558,7 +558,7 @@ public static class EconomyLedgerReader
 
         private static EconomyReason ExpectedEconomicReason(string? command, EconomyLegKind kind) => command switch
         {
-            "monster-kill" when kind == EconomyLegKind.Source => EconomyReason.MonsterDrop,
+            "monster-kill" or EconomyMutation.FieldCheckpoint when kind == EconomyLegKind.Source => EconomyReason.MonsterDrop,
             "gather-yield" when kind == EconomyLegKind.Source => EconomyReason.GatherYield,
             "gather-yield" when kind == EconomyLegKind.Sink => EconomyReason.LifeCost,
             "tower-reward" when kind == EconomyLegKind.Source => EconomyReason.ActivityReward,
@@ -1029,6 +1029,9 @@ public static class EconomyLedgerReader
             "gather-yield" => 5 + (library ? 1 : 0) + (followup ? 1 : 0),
             "dungeon-reward" => 4 + (bParts.ContainsKey("auction_order") ? 1 : 0) +
                 (library ? 1 : 0) + (followup ? 1 : 0),
+            // One child per written part (item delta, progress, then each optional blob); one role only.
+            EconomyMutation.FieldCheckpoint => b.TryGetProperty("participants", out _) || a.TryGetProperty("participants", out _)
+                ? -1 : bParts.Count,
             _ => childReceipts.Length
         };
         bool creditedKill = commandKind == "monster-kill" && childReceipts.Length > 2 &&
@@ -1097,6 +1100,7 @@ public static class EconomyLedgerReader
         string[] allowed = commandKind switch
         {
             "monster-kill" => ["inventory", "progress", "library", "task_followup", "tower", "tasks", "wild_afk", "area_concur", "life_restrict"],
+            EconomyMutation.FieldCheckpoint => [.. required, .. Accounts.Persistence.EconomyTransactionPlan.FieldCheckpointColumns],
             "cd13e/daily-reset" => [.. required, "wild_afk"],
             "gather-yield" => [.. required, "library", "task_followup"],
             "dungeon-reward" => [.. required, "auction_order", "library", "task_followup"],
@@ -1312,10 +1316,10 @@ public static class EconomyLedgerReader
             root.GetProperty("EffectiveUtcMs").GetInt64() != effective ||
             !IntentOutcomeMatches(root, outcome))
             throw new InvalidDataException("Canonical intent differs from committed receipt fields or outcome.");
-        if (EconomyMutation.IsProgressionKind(command) &&
+        if ((EconomyMutation.IsProgressionKind(command) || command == EconomyMutation.FieldCheckpoint) &&
             (!root.TryGetProperty("PlanFingerprint", out var planHash) || planHash.GetString() is not { Length: 64 } hashValue ||
              !hashValue.All(c => c is >= '0' and <= '9' or >= 'A' and <= 'F')))
-            throw new InvalidDataException("C/D 13c receipt lacks its frozen plan fingerprint.");
+            throw new InvalidDataException("Receipt lacks its frozen plan fingerprint.");
         var costs = root.GetProperty("Costs").Deserialize<EconomyQuantity[]>()
             ?? throw new InvalidDataException("Intent costs are absent.");
         var goods = root.GetProperty("Goods").Deserialize<EconomyQuantity[]>()
@@ -1339,6 +1343,13 @@ public static class EconomyLedgerReader
         if (evidence is not null)
         {
             EconomyMutation.ValidateRewardEvidence(evidence, goods);
+            if (command == EconomyMutation.FieldCheckpoint)
+                try
+                {
+                    EconomyMutation.ValidateFieldCheckpoint(root.GetProperty("SourceKey").GetString() ?? "",
+                        root.GetProperty("ActorRoleId").GetInt64(), evidence);
+                }
+                catch (ArgumentException error) { throw new InvalidDataException(error.Message, error); }
             if (command == "world-revive" && goods.Length != 0 ||
                 command != "world-revive" && !EconomyMutation.IsOwnedExchangeCommand(command) && costs.Length != 0)
                 throw new InvalidDataException("Reward command has unsupported cost or goods amounts.");

@@ -17,8 +17,10 @@ public sealed partial class AuctionService
             if (row.Reserve > row.Price) attachments.Add(new(row.Currency, row.Reserve - row.Price));
             int template = row.Type == AuctionType.Dungeon ? 1053 : row.Auto && row.Reserve > row.Price ? 1045 : 1042;
             if (row.Type == AuctionType.Dungeon)
+                // LC_DAL_Mail._decodeGetDungeonAuction (1053) reads two integers: a FunctionConfig id (${1}) and the
+                // won item (${2}). Text arrived as intParam nil and the letter never showed (in-game 2026-12-03).
                 mail.QueueTemplateLocked(winner, $"auction:{row.Id}:award", template, attachments, tx,
-                    SourceName(row), data.ItemName(row.Entry));
+                    DungeonLetterFunction, row.Entry);
             else
                 // LC_DAL_Mail._decodeGetAuction reads four integers: price, currency item (its icon), auction tab
                 // (AuctionTabConfig name) and the won item (its name). Strings arrived as 0: a Lua error per letter.
@@ -52,14 +54,8 @@ public sealed partial class AuctionService
             store.EnlistBonus(dividendRoles[i], key, amount, row.GuildId, tx);
             string dividendKey = $"auction:{row.Id}:dividend:{dividendRoles[i]}";
             var payout = new[] { new MailService.Attachment(row.Currency, amount) };
-            if (row.Type is AuctionType.World or AuctionType.Act)
-                // LC_DAL_Mail._decodeGetDungeonAuctionBonus (1054) names FunctionConfig param 1: 402 "World
-                // Auction" for World rows, 4 "Auction" for Event rows (no Event function exists).
-                mail.QueueTemplateLocked(dividendRoles[i], dividendKey, 1054, payout, tx,
-                    row.Type == AuctionType.World ? 402 : 4);
-            else
-                mail.QueueTemplateLocked(dividendRoles[i], dividendKey,
-                    row.Type == AuctionType.Guild ? 1100 : 1054, payout, tx, SourceName(row));
+            var (template, source) = DividendLetter(row);
+            mail.QueueTemplateLocked(dividendRoles[i], dividendKey, template, payout, tx, source);
         }
     }
 
@@ -80,15 +76,55 @@ public sealed partial class AuctionService
     {
         string key = $"auction:{row.Id}:outbid:{row.Revision}:{role}";
         if (row.Type == AuctionType.Dungeon)
+            // LC_DAL_Mail._decodeReturnDungeonAuction (1055) reads a FunctionConfig id and the item id, both integers.
             mail.QueueTemplateLocked(role, key, 1055, [new MailService.Attachment(row.Currency, reserve)], tx,
-                SourceName(row), data.ItemName(row.Entry));
+                DungeonLetterFunction, row.Entry);
         else
             mail.QueueTemplateLocked(role, key, 1041, [new MailService.Attachment(row.Currency, reserve)], tx,
                 row.Entry, (int)row.Type);
     }
 
-    private string SourceName(AuctionStore.Item row) => data.Row("AuctionTabConfig", row.SrcType) is { } tab
-        ? data.TextOf(tab, "_iName") : row.Type.ToString();
+    /// <summary>The FunctionConfig id the dungeon letters (1053-1055) name as ${1}. (inferred) 401 "Instance Auction":
+    /// a lot does not keep which realm it came from, so the realm's own function (61/62) cannot be named.</summary>
+    internal const int DungeonLetterFunction = DungeonFunction;
+
+    /// <summary>
+    /// A dividend letter and the one integer its decoder reads:
+    /// - 1054 (LC_DAL_Mail._decodeGetDungeonAuctionBonus) names a FunctionConfig row: 402 "World Auction" for World rows,
+    ///   4 "Auction" for Event rows (no Event function exists), <see cref="DungeonLetterFunction"/> for dungeon rows;
+    /// - 1100 (LC_DAL_Mail._decodeAuctionDividend) names a daily activity, which
+    ///   Lua_CFG_AuctionTabConfig.GetAuctionIdByActivity turns into the name of the tab whose _kDailyActivity holds it:
+    ///   the lot's own tab, by its first activity.
+    /// </summary>
+    private (int Template, long Source) DividendLetter(AuctionStore.Item row) =>
+        FunctionLetter(row.Type) ?? (1100, TabActivity(row));
+
+    private static (int Template, long Source)? FunctionLetter(AuctionType type) => type switch
+    {
+        AuctionType.World => (1054, WorldFunction),
+        AuctionType.Act => (1054, Function),
+        AuctionType.Dungeon => (1054, DungeonLetterFunction),
+        _ => null,
+    };
+
+    private long TabActivity(AuctionStore.Item row) =>
+        Data.Config.AuctionTabConfig.Get(data, row.SrcType)?.DailyActivity.FirstOrDefault() ?? 0;
+
+    /// <summary>
+    /// The dividend letter of a bonus claim, from its key "type:lot id" (<see cref="SettleLetters"/>): the type alone
+    /// names a 1054 function; a guild or territory lot is read (off the loop) for its tab. Null for a key of no known
+    /// type. A lot no longer kept leaves 1100 without an activity, so the letter names no tab (inferred).
+    /// </summary>
+    private async Task<(int Template, long Source)?> BonusLetterAsync(string key)
+    {
+        int separator = key.IndexOf(':');
+        if (separator <= 0 || !Enum.TryParse<AuctionType>(key.AsSpan(0, separator), ignoreCase: true, out var type)
+            || !long.TryParse(key.AsSpan(separator + 1), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out long id))
+            return null;
+        if (FunctionLetter(type) is { } letter) return letter;
+        return (1100, await store.GetAsync(id) is { } lot ? TabActivity(lot) : 0);
+    }
 
     /// <summary>Commit award, surplus refund, personal history and bonus ledger with the terminal row.</summary>
     // (inferred) A guild-sourced World lot keeps its guild's rule: leaving the guild before settlement forfeits.
@@ -243,6 +279,7 @@ public sealed partial class AuctionService
         {
             try
             {
+                var keyed = await BonusLetterAsync(req.SrcTypeGroupKey ?? "");
                 using (var scope = await EnterSessionAuctionAsync(s, "auction/bonus-claim", role => RoleKeys([role])))
                 {
                     var bonus = store.Bonuses(s.Role.Id).FirstOrDefault(b => b.Key == req.SrcTypeGroupKey);
@@ -251,10 +288,10 @@ public sealed partial class AuctionService
                     {
                         var transaction = roles.NewTransaction();
                         store.EnlistBonusClaim(s.Role.Id, bonus.Key, transaction);
-                        mail.QueueTemplateLocked(s.Role.Id, $"auction:bonus:{bonus.Key}:{s.Role.Id}",
-                            bonus.Guild == 0 ? 1054 : 1100,
+                        var (template, source) = keyed ?? (bonus.Guild == 0 ? (1054, DungeonLetterFunction) : (1100, 0L));
+                        mail.QueueTemplateLocked(s.Role.Id, $"auction:bonus:{bonus.Key}:{s.Role.Id}", template,
                             [new MailService.Attachment((int)(Data.Config.PublicParams.Of(data).AUCTIONCURRENCY ?? 1), bonus.Amount)], transaction,
-                            bonus.Guild == 0 ? "Dungeon" : "Guild");
+                            source);
                         transaction.WithEscrowEconomy(AuctionIntent("auction/bonus-claim", s.Role.Id, s.Account ?? "",
                                 $"auction/bonus/{s.Role.Id}/{bonus.Key}/claim")
                             .Evidence(new { bonus.Key, bonus.Amount, bonus.Guild, Currency = (Data.Config.PublicParams.Of(data).AUCTIONCURRENCY ?? 1) }));

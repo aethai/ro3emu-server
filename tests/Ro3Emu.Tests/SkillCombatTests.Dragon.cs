@@ -61,6 +61,33 @@ public sealed partial class SkillCombatTests
         Assert.True(Waiting());
     }
 
+    [ClientDataFact] // Return of the Demon King: floors show and carry over to the next Dragon Form; no roll while Rift Impact is ready
+    public async Task DemonKingFloorsCarryOverAndWaitForRiftImpactCooldown()
+    {
+        const int Floors = 1133301;
+        await using var alice = await InWorld("Alice");
+        var (bot, a, dummy) = await ReadyAsync(alice, 1400, 11303, 1130301);
+        await Teach("alice", 11302); await Teach("alice", 11301);
+        a.GmCombat |= GmCombatSwitches.Unlimited;
+        await HoldResonanceAsync(a, BlueMark);
+        int Piles() => a.Buffs.FirstOrDefault(b => b.ConfigId == Floors && b.ExpireMs > Loop.NowMs)?.PileCount ?? 0;
+        await CastAgainAsync(bot, a, 1130301, null);
+        Assert.True(SpinWait.SpinUntil(() => Has(a, DragonTransformation), Wait));
+        await CastAgainAsync(bot, a, 1130201, dummy); // Rift Impact is ready: a floor, but the form keeps its reset
+        Assert.True(SpinWait.SpinUntil(() => Piles() == 1, Wait));
+        Assert.False(Has(a, 1133401));
+        // A new Dragon Form keeps the floor.
+        await Loop.InvokeAsync(async () =>
+        {
+            foreach (var form in a.Buffs.Where(b => b.ConfigId == DragonTransformation).ToArray()) await _app.Services.GetRequiredService<BuffService>().RemoveAsync(a, form);
+        });
+        await CastAgainAsync(bot, a, 1130301, null);
+        Assert.True(SpinWait.SpinUntil(() => Has(a, DragonTransformation), Wait));
+        Assert.Equal(1, Piles());
+        await CastAgainAsync(bot, a, 1130201, dummy, waitingGroup: 11301); // sure procs: the reset spends the floors
+        Assert.True(SpinWait.SpinUntil(() => Has(a, 1133401) && Piles() == 0, Wait));
+    }
+
     [ClientDataFact] // Beat Bounce: Sonic Burst gives a Note Mark, Enhance hits stack it to five and the next Enhance is Ultimate
     public async Task NoteMarksTurnTheNextEnhanceUltimate()
     {

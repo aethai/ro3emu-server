@@ -45,8 +45,10 @@ public sealed partial class GuildWartimeService(GuildService guilds, AwardServic
     private Task PushBase(GuildStore.State g, GuildBaseInfoChangeNtf change) => guilds.PushBase(g, change);
     private ReservationKey[] OwnGuildKeys(GameSession s) => guilds.OwnGuildKeys(s);
     private Task RunGuildAsync(GameSession? actor, IEnumerable<long> guildIds, IEnumerable<long> roleIds, Func<Task> command,
-        bool maintenance = false, bool disband = false, bool characterGate = false) =>
-        guilds.RunGuildAsync(actor, guildIds, roleIds, command, maintenance, disband, characterGate);
+        bool maintenance = false, bool disband = false, bool characterGate = false) => characterGate
+        // Stage C3 barrier: a paid guild action rewrites the actor's progress; field kills are written first.
+        ? FieldGainsService.WithHoldAsync(actor!, () => guilds.RunGuildAsync(actor, guildIds, roleIds, command, maintenance, disband, true))
+        : guilds.RunGuildAsync(actor, guildIds, roleIds, command, maintenance, disband, false);
     private Task<bool> SaveGuildAsync(GuildStore.State guild, IEnumerable<long>? removed = null, EconomyEnvelope? economy = null) =>
         guilds.SaveGuildAsync(guild, removed, economy);
     private Task SavePersonalAsync(GameSession session, DBRoleGuildInfo view) => guilds.SavePersonalAsync(session, view);

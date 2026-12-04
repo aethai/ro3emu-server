@@ -67,6 +67,10 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   value in 1/10000 (0 to 10000), the way that row holds them, e.g. `Ro3Emu__PetCampAttributes__2__1011=1500`. A faction
   left out keeps the client's row. The login sends the lists to the client hook (needs the patched client of this
   release), so the pet panels show the bonus the server applies.
+- **Outbound compression:** the gates deflate what they send at zlib's fastest level, which costs about 17% less
+  server CPU than `Optimal` for about 16% more outbound traffic (measured with 60 fighters). On a host that
+  pays for its traffic, `Ro3Emu__OutboundCompression=Optimal` (or `SmallestSize`) trades that CPU back for bandwidth.
+  The setting takes the names `Fastest` (the default), `Optimal`, `SmallestSize` and `NoCompression`, not zlib's numbers.
 - **Backups:** the database is backed up to `data/backups/` at start and every 6 hours (newest 20 kept). All but the
   newest two are gzip-compressed (`.db.gz`, about a quarter of the size); `Ro3Emu.Server --restore-backup` takes either
   kind. `Ro3Emu__Backup__Keep`, `Ro3Emu__Backup__IntervalHours` and `Ro3Emu__Backup__Uncompressed` (or `Backup` under

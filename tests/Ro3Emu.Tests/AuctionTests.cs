@@ -427,7 +427,10 @@ public sealed partial class AuctionTests : AuctionTestsHost
         await Service<AuctionService>().ProcessPrebuysAsync(); // pauses the reservation, so the lot ends
         await Service<AuctionService>().ProcessPrebuysAsync(); // and refunds it, with nothing left to bid on
         Assert.Empty(Service<AuctionStore>().Prebuys());
-        Assert.Contains(Mailbox(bob).Letters, m => m.TemplateId == 1040 && m.Attachments.Sum(a => (long)a.Count) == 900);
+        var refund = Assert.Single(Mailbox(bob).Letters, m => m.TemplateId == 1040 && m.Attachments.Sum(a => (long)a.Count) == 900);
+        // LC_DAL_Mail._decodeCancelAuction reads one integer: the ItemConfig id of the lot.
+        var refunded = Assert.Single(LanguageData.Parser.ParseFrom(refund.ContentParams!).Param);
+        Assert.Equal((LanguageParamType.Int, (long)row.Entry), (refunded.Tp, refunded.IntParam));
         Assert.True(Service<AuctionStore>().Get(row.Id)!.End <= clock.GetUtcNow().ToUnixTimeSeconds());
     }
 

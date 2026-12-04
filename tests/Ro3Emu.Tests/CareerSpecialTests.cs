@@ -280,6 +280,43 @@ public sealed class CareerSpecialTests : IAsyncLifetime
         Assert.Equal(walking, await SpeedAsync());
     }
 
+    // The riding buffs stand while riding, with the server's day only as a bound: they reach the client with no time, and the
+    // Warg Strike mode the bind buff 1331001 selects ([0,13312,15,1,1]) shows no countdown on its slot (it counted 86400 s down).
+    [ClientDataFact]
+    public async Task RidingTheWolfSendsItsBuffsWithNoTimeAndWargStrikeNoCountdown()
+    {
+        const int WargStrikeGroup = 13312, MountBuff = 1331001, FangBuff = 1331201;
+        await using var a = await InWorld("Alice");
+        await Become("alice", 3400, 99, 13310, 13311, WargStrikeGroup);
+        var loop = _app.Services.GetRequiredService<GameLoop>();
+        await loop.InvokeAsync(async () =>
+        {
+            var alice = Session("alice");
+            using (await CharacterService.Lock(alice)) alice.Progress!.SkillBar[1] = WargStrikeGroup;
+        });
+        await RideAsync(a, Wolf);
+
+        var sent = await Next(a, BuffService.BuffUpdate, BuffUpdateNotify.Parser, n => n.Buffs.Any(b => b.ConfigId == MountBuff));
+        var mount = sent.Buffs.Single(b => b.ConfigId == MountBuff);
+        Assert.Equal((0L, 0L), (mount.ExpireTime, (long)mount.Duration));
+        var fang = (await Next(a, BuffService.BuffUpdate, BuffUpdateNotify.Parser, n => n.Buffs.Any(b => b.ConfigId == FangBuff)))
+            .Buffs.Single(b => b.ConfigId == FangBuff);
+        Assert.Equal((0L, 0L), (fang.ExpireTime, (long)fang.Duration));
+
+        var slot = await loop.InvokeAsync(() =>
+        {
+            var alice = Session("alice");
+            Assert.All(alice.Buffs.Where(b => b.ConfigId is MountBuff or FangBuff), b => Assert.True(b.UntilSpent));
+            return Task.FromResult(_app.Services.GetRequiredService<SkillService>().Shown(alice).SkillWheel.WhellSkills[1]);
+        });
+        Assert.Equal(1, slot.Mode); // the mounted row
+        Assert.Equal(WargStrikeGroup, Ro3Emu.Server.Data.Config.SkillConfig.Get(_app.Services.GetRequiredService<GameData>(), slot.SkillConfigId)!.Value.SkillId);
+        Assert.Equal(0L, slot.HighlightEndTimeMs);
+
+        Assert.Equal(0, await CancelAsync(a, Wolf));
+        Assert.DoesNotContain(MountBuff, await BuffsAsync());
+    }
+
     // JobAttackConfig 3400 on 1500400: "Normal Attack becomes [Warg Strike]". The client reads its normal attack from the
     // wheel (the bar's slot and atkSkillId), and only the skill window looks the mount up by itself.
     [ClientDataFact]

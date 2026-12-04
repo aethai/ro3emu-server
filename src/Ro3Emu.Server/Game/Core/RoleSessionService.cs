@@ -78,6 +78,15 @@ public sealed partial class RoleSessionService(
                 await patience.WaitAsync();
             }
         }
+        // Stage C3: field kills applied in memory are written before anything of the role is let go. The character gate is
+        // taken directly: the attachment is already cancelled, and the handover's cleanup capability covers the write.
+        await Step("field-checkpoint", async () =>
+        {
+            if (session.FieldGains is not { Dirty: true, Abandoned: false } gains) return;
+            await session.StateLock.WaitAsync();
+            try { await gains.FlushLockedAsync(); }
+            finally { session.StateLock.Release(); }
+        });
         // Read before leaving the scene, written after the position: the position barrier goes first.
         byte[]? offlineBuffs = session.OfflineBuffsLoaded ? buffs.OfflineState(session) : null;
         session.OfflineBuffsLoaded = false;
@@ -94,6 +103,8 @@ public sealed partial class RoleSessionService(
             if (offlineBuffs != null && snapshotRole is { } kept) roles.SaveOfflineBuffs(kept, offlineBuffs);
         });
         if (snapshotRole is { } released) roles.ReleaseLoginSnapshot(released);
+        // Abandoned field gains (a failed checkpoint) are never written; the role has left, so its writes are admitted again.
+        if (session.FieldGains is { Abandoned: true } abandoned) { roles.FieldGainsDirty(abandoned.RoleId, null); session.FieldGains = null; }
         if (failures.Count != 0) throw new AggregateException("Essential role cleanup failed.", failures);
     }
 
@@ -446,6 +457,8 @@ public sealed partial class RoleSessionService(
                 await session.SendGameAsync(MsgId.SaveSetting, new SaveSettingResp { Result = ErrorCodes.Parameter });
                 return;
             }
+            // Stage C3: a Bonus Time preference is saved with its reconciliation; field kills in memory are written first.
+            using var fieldHold = req.Type.Contains(SettingType.WildAfk) ? await FieldGainsService.HoldAsync(session) : null;
             MergeSettings(stored, wire);
             bool repaired = RepairClassicMovement(stored);
             if (req.Type.Contains(SettingType.WildAfk) && stored.WildAFKInfo != null)

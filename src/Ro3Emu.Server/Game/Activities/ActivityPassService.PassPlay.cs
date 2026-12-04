@@ -336,7 +336,9 @@ public sealed partial class ActivityPassService
         {
             // Progress alone is kept on the session and saved with the next commit; every tenth change is saved now,
             // as a plain role blob like the activity calendar: it moves no asset, so it has no economy receipt.
-            if (!dirty) return;
+            if (!dirty || session.FieldGains is { Abandoned: true }) return;
+            // Stage C3.3: the role's field checkpoint already writes this part; it takes the change with it.
+            if (session.FieldGains?.Parts.ContainsKey("activity_runtime") == true) { session.Activities.ActivityRuntime = runtime; return; }
             if (++play.Unsaved < 10) { session.Activities.ActivityRuntime = runtime; return; }
             play.Unsaved = 0;
             play.Sequence++;
@@ -346,6 +348,9 @@ public sealed partial class ActivityPassService
             foreach (var notice in notices) await GmCommands.ReplyAsync(session, notice);
             return;
         }
+        if (kills > 0 && dungeons == 0 && mvps == 0 && quest == 0 && livenessGained == 0 && challengeExp == 0 && notices.Count == 0
+            && grants is [{ Entry: PassExpCurrency, Count: > 0 } passExp] && await TryDeferPassExpAsync(session, runtime, passExp.Count))
+            return;
         play.Unsaved = 0;
         play.Sequence++;
         // The Pass EXP of a kill alone waits with the kill's own held bag sync (KillBagSync, #708).
@@ -359,6 +364,54 @@ public sealed partial class ActivityPassService
         if (result != 0) { _log.LogWarning("Pass progress for role {Role} not saved: {Result}", role, result); return; }
         if (grants.Count > 0) await ReconcilePassAsync(session);
         foreach (var notice in notices) await GmCommands.ReplyAsync(session, notice);
+    }
+
+    /// <summary>
+    /// Stage C3.3: a kill's Pass EXP and nothing else joins the role's open field journal when it only moves pass levels
+    /// in place (no reset, activation, cost or pass reaching its last level, whose follow-ups are written elsewhere).
+    /// The gate is released before the caller falls back to its own commit.
+    /// </summary>
+    private async Task<bool> TryDeferPassExpAsync(GameSession session, ActivityRuntimeState runtime, int exp)
+    {
+        if (_character.FieldCheckpoints is not { } checkpoints || session.FieldGains is not { Dirty: true }) return false;
+        bool deferred;
+        using (await CharacterService.LockAsync(session, flush: false))
+        {
+            AwardGrant[] grants = [new(PassExpCurrency, exp)];
+            if (session.Progress == null || session.Activities.NewActivities == null || !PassFoldIsPlain(session, grants)) return false;
+            var next = session.Activities.NewActivities.Clone();
+            FoldPassLevels(session, next, runtime, grants);
+            deferred = checkpoints.TryDeferPassExp(session, PassExpCurrency, exp, () =>
+            {
+                session.Progress.Currency[PassExpCurrency] = checked(session.Progress.Currency.GetValueOrDefault(PassExpCurrency) + exp);
+                session.Activities.NewActivities = next;
+                session.Activities.ActivityRuntime = runtime;
+            });
+        }
+        if (!deferred) return false;
+        if (_character.KillBags?.Defer(session) != true) await _character.SyncItemsAsync(session); // the 132 balance
+        // The floating reward the award path shows for it (31322, manifest type 1).
+        var notice = new Romsg.GetRewardNotify { TargetUid = session.Role?.Id ?? 0, RewardType = { 1 } };
+        notice.Rewards.Add(_character.ItemInfo(new Accounts.InvItem { Entry = PassExpCurrency, Stack = exp }));
+        await session.SendGameAsync(CharacterService.GetRewardNotify, notice);
+        await _activities.SyncAsync(session);
+        return true;
+    }
+
+    /// <summary>Whether a grant's pass EXP only moves pass levels in place (FoldPassLevels writes nothing elsewhere).</summary>
+    private bool PassFoldIsPlain(GameSession session, IReadOnlyList<AwardGrant> grants)
+    {
+        foreach (long activityId in PassIds)
+        {
+            if (PassConfig(activityId) is not { } config) continue;
+            var pass = new Data.Config.BattlePassConfig(config);
+            long granted = grants.Where(g => g.Entry == pass.ExpCurrencyId).Sum(g => (long)g.Count);
+            if (granted <= 0 || PlanPassLevel(session, activityId, granted) is not { } plan) continue;
+            int max = checked((int)pass.MaxLevel);
+            int level = session.Activities.NewActivities!.ActivityInfo[activityId].ActivityParam.BattlePass.Level;
+            if (plan.Reset || plan.Activate || plan.Costs.Length > 0 || plan.Level >= max && level < max) return false;
+        }
+        return true;
     }
 
     private IEnumerable<AwardGrant> OverflowChest(GameSession session, long passId)

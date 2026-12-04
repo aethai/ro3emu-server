@@ -10,6 +10,11 @@ public sealed record RewardSourceId(string Realm, string Run, string Generation)
 {
     internal static readonly string ProcessRun = Guid.NewGuid().ToString("N");
     public string Key => $"kill/{Realm}/{Run}/{Generation}";
+
+    /// <summary>The natural source of a role's field-kill checkpoint (EconomyMutation.FieldCheckpoint): the process run makes a
+    /// key no later run can repeat, so ReceiptExpiry may delete it whole.</summary>
+    internal static string FieldCheckpointKey(long role, long sequence) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{Economy.EconomyMutation.FieldCheckpoint}/{role}/{ProcessRun}/{sequence}");
 }
 
 /// <summary>One frozen natural reward source. Completion belongs to the economic receipt, not its packets.</summary>
@@ -23,6 +28,12 @@ public sealed class RewardSettlement(string sourceKey, string commandKind, bool 
     public bool Committed { get; internal set; }
     internal bool OutcomeUnknown { get; set; }
     internal bool DeferPresentation { get; set; }
+    /// <summary>Stage C3: an ordinary field kill (no boss, dig, war machine, instance or dungeon), which may be applied
+    /// in memory and written with the role's field checkpoint when its staged result is plain gains.</summary>
+    internal bool Deferrable { get; set; }
+    /// <summary>Set while a deferred kill publishes: its stages install their state in memory and register it with the
+    /// role's field journal instead of marking it persisted (stage C3).</summary>
+    internal bool Deferred { get; set; }
     internal Func<Task>? Presentation { get; set; }
     internal List<(int Entry, int Count)> AdditionalGoods { get; } = [];
     internal Action? BeforeAdditionalGoods { get; set; }

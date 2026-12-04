@@ -76,7 +76,7 @@ public sealed partial class CharacterInventoryService(
     private DBItemsInfo BuildItems(GameSession session) => character.BuildItems(session);
     private static bool ResendItemsWholeIfNeeded(GameSession session, DBItemsInfo now) => CharacterService.ResendItemsWholeIfNeeded(session, now);
     private static Task<IDisposable> LockAsync(GameSession session, IReadOnlyList<Ownership.ReservationKey>? additionalKeys = null,
-        CancellationToken cancellation = default) => CharacterService.LockAsync(session, additionalKeys, cancellation);
+        CancellationToken cancellation = default) => CharacterService.LockAsync(session, additionalKeys, cancellation: cancellation);
     private static Ownership.OwnerContext RequireOwnedRole(GameSession session) => CharacterService.RequireOwnedRole(session);
     private static RoleProgress CloneProgress(RoleProgress source) => CharacterService.CloneProgress(source);
     private static void CopyProgress(RoleProgress target, RoleProgress source) => CharacterService.CopyProgress(target, source);

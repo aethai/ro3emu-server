@@ -198,15 +198,20 @@ public sealed partial class CharacterService
         }
     }
 
-    private static async Task<IDisposable?> LockIntentAsync(GameSession session, Func<bool>? stillOwner)
+    private static async Task<IDisposable?> LockIntentAsync(GameSession session, Func<bool>? stillOwner, bool flush = true)
     {
         var cancellation = stillOwner == null ? CancellationToken.None : session.PendingCharacterIntent;
-        try { return await LockAsync(session, cancellation: cancellation); }
+        try { return await LockAsync(session, flush: flush, cancellation: cancellation); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested || stillOwner?.Invoke() == false) { return null; }
     }
 
+    /// <summary>
+    /// The character gate. Unless <paramref name="flush"/> is false, a role with deferred field kills writes them first
+    /// (stage C3 barrier): the caller then captures and writes state SQL already holds. Only presentation, held bag syncs,
+    /// regen and the kill reward itself (it decides per kill) pass false.
+    /// </summary>
     internal static async Task<IDisposable> LockAsync(GameSession session, IReadOnlyList<Ownership.ReservationKey>? additionalKeys = null,
-        CancellationToken cancellation = default)
+        bool flush = true, CancellationToken cancellation = default)
     {
         if (session.Progress == null) throw new InvalidOperationException("not in game");
         Ownership.LegacyOwnerScope? scope = null;
@@ -230,11 +235,28 @@ public sealed partial class CharacterService
             }
         }
         catch { if (acquired) session.StateLock.Release(); scope?.Dispose(); throw; }
-        return new Releaser(session.StateLock, scope);
+        session.StateLockOperation = scope?.Context.Operation ?? -1;
+        var releaser = new Releaser(session.StateLock, scope, session);
+        if (flush && session.FieldGains is { Dirty: true } gains)
+        {
+            // A failed write refuses the caller: it would otherwise capture gains SQL does not hold.
+            try { await gains.FlushLockedAsync(); }
+            catch { releaser.Dispose(); throw; }
+        }
+        return releaser;
     }
 
-    internal sealed class Releaser(SemaphoreSlim gate, IDisposable? scope = null) : IDisposable
+    internal sealed class Releaser(SemaphoreSlim gate, IDisposable? scope = null, GameSession? holder = null) : IDisposable
     {
-        public void Dispose() { gate.Release(); scope?.Dispose(); }
+        public void Dispose()
+        {
+            if (holder != null) holder.StateLockOperation = 0;
+            gate.Release();
+            scope?.Dispose();
+        }
     }
+
+    /// <summary>Whether the current flow is the one holding <paramref name="session"/>'s character gate (LockAsync).</summary>
+    internal static bool HoldsStateLock(GameSession session) => session.StateLock.CurrentCount == 0 &&
+        session.StateLockOperation != 0 && session.Owners?.Current is { } context && context.Operation == session.StateLockOperation;
 }

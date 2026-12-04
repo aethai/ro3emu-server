@@ -152,7 +152,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         // ReconcileAsync converts what it owns: pass EXP and premium items, month card tokens, the daily activity points.
         character.WatchStateEntries(() => BattlePassConfig.All(data).SelectMany(row => new[] { row.ExpCurrencyId, row.PremiumItemId })
             .Concat(MonthCardConfig.All(data).Select(row => row.Item))
-            .Concat([PassExpCurrency, NovicePassExpCurrency, Liveness]));
+            .Concat([PassExpCurrency, NovicePassExpCurrency, Liveness]), QueueRefresh);
         character.ProgressHandlers.Subscribe(s => { QueueRefresh(s); return Task.CompletedTask; });
         defense.Changed = s => { InvalidateProjection(s); return Task.CompletedTask; };
         seasons.ScheduleChanged.Subscribe(InvalidateAllSchedules);
@@ -570,6 +570,8 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         byte[] info = next.ToByteArray();
         bool changed = before == null || !info.AsSpan().SequenceEqual(before);
         if (!changed && !initializeRuntime) return;
+        // Stage C3.3: a field checkpoint may hold these parts; it is written first.
+        using var fieldHold = await FieldGainsService.HoldAsync(session);
         var tx = _roles.NewTransaction();
         if (changed) tx.RoleBlob(session.Role!.Id, "new_activities", info);
         if (initializeRuntime) tx.RoleBlob(session.Role!.Id, "activity_runtime",

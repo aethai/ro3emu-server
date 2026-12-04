@@ -20,6 +20,10 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     private object?[] _slots = [];
 
     internal TimeProvider Clock { get; } = clock ?? TimeProvider.System;
+    /// <summary>Stage C3: the role's field kills applied in memory and not yet written (FieldGainsService).</summary>
+    internal FieldGainsJournal? FieldGains { get; set; }
+    /// <summary>The owner operation that holds <see cref="StateLock"/> through CharacterService.LockAsync (0: none known).</summary>
+    internal long StateLockOperation { get; set; }
     internal long NowMs => Clock.GetUtcNow().ToUnixTimeMilliseconds();
     internal long NowSec => Clock.GetUtcNow().ToUnixTimeSeconds();
     internal DateTime UtcNow => Clock.GetUtcNow().UtcDateTime;
@@ -234,6 +238,21 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     /// <summary>CharacterService.Stats' memo and the loop work item a combat path allowed it in.</summary>
     internal object? StatsMemo { get; set; }
     internal long StatsReuseSerial { get; set; } = -1;
+
+    /// <summary>CharacterStatsService's base layer (gear, cards, echoes, base providers), kept across buff changes.</summary>
+    internal object? StatsBaseMemo { get; set; }
+
+    /// <summary>The last outer build's base layer: when it was built, and whether it was reused (the whole-sheet memo keeps
+    /// the earlier time, so a sheet never outlives its layer's three seconds).</summary>
+    internal long StatsBaseBuiltMs { get; set; }
+    internal bool StatsBaseReused { get; set; }
+
+    /// <summary>Drops both stats memos: state the build reads changed in place, without a new object to tell it.</summary>
+    internal void DropStatsMemo()
+    {
+        StatsMemo = null;
+        StatsBaseMemo = null;
+    }
 
     /// <summary>Stat builds in progress on this session (a totem's HP condition builds once more for MaxHP).</summary>
     internal int StatsBuildDepth { get; set; }

@@ -3,9 +3,10 @@ using Ro3Emu.Server.Economy;
 
 namespace Ro3Emu.Server.Accounts.Persistence;
 
-/// <summary>Resolve ambiguous writer acknowledgement on the normal read pool, using one pinned committed view.</summary>
+/// <summary>Resolve ambiguous writer acknowledgement on the normal read pool, using one pinned committed view. A field
+/// checkpoint's receipt must also name the item rows the caller's checkpoint holds (<paramref name="checkpointRows"/>).</summary>
 internal sealed class EconomyReceiptResolveReadPlan(EconomyMutation mutation, int expectedItemIds,
-    int expectedFamilyChildren = 0) : DbReadPlan
+    int expectedFamilyChildren = 0, FieldCheckpointItemPlan? checkpointRows = null) : DbReadPlan
 {
     internal override int Bytes => 512 + mutation.OperationId.Length * 2;
     internal override string Label => "economy/resolve-receipt";
@@ -49,6 +50,8 @@ internal sealed class EconomyReceiptResolveReadPlan(EconomyMutation mutation, in
                 throw new InvalidDataException("Family typed child result shape is corrupt.");
         }
         else EconomyTransactionPlan.ValidateChildReceipts(results, expectedItemIds, mutation.CommandKind);
+        if (checkpointRows != null && !checkpointRows.Wrote(results[0]))
+            throw new EconomyOperationConflictException("Committed checkpoint wrote other item rows.");
         row.Close();
         using var meta = DbSql.Command(db, tx, "SELECT realm_id FROM economy_meta WHERE singleton=1");
         if (meta.ExecuteScalar() is not string actualRealm || actualRealm != realm)

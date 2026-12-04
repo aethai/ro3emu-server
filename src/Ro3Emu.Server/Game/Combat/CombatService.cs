@@ -710,7 +710,7 @@ public sealed partial class CombatService : IGameTicker
         Func<bool>? valid = null, int sourceElement = 1, bool directHit = false, bool shared = false)
     {
         var targetRole = target.Role;
-        using var held = await CharacterService.Lock(target);
+        using var held = await CharacterService.LockAsync(target, flush: false); // HP only: no field checkpoint
         if (target.Dead || targetRole == null || !ReferenceEquals(target.Role, targetRole) || target.SceneLoading
             || valid?.Invoke() == false) return null;
         // Owner's decision 2.11, deliberately past 1:1 (the client has no such rule): no damage during a cutscene, at most 120 s.
@@ -1250,7 +1250,7 @@ public sealed partial class CombatService : IGameTicker
     internal async Task RegenAsync(GameSession s)
     {
         if (s.Role == null || s.Progress == null) return;
-        using var held = await CharacterService.Lock(s);
+        using var held = await CharacterService.LockAsync(s, flush: false); // runtime HP/SP only: no field checkpoint
         if (s.Role == null || s.Progress == null || s.Dead || Now < s.NoRegenUntilMs) return;
         if (s.CurrentHp == null && s.CurrentSp == null) return; // unset = full (CharacterService.Stats): nothing to restore
         _character.ReuseStatsInThisWork(s); // the sheet here and SetHpSpAsync's two reads before and after: one build

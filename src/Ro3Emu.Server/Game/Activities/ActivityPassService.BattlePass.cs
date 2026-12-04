@@ -168,6 +168,8 @@ public sealed partial class ActivityPassService
         if (entitlement <= 0 || _data.Row("ItemConfig", entitlement) == null) return ErrorCodes.BattlePassClosed;
         MailService.ActivityDeliveryLease? delivered = null;
         int result;
+        // Stage C3 barrier: the gift debits the token under the state lock it takes itself; field kills are written first.
+        using var fieldHold = await FieldGainsService.HoldAsync(session);
         await session.StateLock.WaitAsync();
         try
         {
