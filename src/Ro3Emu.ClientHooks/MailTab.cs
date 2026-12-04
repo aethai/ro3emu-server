@@ -8,13 +8,12 @@ using UnityEngine.UI;
 namespace Ro3Emu.ClientHooks
 {
     /// <summary>
-    /// Makes mail reachable on PC. On PC this client's main social widget
-    /// (UI_Sys_Main_MailWidgetCtrl) never asks for the mail list (_refreshMailInfo) and always hides its envelope
-    /// (_refreshMailUIShow), so letters can never be read. Both are wrapped: the list is requested (_tryGetMailInfo) and a
-    /// mail icon is placed beside the friend icon (MailIcon: the envelope's own sprite, a "Mail" tooltip, a red count of
-    /// letters that are unread or hold unclaimed items, pulsing only while there are any). Clicking it opens
-    /// UINames.UI_Sys_MailPanel, which the client maps to its PC mailbox window. The social button keeps opening Friends.
-    /// The PC social panel's Mail tab (UI_Sys_FriendPanelCtrl.OnOpen) is also shown if that panel is ever opened.
+    /// Makes mail reachable on PC. On PC this client's main social widget (UI_Sys_Main_MailWidgetCtrl) never asks for the
+    /// mail list (_refreshMailInfo) and always hides its envelope (_refreshMailUIShow), so letters can never be read. Both
+    /// are wrapped in PC mode only: the list is requested (_tryGetMailInfo) and a mail icon is placed beside the friend icon
+    /// (MailIcon: the envelope's own sprite, a "Mail" tooltip, a red count of letters that are unread or hold unclaimed
+    /// items, pulsing only while there are any). Clicking it opens UINames.UI_Sys_MailPanel, which the client maps to its PC
+    /// mailbox window. The social button keeps opening Friends. Everything stays hidden while function 47 (Mail) is closed.
     /// Logged as "[Ro3Emu.MailTab]".
     /// </summary>
     internal static class MailTab
@@ -25,69 +24,53 @@ namespace Ro3Emu.ClientHooks
         public delegate void OpenMethod(Obf_R.Obf_ff self, object a, object b, object c);
 
         // Kept alive here: Lua holds the pushed delegates only weakly through xLua's object pool.
-        private static readonly OpenMethod OpenWrapper = OnOpen;
         private static readonly OpenMethod InfoWrapper = OnMailInfo, ShowWrapper = OnMailShow;
-        private static readonly LuaPatches.SelfMethod ClickWrapper = OnMailClick;
-        private static Obf_R.Obf_Ef _click;
-        private static RectTransform _envelope;
         private static MailIcon _icon;
         private static Obf_R.Obf_Ef _next;
-        private static float _lastOpen = -10f;
         private static Obf_R.Obf_Ef _info, _show;
         private static Obf_R.Obf_ff _mail;
         private static Obf_R.Obf_ff _global;
-        private static Obf_R.Obf_Ef _open, _isOpen;
-        private static int _logs;
+        private static Obf_R.Obf_Ef _isOpen;
+        private static Sprite _dot;
+        private static int _logs, _pending;
+        private static bool _inShow;
 
-        /// <summary>From LuaPatches.Tick, once per LuaEnv.</summary>
+        /// <summary>From LuaPatches.Tick, once per LuaEnv. A new LuaEnv brings a new HUD, so nothing of the last one is kept;
+        /// a failure here leaves the mail as the client has it and never stops the hooks installed after this one.</summary>
         internal static void Install(LA_LuaManager manager, Obf_R.Obf_ff global, Obf_R.Obf_ff functionHelper)
         {
+            _icon = null; _next = null; _info = null; _show = null; _mail = null; _isOpen = null; _pending = 0; _inShow = false;
             _global = global;
-            _next = global?.Obf_RuA<Obf_R.Obf_Ef>("next");
-            // Read now, while it is still the Lua function: a hook that later replaces CheckFunctionIsOpen with a C# delegate
-            // would make it unreadable as a Lua function ("Specified cast is not valid").
-            try { _isOpen = functionHelper?.Obf_RuA<Obf_R.Obf_Ef>("CheckFunctionIsOpen"); }
-            catch (InvalidCastException) { _isOpen = null; }
-            var panel = LuaPatches.Module(manager, global, "ui_sys_friendpanelctrl");
-            _open = panel?.Obf_RuA<Obf_R.Obf_Ef>("OnOpen");
-            if (_open != null) panel.Obf_luA<string, OpenMethod>("OnOpen", OpenWrapper);
-            // The main screen's Mail spot (Transf_Mid/LFunction/Mail_RTransform): on PC its _clickEvent opens UINames
-            // UI_Sys_FriendPanel, which this client builds as the Friends window (Recent / Friends / Group Chat, no mail).
-            var widget = LuaPatches.Module(manager, global, "ui_sys_main_mailwidgetctrl");
-            // One button holds both icons: a click on the envelope opens the mailbox, any other click runs the
-            // original (the Friends window) unchanged.
-            _click = widget?.Obf_RuA<Obf_R.Obf_Ef>("_clickEvent");
-            if (_click != null) widget.Obf_luA<string, LuaPatches.SelfMethod>("_clickEvent", ClickWrapper);
-            // The envelope beside the friend icon (View.m_kIMG_Envelope): on PC _refreshMailInfo never asks for the mail
-            // list (_tryGetMailInfo) and _refreshMailUIShow always hides the envelope. Both are wrapped to do what the
-            // other modes do (inferred for PC from the mobile branch of the same functions).
-            _mail = LuaPatches.Module(manager, global, "lc_dal_mail");
-            _info = widget?.Obf_RuA<Obf_R.Obf_Ef>("_refreshMailInfo");
-            _show = widget?.Obf_RuA<Obf_R.Obf_Ef>("_refreshMailUIShow");
-            if (_info != null) widget.Obf_luA<string, OpenMethod>("_refreshMailInfo", InfoWrapper);
-            if (_show != null) widget.Obf_luA<string, OpenMethod>("_refreshMailUIShow", ShowWrapper);
-            Debug.Log("[Ro3Emu.MailTab] mail envelope " + (_info != null && _show != null && _mail != null ? "on" : "parts missing"));
-            Debug.Log("[Ro3Emu.MailTab] FriendPanel.OnOpen " + (_open != null ? "wrapped" : "not found")
-                + ", widget " + (widget != null ? "found" : "not found"));
-        }
-
-        /// <summary>The social button's click: on the envelope it opens the mailbox, anywhere else the original click runs
-        /// (Friends). The envelope has no click of its own, so the button's press, highlight and sound stay the game's.</summary>
-        private static void OnMailClick(Obf_R.Obf_ff self)
-        {
-            bool onEnvelope = false;
             try
             {
-                if (_envelope != null && _envelope.gameObject.activeInHierarchy)
-                {
-                    var canvas = _envelope.GetComponentInParent<Canvas>();
-                    var camera = canvas == null || canvas.rootCanvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.rootCanvas.worldCamera;
-                    onEnvelope = RectTransformUtility.RectangleContainsScreenPoint(_envelope, Input.mousePosition, camera);
-                }
+                _next = global?.Obf_RuA<Obf_R.Obf_Ef>("next");
+                // Read now, while it is still the Lua function: a hook that later replaces CheckFunctionIsOpen with a C#
+                // delegate would make it unreadable as a Lua function ("Specified cast is not valid").
+                try { _isOpen = functionHelper?.Obf_RuA<Obf_R.Obf_Ef>("CheckFunctionIsOpen"); }
+                catch (InvalidCastException) { _isOpen = null; }
+                // The envelope beside the friend icon (View.m_kIMG_Envelope): on PC _refreshMailInfo never asks for the
+                // mail list (_tryGetMailInfo) and _refreshMailUIShow always hides the envelope. Both are wrapped to do what
+                // the other modes do (inferred for PC from the mobile branch of the same functions).
+                var widget = LuaPatches.Module(manager, global, "ui_sys_main_mailwidgetctrl");
+                _mail = LuaPatches.Module(manager, global, "lc_dal_mail");
+                _info = widget?.Obf_RuA<Obf_R.Obf_Ef>("_refreshMailInfo");
+                _show = widget?.Obf_RuA<Obf_R.Obf_Ef>("_refreshMailUIShow");
+                if (_info != null) widget.Obf_luA<string, OpenMethod>("_refreshMailInfo", InfoWrapper);
+                if (_show != null) widget.Obf_luA<string, OpenMethod>("_refreshMailUIShow", ShowWrapper);
+                Debug.Log("[Ro3Emu.MailTab] mail envelope " + (_info != null && _show != null && _mail != null ? "on" : "parts missing"));
             }
-            catch (Exception e) { Debug.LogWarning("[Ro3Emu.MailTab] envelope check failed: " + e.Message); }
-            if (onEnvelope) { OpenMailbox(); return; }
-            _click?.Obf_HuA(self);
+            catch (Exception e) { Debug.LogWarning("[Ro3Emu.MailTab] not installed: " + e.Message); }
+        }
+
+        /// <summary>LC_OperationModeManager:GetUIModeType() == enum_GameOperatingMode.PCMode, the client's own PC check
+        /// (UI_Sys_Main_MailWidgetCtrl takes its PC branches on it).</summary>
+        private static bool PcMode()
+        {
+            var manager = _global?.Obf_RuA<Obf_R.Obf_ff>("LC_OperationModeManager");
+            object mode = First(manager?.Obf_RuA<Obf_R.Obf_Ef>("GetUIModeType")?.Obf_HuA(manager));
+            object pc = _global?.Obf_LuA<object>("enum_GameOperatingMode.PCMode");
+            return mode != null && pc != null && Convert.ToInt64(mode, System.Globalization.CultureInfo.InvariantCulture)
+                == Convert.ToInt64(pc, System.Globalization.CultureInfo.InvariantCulture);
         }
 
         /// <summary>Opens the client's mailbox: Lua_UIManagerNewIns:OpenOrClosePanel(UILayers.WINDOW, UINames.UI_Sys_MailPanel).
@@ -96,6 +79,7 @@ namespace Ro3Emu.ClientHooks
         {
             try
             {
+                if (!MailOpen()) { Log("mailbox closed: function 47 is not open"); return; }
                 var ui = _global?.Obf_RuA<Obf_R.Obf_ff>("Lua_UIManagerNewIns");
                 var toggle = ui?.Obf_RuA<Obf_R.Obf_Ef>("OpenOrClosePanel");
                 object layer = _global?.Obf_LuA<object>("UILayers.WINDOW");
@@ -105,9 +89,6 @@ namespace Ro3Emu.ClientHooks
                     Log("mailbox not opened (UI manager " + (toggle != null) + ", layer " + layer + ", UI_Sys_MailPanel " + panel + ")");
                     return;
                 }
-                // One click may reach both the mail icon and the social button under it: open (toggle) only once.
-                if (Time.unscaledTime - _lastOpen < 0.4f) return;
-                _lastOpen = Time.unscaledTime;
                 toggle.Obf_HuA(ui, layer, panel);
                 Log("mailbox opened");
             }
@@ -120,31 +101,65 @@ namespace Ro3Emu.ClientHooks
             return _isOpen == null || (open != null && open.Length > 0 && open[0] is bool on && on);
         }
 
-        /// <summary>After the original (which on PC only shows the button): ask for the mail list, then show the envelope.</summary>
+        /// <summary>After the original (which on PC only shows the button): ask for the mail list, then show the icon.</summary>
         private static void OnMailInfo(Obf_R.Obf_ff self, object a, object b, object c)
         {
             _info?.Obf_HuA(self, a, b, c);
             try
             {
-                if (self == null || !MailOpen()) return;
+                if (self == null || !PcMode()) return;
+                if (!MailOpen()) { HideIcon(); return; }
                 self.Obf_RuA<Obf_R.Obf_Ef>("_tryGetMailInfo")?.Obf_HuA(self);
-                ShowEnvelope(self);
+                ShowIcon(self);
             }
             catch (Exception e) { Debug.LogWarning("[Ro3Emu.MailTab] mail info failed: " + e.Message); }
         }
 
+        /// <summary>After the original: show the icon and count. Mail that arrives while online only marks its category new
+        /// (LC_DAL_Mail._notifyNewMail / _notifyGroupMail set m_kMailTypeIsNewMap[category] = 0); the client fetches it when
+        /// its mail panel is open (UI_Sys_MailPanelModel._refreshMailReqInfo: every category not -1). With the mailbox
+        /// closed the icon would miss it, so the categories marked 0 are fetched here. Not through GetMailTypeIsNew: it is
+        /// true for -1 as well (not not value), and each fetch's ChangeMailIsNewType(false) refreshes this widget again.</summary>
         private static void OnMailShow(Obf_R.Obf_ff self, object a, object b, object c)
         {
             _show?.Obf_HuA(self, a, b, c);
-            try { if (self != null && MailOpen()) ShowEnvelope(self); }
+            if (_inShow) return;
+            _inShow = true;
+            try
+            {
+                if (self == null || !PcMode()) return;
+                if (!MailOpen()) { HideIcon(); return; }
+                FetchNewCategories();
+                ShowIcon(self);
+                _pending = PendingMail();
+            }
             catch (Exception e) { Debug.LogWarning("[Ro3Emu.MailTab] envelope failed: " + e.Message); }
+            finally { _inShow = false; }
+        }
+
+        /// <summary>LC_DAL_Mail.SendReqMailsInfoByCategory for each category the server marked new (0 in
+        /// GetMailReqInfo().m_kMailTypeIsNewMap); the request sets it back to -1.</summary>
+        private static void FetchNewCategories()
+        {
+            var info = First(_mail?.Obf_RuA<Obf_R.Obf_Ef>("GetMailReqInfo")?.Obf_HuA()) as Obf_R.Obf_ff;
+            var marks = info?.Obf_RuA<Obf_R.Obf_ff>("m_kMailTypeIsNewMap");
+            var request = _mail?.Obf_RuA<Obf_R.Obf_Ef>("SendReqMailsInfoByCategory");
+            if (marks == null || request == null || _next == null) return;
+            foreach (var (category, mark) in Pairs(marks))
+                if (mark != null && Convert.ToInt64(mark, System.Globalization.CultureInfo.InvariantCulture) == 0)
+                    request.Obf_HuA(category);
+        }
+
+        private static void HideIcon()
+        {
+            if (_icon != null) _icon.gameObject.SetActive(false);
         }
 
         /// <summary>The mail icon beside the friend icon. The client's own envelope (View.m_kIMG_Envelope) sits inside the
         /// social button as a badge on the friend icon, so hovering it highlighted Friends and showed the Friends tooltip.
         /// It stays hidden; a separate icon with the envelope's sprite is placed beside the button instead (MailIcon), with
         /// its own click, a "Mail" tooltip and a red count of new letters (inferred layout: the PC client has none).</summary>
-        private static void ShowEnvelope(Obf_R.Obf_ff self)
+        private static void ShowIcon(Obf_R.Obf_ff self)
         {
             object envelope = self.Obf_LuA<object>("View.m_kIMG_Envelope");
             if (envelope == null || _mail == null) return;
@@ -154,9 +169,26 @@ namespace Ro3Emu.ClientHooks
             var source = GameObjectOf(envelope)?.transform as RectTransform;
             var button = GameObjectOf(self.Obf_LuA<object>("View.m_kBTN_Mail"))?.transform;
             if (source == null || button == null || button.parent == null) { Log("mail icon parts missing"); return; }
-            _icon = MailIcon.Create(source, button);
-            _envelope = _icon.transform as RectTransform;
+            _icon = MailIcon.Create(source, button, _dot ??= Circle());
             Log("mail icon placed beside the friend icon");
+        }
+
+        /// <summary>A smooth white disc (tinted red for the badge), drawn once per process.</summary>
+        private static Sprite Circle()
+        {
+            const int size = 64;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
+            var pixels = new Color32[size * size];
+            float r = size / 2f;
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float d = Mathf.Sqrt((x + 0.5f - r) * (x + 0.5f - r) + (y + 0.5f - r) * (y + 0.5f - r));
+                    pixels[y * size + x] = new Color32(255, 255, 255, (byte)(Mathf.Clamp01(r - d) * 255f));
+                }
+            texture.SetPixels32(pixels);
+            texture.Apply();
+            return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f));
         }
 
         private static GameObject GameObjectOf(object value)
@@ -221,14 +253,14 @@ namespace Ro3Emu.ClientHooks
         private sealed class MailIcon : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
         {
             private RectTransform _source;
+            private Transform _holder; // Mail_RTransform, the widget part whose hover shows the Friends tooltip; null if absent
             private GameObject _badge, _tip;
-            private TextMeshProUGUI _count;
+            private TextMeshProUGUI _count, _tipLabel;
             private Vector3 _scale = Vector3.one;
             private bool _placed;
             private float _nextCount;
-            private int _pending;
 
-            internal static MailIcon Create(RectTransform source, Transform button)
+            internal static MailIcon Create(RectTransform source, Transform button, Sprite dot)
             {
                 var go = new GameObject("Ro3Emu_MailIcon", typeof(RectTransform));
                 go.layer = button.gameObject.layer;
@@ -236,8 +268,7 @@ namespace Ro3Emu.ClientHooks
                 go.transform.SetParent(button.parent, false);
                 go.transform.SetSiblingIndex(button.GetSiblingIndex() + 1);
                 Transform holder = button;
-                while (holder.parent != null && holder.name != "Mail_RTransform") holder = holder.parent;
-                if (holder.parent == null) holder = button.parent;
+                while (holder != null && holder.name != "Mail_RTransform") holder = holder.parent;
                 var image = go.AddComponent<Image>();
                 var sourceImage = source.GetComponent<Image>();
                 image.sprite = sourceImage != null ? sourceImage.sprite : null;
@@ -245,34 +276,16 @@ namespace Ro3Emu.ClientHooks
                 image.raycastTarget = true;
                 // A real Button, like the game's own (PassButton clones one): the client's input only clicks objects that
                 // take the press too; a bare IPointerClickHandler on this icon never received its clicks.
-                var button2 = go.AddComponent<Button>();
-                button2.transition = Selectable.Transition.None;
-                button2.onClick.AddListener(OpenMailbox);
+                var click = go.AddComponent<Button>();
+                click.transition = Selectable.Transition.None;
+                click.onClick.AddListener(OpenMailbox);
                 var icon = go.AddComponent<MailIcon>();
                 icon._source = source;
-                var root = holder;
+                icon._holder = holder;
                 TMP_FontAsset font = null;
-                foreach (var text in root.GetComponentsInChildren<TMP_Text>(true)) if (text.font != null) { font = text.font; break; }
-                icon.Build(font, Circle());
+                foreach (var text in (holder ?? button.parent).GetComponentsInChildren<TMP_Text>(true)) if (text.font != null) { font = text.font; break; }
+                icon.Build(font, dot);
                 return icon;
-            }
-
-            /// <summary>A smooth white disc (tinted red for the badge), drawn once.</summary>
-            private static Sprite Circle()
-            {
-                const int size = 64;
-                var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
-                var pixels = new Color32[size * size];
-                float r = size / 2f;
-                for (int y = 0; y < size; y++)
-                    for (int x = 0; x < size; x++)
-                    {
-                        float d = Mathf.Sqrt((x + 0.5f - r) * (x + 0.5f - r) + (y + 0.5f - r) * (y + 0.5f - r));
-                        pixels[y * size + x] = new Color32(255, 255, 255, (byte)(Mathf.Clamp01(r - d) * 255f));
-                    }
-                texture.SetPixels32(pixels);
-                texture.Apply();
-                return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f));
             }
 
             private void Build(TMP_FontAsset font, Sprite dot)
@@ -282,7 +295,7 @@ namespace Ro3Emu.ClientHooks
                 _count = Label(_badge.transform, font, "");
                 _badge.SetActive(false);
                 _tip = Child("Tip", new Vector2(0.5f, 1f), new Vector2(0.5f, 0f), new Color(0f, 0f, 0f, 0.8f), null);
-                Label(_tip.transform, font, "Mail");
+                _tipLabel = Label(_tip.transform, font, "Mail");
                 _tip.SetActive(false);
             }
 
@@ -320,16 +333,20 @@ namespace Ro3Emu.ClientHooks
             }
 
             /// <summary>Placed once the layout has sized the client's envelope: the same size and scale, beside the friend
-            /// icon (right by EnvelopeRight and up by EnvelopeUp envelope sizes from the envelope's badge spot).</summary>
+            /// icon (right by EnvelopeRight and up by EnvelopeUp envelope sizes from the envelope's badge spot). Retried while
+            /// the HUD is still scaling in (a zero scale would divide by zero).</summary>
             private bool Place()
             {
+                var parent = transform.parent;
+                if (_source == null || parent == null || _badge == null || _count == null || _tip == null) return false;
                 var size = _source.rect.size;
-                if (size.x <= 0f || size.y <= 0f) return false;
+                var parentScale = parent.lossyScale;
+                var sourceScale = _source.lossyScale;
+                if (size.x <= 0f || size.y <= 0f || Mathf.Abs(parentScale.x) < 1e-4f || Mathf.Abs(parentScale.y) < 1e-4f
+                    || Mathf.Abs(sourceScale.x) < 1e-4f || Mathf.Abs(sourceScale.y) < 1e-4f) return false;
                 var rect = (RectTransform)transform;
                 rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
                 rect.sizeDelta = size;
-                var parentScale = transform.parent.lossyScale;
-                var sourceScale = _source.lossyScale;
                 _scale = new Vector3(sourceScale.x / parentScale.x, sourceScale.y / parentScale.y, 1f);
                 transform.localScale = _scale;
                 var centre = _source.TransformPoint(_source.rect.center);
@@ -343,48 +360,50 @@ namespace Ro3Emu.ClientHooks
                 var tipRect = (RectTransform)_tip.transform;
                 tipRect.sizeDelta = new Vector2(size.y * 1.9f, size.y * 0.8f);
                 tipRect.anchoredPosition = new Vector2(0f, size.y * 0.15f);
-                _tip.GetComponentInChildren<TextMeshProUGUI>(true).fontSize = size.y * 0.5f;
+                if (_tipLabel != null) _tipLabel.fontSize = size.y * 0.5f;
                 Log("mail icon at " + transform.position + " size " + size + " scale " + _scale);
                 return true;
             }
 
             private void LateUpdate()
             {
-                if (!_placed) { if (_source == null || !(_placed = Place())) return; }
-                if (Time.unscaledTime >= _nextCount)
+                try
                 {
-                    _nextCount = Time.unscaledTime + 1f;
-                    _pending = PendingMail();
+                    if (!_placed && !(_placed = Place())) return;
+                    // The count comes from _refreshMailUIShow (OnMailShow); a slow refresh catches a letter read elsewhere.
+                    if (Time.unscaledTime >= _nextCount)
+                    {
+                        _nextCount = Time.unscaledTime + 5f;
+                        _pending = PendingMail();
+                    }
                     _badge.SetActive(_pending > 0);
                     if (_pending > 0) _count.text = _pending > 99 ? "99+" : _pending.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    // Pulses only while there are new letters; still otherwise.
+                    float pulse = _pending > 0 ? 1f + 0.12f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 3f)) : 1f;
+                    transform.localScale = _scale * pulse;
                 }
-                // Pulses only while there are new letters; still otherwise.
-                float pulse = _pending > 0 ? 1f + 0.12f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 3f)) : 1f;
-                transform.localScale = _scale * pulse;
+                catch (Exception e)
+                {
+                    _placed = false;
+                    Log("mail icon update failed: " + e.Message);
+                }
             }
 
             private readonly List<Behaviour> _muted = new List<Behaviour>();
-            private bool _loggedMuted;
 
-            /// <summary>The widget shows its "Friends" tooltip on hover from a component on one of this icon's parents
-            /// (Root up to Mail_RTransform). Hover events reach this icon first, then its parents: the parents' hover
-            /// handlers (not buttons) are switched off while the pointer is on the icon, and back on when it leaves.</summary>
+            /// <summary>The widget shows its "Friends" tooltip on hover from a component between this icon and
+            /// Mail_RTransform. Those hover handlers (not buttons) are switched off while the pointer is on the icon and back
+            /// on when it leaves. Without Mail_RTransform above (another layout) nothing is muted.</summary>
             public void OnPointerEnter(PointerEventData eventData)
             {
                 if (_tip != null) _tip.SetActive(true);
                 Unmute();
+                if (_holder == null) return;
                 for (var t = transform.parent; t != null; t = t.parent)
                 {
                     foreach (var b in t.GetComponents<MonoBehaviour>())
                         if (b != null && b.enabled && b is IPointerEnterHandler && !(b is Selectable)) { b.enabled = false; _muted.Add(b); }
-                    if (t.name == "Mail_RTransform") break;
-                }
-                if (!_loggedMuted)
-                {
-                    _loggedMuted = true;
-                    var names = new List<string>();
-                    foreach (var b in _muted) names.Add(b.gameObject.name + "/" + b.GetType().Name);
-                    Log("hover: muted " + (names.Count == 0 ? "nothing" : string.Join(", ", names)));
+                    if (t == _holder) break;
                 }
             }
 
@@ -394,7 +413,11 @@ namespace Ro3Emu.ClientHooks
                 Unmute();
             }
 
-            private void OnDisable() => Unmute();
+            private void OnDisable()
+            {
+                if (_tip != null) _tip.SetActive(false);
+                Unmute();
+            }
 
             private void Unmute()
             {
@@ -420,40 +443,6 @@ namespace Ro3Emu.ClientHooks
                 return;
             }
             Log(method + " not found on " + target.GetType().Name);
-        }
-
-        private static void OnOpen(Obf_R.Obf_ff self, object a, object b, object c)
-        {
-            _open?.Obf_HuA(self, a, b, c);
-            try { ShowMail(self); }
-            catch (Exception e) { Debug.LogWarning("[Ro3Emu.MailTab] mail tab failed: " + e.Message); }
-        }
-
-        private static void ShowMail(Obf_R.Obf_ff self)
-        {
-            var global = _global;
-            var view = self.Obf_RuA<Obf_R.Obf_ff>("View");
-            var toggle = view?.Obf_RuA<Obf_R.Obf_ff>("m_kTOGGLE_Type2");
-            var toggles = self.Obf_RuA<Obf_R.Obf_ff>("m_kPanelToggles");
-            var select = self.Obf_RuA<Obf_R.Obf_Ef>("_onSelectPanel");
-            var bind = global.Obf_LuA<Obf_R.Obf_Ef>("Bind");
-            object index = global.Obf_LuA<object>("enum_MailPanel.Mail");
-            if (toggle == null || toggles == null || select == null || bind == null || index == null)
-            {
-                Log("parts missing (toggle " + (toggle != null) + ", list " + (toggles != null) + ", select " + (select != null)
-                    + ", Bind " + (bind != null) + ", index " + index + ")");
-                return;
-            }
-            // LC_FunctionHelper.CheckFunctionIsOpen(id, showTip): false keeps its "closed" tip from popping up.
-            var check = _isOpen;
-            var open = check?.Obf_HuA(MailFunction, false);
-            if (open != null && (open.Length == 0 || !(open[0] is bool on) || !on)) { Log("function 47 closed; tab stays hidden"); return; }
-            toggles.Obf_luA<object, Obf_R.Obf_ff>(index, toggle);
-            toggle.Obf_RuA<Obf_R.Obf_Ef>("SetActive")?.Obf_HuA(toggle, true);
-            var bound = bind.Obf_HuA(self, select);
-            if (bound != null && bound.Length > 0)
-                toggle.Obf_RuA<Obf_R.Obf_Ef>("SetOnChanged")?.Obf_HuA(toggle, bound[0], index);
-            Log("mail tab shown at index " + index);
         }
 
         private static void Log(string message)
