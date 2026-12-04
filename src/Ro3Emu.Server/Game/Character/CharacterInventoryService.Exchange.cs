@@ -212,7 +212,7 @@ public sealed partial class CharacterInventoryService
         };
         StageExchangeMutation(staging);
         if (!(staging.Deferred = TryDeferKill(staging)) && FieldCheckpoints?.Defers(request) == true && session.FieldGains is { Dirty: true })
-            return await FieldCheckpoints.AfterJournalAsync(session, () => ExchangeOwnedCoreAsync(session, context, request));
+            return await FieldCheckpointWriter.AfterJournalAsync(session, () => ExchangeOwnedCoreAsync(session, context, request));
         if (!staging.Deferred) await CommitExchangeAsync(staging);
         if (request.RewardSettlement?.DeferPresentation == true)
             request.RewardSettlement.Presentation = () => PresentExchangeAsync(staging);

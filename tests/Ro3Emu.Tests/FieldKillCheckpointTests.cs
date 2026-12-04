@@ -76,7 +76,7 @@ public sealed class FieldKillCheckpointTests : IAsyncLifetime
         Assert.All(check.Assets, x => { Assert.Equal("0", x.Residual); Assert.Equal("0", x.LegResidual); });
     }
 
-    private int Stack(GameSession s, int entry) => s.Items.Where(i => i.Entry == entry).Sum(i => i.Stack);
+    private static int Stack(GameSession s, int entry) => s.Items.Where(i => i.Entry == entry).Sum(i => i.Stack);
 
     private int DurableStack(long role, int entry) =>
         _server.Service<AccountStore>().ReadSync<List<InvItem>>(new ItemReadPlan(role)).Where(i => i.Entry == entry).Sum(i => i.Stack);

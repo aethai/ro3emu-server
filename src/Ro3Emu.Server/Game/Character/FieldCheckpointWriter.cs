@@ -15,7 +15,7 @@ namespace Ro3Emu.Server.Game;
 /// (EconomyMutation.FieldCheckpoint) when due, and before any other write of the role (the character lock's barrier).
 /// CharacterInventoryService stages the kill as always and asks <see cref="TryDefer"/> instead of committing it.
 /// </summary>
-public sealed class FieldCheckpointWriter(RoleStore roles, GameData data, CharacterService character, FieldGainsService gains,
+public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data, CharacterService character, FieldGainsService gains,
     ILogger<FieldCheckpointWriter> log)
 {
     /// <summary>The most distinct goods one receipt may carry (EconomyMutation: costs + goods).</summary>
@@ -42,7 +42,7 @@ public sealed class FieldCheckpointWriter(RoleStore roles, GameData data, Charac
 
     /// <summary>A deferrable kill that turned out to be written on its own (a level change) goes after the journal: the
     /// journal is written, then <paramref name="exchange"/> stages the kill again (its plain goods stage the same).</summary>
-    internal async Task<List<InvItem>?> AfterJournalAsync(GameSession session, Func<Task<List<InvItem>?>> exchange)
+    internal static async Task<List<InvItem>?> AfterJournalAsync(GameSession session, Func<Task<List<InvItem>?>> exchange)
     {
         if (session.FieldGains is { Dirty: true } journal) await journal.FlushLockedAsync();
         return await exchange();
@@ -175,7 +175,7 @@ public sealed class FieldCheckpointWriter(RoleStore roles, GameData data, Charac
         }
         catch (Exception error) when (Retryable(error))
         {
-            log.LogWarning(error, "Field checkpoint of role {Role} was not written; it is retried", journal.RoleId);
+            LogRetried(log, error, journal.RoleId);
             // Nothing was written (refused admission, or receipt resolution found no commit): keep the journal sealed and
             // try again; the caller that needed it written is refused meanwhile.
             journal.Postpone(gains.NowMs + 1000);
@@ -184,7 +184,7 @@ public sealed class FieldCheckpointWriter(RoleStore roles, GameData data, Charac
         }
         catch (Exception error)
         {
-            log.LogError(error, "Field checkpoint of role {Role} failed after {Kills} kills; the role reloads", journal.RoleId, journal.Kills);
+            LogAbandoned(log, error, journal.RoleId, journal.Kills);
             // The gains stay unwritten and the role stays marked: no later write may carry them into SQL. The role leaves
             // and reloads from SQL (an unknown outcome was already put in recovery by the writer path).
             journal.Abandon();
@@ -194,6 +194,12 @@ public sealed class FieldCheckpointWriter(RoleStore roles, GameData data, Charac
             throw;
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Field checkpoint of role {Role} was not written; it is retried")]
+    private static partial void LogRetried(ILogger logger, Exception error, long role);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Field checkpoint of role {Role} failed after {Kills} kills; the role reloads")]
+    private static partial void LogAbandoned(ILogger logger, Exception error, long role, int kills);
 
     /// <summary>A write that certainly did not commit and may succeed later. An unknown outcome, a conflict (something
     /// wrote the role meanwhile) or a broken invariant is not.</summary>
