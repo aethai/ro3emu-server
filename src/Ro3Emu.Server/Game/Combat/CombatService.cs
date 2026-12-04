@@ -489,9 +489,6 @@ public sealed partial class CombatService : IGameTicker
     /// lets either flight switch keep the ride. The cast is never refused here.
     /// </summary>
     public OrderedHook<Func<GameSession, int, Task<int>>> BeforeCast { get; } = new("Combat.BeforeCast");
-    /// <summary>Whether a BeforeCast handler will write durable state for this cast (the dismount): the cast writes the
-    /// role's field journal before it pays anything (stage C3).</summary>
-    internal Func<GameSession, int, bool>? BeforeCastWrites { get; set; }
 
     /// <summary>
     /// A flying mount's take-off or landing (_kScriptLogic normal_leisuremount_upper/_below) as it lands: the skill id and

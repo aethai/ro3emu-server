@@ -159,7 +159,7 @@ public sealed partial class SkillCastingService
             s.SceneGeneration != scene || s.WorldScene != worldScene || s.SceneLoading) return;
         int turn = owned == null ? SwingLeft(s.SkillCast, row!.Value) : 0;
         // A refused journal write refuses the cast here, before anything is cancelled or paid.
-        if (owned == null && _combat.BeforeCastWrites?.Invoke(s, req.SkillId) == true) await FieldGainsService.FlushNowAsync(s);
+        if (owned == null && BeforeCastWrites?.Invoke(s, req.SkillId) == true) await FieldGainsService.FlushNowAsync(s);
         await CancelCastAsync(s, SkillInterruptedInfo.Types.SkillInterruptType.Skill);
         EventAttacks.Remove(s);
         await PayCostsAsync(s, costs);

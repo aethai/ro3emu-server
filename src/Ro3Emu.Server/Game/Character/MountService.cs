@@ -55,7 +55,6 @@ public sealed partial class MountService : IGameTicker
     {
         this._wardrobe = wardrobe;
         combat.BeforeCast.Subscribe(DismountForCastAsync);
-        combat.BeforeCastWrites = DismountsForCast;
         combat.GrantedSkill.Subscribe((s, id) => FlySkills(data, s) is { } fly && id == (s.WorldState.Flying ? fly.Down : fly.Up));
         this._data = data; this._character = character; this._roles = roles; this._functions = functions;
         this._world = world; this._loop = loop; this._sessions = sessions; this._deadlines = deadlines; this._clock = clock;
@@ -288,7 +287,7 @@ public sealed partial class MountService : IGameTicker
     /// MountFlightSwitchAsync). The caller holds the character lock.
     /// </summary>
     /// <returns>The milliseconds the cast waits for the dismount to play, zero when nobody got off.</returns>
-    private bool DismountsForCast(GameSession s, int skillId)
+    internal bool DismountsForCast(GameSession s, int skillId)
     {
         long id = s.Mounts == null ? 0 : Rider(s);
         return id != 0 && Slot(id) == SystemSlot && !s.WorldState.Flying

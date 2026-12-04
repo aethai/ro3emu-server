@@ -391,7 +391,7 @@ public sealed partial class ActivityPassService
         if (!deferred) return false;
         if (_character.KillBags?.Defer(session) != true) await _character.SyncItemsAsync(session); // the 132 balance
         // The floating reward the award path shows for it (31322, manifest type 1).
-        var notice = new Romsg.GetRewardNotify { TargetUid = session.Role!.Id, RewardType = { 1 } };
+        var notice = new Romsg.GetRewardNotify { TargetUid = session.Role?.Id ?? 0, RewardType = { 1 } };
         notice.Rewards.Add(_character.ItemInfo(new Accounts.InvItem { Entry = PassExpCurrency, Stack = exp }));
         await session.SendGameAsync(CharacterService.GetRewardNotify, notice);
         await _activities.SyncAsync(session);

@@ -24,7 +24,9 @@ internal static class CombatComposition
         var combat = app.Services.GetRequiredService<CombatService>();
         combat.BindPets(app.Services.GetRequiredService<PetCombatService>());
         combat.BindEffects(app.Services.GetRequiredService<CombatEffectsService>());
-        combat.BindCasting(app.Services.GetRequiredService<SkillCastingService>());
+        var casting = app.Services.GetRequiredService<SkillCastingService>();
+        combat.BindCasting(casting);
+        casting.BeforeCastWrites = app.Services.GetRequiredService<MountService>().DismountsForCast;
         combat.BindRules(app.Services.GetServices<ICombatRule>());
     }
 
