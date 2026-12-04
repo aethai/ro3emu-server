@@ -274,14 +274,14 @@ internal static class Flows
             Ui.EndProgress();
             if (!ready)
             {
-                var tail = server.Tail();
+                var tail = server.Tail(100); // a host start failure can run past a short tail; its exception line comes first
                 SetupLog.Write("server output:\n" + tail);
                 bool exited = server.HasExited;
                 server.Dispose();
                 if (!exited)
                     throw new SetupException("The server did not answer within 5 minutes.",
                         "Run RO3Emu.exe again. If it fails the same way, run RO3Emu.exe start --reexport to export the game data again.");
-                var (message, fix) = ServerFailure.Describe(tail);
+                var (message, fix) = ServerFailure.Describe(tail, serverExe, SetupHome.DataDir);
                 throw new SetupException(message, fix);
             }
             Ui.Ok($"running (ready in {Ui.Duration(watch.Elapsed)}, log {server.LogPath})");

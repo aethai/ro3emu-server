@@ -9,23 +9,39 @@ internal static class ServerFailure
 {
     /// <summary>SQLite's own words for a damaged file (SQLITE_CORRUPT 11, SQLITE_NOTADB 26).</summary>
     private static readonly string[] Corrupt = ["database disk image is malformed", "SQLite Error 11:", "SQLite Error 26:", "file is not a database"];
+    private static readonly string[] LogPrefixes = ["info:", "warn:", "fail:", "dbug:", "trce:", "crit:"];
 
-    internal static (string Message, string Fix) Describe(string tail)
+    internal static (string Message, string Fix) Describe(string tail, string serverExe, string dataDir)
     {
-        var lines = tail.Replace("\r", "").Split('\n');
-        // The outermost exception line: "Unhandled exception. X.YException (0x...): message" or "X.YException: message".
-        string? headline = lines.Select(l => l.Trim()).FirstOrDefault(l =>
-            (l.StartsWith("Unhandled exception.", StringComparison.Ordinal) || l.Contains("Exception", StringComparison.Ordinal)) &&
-            l.Contains(": ", StringComparison.Ordinal) && !l.StartsWith("at ", StringComparison.Ordinal) &&
-            !l.StartsWith("---", StringComparison.Ordinal));
-        var shown = (headline is null ? [] : new[] { headline }).Concat(lines.Where(l => l.Trim().Length > 0).TakeLast(headline is null ? 6 : 3));
-        string message = "The server stopped while starting:\n" + string.Join('\n', shown.Select(l => "    " + l.Trim()));
+        var lines = tail.Replace("\r", "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
+        string? headline = Headline(lines);
+        // Under the exception line, its last stack frames; without one, the last lines as they came.
+        var trace = headline is null ? lines.TakeLast(6) : lines.Where(l => l.StartsWith("at ", StringComparison.Ordinal)).TakeLast(3);
+        var shown = (headline is null ? trace : trace.Prepend(headline)).Select(l => "    " + l);
+        string message = "The server stopped while starting:\n" + string.Join('\n', shown);
         if (Corrupt.Any(c => tail.Contains(c, StringComparison.OrdinalIgnoreCase)))
-            return (message, "The server's database file (data\\ro3emu.db) is damaged; exporting the game data again will not help. " +
-                "With the server closed, restore the newest backup that is not named *.corrupt: " +
-                "server\\Ro3Emu.Server.exe --restore-backup \"data\\backups\\<file>\" (the restore checks the backup first and keeps the " +
-                "old files). Keep the data folder on an internal NTFS drive, and stop the server with Q before unplugging a drive.");
+        {
+            string backups = Path.Combine(dataDir, "backups", "<file>");
+            return (message, $"The server's database file ({Path.Combine(dataDir, "ro3emu.db")}) is damaged; exporting the game " +
+                "data again will not help. With the server closed, restore the newest backup that is not named *.corrupt: " +
+                $"\"{serverExe}\" --restore-backup \"{backups}\" --Ro3Emu:DataDir=\"{dataDir}\" (the restore checks the backup " +
+                $"first and keeps the old files). Keep the data folder on {SafeDrive}, and stop the server with Q before " +
+                "unplugging a drive.");
+        }
         return (message, "Run RO3Emu.exe again. If it fails the same way, run RO3Emu.exe start --reexport to export the game data again.");
+    }
+
+    private static string SafeDrive => OperatingSystem.IsWindows() ? "an internal NTFS drive" : "an internal drive (ext4, btrfs, xfs)";
+
+    /// <summary>The root cause: the innermost wrapped exception ("---> X: message"), else the unhandled one, else the first
+    /// exception line that is neither a stack frame nor a log entry.</summary>
+    private static string? Headline(string[] lines)
+    {
+        static bool IsException(string l) => l.Contains("Exception", StringComparison.Ordinal) && l.Contains(": ", StringComparison.Ordinal);
+        return lines.LastOrDefault(l => l.StartsWith("--->", StringComparison.Ordinal) && IsException(l))
+            ?? lines.FirstOrDefault(l => l.StartsWith("Unhandled exception.", StringComparison.Ordinal))
+            ?? lines.FirstOrDefault(l => IsException(l) && !l.StartsWith("at ", StringComparison.Ordinal) &&
+                !l.StartsWith("---", StringComparison.Ordinal) && !LogPrefixes.Any(p => l.StartsWith(p, StringComparison.Ordinal)));
     }
 
     /// <summary>A warning when the data folder is on a drive where an SQLite database is easily damaged: a removable drive,
@@ -34,13 +50,16 @@ internal static class ServerFailure
     {
         try
         {
-            var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(dataDir))!);
-            bool fat = drive.DriveFormat.Contains("FAT", StringComparison.OrdinalIgnoreCase);
+            var drive = InstallFlow.VolumeOf(dataDir);
+            if (!drive.IsReady) return null;
+            string format = drive.DriveFormat;
+            bool fat = format.Contains("FAT", StringComparison.OrdinalIgnoreCase) || format.Equals("msdos", StringComparison.OrdinalIgnoreCase);
             if (!fat && drive.DriveType != DriveType.Removable) return null;
-            return $"The data folder is on {drive.Name} ({drive.DriveFormat}{(drive.DriveType == DriveType.Removable ? ", removable" : "")}). " +
+            return $"The data folder is on {drive.Name} ({format}{(drive.DriveType == DriveType.Removable ? ", removable" : "")}). " +
                 "The server's database is easily damaged there if the drive is unplugged or loses power while the server runs. " +
-                "An internal NTFS drive is safer; otherwise always stop the server with Q and eject the drive before unplugging it.";
+                $"{char.ToUpperInvariant(SafeDrive[0])}{SafeDrive[1..]} is safer; otherwise always stop the server with Q and eject the drive before unplugging it.";
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
+            or InvalidOperationException or PlatformNotSupportedException) { return null; }
     }
 }
