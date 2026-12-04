@@ -53,6 +53,9 @@ internal sealed class WalkAllowance
         if (until > _heldUntil) _heldUntil = until;
     }
 
+    /// <summary>Saves up what <paramref name="metresPerSecond"/> earned until <paramref name="now"/>, before the speed drops.</summary>
+    internal void Bank(DateTime now, double metresPerSecond) => Refill(now, metresPerSecond);
+
     /// <summary>The hold ends early (the cast was cancelled).</summary>
     internal void Release(DateTime now)
     {

@@ -15,6 +15,19 @@ public sealed partial class SkillCombatTests
         var alice = await InWorld("Alice");
         await Gm("alice", "!lvl 14");
         await Gm("alice", "!job 1100"); await Teach("alice", 11001);
+        return await Mounted(alice);
+    }
+
+    /// <summary>A Novice at level 14 owning and riding the 60030010 travel mount.</summary>
+    private async Task<BotClient> MountedNovice()
+    {
+        var alice = await InWorld("Alice");
+        await Gm("alice", "!lvl 14");
+        return await Mounted(alice);
+    }
+
+    private async Task<BotClient> Mounted(BotClient alice)
+    {
         await Gm("alice", "!item 1501013 1");
         var player = Session("alice");
         long guid = player.Items.Single(i => i.Entry == 1501013).Guid;

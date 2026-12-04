@@ -40,6 +40,9 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
         var stats = Sheet(session, fresh: true, out _, keepBase);
         session.EntityProperties = EntityPropertiesOf(stats);
         session.Profile.EquipLook = EquipInfo(session);
+        // A slower speed (getting off a mount, a speed buff ending) counts from now: what the faster one saved up until now
+        // is kept, so the leg the client was riding when it changed is not judged at the walking speed.
+        if (stats[Speed] < session.Speed) session.WalkAllowance.Bank(session.UtcNow, SceneService.WalkSpeed(session));
         session.Speed = stats[Speed];
         return stats;
     }

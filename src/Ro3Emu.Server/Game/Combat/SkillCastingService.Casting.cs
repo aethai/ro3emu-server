@@ -810,13 +810,16 @@ public sealed partial class SkillCastingService
             StartMs = Now + leadMs, ChantMs = ChantMs(s, row), ActionMs = SkillMs(s, row), Operator = actor,
         };
         s.SkillCast = action;
-        // A caster that may not walk while casting (_bMovement 0) saves up no walking distance until the cast ends: a client
-        // that walks on without reporting it cannot claim the distance afterwards (SceneService.AcceptWalkAsync).
-        // One pressed in mid-walk is the exception: the client walks on (PlayerMoved).
-        // The budget is held as long as the client is (WalkHoldMs), so a step taken once the hold clears is not clipped.
+        // A caster the client holds in place (the Walk bit of 2702 below, WalkHoldMs) saves up no walking distance until the
+        // hold ends: a client that walks on without reporting it cannot claim the distance afterwards
+        // (SceneService.AcceptWalkAsync). One pressed in mid-walk is the exception: the client walks on (PlayerMoved).
+        // A cast the client is not held in holds nothing: a normal attack or a chant it may walk out of. A client on auto
+        // battle walks off a swing to the next target (the swing's move interrupt, or its target dying) and reports that leg
+        // whole; holding the budget for the whole swing refused that leg and put the player back, swing after swing, until it
+        // relogged (most often mounted: a mounted swing first waits MountService.DismountMs, so it held longer).
         int? walkHold = actor == null ? WalkHoldMs(row, action) : null;
-        if (actor == null && !s.WorldState.Walking && new SkillConfig(row).Movement == 0)
-            SceneService.HoldWalk(s, s.UtcNow.AddMilliseconds(leadMs + (walkHold ?? action.ChantMs + action.ActionMs)), s.WorldState.Walking);
+        if (walkHold is { } locked && !s.WorldState.Walking)
+            SceneService.HoldWalk(s, s.UtcNow.AddMilliseconds(leadMs + locked), walking: false);
         // A cast that replaced a held one keeps the hold until here (CancelCastAsync), so the bit does not flicker.
         if (walkHold is { } hold) await _buffs.HoldWalkForCastAsync(s, action.StartMs + hold);
         else if (actor == null && s.Combat.CastWalkLockUntilMs != 0) await _buffs.HoldWalkForCastAsync(s, 0);
