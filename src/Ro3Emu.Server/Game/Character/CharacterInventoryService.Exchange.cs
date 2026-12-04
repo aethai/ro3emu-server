@@ -456,7 +456,7 @@ public sealed partial class CharacterInventoryService
     /// </summary>
     private bool HoldsKillBagSync(ExchangeStaging s) =>
         // A quiet kill only: no level change, auto-decompose, card or watched entry that listeners read right away.
-        QuietKillReward(s)
+        QuietKillReward(s, out var only) && only == null
         && s.Granted.All(g => s.BeforeItems.Any(b => b.Guid == g.Guid))
         && character.KillBags?.Defer(s.Session) == true;
 
@@ -499,9 +499,13 @@ public sealed partial class CharacterInventoryService
         // LifeJob publishes its committed life/restriction state after Exchange returns. Its ItemsChangedAsync
         // runs this first notification once those fields agree with the already committed bag and cooldown.
         if (s.LifeUse != null) s.LifeUse.PendingStateChanged = [.. StateChanged.Handlers];
-        else if (!QuietKillReward(s)) foreach (var handler in StateChanged.Handlers) handler(session);
-        else if (s.LiveProgress.ParagonLevel != s.BeforeProgress.ParagonLevel || s.LiveProgress.ParagonExp != s.BeforeProgress.ParagonExp)
-            foreach (var handler in character.AstralChanged.Handlers) handler(session);
+        else if (!QuietKillReward(s, out var only)) foreach (var handler in StateChanged.Handlers) handler(session);
+        else
+        {
+            foreach (var handler in StateChanged.Handlers) if (only?.Contains(handler) == true) handler(session);
+            if (s.LiveProgress.ParagonLevel != s.BeforeProgress.ParagonLevel || s.LiveProgress.ParagonExp != s.BeforeProgress.ParagonExp)
+                foreach (var handler in character.AstralChanged.Handlers) handler(session);
+        }
     }
 
     /// <summary>
@@ -509,10 +513,13 @@ public sealed partial class CharacterInventoryService
     /// Astral Level (<see cref="CharacterService.AstralChanged"/>): no level or job level change, no equipment plan pruned, nothing auto-decomposed, and no card or watched entry
     /// (<see cref="CharacterService.WatchStateEntries"/>) among the goods. Every kill raised the event, so eleven services
     /// re-read the role (quests, activities, achievements, power...) about nine times a second under load (#484). A level
-    /// change still reaches them through ProgressHandlers and the event (AfterLevelChangeAsync above).
+    /// change still reaches them through ProgressHandlers and the event (AfterLevelChangeAsync above). A watched entry whose
+    /// watch names its listener keeps the kill quiet for everyone else and wakes that listener (<paramref name="only"/>).
     /// </summary>
-    private bool QuietKillReward(ExchangeStaging s)
+    private bool QuietKillReward(ExchangeStaging s, out HashSet<Action<GameSession>>? only)
     {
+        only = null;
+        HashSet<Action<GameSession>>? targeted = null;
         var request = s.Request;
         if (request.RewardSettlement?.CommandKind != "monster-kill" || s.PrunedPlans != null
             || s.Decomposed.DecomposeItemInfo.Count > 0 || request.ItemUpdate != null || request.StageItems != null
@@ -528,10 +535,19 @@ public sealed partial class CharacterInventoryService
         // A currency among these lands in Progress.Currency, not in Granted.
         foreach (var (entry, _) in request.RewardSettlement.AdditionalGoods) if (Watched(entry)) return false;
         foreach (var (entry, _) in s.Need) if (Watched(entry)) return false;
+        only = targeted;
         return true;
 
-        // AchievementService's card quality reads cards in the bag too.
-        bool Watched(int entry) => character.WatchesStateEntry(entry) || IsCard(entry);
+        // AchievementService's card quality reads cards in the bag too. True when every listener must hear of the entry.
+        bool Watched(int entry)
+        {
+            if (IsCard(entry)) return true;
+            if (!character.TryStateEntryListeners(entry, out var listeners)) return false;
+            if (listeners == null) return true;
+            targeted ??= [];
+            targeted.UnionWith(listeners);
+            return false;
+        }
     }
 
     /// <summary>One granted good of an exchange's 31322 notice, with the bag pieces that describe it.</summary>

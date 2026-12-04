@@ -172,33 +172,53 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     /// <see cref="StateChanged"/> would wake every listener for it; only ParagonService reads it.</summary>
     public SyncHook<GameSession> AstralChanged { get; } = new("CharacterService.AstralChanged");
 
-    private readonly List<Func<IEnumerable<long>>> _stateEntrySources = [];
+    private readonly List<(Func<IEnumerable<long>> Entries, Action<GameSession>? Listener)> _stateEntrySources = [];
     private readonly Lock _stateEntriesLock = new();
-    private volatile HashSet<int>? _stateEntries;
+    /// <summary>Each watched entry and the listeners it wakes on an otherwise quiet kill; null wakes them all.</summary>
+    private volatile Dictionary<int, Action<GameSession>[]?>? _stateEntries;
 
     /// <summary>
     /// Items and currencies a <see cref="StateChanged"/> listener reads beyond levels and equipment: quest collect and
     /// submit targets, condition item counts, daily activity points, pass EXP and tokens, vigor, guild currencies. Each
     /// listener names its own when it subscribes (read from the tables on first use); a kill reward that grants one of
-    /// them raises the event.
+    /// them raises the event. A watch that names its <paramref name="listener"/> (the delegate it subscribed to
+    /// StateChanged) wakes only that listener when the kill is otherwise quiet: no other listener reads the entry, and
+    /// what the listener derives from it raises its own events (NewActivityService's pass EXP: ProjectionChanged, the
+    /// open activities' quests). An entry watched once without a listener wakes them all, as before.
     /// </summary>
-    internal void WatchStateEntries(Func<IEnumerable<long>> entries)
+    internal void WatchStateEntries(Func<IEnumerable<long>> entries, Action<GameSession>? listener = null)
     {
         lock (_stateEntriesLock)
         {
-            _stateEntrySources.Add(entries);
+            _stateEntrySources.Add((entries, listener));
             _stateEntries = null; // a listener that subscribes late (GuildWartimeService at the first login) is counted too
         }
     }
 
-    internal bool WatchesStateEntry(int entry)
+    internal bool WatchesStateEntry(int entry) => StateEntries().ContainsKey(entry);
+
+    /// <summary>Whether a kill granting <paramref name="entry"/> wakes listeners; <paramref name="only"/> null wakes all.</summary>
+    internal bool TryStateEntryListeners(int entry, out Action<GameSession>[]? only) => StateEntries().TryGetValue(entry, out only);
+
+    private Dictionary<int, Action<GameSession>[]?> StateEntries()
     {
         var entries = _stateEntries;
-        if (entries == null)
-            lock (_stateEntriesLock)
-                entries = _stateEntries ??= [.. _stateEntrySources.SelectMany(source => source())
-                    .Where(e => e is > 0 and <= int.MaxValue).Select(e => (int)e)];
-        return entries.Contains(entry);
+        if (entries != null) return entries;
+        lock (_stateEntriesLock)
+        {
+            if (_stateEntries != null) return _stateEntries;
+            var built = new Dictionary<int, Action<GameSession>[]?>();
+            foreach (var (source, listener) in _stateEntrySources)
+                foreach (long e in source())
+                {
+                    if (e is <= 0 or > int.MaxValue) continue;
+                    int key = (int)e;
+                    if (!built.TryGetValue(key, out var listeners)) built[key] = listener == null ? null : [listener];
+                    else if (listeners != null)
+                        built[key] = listener == null ? null : listeners.Contains(listener) ? listeners : [.. listeners, listener];
+                }
+            return _stateEntries = built;
+        }
     }
 
     /// <summary>For CardService: item, stat and look updates after socket changes (caller holds the lock).</summary>

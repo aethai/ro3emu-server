@@ -152,7 +152,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         // ReconcileAsync converts what it owns: pass EXP and premium items, month card tokens, the daily activity points.
         character.WatchStateEntries(() => BattlePassConfig.All(data).SelectMany(row => new[] { row.ExpCurrencyId, row.PremiumItemId })
             .Concat(MonthCardConfig.All(data).Select(row => row.Item))
-            .Concat([PassExpCurrency, NovicePassExpCurrency, Liveness]));
+            .Concat([PassExpCurrency, NovicePassExpCurrency, Liveness]), QueueRefresh);
         character.ProgressHandlers.Subscribe(s => { QueueRefresh(s); return Task.CompletedTask; });
         defense.Changed = s => { InvalidateProjection(s); return Task.CompletedTask; };
         seasons.ScheduleChanged.Subscribe(InvalidateAllSchedules);
