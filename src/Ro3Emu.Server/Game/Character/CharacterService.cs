@@ -122,6 +122,7 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     internal TimeProvider UseClock { get; set; } = TimeProvider.System;
     /// <summary>The held bag sync of kills (KillBagSync); null in hosts that do not wire it.</summary>
     internal KillBagSync? KillBags { get; set; }
+    internal FieldCheckpointWriter? FieldCheckpoints => _inventory.FieldCheckpoints;
 
     /// <summary>What a new character finds in the bag: Beginner Potions, a Novice Dagger, a Cotton Shirt, some Zeny.</summary>
     internal static readonly (int Entry, int Count)[] StarterKit = [(1000000, 20), (2010121, 1), (2550120, 1), (ZenyId, 1000)];

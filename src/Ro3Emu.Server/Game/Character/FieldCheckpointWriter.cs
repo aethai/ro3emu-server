@@ -40,13 +40,11 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
         return journal.FlushLockedAsync();
     }
 
-    /// <summary>A deferrable kill that turned out to be written on its own (a level change) goes after the journal: the
-    /// journal is written, then <paramref name="exchange"/> stages the kill again (its plain goods stage the same).</summary>
-    internal static async Task<List<InvItem>?> AfterJournalAsync(GameSession session, Func<Task<List<InvItem>?>> exchange)
-    {
-        if (session.FieldGains is { Dirty: true } journal) await journal.FlushLockedAsync();
-        return await exchange();
-    }
+    /// <summary>Before a kill stages anything: whether it may be deferred at all (else a dirty journal is written first,
+    /// so the kill's own stages guard the durable state the journal leaves).</summary>
+    internal bool MayDefer(RewardSettlement settlement, IEnumerable<(int Entry, int Count)> drops) => gains.Options.Enabled &&
+        settlement is { CommandKind: "monster-kill", Deferrable: true } &&
+        drops.All(g => g.Entry is not (CharacterService.BaseExpItem or CharacterService.JobExpItem) && IsPlainGood(g.Entry));
 
     /// <summary>A good that never has an instance of its own: a currency, or a stackable that is not equipment, a card, an
     /// emblem or a totem and carries no time bound.</summary>

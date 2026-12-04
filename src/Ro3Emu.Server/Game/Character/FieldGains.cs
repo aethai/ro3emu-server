@@ -74,6 +74,10 @@ internal sealed class FieldGainsJournal(GameSession session, long roleId)
     }
 }
 
+/// <summary>A deferrable kill turned out to need its own write while the role's journal is dirty: the reward undoes its
+/// stages, writes the journal and stages the kill again (RewardService.CommitKillAsync).</summary>
+internal sealed class FieldJournalFirstException() : Exception("The field journal is written before this kill.");
+
 /// <summary>
 /// Stage C3: writes due field-kill checkpoints, and the barrier other writers use. A role's checkpoint runs under its
 /// character lock: <see cref="CharacterService.LockAsync"/> flushes a dirty journal before its caller proceeds (unless the
