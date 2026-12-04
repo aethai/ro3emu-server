@@ -173,6 +173,7 @@ public sealed partial class CharacterInventoryService
         public ItemAutoDecomposeTipsNtf Decomposed = new();
         public RoleItemPlanBuilder Builder = null!;
         public int ItemReceipt;
+        public bool Deferred;
         public FirstCardSightPlan? CardSight;
         public DBEquipInfo? PrunedPlans;
     }
@@ -195,36 +196,10 @@ public sealed partial class CharacterInventoryService
             if (request.Sync) await SyncItemsAsync(session);
             return [];
         }
-        if (DefersKills(request) || session.FieldGains is { Dirty: true }) await FlushBeforeOrdinaryKillAsync(session, request);
-        var staging = NewStaging(session, request, lifeUse, need, picked, nextProgress);
-        StageExchangeMutation(staging);
-        bool deferred = false;
-        if (DefersKills(request))
-        {
-            deferred = TryDeferKill(staging);
-            if (!deferred && session.FieldGains is { Dirty: true } journal)
-            {
-                // A kill written on its own (a level change) goes after the journal; its plain goods restage the same.
-                await journal.FlushLockedAsync();
-                nextProgress = CloneProgress(session.Progress!);
-                if (request.BaseExp > 0 || request.JobExp > 0) ApplyExp(nextProgress, request.BaseExp, request.JobExp);
-                StageExchangeMutation(staging = NewStaging(session, request, lifeUse, need, picked, nextProgress));
-            }
-        }
-        if (!deferred) await CommitExchangeAsync(staging);
-        if (request.RewardSettlement?.DeferPresentation == true)
-            request.RewardSettlement.Presentation = () => PresentExchangeAsync(staging);
-        else await PresentExchangeAsync(staging);
-        return staging.Granted;
-    }
-
-    private static ExchangeStaging NewStaging(GameSession session, ExchangeRequest request,
-        CharacterService.LifeItemExchangeScope? lifeUse, List<(int Entry, long Count)> need,
-        List<(InvItem Item, int Count)> picked, RoleProgress nextProgress)
-    {
+        if (FieldCheckpoints != null) await FieldCheckpoints.FlushBeforeAsync(session, request);
         var p = session.Progress!;
         var originalItems = session.Items;
-        return new ExchangeStaging
+        var staging = new ExchangeStaging
         {
             Session = session, Request = request, Attachment = session.Attachment, LifeUse = lifeUse,
             Need = need, Picked = picked, NextProgress = nextProgress, LiveProgress = p,
@@ -235,6 +210,14 @@ public sealed partial class CharacterInventoryService
             OriginalProgress = (p.Level, p.Exp, p.JobLevel, p.JobExp),
             Reward = new Romsg.GetRewardNotify { TargetUid = session.Role!.Id },
         };
+        StageExchangeMutation(staging);
+        if (!(staging.Deferred = TryDeferKill(staging)) && FieldCheckpoints?.Defers(request) == true && session.FieldGains is { Dirty: true })
+            return await FieldCheckpoints.AfterJournalAsync(session, () => ExchangeOwnedCoreAsync(session, context, request));
+        if (!staging.Deferred) await CommitExchangeAsync(staging);
+        if (request.RewardSettlement?.DeferPresentation == true)
+            request.RewardSettlement.Presentation = () => PresentExchangeAsync(staging);
+        else await PresentExchangeAsync(staging);
+        return staging.Granted;
     }
 
     private bool TryValidateExchangeCosts(GameSession session, ExchangeRequest request,

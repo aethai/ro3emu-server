@@ -60,8 +60,6 @@ public sealed partial class GuildService
                     throw new OperationCanceledException("Guild requester changed attachment.");
                 if (actor?.Owner is { } actorOwner) scope.Context.Pin(actorOwner);
                 if (scope.Context.Notices == null) notices = new OwnerNotices(scope.Context);
-                // Stage C3 barrier: the character gate is held, so no kill defers meanwhile; field kills in memory are written first.
-                if (characterGate && actor!.FieldGains is { Dirty: true } gains) await gains.FlushLockedAsync();
                 await command();
             }
             finally { notices?.Dispose(); scope.Dispose(); if (characterGate) actor!.StateLock.Release(); }
@@ -91,7 +89,7 @@ public sealed partial class GuildService
     /// actor's role): what <see cref="OnlineChangedAsync"/> and <see cref="SceneGuildIdAsync"/> admit.</summary>
     internal ReservationKey[] OwnGuildKeys(GameSession s) => GuildKeys(s, s.Role?.Id, [], [], false, false);
 
-    public Task CreateAsync(GameSession s, GuildCreateReq req) => RunGuildAsync(s, [], [], () => CreateCoreAsync(s, req), characterGate: true);
+    public Task CreateAsync(GameSession s, GuildCreateReq req) => FieldGainsService.WithHoldAsync(s, () => RunGuildAsync(s, [], [], () => CreateCoreAsync(s, req), characterGate: true));
     /// <summary>The operator's guild: free and Normal at once whatever the host's GuildFounding.</summary>
     internal Task CreateInstantAsync(GameSession s, GuildCreateReq req) => RunGuildAsync(s, [], [], () => CreateCoreAsync(s, req, instant: true), characterGate: true);
     public Task ApplyAsync(GameSession s, GuildEnterApplyReq req) => RunGuildAsync(s, req.GuildIds, [], () => ApplyCoreAsync(s, req), true);

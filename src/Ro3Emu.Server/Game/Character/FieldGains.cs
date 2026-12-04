@@ -155,6 +155,13 @@ public sealed class FieldGainsService(IOptions<ServerOptions> options, GameLoop 
         catch { hold.Dispose(); throw; }
     }
 
+    /// <summary>Runs <paramref name="work"/> under <see cref="HoldAsync"/>.</summary>
+    internal static async Task WithHoldAsync(GameSession session, Func<Task> work)
+    {
+        using var hold = await HoldAsync(session);
+        await work();
+    }
+
     /// <summary><see cref="HoldAsync"/> for each of <paramref name="sessions"/>, released together.</summary>
     internal static async Task<IDisposable> HoldAllAsync(IEnumerable<GameSession> sessions)
     {
