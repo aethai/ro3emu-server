@@ -407,7 +407,7 @@ public sealed partial class ActivityPassService
             var pass = new Data.Config.BattlePassConfig(config);
             long granted = grants.Where(g => g.Entry == pass.ExpCurrencyId).Sum(g => (long)g.Count);
             if (granted <= 0 || PlanPassLevel(session, activityId, granted) is not { } plan) continue;
-            int max = checked((int)GameData.Int(config, "_iMaxLevel"));
+            int max = checked((int)pass.MaxLevel);
             int level = session.Activities.NewActivities!.ActivityInfo[activityId].ActivityParam.BattlePass.Level;
             if (plan.Reset || plan.Activate || plan.Costs.Length > 0 || plan.Level >= max && level < max) return false;
         }
