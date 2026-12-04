@@ -17,7 +17,7 @@ namespace Ro3Emu.Tests;
 /// </summary>
 public sealed class FieldCheckpointCrashTests
 {
-    private const int Consumable = 1000000, Kills = 5, PerKill = 2;
+    internal const int Consumable = 1000000, Kills = 5, PerKill = 2;
     private const string DirEnv = "RO3_C4_CRASH_DIR", BarrierEnv = "RO3_C4_CRASH_BARRIER", PhaseEnv = "RO3_C4_CRASH_PHASE";
     private const string Label = "economy/" + EconomyMutation.FieldCheckpoint;
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(60);
@@ -130,7 +130,7 @@ public sealed class FieldCheckpointCrashTests
         Assert.All(check.Assets, x => { Assert.Equal("0", x.Residual); Assert.Equal("0", x.LegResidual); });
     }
 
-    private static Task<TestServer> StartAsync(string dir) => TestServer.StartSyntheticAsync(o =>
+    internal static Task<TestServer> StartAsync(string dir) => TestServer.StartSyntheticAsync(o =>
     {
         o.FieldKillCheckpoint.Enabled = true;
         // Nothing is written by the ticker: the test decides when the journal is written.
@@ -196,7 +196,7 @@ public sealed class FieldCheckpointCrashTests
         Assert.Equal("ok", command.ExecuteScalar());
     }
 
-    private static Task KillAsync(TestServer server, GameSession s) => server.OnLoopAsync(async () =>
+    internal static Task KillAsync(TestServer server, GameSession s) => server.OnLoopAsync(async () =>
     {
         var rewards = server.Service<RewardService>();
         rewards.QualifiesForBonus = null;
@@ -212,15 +212,15 @@ public sealed class FieldCheckpointCrashTests
         await server.Service<CombatService>().Killed.Handlers.Single(h => h.Target == rewards)(s, monster);
     });
 
-    private static Task BarrierAsync(TestServer server, GameSession s) =>
+    internal static Task BarrierAsync(TestServer server, GameSession s) =>
         server.OnLoopAsync(async () => { using var held = await CharacterService.LockAsync(s); });
 
-    private static int Stack(GameSession s) => s.Items.Where(i => i.Entry == Consumable).Sum(i => i.Stack);
+    internal static int Stack(GameSession s) => s.Items.Where(i => i.Entry == Consumable).Sum(i => i.Stack);
 
-    private static int DurableStack(TestServer server, long role) => server.Service<AccountStore>()
+    internal static int DurableStack(TestServer server, long role) => server.Service<AccountStore>()
         .ReadSync<List<InvItem>>(new ItemReadPlan(role)).Where(i => i.Entry == Consumable).Sum(i => i.Stack);
 
-    private static long Receipts(TestServer server, string kind)
+    internal static long Receipts(TestServer server, string kind)
     {
         using var db = server.Service<AccountStore>().Open();
         using var c = db.CreateCommand();
