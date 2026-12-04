@@ -35,9 +35,25 @@ public sealed class FieldCheckpointCrashTests
         long role = s.Role!.Id;
         await BarrierAsync(server, s);
         int baseline = DurableStack(server, role);
-        for (int i = 0; i < Kills; i++) await KillAsync(server, s);
-        string mark = $"{role}:{baseline}:{Environment.ProcessId}";
         var accounts = server.Service<AccountStore>();
+        // The committed state before the kills, for the parent's exactness check of what the crash left.
+        Directory.CreateDirectory(Path.Combine(dir, "opening"));
+        using (var db = new SqliteConnection(new SqliteConnectionStringBuilder
+        { DataSource = Path.Combine(dir, "ro3emu.db"), Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString()))
+        using (var copy = db.CreateCommand())
+        {
+            db.Open();
+            copy.CommandText = "VACUUM INTO $path";
+            copy.Parameters.AddWithValue("$path", Path.Combine(dir, "opening", "ro3emu.db"));
+            copy.ExecuteNonQuery();
+        }
+        for (int i = 0; i < Kills; i++) await KillAsync(server, s);
+        // Every kill was deferred: in memory, nothing of them in SQL.
+        Assert.True(await server.OnLoopAsync(() => Task.FromResult(s.FieldGains is { Dirty: true, Kills: Kills })));
+        Assert.Equal(baseline + Kills * PerKill, await server.OnLoopAsync(() => Task.FromResult(Stack(s))));
+        Assert.Equal(baseline, DurableStack(server, role));
+        Assert.Equal(0, Receipts(server, "monster-kill") + Receipts(server, EconomyMutation.FieldCheckpoint));
+        string mark = $"{role}:{baseline}:{Environment.ProcessId}";
         if (phase == "deferred")
         {
             Publish(barrier, mark);
@@ -51,9 +67,11 @@ public sealed class FieldCheckpointCrashTests
             Thread.Sleep(Timeout.Infinite);
         };
         if (phase == "before-commit") accounts.BeforeCommitForTest = stop;
-        else accounts.AfterWriterCommitForTest = stop;
-        _ = BarrierAsync(server, s);
-        await Forever(); // the parent kills this process tree; disposal is bypassed
+        else if (phase == "after-commit") accounts.AfterWriterCommitForTest = stop;
+        else throw new ArgumentException($"Unknown crash phase {phase}.");
+        // The writer stops for good inside this write; the parent kills this process tree (disposal is bypassed).
+        await BarrierAsync(server, s);
+        throw new InvalidOperationException($"The checkpoint was written without stopping at {phase}.");
     }
 
     [Theory]
@@ -77,8 +95,10 @@ public sealed class FieldCheckpointCrashTests
             AssertIntegrity(dir);
             var afterCrash = S3EconomyReader.Read(dir, catalog);
             Assert.Empty(afterCrash.Issues);
+            AssertExact(S3EconomyReader.Read(Path.Combine(dir, "opening"), catalog), afterCrash, dir, catalog);
 
             server = await StartAsync(dir);
+            await server.Service<FieldGainsService>().PrimedForTest;
             int durable = DurableStack(server, role);
             Assert.Equal(baseline + (committed ? Kills * PerKill : 0), durable);
             Assert.Equal(committed ? 1 : 0, Receipts(server, EconomyMutation.FieldCheckpoint));
@@ -88,19 +108,26 @@ public sealed class FieldCheckpointCrashTests
             // The realm goes on exactly: kills after the restart are checkpointed and pass the exactness check.
             var opening = S3EconomyReader.Read(dir, catalog);
             for (int i = 0; i < Kills; i++) await KillAsync(server, s);
+            Assert.True(await server.OnLoopAsync(() => Task.FromResult(s.FieldGains is { Dirty: true, Kills: Kills })));
             await BarrierAsync(server, s);
             Assert.Equal(durable + Kills * PerKill, DurableStack(server, role));
-            var closing = S3EconomyReader.Read(dir, catalog);
-            var ledger = S3EconomyReader.ReadLedger(dir, catalog, opening, closing)!;
-            Assert.True(ledger.CompleteHistory, string.Join("; ", ledger.Issues.Select(x => x.Detail)));
-            var check = EconomyExactnessChecker.Check(opening, closing, ledger);
-            Assert.True(check.Issues.Count == 0, string.Join("; ", check.Issues.Select(x => x.Kind + " " + x.Key + " " + x.Detail)));
+            Assert.Equal(committed ? 2 : 1, Receipts(server, EconomyMutation.FieldCheckpoint));
+            AssertExact(opening, S3EconomyReader.Read(dir, catalog), dir, catalog);
         }
         finally
         {
             if (server != null) await server.DisposeAsync();
             try { Directory.Delete(dir, true); } catch (IOException) { }
         }
+    }
+
+    private static void AssertExact(EconomySnapshot opening, EconomySnapshot closing, string dir, EconomyCatalog catalog)
+    {
+        var ledger = S3EconomyReader.ReadLedger(dir, catalog, opening, closing)!;
+        Assert.True(ledger.CompleteHistory, string.Join("; ", ledger.Issues.Select(x => x.Detail)));
+        var check = EconomyExactnessChecker.Check(opening, closing, ledger);
+        Assert.True(check.Issues.Count == 0, string.Join("; ", check.Issues.Select(x => x.Kind + " " + x.Key + " " + x.Detail)));
+        Assert.All(check.Assets, x => { Assert.Equal("0", x.Residual); Assert.Equal("0", x.LegResidual); });
     }
 
     private static Task<TestServer> StartAsync(string dir) => TestServer.StartSyntheticAsync(o =>
