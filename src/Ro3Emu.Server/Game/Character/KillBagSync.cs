@@ -82,7 +82,7 @@ public sealed class KillBagSync(IOptions<ServerOptions> options, CharacterServic
 
     private async Task FlushAsync(GameSession session, long roleId)
     {
-        using var held = await CharacterService.LockAsync(session);
+        using var held = await CharacterService.LockAsync(session, flush: false); // a 5009 of what memory holds
         lock (_held)
         {
             if (_held.ContainsKey(session)) return; // a new hold flushes later and carries this one

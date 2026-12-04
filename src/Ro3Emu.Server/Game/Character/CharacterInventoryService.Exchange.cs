@@ -173,6 +173,7 @@ public sealed partial class CharacterInventoryService
         public ItemAutoDecomposeTipsNtf Decomposed = new();
         public RoleItemPlanBuilder Builder = null!;
         public int ItemReceipt;
+        public bool Deferred;
         public FirstCardSightPlan? CardSight;
         public DBEquipInfo? PrunedPlans;
     }
@@ -195,6 +196,7 @@ public sealed partial class CharacterInventoryService
             if (request.Sync) await SyncItemsAsync(session);
             return [];
         }
+        if (FieldCheckpoints != null) await FieldCheckpoints.FlushBeforeAsync(session, request);
         var p = session.Progress!;
         var originalItems = session.Items;
         var staging = new ExchangeStaging
@@ -209,7 +211,9 @@ public sealed partial class CharacterInventoryService
             Reward = new Romsg.GetRewardNotify { TargetUid = session.Role!.Id },
         };
         StageExchangeMutation(staging);
-        await CommitExchangeAsync(staging);
+        if (!(staging.Deferred = TryDeferKill(staging)) && FieldCheckpoints?.Defers(request) == true && session.FieldGains is { Dirty: true })
+            return await FieldCheckpointWriter.AfterJournalAsync(session, () => ExchangeOwnedCoreAsync(session, context, request));
+        if (!staging.Deferred) await CommitExchangeAsync(staging);
         if (request.RewardSettlement?.DeferPresentation == true)
             request.RewardSettlement.Presentation = () => PresentExchangeAsync(staging);
         else await PresentExchangeAsync(staging);

@@ -29,6 +29,7 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
          mutation.RequestFingerprint.Length + mutation.SourceKey.Length + mutation.IntentHash.Length) * 2 +
         (mutation.Costs.Count + mutation.Goods.Count) * 256);
     internal override string Label => "economy/" + mutation.CommandKind;
+    internal bool IsFieldCheckpoint => mutation.CommandKind == EconomyMutation.FieldCheckpoint;
     internal override IReadOnlyList<RoleRevisionKey> RoleWrites => child.RoleWrites;
     internal override IReadOnlyList<long> RolePins => child.RolePins;
     internal override IReadOnlyList<OwnerRevisionKey> EntityWrites => child.EntityWrites;

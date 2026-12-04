@@ -20,6 +20,8 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     private object?[] _slots = [];
 
     internal TimeProvider Clock { get; } = clock ?? TimeProvider.System;
+    /// <summary>Stage C3: the role's field kills applied in memory and not yet written (FieldGainsService).</summary>
+    internal FieldGainsJournal? FieldGains { get; set; }
     internal long NowMs => Clock.GetUtcNow().ToUnixTimeMilliseconds();
     internal long NowSec => Clock.GetUtcNow().ToUnixTimeSeconds();
     internal DateTime UtcNow => Clock.GetUtcNow().UtcDateTime;

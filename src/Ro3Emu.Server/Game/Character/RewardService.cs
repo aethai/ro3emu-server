@@ -101,9 +101,15 @@ public sealed class RewardService
         monster.RewardRecipient = player.Role.Id;
         monster.RewardSource ??= new RewardSourceId(_character.RewardRealmId, RewardSourceId.ProcessRun, monster.SpawnGeneration);
         monster.RewardSettlement ??= new RewardSettlement(monster.RewardSource.Key, "monster-kill", autoDecompose: true)
-        { DeferPresentation = true };
+        { DeferPresentation = true, Deferrable = OrdinaryFieldKill(player, monster) };
         return monster.RewardCommit = CommitKillAsync(player, monster);
     }
+
+    /// <summary>A plain monster of one of the map's own spawn groups (m_kWorldMonsterSpawnGroups; single spawns of events,
+    /// summons and activities have group -1) on a public field line, killed outside any dungeon attempt (stage C3).</summary>
+    private static bool OrdinaryFieldKill(GameSession player, MonsterUnit monster) =>
+        monster.GetType() == typeof(MonsterUnit) && monster.Group.Id >= 0 && monster.InstanceId == 0 && !monster.Template.IsBoss &&
+        !monster.TreasureDig && player.DungeonAttempt == null;
 
     private async Task CommitKillAsync(GameSession player, MonsterUnit monster)
     {
@@ -119,7 +125,8 @@ public sealed class RewardService
             // Bonus eligibility may wait on the AFK owner; no successful lethal output precedes admission.
             bool bonus = QualifiesForBonus != null && await QualifiesForBonus(player, monster);
             var taskParticipants = _character.GetKillTaskParticipantKeys?.Invoke(player, monster) ?? [];
-            using var held = await CharacterService.Lock(player, taskParticipants);
+            // flush: false, the exchange decides per kill whether it defers or writes the journal first (stage C3).
+            using var held = await CharacterService.LockAsync(player, taskParticipants, flush: false);
             if (BeforeAfkKill?.Invoke(player, monster) is { IsCompleted: false } settling) await settling;
             if (!SameRole()) throw new OperationCanceledException("Kill recipient detached before reward admission.");
             if (_outcomes.TryGetValue(monster, out var stale) && stale.Role.Id != role.Id) _outcomes.Remove(monster);
@@ -347,7 +354,7 @@ public sealed class RewardService
         outcome.Published = true;
         var role = outcome.Role;
         if (!ReferenceEquals(player.Role, role) || player.Attachment?.Cancelled == true) return;
-        using (await CharacterService.Lock(player))
+        using (await CharacterService.LockAsync(player, flush: false)) // presentation only: no field checkpoint
         {
             if (!ReferenceEquals(player.Role, role) || player.Attachment?.Cancelled == true) return;
             await monster.RewardSettlement!.PresentAsync();

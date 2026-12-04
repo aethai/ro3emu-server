@@ -84,7 +84,7 @@ public sealed partial class AuctionService
         long[] mailRecipients = [];
         bool syncPersonal = false, paidItems = false;
         Func<Task>? itemsNotice = null;
-        long progressRevision = 0, inventoryRevision = 0;
+        long progressRevision = 0, inventoryRevision = 0, fieldGains = 0;
         BiddingAuctionRes response;
         try
         {
@@ -122,13 +122,16 @@ public sealed partial class AuctionService
                     itemsNotice = character.CaptureEconomicItemsNotice(s);
                     progressRevision = s.Owner?.Revisions.GetValueOrDefault(RevisionStore.Progress) ?? 0;
                     inventoryRevision = s.Owner?.Revisions.GetValueOrDefault(RevisionStore.Inventory) ?? 0;
+                    // A deferred field kill changes the bag without moving a revision (stage C3).
+                    fieldGains = s.FieldGains?.Version ?? 0;
                 }
             }
             if (committed && BeforeNoticeForTest is { } beforeNotice) await beforeNotice();
             if (itemsNotice != null && s.Role?.Id == requestRole && ReferenceEquals(s.Attachment, requestLease)
                 && requestLease?.Cancelled != true
                 && (s.Owner?.Revisions.GetValueOrDefault(RevisionStore.Progress) ?? 0) == progressRevision
-                && (s.Owner?.Revisions.GetValueOrDefault(RevisionStore.Inventory) ?? 0) == inventoryRevision)
+                && (s.Owner?.Revisions.GetValueOrDefault(RevisionStore.Inventory) ?? 0) == inventoryRevision
+                && (s.FieldGains?.Version ?? 0) == fieldGains)
                 await itemsNotice();
             foreach (long recipient in mailRecipients) await mail.NotifyRecipientAsync(recipient);
             if (changed != null) await ChangedAsync(changed, outbid);

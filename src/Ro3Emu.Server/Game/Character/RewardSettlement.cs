@@ -28,6 +28,9 @@ public sealed class RewardSettlement(string sourceKey, string commandKind, bool 
     public bool Committed { get; internal set; }
     internal bool OutcomeUnknown { get; set; }
     internal bool DeferPresentation { get; set; }
+    /// <summary>Stage C3: an ordinary field kill (no boss, dig, war machine, instance or dungeon), which may be applied
+    /// in memory and written with the role's field checkpoint when its staged result is plain gains.</summary>
+    internal bool Deferrable { get; set; }
     internal Func<Task>? Presentation { get; set; }
     internal List<(int Entry, int Count)> AdditionalGoods { get; } = [];
     internal Action? BeforeAdditionalGoods { get; set; }

@@ -531,6 +531,9 @@ public sealed partial class DailyActivityService : IGameTicker
         session.Activities.DailyReady = false;
         try
         {
+            // Stage C3 barrier: the reset rewrites the progress row (Liveness and the currencies), so field kills in
+            // memory are written first and none defers until it commits.
+            using var fieldHold = await FieldGainsService.HoldAsync(session);
             // The running reset works on copies of this session's own state (no SQL re-read) and replaces it only
             // after its single commit. Without quest data the stored blob is carried through unchanged.
             var current = JsonSerializer.Deserialize<DailyState>(JsonSerializer.SerializeToUtf8Bytes(session.Activities.Daily))!;
