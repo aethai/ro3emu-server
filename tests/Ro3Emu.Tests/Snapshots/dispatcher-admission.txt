@@ -519,7 +519,7 @@
 32704	session Realm:legacy: dispatcher/unrouted	refused
 32705	session Realm:legacy: dispatcher/unrouted	refused
 32708	session role:WholeRole dispatcher/32708	refused
-32709	session Realm:legacy: dispatcher/32709	refused
+32709	session role:WholeRole dispatcher/32709	refused
 32721	session role:WholeRole dispatcher/32721	refused
 32722	session role:WholeRole dispatcher/32722	refused
 32741	session Realm:legacy: dispatcher/unrouted	refused

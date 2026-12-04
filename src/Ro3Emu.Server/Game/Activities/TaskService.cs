@@ -696,8 +696,7 @@ public sealed partial class TaskService
         else if (settled && _roles.HasTaskFollowup(session.Role!.Id))
             await _roles.SaveSettledTasksAsync(session.Role.Id, session.Tasks!.ToByteArray(), JsonSerializer.SerializeToUtf8Bytes(session.Activities.TaskRuntime));
         else await SaveAsync(session);
-        // Built while the write was pending: drop it again (a failed write leaves memory ahead of SQL).
-        if (fanOut) session.DropStatsMemo();
+        if (fanOut) session.DropStatsMemo(); // again: one built while the write was pending (a failed write leaves memory ahead)
         if (!session.Profile.DeferTaskSync)
         {
             await SyncTasksAsync(session);
@@ -879,51 +878,12 @@ public sealed partial class TaskService
         return true;
     }
 
-    /// <summary>Persists non-reward progress. Deliveries use the atomic award boundary instead; its SQL check
-    /// compares the stored quests (CharacterService.StageAwardGrants), so a skipped derived change is safe there.
-    /// The write runs on the writer thread and the caller awaits it before it replies (A6: a synchronous write per player
-    /// stalled the loop at the daily reset); the caller holds the task gate, whose role reservation keeps the role's
-    /// other writers out until it has committed.</summary>
-    private Task SaveAsync(GameSession session)
-    {
-        if (session.Role is not { } role || session.Tasks == null) return Task.CompletedTask;
-        byte[] tasks = session.Tasks.ToByteArray();
-        return _roles.SaveTaskBlobsAsync(role.Id, OnlyDerivedProgressChanged(session, role.Id, tasks) ? null : tasks,
-            JsonSerializer.SerializeToUtf8Bytes(session.Activities.TaskRuntime));
-    }
-
-    /// <summary>
-    /// Targets that <see cref="EvaluatePassive"/> reads from the role's own state, and the Running/Finished status
-    /// that follows from them, are not progress of their own: every login evaluates them again before the first
-    /// sync. When they are the only difference from the stored quests, nothing is written. A minute of Bonus Time
-    /// (106901) otherwise rewrote the quest blob on the loop at the next kill's settlement (#484). Server-side
-    /// persistence of these values is not observable in the client (inferred). Only stored bytes known without a
-    /// SQL read are compared; otherwise the save writes as before.
-    /// </summary>
-    private bool OnlyDerivedProgressChanged(GameSession session, long role, byte[] tasks)
-    {
-        if (!_roles.TryKnownTasks(role, out var stored) || stored == null || stored.AsSpan().SequenceEqual(tasks)) return false;
-        var before = DBTaskInfo.Parser.ParseFrom(stored);
-        var after = DBTaskInfo.Parser.ParseFrom(tasks);
-        WithoutDerivedProgress(session, before);
-        WithoutDerivedProgress(session, after);
-        return before.Equals(after);
-    }
-
-    private void WithoutDerivedProgress(GameSession session, DBTaskInfo tasks)
-    {
-        foreach (var info in tasks.Infos.Values.Where(i => i.Status is Running or Finished))
-        {
-            info.Status = Running;
-            if (!Defs().TryGetValue(info.TaskId, out var def)) continue;
-            for (int i = 0; i < def.Targets.Length && i < info.CompleteNum.Count; i++)
-                if (Derived(session, def, def.Targets[i])) info.CompleteNum[i] = 0;
-        }
-    }
+    private TaskBookSaves? _saves;
+    private Task SaveAsync(GameSession session) => (_saves ??= new(this, _roles)).SaveAsync(session);
 
     /// <summary>The targets <see cref="EvaluatePassive"/> overwrites. A value it keeps (a system not loaded
     /// yet returns -1) is stored progress and compared exactly.</summary>
-    private bool Derived(GameSession session, TaskDef def, long[] t) =>
+    internal bool Derived(GameSession session, TaskDef def, long[] t) =>
         !Supported(t) || TavernStay(session, def, t) >= 0 || PassiveValue(session, t) >= 0;
 
     internal Dictionary<long, TaskDef> Defs()
