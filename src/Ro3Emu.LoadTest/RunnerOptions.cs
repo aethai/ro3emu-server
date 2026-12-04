@@ -31,10 +31,13 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
     /// <summary>--kits: S9/S10, only these level 99 GM presets (GMCombinationConfig ids), e.g. the fast ranged 3402,5401,5402
     /// for a high cast rate; all presets when absent.</summary>
     public int[]? Kits { get; init; }
+    /// <summary>--http-timeout-seconds: the limit of one HTTP call to the server (account setup, GM tool, metrics). Setup
+    /// on a loaded server can queue a GM call for over 10 s, which used to fail the whole run.</summary>
+    public int HttpTimeoutSeconds { get; init; } = 60;
     public static RunnerOptions Parse(string[] args)
     {
         if (args.Contains("--help") || args.Length == 0)
-            throw new ArgumentException("Usage: --scenario S1|S2|S3|S4|S5|S6|S7|S8|S9|S10 (--server-local | --server URL) [--pem PATH] [--operator-token-file PATH] [--bots N] [--duration-seconds N] [--walk-phase realistic|sync] [--snapshot-minutes N] [--cast-interval-ms N] [--disk-delay-ms N] [--prefix NAME] [--age-items N] [--pass] [--dense-map ID] [--all-farmers] [--party-size N] [--kits ID,ID] [--output PREFIX]");
+            throw new ArgumentException("Usage: --scenario S1|S2|S3|S4|S5|S6|S7|S8|S9|S10 (--server-local | --server URL) [--pem PATH] [--operator-token-file PATH] [--bots N] [--duration-seconds N] [--walk-phase realistic|sync] [--snapshot-minutes N] [--cast-interval-ms N] [--disk-delay-ms N] [--prefix NAME] [--age-items N] [--pass] [--dense-map ID] [--all-farmers] [--party-size N] [--kits ID,ID] [--http-timeout-seconds N] [--output PREFIX]");
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool local = false, pass = false, allFarmers = false;
         for (int i = 0; i < args.Length; i++)
@@ -82,6 +85,8 @@ public sealed record RunnerOptions(string Scenario, int Bots, int TargetBots, in
             PartySize = values.TryGetValue("--party-size", out var size) ? int.Parse(size, System.Globalization.CultureInfo.InvariantCulture) : 0,
             DenseMap = values.TryGetValue("--dense-map", out var dense) ? long.Parse(dense, System.Globalization.CultureInfo.InvariantCulture) : null,
             AgeItems = values.TryGetValue("--age-items", out var age) ? int.Parse(age, System.Globalization.CultureInfo.InvariantCulture) : 0,
+            HttpTimeoutSeconds = values.TryGetValue("--http-timeout-seconds", out var timeout)
+                ? int.Parse(timeout, System.Globalization.CultureInfo.InvariantCulture) : 60,
         };
     }
 

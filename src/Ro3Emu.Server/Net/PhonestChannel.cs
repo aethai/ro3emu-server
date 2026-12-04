@@ -94,9 +94,10 @@ public sealed class PhonestChannel : IGameChannel
     /// Client side: Phonest's RpcChannel only converts sends after the one that follows EnableConvertor
     /// (the client's confirmEncryptKey goes out in plaintext).
     /// </param>
-    public void EnableConvertor(byte[] sessionKey, bool plaintextNextSend = false)
+    public void EnableConvertor(byte[] sessionKey, bool plaintextNextSend = false,
+        System.IO.Compression.CompressionLevel compression = System.IO.Compression.CompressionLevel.Fastest)
     {
-        _convertor = new StreamConvertor(sessionKey);
+        _convertor = new StreamConvertor(sessionKey, compression);
         _switchInboundAfterCurrentFrame = true;
         _plaintextNextSend = plaintextNextSend;
     }

@@ -63,11 +63,11 @@ public sealed class TrafficLog : IDisposable
         Enqueue(new Entry(_clock.GetLocalNow().DateTime, account, "c2s", msgId, null, body.ToArray(), null));
     }
 
-    /// <summary><paramref name="bytes"/> is the already serialized <paramref name="type"/> body (not copied again).</summary>
-    public void ServerToClient(string? account, uint msgId, MessageDescriptor type, byte[] bytes)
+    /// <summary><paramref name="body"/> may point into a shared frame: it is copied only when the account is logged.</summary>
+    public void ServerToClient(string? account, uint msgId, MessageDescriptor type, ReadOnlyMemory<byte> body)
     {
         if (!Enabled(account) || msgId == MsgId.Heartbeat) return;
-        Enqueue(new Entry(_clock.GetLocalNow().DateTime, account, "s2c", msgId, type, bytes, null));
+        Enqueue(new Entry(_clock.GetLocalNow().DateTime, account, "s2c", msgId, type, body.ToArray(), null));
     }
 
     public void ServerToClientRaw(string? account, uint msgId, int length)

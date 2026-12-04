@@ -56,7 +56,7 @@ public sealed partial class CharacterInventoryService
     }
 
     private static long[] Numbers(JsonElement row, string field) =>
-        row.TryGetProperty(field, out var list) && list.ValueKind == JsonValueKind.Array
+        row.TryGetField(field, out var list) && list.ValueKind == JsonValueKind.Array
             ? [.. list.EnumerateArray().Select(v => (long)(GameData.Number(v) ?? 0))] : [];
 
     private static (int Period, int Limit) UseTimesRule(JsonElement row) =>

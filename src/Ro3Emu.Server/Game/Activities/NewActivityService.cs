@@ -152,7 +152,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         // ReconcileAsync converts what it owns: pass EXP and premium items, month card tokens, the daily activity points.
         character.WatchStateEntries(() => BattlePassConfig.All(data).SelectMany(row => new[] { row.ExpCurrencyId, row.PremiumItemId })
             .Concat(MonthCardConfig.All(data).Select(row => row.Item))
-            .Concat([PassExpCurrency, NovicePassExpCurrency, Liveness]));
+            .Concat([PassExpCurrency, NovicePassExpCurrency, Liveness]), QueueRefresh);
         character.ProgressHandlers.Subscribe(s => { QueueRefresh(s); return Task.CompletedTask; });
         defense.Changed = s => { InvalidateProjection(s); return Task.CompletedTask; };
         seasons.ScheduleChanged.Subscribe(InvalidateAllSchedules);
@@ -170,7 +170,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         if (!session.Activities.ActivitiesReady) return groups;
         foreach (var row in Definitions)
         {
-            if (!row.TryGetProperty("_kTaskRenew", out var renew) || renew.ValueKind != JsonValueKind.Array || renew.GetArrayLength() == 0
+            if (!row.TryGetField("_kTaskRenew", out var renew) || renew.ValueKind != JsonValueKind.Array || renew.GetArrayLength() == 0
                 || ActivityError(session, GameData.Int(row, "_iID")) != 0) continue;
             foreach (var entry in renew.EnumerateArray())
                 if (entry.ValueKind == JsonValueKind.Array && entry.GetArrayLength() >= 3)
@@ -182,7 +182,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
 
     private IEnumerable<JsonElement> Definitions => _data.Table("NewActivityConfig").Values;
     internal int Playbook(GameSession session) => (int)(session.SeasonState?.PlayBookId ?? _seasons.PlayBook);
-    private static bool InBook(JsonElement row, int book) => row.TryGetProperty("_kMultiverseArray", out var ids)
+    private static bool InBook(JsonElement row, int book) => row.TryGetField("_kMultiverseArray", out var ids)
         && ids.ValueKind == JsonValueKind.Array && ids.EnumerateArray().Any(i => GameData.Number(i) is 0 || GameData.Number(i) == book);
 
     private bool Applies(GameSession session, JsonElement row)
@@ -190,7 +190,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         if (_seasons.OpenContent.Closes(GameData.Int(row, "_iID"))) return false;
         int book = Playbook(session);
         if (InBook(row, book)) return true;
-        if (row.TryGetProperty("_kMultiverseArray", out var ids)
+        if (row.TryGetField("_kMultiverseArray", out var ids)
             && ids.ValueKind == JsonValueKind.Array && ids.GetArrayLength() > 0) return false;
         // Activity 2000 (type 22) has no playbook mapping. Its existing playbook-101 fallback is inferred; the configured
         // activity window bounds that fallback so an expired territory season does not alter the master catalogue.
@@ -219,7 +219,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
             if (_stageActivities.TryGetValue(book, out var ids)) return ids;
             ids = [];
             foreach (var row in _data.Table("MultiverseStage").Values.Where(r => GameData.Int(r, "_iMultiverseID") == book))
-                if (row.TryGetProperty("_kStageActivity", out var list) && list.ValueKind == JsonValueKind.Array)
+                if (row.TryGetField("_kStageActivity", out var list) && list.ValueKind == JsonValueKind.Array)
                     foreach (var id in list.EnumerateArray())
                         if ((long)(GameData.Number(id) ?? 0) is var activity and > 0) ids.Add(activity);
             return _stageActivities[book] = ids;
@@ -570,6 +570,8 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         byte[] info = next.ToByteArray();
         bool changed = before == null || !info.AsSpan().SequenceEqual(before);
         if (!changed && !initializeRuntime) return;
+        // Stage C3.3: a field checkpoint may hold these parts; it is written first.
+        using var fieldHold = await FieldGainsService.HoldAsync(session);
         var tx = _roles.NewTransaction();
         if (changed) tx.RoleBlob(session.Role!.Id, "new_activities", info);
         if (initializeRuntime) tx.RoleBlob(session.Role!.Id, "activity_runtime",

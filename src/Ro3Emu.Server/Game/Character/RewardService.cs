@@ -101,9 +101,15 @@ public sealed class RewardService
         monster.RewardRecipient = player.Role.Id;
         monster.RewardSource ??= new RewardSourceId(_character.RewardRealmId, RewardSourceId.ProcessRun, monster.SpawnGeneration);
         monster.RewardSettlement ??= new RewardSettlement(monster.RewardSource.Key, "monster-kill", autoDecompose: true)
-        { DeferPresentation = true };
+        { DeferPresentation = true, Deferrable = OrdinaryFieldKill(player, monster) };
         return monster.RewardCommit = CommitKillAsync(player, monster);
     }
+
+    /// <summary>A plain monster of one of the map's own spawn groups (m_kWorldMonsterSpawnGroups; single spawns of events,
+    /// summons and activities have group -1) on a public field line, killed outside any dungeon attempt (stage C3).</summary>
+    private static bool OrdinaryFieldKill(GameSession player, MonsterUnit monster) =>
+        monster.GetType() == typeof(MonsterUnit) && monster.Group.Id >= 0 && monster.InstanceId == 0 && !monster.Template.IsBoss &&
+        !monster.TreasureDig && player.DungeonAttempt == null;
 
     private async Task CommitKillAsync(GameSession player, MonsterUnit monster)
     {
@@ -119,7 +125,8 @@ public sealed class RewardService
             // Bonus eligibility may wait on the AFK owner; no successful lethal output precedes admission.
             bool bonus = QualifiesForBonus != null && await QualifiesForBonus(player, monster);
             var taskParticipants = _character.GetKillTaskParticipantKeys?.Invoke(player, monster) ?? [];
-            using var held = await CharacterService.Lock(player, taskParticipants);
+            // flush: false, the exchange decides per kill whether it defers or writes the journal first (stage C3).
+            using var held = await CharacterService.LockAsync(player, taskParticipants, flush: false);
             if (BeforeAfkKill?.Invoke(player, monster) is { IsCompleted: false } settling) await settling;
             if (!SameRole()) throw new OperationCanceledException("Kill recipient detached before reward admission.");
             if (_outcomes.TryGetValue(monster, out var stale) && stale.Role.Id != role.Id) _outcomes.Remove(monster);
@@ -137,42 +144,24 @@ public sealed class RewardService
                 if (fieldAutoBattle) outcome.Note = ExplorationNotes?.Choose(player);
                 _outcomes.Add(monster, outcome);
             }
-            _character.StageKillTaskObligations?.Invoke(player, monster, settlement);
-            // A retry re-stages: the later stage is undone first, so the AFK reset never restores a stale wrapper.
-            settlement.ResetHuntStage?.Invoke();
-            var items = outcome.Items;
-            DBRestrictInfo? restrict = null;
-            if (outcome.Note is { } note && ExplorationNotes?.Spend(player, note) is { } remaining)
+            // Stage C3: a kill that cannot be deferred writes the role's field journal before any of it is staged.
+            // An Exploration Note spends a daily restriction (life_restrict): such a kill is always written on its own.
+            if (player.FieldGains is { Dirty: true } dirty && (outcome.Note != null || _character.FieldCheckpoints?.MayDefer(settlement, outcome.Items) != true))
+                await dirty.FlushLockedAsync();
+            while (true)
             {
-                items = [.. items, (note.Item, 1)];
-                restrict = player.Season.Restrictions!.Clone();
-                restrict.RestrictCount[remaining.Id] = remaining;
+                try { outcome.Granted = await StageAndExchangeAsync(player, monster, settlement, outcome); break; }
+                catch (FieldJournalFirstException)
+                {
+                    // A deferrable kill that is written on its own after all (a level change): its stages guard the bytes
+                    // the journal is about to write, so they are undone (the later one first), the journal is written and
+                    // the kill stages again from the new durable state.
+                    settlement.ResetHuntStage?.Invoke();
+                    settlement.ResetAfkStage?.Invoke();
+                    settlement.ResetTaskStage?.Invoke();
+                    await player.FieldGains!.FlushLockedAsync();
+                }
             }
-            StageAfkKill?.Invoke(player, monster, settlement, items, outcome.BaseExp, outcome.JobExp);
-            StageHuntKill?.Invoke(player, monster, settlement);
-            settlement.LibraryMonster = monster.Template.NpcId;
-            outcome.Granted = await _character.ExchangeLockedAsync(player, new ExchangeRequest
-            {
-                Goods = items,
-                Popup = false,
-                Sync = items.Count > 0,
-                BaseExp = outcome.BaseExp,
-                JobExp = outcome.JobExp,
-                RewardSettlement = settlement,
-                Persist = tx =>
-                {
-                    settlement.Enlist?.Invoke(tx);
-                    if (restrict != null) tx.RoleBlob(role.Id, "life_restrict", restrict.ToByteArray());
-                },
-                Committed = () =>
-                {
-                    settlement.Applied?.Invoke();
-                    if (restrict == null) return;
-                    player.Season.Restrictions = restrict;
-                    outcome.NoteGranted = true;
-                    outcome.Items = items;
-                },
-            }) ?? [];
             if (settlement.Committed) PostShares(outcome);
         }
         catch
@@ -181,7 +170,8 @@ public sealed class RewardService
             // ambiguous/failed live state; restart and login reload the durable bag and progression.
             try
             {
-                if (await _character.RewardSourceCommittedAsync(settlement.SourceKey))
+                // Committed already set: this kill's reward was published, so it is never re-staged for another kill.
+                if (settlement.Committed || await _character.RewardSourceCommittedAsync(settlement.SourceKey))
                 {
                     settlement.Committed = true;
                     // Failed Apply cannot safely run room/quest callbacks on an old owner snapshot.
@@ -209,6 +199,49 @@ public sealed class RewardService
             }
             throw;
         }
+    }
+
+    /// <summary>Stages the kill's task, AFK and Hunt records and runs its reward exchange (under the character lock).</summary>
+    private async Task<List<InvItem>> StageAndExchangeAsync(GameSession player, MonsterUnit monster, RewardSettlement settlement,
+        KillOutcome outcome)
+    {
+        var role = outcome.Role;
+        _character.StageKillTaskObligations?.Invoke(player, monster, settlement);
+        // A retry re-stages: the later stage is undone first, so the AFK reset never restores a stale wrapper.
+        settlement.ResetHuntStage?.Invoke();
+        var items = outcome.Items;
+        DBRestrictInfo? restrict = null;
+        if (outcome.Note is { } note && ExplorationNotes?.Spend(player, note) is { } remaining)
+        {
+            items = [.. items, (note.Item, 1)];
+            restrict = player.Season.Restrictions!.Clone();
+            restrict.RestrictCount[remaining.Id] = remaining;
+        }
+        StageAfkKill?.Invoke(player, monster, settlement, items, outcome.BaseExp, outcome.JobExp);
+        StageHuntKill?.Invoke(player, monster, settlement);
+        settlement.LibraryMonster = monster.Template.NpcId;
+        return await _character.ExchangeLockedAsync(player, new ExchangeRequest
+        {
+            Goods = items,
+            Popup = false,
+            Sync = items.Count > 0,
+            BaseExp = outcome.BaseExp,
+            JobExp = outcome.JobExp,
+            RewardSettlement = settlement,
+            Persist = tx =>
+            {
+                settlement.Enlist?.Invoke(tx);
+                if (restrict != null) tx.RoleBlob(role.Id, "life_restrict", restrict.ToByteArray());
+            },
+            Committed = () =>
+            {
+                settlement.Applied?.Invoke();
+                if (restrict == null) return;
+                player.Season.Restrictions = restrict;
+                outcome.NoteGranted = true;
+                outcome.Items = items;
+            },
+        }) ?? [];
     }
 
     /// <summary>The killer's own reward for a kill nobody shares.</summary>
@@ -314,7 +347,8 @@ public sealed class RewardService
                 && member.Attachment?.Cancelled != true;
             _loop.PostOwned(member, async () =>
             {
-                await _character.AddExpAsync(member, exp, 0, Current);
+                // A share of an ordinary field kill may join the member's field journal (stage C3.5).
+                await _character.AddExpAsync(member, exp, 0, Current, fieldShare: monster.RewardSettlement?.Deferrable == true);
                 if (Current()) await PartyShareGranted.InvokeAsync(member, monster);
             }, "party exp share");
         }
@@ -346,7 +380,7 @@ public sealed class RewardService
         outcome.Published = true;
         var role = outcome.Role;
         if (!ReferenceEquals(player.Role, role) || player.Attachment?.Cancelled == true) return;
-        using (await CharacterService.Lock(player))
+        using (await CharacterService.LockAsync(player, flush: false)) // presentation only: no field checkpoint
         {
             if (!ReferenceEquals(player.Role, role) || player.Attachment?.Cancelled == true) return;
             await monster.RewardSettlement!.PresentAsync();

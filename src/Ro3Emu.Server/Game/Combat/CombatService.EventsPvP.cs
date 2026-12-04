@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Romsg;
+using Ro3Emu.Server.Data;
 
 namespace Ro3Emu.Server.Game;
 
@@ -31,7 +32,7 @@ public sealed partial class CombatService
 
     internal GameSession[] EventAreaTargets(GameSession source, JsonElement row)
     {
-        float radius = (row.TryGetProperty("_kRange", out var range) && range.ValueKind == JsonValueKind.Array
+        float radius = (row.TryGetField("_kRange", out var range) && range.ValueKind == JsonValueKind.Array
             && range.GetArrayLength() > 0 ? (float)(Data.GameData.Number(range[0]) ?? 300) : 300) / 100f;
         return [.. _sessions.All().Where(p => CanPlayerHit(source, p) && PlayerDistance(source, p) <= radius + .5f)];
     }
@@ -39,7 +40,7 @@ public sealed partial class CombatService
     internal async Task SwingEventAsync(GameSession source, GameSession target, int skillId, long session)
     {
         if (source.Role == null || source.Progress == null) return;
-        using var held = await CharacterService.Lock(source);
+        using var held = await CharacterService.LockAsync(source, flush: false); // a swing changes runtime state only
         if (!CanPlayerHit(source, target) || !CanSee(source, target) || !SwingPlayedOut(source.SkillCast, Now)
             || EffectiveSkillRow(source, skillId) is not { } row || !Learned(source, row)
             || !SkillModeAllowed(source, row) || _buffs.HasForbidden(source, ForbiddenState.NormalAttack)) return;
@@ -220,7 +221,7 @@ public sealed partial class CombatService
         damage = PetCombatService.GuardianOutgoingDamage(source, row, damage);
         damage = PetCombat.GuardianControlledDamage(source, PetCombat.GuardianControlTarget(target), damage);
         if (result != DamageHitResult.Miss) damage = ApplyPlayerRestraints(source, target, damage);
-        return row.TryGetProperty("_ro3GuardianFixedHit", out var fixedValue)
+        return row.TryGetField("_ro3GuardianFixedHit", out var fixedValue)
             ? (fixedValue.GetInt64(), DamageHitResult.Normal) : (damage, result);
     }
 }

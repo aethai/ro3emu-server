@@ -265,6 +265,35 @@ public sealed class DatabaseBackupTests : IDisposable
         Assert.Equal(TimeSpan.FromHours(23) + TimeSpan.FromMinutes(50), DatabaseBackup.NextDailyWait(new DateTime(2026, 11, 28, 4, 10, 0), 4));
     }
 
+    private sealed class CountRoles : DbReadPlan
+    {
+        internal override int Bytes => 64;
+        internal override string Label => "test/count-roles";
+        internal override object Execute(SqliteConnection db, SqliteTransaction tx)
+        {
+            using var command = db.CreateCommand();
+            command.Transaction = tx;
+            command.CommandText = "SELECT count(*) FROM role";
+            return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+        }
+    }
+
+    /// <summary>The readers close before the writer: the last connection to close may write, so SQLite copies the WAL into
+    /// the file and removes it, and the close counts as clean.</summary>
+    [Fact]
+    public async Task ACloseAfterReadsLeavesNoWalBehind()
+    {
+        string path;
+        using (var accounts = Store())
+        {
+            new RoleStore(accounts).Create("reads", 1, "Reads", 1, 1000, 1);
+            Assert.Equal(1, await accounts.ReadAsync<int>(new CountRoles()));
+            path = accounts.DatabasePath;
+        }
+        Assert.False(new FileInfo(path + "-wal") is { Exists: true, Length: > 0 });
+        Assert.True(CleanShutdown.Consume(path));
+    }
+
     [Fact]
     public void ACleanCloseSkipsTheNextStartupCheckOnceAndAChangedFileIsCheckedAgain()
     {

@@ -524,6 +524,9 @@ public sealed partial class DailyActivityService : IGameTicker
             }
             return;
         }
+        // Stage C3 barrier: the reset settles the Bonus Time clock and rewrites the progress row (Liveness, currencies), so
+        // field kills in memory are written first and none defers until it has committed.
+        using var fieldHold = await FieldGainsService.HoldAsync(session);
         if (session.Activities.Daily.DailyEpoch < Boundary(now) && BeforeReset is { } settle)
             if (!await settle(session, Boundary(now)))
                 throw new InvalidOperationException("AFK daily award is pending; retry settlement before resetting its period.");

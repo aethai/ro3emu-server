@@ -66,7 +66,7 @@ public sealed partial class CharacterInventoryService
         int count = req.ItemCount;
         var row = item != null ? data.Row("ItemConfig", item.Entry) : null;
         long now = session.NowMs;
-        int group = row is { } r0 && r0.TryGetProperty("_kCDGroup", out var g) && g.ValueKind == JsonValueKind.Array && g.GetArrayLength() > 0
+        int group = row is { } r0 && r0.TryGetField("_kCDGroup", out var g) && g.ValueKind == JsonValueKind.Array && g.GetArrayLength() > 0
             ? (int)(GameData.Number(g[0]) ?? 0) : 0;
         int result = count is <= 0 or > 999 ? ErrorCodes.Parameter
             : item == null || EmblemService.IsEmblem(data, item.Entry) || EmblemService.IsReserved(session, item) || TotemService.IsReserved(session, item) ? ErrorCodes.ItemMissing
@@ -90,7 +90,7 @@ public sealed partial class CharacterInventoryService
         int entry = item!.Entry;
         // Cooldowns: ItemConfig._iCD for the item, _kCDGroup [group, shareMs] for its group; absolute end times.
         long itemCd = GameData.Int(row!.Value, "_iCD") is var cd and > 0 ? now + cd : 0;
-        long shareCd = group > 0 && row.Value.TryGetProperty("_kCDGroup", out var g2) && g2.GetArrayLength() > 1 && GameData.Number(g2[1]) is { } share and > 0
+        long shareCd = group > 0 && row.Value.TryGetField("_kCDGroup", out var g2) && g2.GetArrayLength() > 1 && GameData.Number(g2[1]) is { } share and > 0
             ? now + (long)share : 0;
         var stored = session.Profile.BagState.Info.Clone();
         int useTimes = StageUseTimes(stored, row.Value, entry, count);
@@ -177,7 +177,7 @@ public sealed partial class CharacterInventoryService
 
     private static bool HandlesCollectionItem(JsonElement row)
     {
-        if (!row.TryGetProperty("_iUseEffect", out var effects) || effects.ValueKind != JsonValueKind.Array
+        if (!row.TryGetField("_iUseEffect", out var effects) || effects.ValueKind != JsonValueKind.Array
             || effects.GetArrayLength() != 1 || effects[0].ValueKind != JsonValueKind.Array
             || effects[0].GetArrayLength() == 0) return false;
         return GameData.Number(effects[0][0]) is 200 or 201;
@@ -185,7 +185,7 @@ public sealed partial class CharacterInventoryService
 
     private static bool HandlesLifeItem(JsonElement row)
     {
-        if (!row.TryGetProperty("_iUseEffect", out var effects) || effects.ValueKind != JsonValueKind.Array
+        if (!row.TryGetField("_iUseEffect", out var effects) || effects.ValueKind != JsonValueKind.Array
             || effects.GetArrayLength() != 1 || effects[0].ValueKind != JsonValueKind.Array) return false;
         var effect = effects[0];
         long Arg(int n) => effect.GetArrayLength() > n ? (long)(GameData.Number(effect[n]) ?? 0) : 0;
@@ -194,7 +194,7 @@ public sealed partial class CharacterInventoryService
 
     private bool CanApplyUseEffects(JsonElement row)
     {
-        if (GameData.Int(row, "_iIsUse") == 0 || !row.TryGetProperty("_iUseEffect", out var effects)
+        if (GameData.Int(row, "_iIsUse") == 0 || !row.TryGetField("_iUseEffect", out var effects)
             || effects.ValueKind != JsonValueKind.Array || effects.GetArrayLength() == 0) return false;
         bool wing = IsWing(row);
         foreach (var effect in effects.EnumerateArray())
@@ -220,7 +220,7 @@ public sealed partial class CharacterInventoryService
     private static bool IsWing(JsonElement row) => UseActions(row).Any(a => a is JumpSameMap or JumpOtherMap);
 
     private static IEnumerable<int> UseActions(JsonElement row) =>
-        row.TryGetProperty("_iUseEffect", out var effects) && effects.ValueKind == JsonValueKind.Array
+        row.TryGetField("_iUseEffect", out var effects) && effects.ValueKind == JsonValueKind.Array
             ? effects.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Array && e.GetArrayLength() > 0)
                 .Select(e => (int)(GameData.Number(e[0]) ?? 0))
             : [];
@@ -261,7 +261,7 @@ public sealed partial class CharacterInventoryService
     /// </summary>
     private async Task ApplyUseEffectsAsync(GameSession session, JsonElement row, int count, ItemUseReq? req = null)
     {
-        if (!row.TryGetProperty("_iUseEffect", out var effects) || effects.ValueKind != JsonValueKind.Array) return;
+        if (!row.TryGetField("_iUseEffect", out var effects) || effects.ValueKind != JsonValueKind.Array) return;
         foreach (var e in effects.EnumerateArray())
         {
             if (e.ValueKind != JsonValueKind.Array || e.GetArrayLength() == 0 || GameData.Number(e[0]) is not { } action) continue;
@@ -314,12 +314,14 @@ public sealed partial class CharacterInventoryService
     internal DBPackInfo FullPack(IEnumerable<InvItem> items)
     {
         var pack = new DBPackInfo();
+        InvItem? last = null;
         foreach (var item in items)
         {
             pack.Items[item.Guid] = ItemInfo(item);
             pack.SortedIndex[item.Guid] = item.Sort;
-            pack.PackCapacity = PackCapacity(item.Pack);
+            last = item;
         }
+        if (last != null) pack.PackCapacity = PackCapacity(last.Pack);
         return pack;
     }
 

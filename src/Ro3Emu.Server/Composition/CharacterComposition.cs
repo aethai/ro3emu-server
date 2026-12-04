@@ -19,6 +19,7 @@ internal static class CharacterComposition
         services.AddSingleton<FunctionService>();
         services.AddSingleton<RewardService>();
         services.AddSingleton<KillBagSync>();
+        AddFieldKillCheckpoints(services);
         services.AddSingleton<TaskService>();
         services.AddSingleton<TaskDomainService>();
         services.AddSingleton<AwardService>();
@@ -87,6 +88,13 @@ internal static class CharacterComposition
         AddLifecycle<PowerService>();
     }
 
+    /// <summary>Stage C3: deferred field kills and their checkpoints (Ro3Emu:FieldKillCheckpoint).</summary>
+    private static void AddFieldKillCheckpoints(IServiceCollection services)
+    {
+        services.AddSingleton<FieldGainsService>();
+        services.AddSingleton<FieldCheckpointWriter>();
+    }
+
     public static void WireCharacterCore(WebApplication app)
     {
         // Mount energy meters (EnergyConfig._iBelongMount): BuffService cannot take MountService (MountService -> SceneService -> BuffService).
@@ -99,6 +107,7 @@ internal static class CharacterComposition
             app.Services.GetRequiredService<CharacterInventoryService>(),
             app.Services.GetRequiredService<CharacterStatsService>());
         character.KillBags = app.Services.GetRequiredService<KillBagSync>();
+        app.Services.GetRequiredService<CharacterInventoryService>().FieldCheckpoints = app.Services.GetRequiredService<FieldCheckpointWriter>();
         character.WorkSerial = () => loop.WorkSerial;
         character.TickSerial = () => loop.TickSerial;
     }

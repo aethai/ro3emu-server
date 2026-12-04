@@ -65,7 +65,7 @@ internal static class SkillParameterRules
         var table = Parsed.GetValue(data, _ => []);
         if (table.TryGetValue(configId, out var hit)) return hit;
         var result = new List<Modifier>();
-        if (data.Row("BuffConfig", configId) is { } row && row.TryGetProperty("_kSkillAttributeList", out var list)
+        if (data.Row("BuffConfig", configId) is { } row && row.TryGetField("_kSkillAttributeList", out var list)
             && list.ValueKind == JsonValueKind.Array)
             foreach (var item in list.EnumerateArray())
                 if (Parse(item) is { } mod) result.Add(mod);
@@ -166,7 +166,7 @@ internal static class SkillParameterRules
         int id = (int)GameData.Int(row, "_iID");
         var table = Categories.GetValue(data, _ => []);
         if (table.TryGetValue(id, out var hit)) return hit;
-        int[] tags = row.TryGetProperty("_kSkillCategory", out var list) && list.ValueKind == JsonValueKind.Array
+        int[] tags = row.TryGetField("_kSkillCategory", out var list) && list.ValueKind == JsonValueKind.Array
             ? [.. list.EnumerateArray().Select(v => GameData.Number(v)).Where(v => v != null).Select(v => (int)v!.Value)] : [];
         return table.GetOrAdd(id, tags);
     }
@@ -251,7 +251,7 @@ internal static class SkillParameterRules
         if (!shared.TryGetValue((id, mods), out var built))
         {
             if (shared.Count >= SharedRowsCap) shared.Clear();
-            built = shared.GetOrAdd((id, mods), Build(row, relevant));
+            built = shared.GetOrAdd((id, mods), JsonFields.Kept(Build(row, relevant)));
         }
         return cache.Rows[id] = built;
     }

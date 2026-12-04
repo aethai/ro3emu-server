@@ -125,7 +125,7 @@ public sealed partial class BuffService
             else
             {
                 target.Buffs[target.Buffs.IndexOf(buff)] = buff with { ShieldRemaining = buff.ShieldRemaining - absorbed };
-                await _character.RefreshStatsAsync(target);
+                await _character.RefreshBuffStatsAsync(target);
             }
             if (damage == 0) break;
         }

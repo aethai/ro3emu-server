@@ -48,6 +48,12 @@ public sealed class EconomyMutation
         ? throw new InvalidOperationException("Only C/D 13c binds progression plans.")
         : new(OperationId, ActorAccount, ActorRoleId, CommandKind, RequestFingerprint, SourceKey,
             EffectiveUtcMs, Costs, Goods, Outcome, progressionCatalog: ProgressionCatalog, planFingerprint: fingerprint);
+    /// <summary>A field checkpoint binds its whole child plan (rows, stacks, parts): a retry of the same operation with any
+    /// other plan then differs in intent and is refused as a conflict, on replay and on receipt resolution alike.</summary>
+    internal EconomyMutation BindCheckpointPlan(string fingerprint) => CommandKind != FieldCheckpoint
+        ? throw new InvalidOperationException("Only a field checkpoint binds its reward plan.")
+        : new(OperationId, ActorAccount, ActorRoleId, CommandKind, RequestFingerprint, SourceKey,
+            EffectiveUtcMs, Costs, Goods, Outcome, RewardEvidence, planFingerprint: fingerprint);
     public string ActorAccount { get; }
     public long ActorRoleId { get; }
     public string CommandKind { get; }
@@ -76,7 +82,7 @@ public sealed class EconomyMutation
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(actorRoleId);
         ActorRoleId = actorRoleId;
         CommandKind = Required(commandKind, 128, nameof(commandKind));
-        if (!IsProgression && (progressionCatalog != null || planFingerprint != null))
+        if (!IsProgression && (progressionCatalog != null || planFingerprint != null && commandKind != FieldCheckpoint))
             throw new ArgumentException("Progression evidence cannot authorize another family.");
         ProgressionCatalog = progressionCatalog;
         PlanFingerprint = planFingerprint;
@@ -96,6 +102,7 @@ public sealed class EconomyMutation
             throw new ArgumentException("Economy quantities must be bounded, positive catalog item/currency amounts.");
         RewardEvidence = rewardEvidence is null ? null : Freeze(rewardEvidence);
         if (RewardEvidence is not null) ValidateRewardEvidence(RewardEvidence, Goods);
+        if (commandKind == FieldCheckpoint) ValidateFieldCheckpoint(SourceKey, ActorRoleId, RewardEvidence!);
         this.outcome = (byte[])(outcome ?? throw new ArgumentNullException(nameof(outcome))).Clone();
         if (this.outcome.Length > 16 * 1024) throw new ArgumentException("Resolved outcome exceeds E01 receipt limit.", nameof(outcome));
         intentPayload = Canonical(legacy: false);
@@ -128,8 +135,16 @@ public sealed class EconomyMutation
         return (Convert.ToHexString(SHA256.HashData(payload)), payload);
     }
 
+    /// <summary>
+    /// The field-kill checkpoint (stage C, Tier 2): the gains of one role's ordinary field kills since its last durable
+    /// state, written as one receipt with summed source legs (reason MonsterDrop) and summed reward evidence. A batch never
+    /// carries a level change, a card, quest credit or a dungeon obligation: those kills stay monster-kill receipts.
+    /// Its source key is field-checkpoint/{role}/{process run}/{sequence} (SingleUseSources).
+    /// </summary>
+    public const string FieldCheckpoint = "field-checkpoint";
+
     public static bool IsRewardCommand(string command) => command is
-        "monster-kill" or "gather-yield" or "dungeon-reward" or "tower-reward" or "world-revive" or
+        "monster-kill" or FieldCheckpoint or "gather-yield" or "dungeon-reward" or "tower-reward" or "world-revive" or
         "cd13e/quest-award" or "cd13e/achievement-award" or "cd13e/advguild-award" or "cd13e/monsterhunt-award"
             or "cd13e/guild-award" or "cd13e/growthclass-award" or "cd13e/library-award" or "cd13e/firstheart-award"
             or "cd13e/daily-stage" or "cd13e/journey-victory" or
@@ -150,6 +165,23 @@ public sealed class EconomyMutation
         ConvertedInputs = Array.AsReadOnly((value.ConvertedInputs ?? []).ToArray()),
         ConvertedOutputs = Array.AsReadOnly((value.ConvertedOutputs ?? []).ToArray())
     };
+
+    /// <summary>A field-kill checkpoint names its own role in its key, and its batch never changes a level or converts a
+    /// drop (EXP at a cap is fine: the summed cap discard telescopes exactly). Checked on write and on read.</summary>
+    private static readonly System.Buffers.SearchValues<char> LowerHex = System.Buffers.SearchValues.Create("0123456789abcdef"),
+        Digits = System.Buffers.SearchValues.Create("0123456789");
+
+    public static void ValidateFieldCheckpoint(string sourceKey, long actorRoleId, EconomyRewardEvidence e)
+    {
+        string prefix = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{FieldCheckpoint}/{actorRoleId}/");
+        var rest = sourceKey.AsSpan();
+        bool keyValid = rest.StartsWith(prefix, StringComparison.Ordinal) && (rest = rest[prefix.Length..]).Length >= 34
+            && rest[32] == '/' && rest[..32].IndexOfAnyExcept(LowerHex) < 0 && rest[33..].IndexOfAnyExcept(Digits) < 0;
+        if (!keyValid) throw new ArgumentException("A field-kill checkpoint key must name its own role, a process run and a sequence.");
+        if (e.AfterBaseLevel != e.BeforeBaseLevel || e.AfterJobLevel != e.BeforeJobLevel ||
+            (e.ConvertedInputs?.Count ?? 0) + (e.ConvertedOutputs?.Count ?? 0) != 0)
+            throw new ArgumentException("A field-kill checkpoint never carries a level change or a converted drop.");
+    }
 
     public static void ValidateRewardEvidence(EconomyRewardEvidence e, IReadOnlyList<EconomyQuantity> finalGoods)
     {

@@ -7,7 +7,8 @@ using Ro3Emu.Server.Maps;
 namespace Ro3Emu.Server.Game;
 
 /// <summary>A buff on a player: BuffConfig id, its attribute changes, when it ends (absolute server ms).
-/// <paramref name="UntilSpent"/>: a buff with no time of its own that ends when it is spent (<see cref="BuffService.AddUntilSpentAsync"/>);
+/// <paramref name="UntilSpent"/>: a buff with no time of its own that ends when it is spent (<see cref="BuffService.AddUntilSpentAsync"/>)
+/// or when the state that holds it ends (<see cref="BuffService.AddWhileHeldAsync"/>);
 /// its <paramref name="ExpireMs"/> is only the server's bound.</summary>
 public sealed record ActiveBuff(long Guid, int ConfigId, long ExpireMs, int DurationMs, IReadOnlyList<(long Attr, double Value)> Changes, long SourceId,
     int PileCount = 1, bool IsPassive = false, bool IsTotemOwned = false, int StateOrdinal = 0, bool ShowIcon = true,
@@ -241,7 +242,7 @@ public sealed partial class BuffService : IGameTicker
         if (existing?.StateOrdinal != buff.StateOrdinal || buff.StateOrdinal != 0) await RefreshControlAsync(p);
         if (options.GuardianOwned && group == BlindGroup) await PublishBlindAsync(p);
         if (buff.Changes.Count > 0 || existing?.Changes.Count > 0 || buff.ShieldRemaining > 0 || existing?.ShieldRemaining > 0)
-            await _character.RefreshStatsAsync(p);
+            await _character.RefreshBuffStatsAsync(p);
         foreach (var handler in Changed.Handlers) await handler(p);
     }
 
@@ -287,7 +288,7 @@ public sealed partial class BuffService : IGameTicker
                 Duration = durationMs, PileCount = count, SourceId = sourceId } },
             IsViewSync = false,
         });
-        if (changes.Length > 0) await _character.RefreshStatsAsync(p);
+        if (changes.Length > 0) await _character.RefreshBuffStatsAsync(p);
     }
 
     /// <summary>Timed totem proc. Unlike the ordinary single-config buff path, independent item sources retain their own GUID.</summary>
@@ -307,7 +308,7 @@ public sealed partial class BuffService : IGameTicker
                 Duration = durationMs, PileCount = 1, SourceId = sourceId } },
             IsViewSync = false,
         });
-        if (buff.Changes.Count > 0) await _character.RefreshStatsAsync(p);
+        if (buff.Changes.Count > 0) await _character.RefreshBuffStatsAsync(p);
     }
 
     /// <summary>A guardian's buff on a unit: unlike an ordinary unit buff that is no debuff, it counts
@@ -384,7 +385,7 @@ public sealed partial class BuffService : IGameTicker
         });
         if (buff.StateOrdinal != 0) await RefreshControlAsync(p);
         if (buff.IsGuardianOwned && buff.ConfigId / 100 == BlindGroup) await PublishBlindAsync(p);
-        if (buff.Changes.Count > 0 || buff.ShieldRemaining > 0) await _character.RefreshStatsAsync(p);
+        if (buff.Changes.Count > 0 || buff.ShieldRemaining > 0) await _character.RefreshBuffStatsAsync(p);
         foreach (var handler in Changed.Handlers) await handler(p);
     }
 
@@ -420,6 +421,15 @@ public sealed partial class BuffService : IGameTicker
     /// </summary>
     internal Task AddUntilSpentAsync(GameSession p, int configId, long sourceId, int? piles = null) =>
         AddCoreAsync(p, configId, UntilSpentBoundMs, sourceId, piles, new BuffAddOptions { UntilSpent = true });
+
+    /// <summary>
+    /// A buff that stands while a state lasts and is removed by its owner when the state ends (a ridden mount's bind buffs and
+    /// the riding passives' rows, <see cref="RidingEffects"/>). Like an until-spent buff it reaches the client with no time, and the
+    /// mode it selects shows no countdown: the wolf's bind buff 1331001 selects Warg Strike's mode 1, whose slot counted a day down
+    /// from the server's bound. <paramref name="boundMs"/> is only the server's bound.
+    /// </summary>
+    internal Task AddWhileHeldAsync(GameSession p, int configId, int boundMs, long sourceId) =>
+        AddCoreAsync(p, configId, boundMs, sourceId, null, new BuffAddOptions { UntilSpent = true });
 
     /// <summary>How many piles of a buff group a monster holds.</summary>
     internal int UnitPiles(WorldUnit unit, int buffGroup) => _unitBuffs.TryGetValue(unit.Uid, out var list)
@@ -460,7 +470,7 @@ public sealed partial class BuffService : IGameTicker
                 {
                     EntityUuid = (ulong)p.Role.Id, BuffInfo = new AoIBuffInfo { AddBuffs = { info } },
                 });
-                if (buff.Changes.Count > 0) await _character.RefreshStatsAsync(p);
+                if (buff.Changes.Count > 0) await _character.RefreshBuffStatsAsync(p);
                 foreach (var handler in Changed.Handlers) await handler(p);
             }
             if (count == 0) break;

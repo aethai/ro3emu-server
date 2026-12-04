@@ -190,8 +190,7 @@ public sealed partial class AuctionService
             refund = !accepted;
             if (refund)
                 mail.QueueTemplateLocked(role, $"prebuy:{order.Id}:unused", 1040,
-                    [new MailService.Attachment(order.Currency, order.UnitPrice)], transaction,
-                    data.ItemName(order.Entry));
+                    [new MailService.Attachment(order.Currency, order.UnitPrice)], transaction, order.Entry);
             transaction.WithEscrowEconomy(AuctionIntent("auction/process-prebuy", sourceKey: $"auction/prebuy/{order.Id}/process")
                 .Evidence(new
                 {

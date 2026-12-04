@@ -397,6 +397,7 @@ internal sealed class GameLoopTickers(IServiceProvider services) : IHostedServic
         Add<GuildCaravanService>();
         Add<WildAfkService>();
         Add<KillBagSync>(); // the held bag sync of kills, sent after a pause in the fight
+        Add<FieldGainsService>(); // due field-kill checkpoints (stage C3, Ro3Emu:FieldKillCheckpoint)
         Add<MvpService>();
         Add<TerritoryWarsService>();
         Add<TerritoryEscortService>();

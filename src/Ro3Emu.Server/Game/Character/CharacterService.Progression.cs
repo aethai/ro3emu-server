@@ -72,10 +72,12 @@ public sealed partial class CharacterService
 
     /// <summary>Adds exp, levelling up through BaseLvConfig / JobLvConfig as needed.
     /// A kill reward may pass its role-owner check so a queued StateLock cannot credit a later role.</summary>
-    public async Task<string> AddExpAsync(GameSession session, long baseExp, long jobExp, Func<bool>? stillOwner = null)
+    public async Task<string> AddExpAsync(GameSession session, long baseExp, long jobExp, Func<bool>? stillOwner = null,
+        bool fieldShare = false)
     {
         if (stillOwner?.Invoke() == false) return string.Empty;
-        using var held = await LockIntentAsync(session, stillOwner);
+        // A party share of a field kill may join the member's field journal (stage C3.5): its gate is taken without the barrier.
+        using var held = await LockIntentAsync(session, stillOwner, flush: !fieldShare);
         if (held == null) return string.Empty;
         if (stillOwner?.Invoke() == false) return string.Empty;
         var p = session.Progress!;
@@ -86,13 +88,25 @@ public sealed partial class CharacterService
         jobExp = checked(Math.Max(0, jobExp) + JobExpFromBase(baseExp));
         var staged = CloneProgress(p);
         ApplyExp(staged, baseExp, jobExp);
-        var builder = roles.NewTransaction();
-        builder.ItemDelta(session.Role!.Id, session.Items, session.Items);
-        builder.Progress(session.Role!.Id, staged);
-        var expSource = new RewardSettlement($"exp/{session.Role.Id}/{Guid.NewGuid():N}", "cd13e/character-exp");
-        builder.WithEconomy(RewardMutation(session, expSource, p, staged, [], [],
-            Math.Max(0, baseExp), jobExp, new ItemAutoDecomposeTipsNtf()));
-        await roles.CommitAsync(builder, "character/exp", _ => CopyProgress(p, staged));
+        if (fieldShare && FieldCheckpoints?.TryDeferShare(session, p, staged, baseExp, jobExp) == true) CopyProgress(p, staged);
+        else
+        {
+            if (fieldShare && session.FieldGains is { Dirty: true })
+            {
+                // Its own commit goes after the journal, from the progress (and revision) the journal left.
+                await FieldGainsService.FlushNowAsync(session);
+                if (stillOwner?.Invoke() == false || session.Attachment?.Cancelled == true) return string.Empty;
+                staged = CloneProgress(p);
+                ApplyExp(staged, baseExp, jobExp);
+            }
+            var builder = roles.NewTransaction();
+            builder.ItemDelta(session.Role!.Id, session.Items, session.Items);
+            builder.Progress(session.Role!.Id, staged);
+            var expSource = new RewardSettlement($"exp/{session.Role.Id}/{Guid.NewGuid():N}", "cd13e/character-exp");
+            builder.WithEconomy(RewardMutation(session, expSource, p, staged, [], [],
+                Math.Max(0, baseExp), jobExp, new ItemAutoDecomposeTipsNtf()));
+            await roles.CommitAsync(builder, "character/exp", _ => CopyProgress(p, staged));
+        }
         foreach (var credited in ExpCredited.Handlers) credited(session, baseExp, jobExp);
         if (stillOwner?.Invoke() == false || session.Attachment?.Cancelled == true) return string.Empty;
         var rewards = new Romsg.GetRewardNotify { TargetUid = session.Role!.Id };

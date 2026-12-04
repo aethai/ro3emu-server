@@ -53,6 +53,11 @@ To read a new field, add a property to the view; don't write the field name in t
 `ConfigViewTests.ClientFieldNamesLiveInTheConfigViews` counts the field names still written outside the views. The
 count only goes down.
 
+The views and the `GameData` helpers read a field through `JsonFields.TryGetField`. A row of 16 fields or more that is
+read often (its eighth read) gets an index of its fields, so a read does not scan the 70-114 properties of a SkillConfig,
+NPCConfig or ItemConfig row. A row read once, as a scan of the whole table, is not indexed. Code that reads a config row
+directly on a hot path uses `row.TryGetField(name, out var value)` rather than `TryGetProperty`; the result is the same.
+
 ## Key/value constant tables
 
 Some client tables map a named parameter directly to a value (`PublicParamConfig`, `ActivityConstant`,

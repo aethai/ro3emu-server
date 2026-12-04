@@ -70,7 +70,7 @@ public sealed partial class SkillCastingService
         try
         {
             await LandShownHitAsync(s, arrivedMs); // under a wider admission (GM !skill under Realm) it lands here
-            using var state = await CharacterService.Lock(s);
+            using var state = await CharacterService.LockAsync(s, flush: false); // runtime combat state; an item cost writes the field journal first (exchange)
             // Complete the runtime admission before any socket send can suspend. Frozen packets
             // retain the original order; an obsolete attachment cannot start a committed cast.
             if (s.Owners?.Current is { Notices: null } context) notices = new OwnerNotices(context);
@@ -158,6 +158,8 @@ public sealed partial class SkillCastingService
         if (lease?.Cancelled == true || !ReferenceEquals(s.Attachment, lease) ||
             s.SceneGeneration != scene || s.WorldScene != worldScene || s.SceneLoading) return;
         int turn = owned == null ? SwingLeft(s.SkillCast, row!.Value) : 0;
+        // A refused journal write refuses the cast here, before anything is cancelled or paid.
+        if (owned == null && BeforeCastWrites?.Invoke(s, req.SkillId) == true) await FieldGainsService.FlushNowAsync(s);
         await CancelCastAsync(s, SkillInterruptedInfo.Types.SkillInterruptType.Skill);
         EventAttacks.Remove(s);
         await PayCostsAsync(s, costs);
@@ -464,18 +466,18 @@ public sealed partial class SkillCastingService
     internal static bool Finite(Vec3 p) => float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z);
     internal static float Distance(Vec3 a, Vec3 b) => MonsterService.Distance(a.X, a.Z, b.X, b.Z);
     internal static float Range(JsonElement row) => Math.Max(0, GameData.Int(row, "_iDistanceMax") / 100f);
-    internal static string Script(JsonElement row) => row.TryGetProperty("_kScriptLogic", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+    internal static string Script(JsonElement row) => row.TryGetField("_kScriptLogic", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
     // AcolyteBD4 is Resurrection's mode row under Revive [Buff Effect] (SkillConfig 1411211-1411214), with the same text.
     internal static bool IsResurrection(JsonElement row) => Script(row) is "Resurrection" or "AcolyteBD4";
-    internal static double[] Numbers(JsonElement row, string key) => row.TryGetProperty(key, out var list) && list.ValueKind == JsonValueKind.Array
+    internal static double[] Numbers(JsonElement row, string key) => row.TryGetField(key, out var list) && list.ValueKind == JsonValueKind.Array
         ? [.. list.EnumerateArray().Select(v => GameData.Number(v) ?? 0)] : [];
-    internal static IEnumerable<JsonElement> Tuples(JsonElement row, string key) => row.TryGetProperty(key, out var list) && list.ValueKind == JsonValueKind.Array
+    internal static IEnumerable<JsonElement> Tuples(JsonElement row, string key) => row.TryGetField(key, out var list) && list.ValueKind == JsonValueKind.Array
         ? list.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Array) : [];
 
     internal bool Relation(JsonElement row, bool friendly, bool self = false, int race = 0, bool dead = false)
     {
         var template = _data.SkillTemplate(GameData.Int(row, "_iScriptShow"));
-        if (template is not { } t || !t.TryGetProperty("m_kSelectInfo", out var selectors) || selectors.ValueKind != JsonValueKind.Array)
+        if (template is not { } t || !t.TryGetField("m_kSelectInfo", out var selectors) || selectors.ValueKind != JsonValueKind.Array)
             return friendly == (GameData.Int(row, "_iDmgType") == 3); // (inferred) typed recovery fallback for rows without a visual selector.
         foreach (var select in selectors.EnumerateArray())
         {
@@ -761,7 +763,7 @@ public sealed partial class SkillCastingService
     internal async Task SwingAsync(GameSession s, MonsterUnit? target, int skillId, long id)
     {
         if (s.Role == null || s.Progress == null) return;
-        using var held = await CharacterService.Lock(s);
+        using var held = await CharacterService.LockAsync(s, flush: false); // a swing changes runtime state only
         // The loop ended while this swing waited for the lock (an interrupt, a sleeping bot's map): no swing after it.
         if (s.Attack == null || Bots.BotBrain.Sleeps(s)) return;
         _character.ReuseStatsInThisWork(s);
@@ -858,7 +860,7 @@ public sealed partial class SkillCastingService
     internal static int ImpactOffset(JsonElement? template, double point, int chantMs, int actionMs)
     {
         double chant = 0, end = 1;
-        if (template is { } t && t.TryGetProperty("m_kState", out var state))
+        if (template is { } t && t.TryGetField("m_kState", out var state))
         {
             var times = Numbers(state, "Time");
             if (times.Length >= 3) { chant = times[1]; end = times[2]; }

@@ -119,7 +119,7 @@ public sealed partial class SkillCastingService
                     var value = new BeAffectedValueEx();
                     if (type is 29 or 30)
                     {
-                        if (row.TryGetProperty(field, out var array) && array.ValueKind == JsonValueKind.Array)
+                        if (row.TryGetField(field, out var array) && array.ValueKind == JsonValueKind.Array)
                             foreach (var v in array.EnumerateArray()) value.AffectValueList.Add((long)(GameData.Number(v) ?? 0));
                     }
                     else value.AffectValue = GameData.Int(row, field);

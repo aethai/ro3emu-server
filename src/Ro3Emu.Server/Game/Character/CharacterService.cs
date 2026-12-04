@@ -82,7 +82,30 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     internal Func<long>? WorkSerial { get; set; }
     internal Func<long>? TickSerial { get; set; }
     public Func<GameSession, long>? TitleOf { get; set; }
+    /// <summary>Attribute providers whose result changes only with the state the stats memo tracks (gear, skills, mounts,
+    /// guild tech ...): part of the sheet's base layer, kept across buff changes.</summary>
     public OrderedHook<Func<GameSession, IEnumerable<(long Id, double Value)>>> ExtraAttributes { get; } = new("CharacterService.ExtraAttributes");
+    /// <summary>The <see cref="ExtraAttributes"/> providers that read what buffs, HP, kills or the host's season move
+    /// (totems, Soul Reaper, pets, magic food): read on every build, in their place among the others. Counted per
+    /// subscription: the same delegate subscribed twice stays volatile until both are disposed.</summary>
+    internal Dictionary<Func<GameSession, IEnumerable<(long Id, double Value)>>, int> VolatileAttributeProviders { get; } = [];
+
+    /// <summary>Subscribes a volatile provider to <see cref="ExtraAttributes"/> (see <see cref="VolatileAttributeProviders"/>).</summary>
+    internal IDisposable SubscribeVolatileAttributes(Func<GameSession, IEnumerable<(long Id, double Value)>> provider)
+    {
+        VolatileAttributeProviders[provider] = VolatileAttributeProviders.GetValueOrDefault(provider) + 1;
+        var subscription = ExtraAttributes.Subscribe(provider);
+        return new Unsubscriber(() =>
+        {
+            subscription.Dispose();
+            if (--VolatileAttributeProviders[provider] == 0) VolatileAttributeProviders.Remove(provider);
+        });
+    }
+
+    private sealed class Unsubscriber(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
+    }
     /// <summary>What the Guild War Technology attributes depend on (GuildTechService.MemoKey): the playing method they count
     /// for and the guild's level map, compared by reference. Part of the stats memo's key.</summary>
     public Func<GameSession, (long Method, object? Levels)>? GuildTechKey { get; set; }
@@ -99,6 +122,7 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     internal TimeProvider UseClock { get; set; } = TimeProvider.System;
     /// <summary>The held bag sync of kills (KillBagSync); null in hosts that do not wire it.</summary>
     internal KillBagSync? KillBags { get; set; }
+    internal FieldCheckpointWriter? FieldCheckpoints => _inventory.FieldCheckpoints;
 
     /// <summary>What a new character finds in the bag: Beginner Potions, a Novice Dagger, a Cotton Shirt, some Zeny.</summary>
     internal static readonly (int Entry, int Count)[] StarterKit = [(1000000, 20), (2010121, 1), (2550120, 1), (ZenyId, 1000)];
@@ -119,7 +143,9 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
 
     /// <summary>The items of a committed award (quest reward, drop, gift). A GM grant or a shop exchange does not pass here.</summary>
     public SyncHook<GameSession, IReadOnlyList<(int Entry, int Count)>> ItemsAwarded { get; } = new("CharacterService.ItemsAwarded");
-    internal sealed record FirstCardSightPlan(Action<RoleItemPlanBuilder> Persist, Action Apply);
+    /// <summary><paramref name="CountOnly"/>: a kill's Codex count and nothing else (no card seen or raised), which a
+    /// deferred field kill may carry in the role's checkpoint (stage C3).</summary>
+    internal sealed record FirstCardSightPlan(Action<RoleItemPlanBuilder> Persist, Action Apply, bool CountOnly = false);
     /// <summary>CardService enlists first sight in owned award/exchange commits and, for a kill, the slain monster's Codex kill (NPC id, 0 none).</summary>
     internal Func<GameSession, IReadOnlyList<int>, int, FirstCardSightPlan?>? StageFirstCardSight { get; set; }
 
@@ -149,33 +175,53 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     /// <see cref="StateChanged"/> would wake every listener for it; only ParagonService reads it.</summary>
     public SyncHook<GameSession> AstralChanged { get; } = new("CharacterService.AstralChanged");
 
-    private readonly List<Func<IEnumerable<long>>> _stateEntrySources = [];
+    private readonly List<(Func<IEnumerable<long>> Entries, Action<GameSession>? Listener)> _stateEntrySources = [];
     private readonly Lock _stateEntriesLock = new();
-    private volatile HashSet<int>? _stateEntries;
+    /// <summary>Each watched entry and the listeners it wakes on an otherwise quiet kill; null wakes them all.</summary>
+    private volatile Dictionary<int, Action<GameSession>[]?>? _stateEntries;
 
     /// <summary>
     /// Items and currencies a <see cref="StateChanged"/> listener reads beyond levels and equipment: quest collect and
     /// submit targets, condition item counts, daily activity points, pass EXP and tokens, vigor, guild currencies. Each
     /// listener names its own when it subscribes (read from the tables on first use); a kill reward that grants one of
-    /// them raises the event.
+    /// them raises the event. A watch that names its <paramref name="listener"/> (the delegate it subscribed to
+    /// StateChanged) wakes only that listener when the kill is otherwise quiet: no other listener reads the entry, and
+    /// what the listener derives from it raises its own events (NewActivityService's pass EXP: ProjectionChanged, the
+    /// open activities' quests). An entry watched once without a listener wakes them all, as before.
     /// </summary>
-    internal void WatchStateEntries(Func<IEnumerable<long>> entries)
+    internal void WatchStateEntries(Func<IEnumerable<long>> entries, Action<GameSession>? listener = null)
     {
         lock (_stateEntriesLock)
         {
-            _stateEntrySources.Add(entries);
+            _stateEntrySources.Add((entries, listener));
             _stateEntries = null; // a listener that subscribes late (GuildWartimeService at the first login) is counted too
         }
     }
 
-    internal bool WatchesStateEntry(int entry)
+    internal bool WatchesStateEntry(int entry) => StateEntries().ContainsKey(entry);
+
+    /// <summary>Whether a kill granting <paramref name="entry"/> wakes listeners; <paramref name="only"/> null wakes all.</summary>
+    internal bool TryStateEntryListeners(int entry, out Action<GameSession>[]? only) => StateEntries().TryGetValue(entry, out only);
+
+    private Dictionary<int, Action<GameSession>[]?> StateEntries()
     {
         var entries = _stateEntries;
-        if (entries == null)
-            lock (_stateEntriesLock)
-                entries = _stateEntries ??= [.. _stateEntrySources.SelectMany(source => source())
-                    .Where(e => e is > 0 and <= int.MaxValue).Select(e => (int)e)];
-        return entries.Contains(entry);
+        if (entries != null) return entries;
+        lock (_stateEntriesLock)
+        {
+            if (_stateEntries != null) return _stateEntries;
+            var built = new Dictionary<int, Action<GameSession>[]?>();
+            foreach (var (source, listener) in _stateEntrySources)
+                foreach (long e in source())
+                {
+                    if (e is <= 0 or > int.MaxValue) continue;
+                    int key = (int)e;
+                    if (!built.TryGetValue(key, out var listeners)) built[key] = listener == null ? null : [listener];
+                    else if (listeners != null)
+                        built[key] = listener == null ? null : listeners.Contains(listener) ? listeners : [.. listeners, listener];
+                }
+            return _stateEntries = built;
+        }
     }
 
     /// <summary>For CardService: item, stat and look updates after socket changes (caller holds the lock).</summary>
@@ -226,6 +272,7 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     internal void ReuseStatsInThisWork(GameSession session) => _stats.ReuseStatsInThisWork(session);
     public StatSheet Stats(GameSession session) => _stats.Stats(session);
     public Task RefreshStatsAsync(GameSession session) => _stats.RefreshStatsAsync(session);
+    public Task RefreshBuffStatsAsync(GameSession session) => _stats.RefreshBuffStatsAsync(session);
     public Task SetHpSpAsync(GameSession session, long? hp, long? sp) => _stats.SetHpSpAsync(session, hp, sp);
     internal static void AddGroupedConversion(Dictionary<int, double> raw, int grouped, Data.Config.AttributeConversionConfig conversion) =>
         CharacterStatsService.AddGroupedConversion(raw, grouped, conversion);

@@ -156,10 +156,15 @@ public sealed partial class WildAfkService : IGameTicker
         HashSet<GameSession>? targets = null;
         foreach (var unit in _world.UnitsIn(scene))
             if (unit is MonsterUnit { Dead: false, Returning: false, Target: GameSession target } m && m.WorldScene == scene
-                && Data.Config.NPCConfig.Get(_data, m.Template.NpcId) is { NPCSubType: 3 or 4 })
+                && IsMvp(m.Template.NpcId))
                 (targets ??= []).Add(target);
         return _mvpTargets[scene] = targets ?? _noMvpTargets;
     }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> _mvpNpcs = new();
+
+    private bool IsMvp(int npcId) => _mvpNpcs.TryGetValue(npcId, out bool mvp) ? mvp
+        : _mvpNpcs.GetOrAdd(npcId, Data.Config.NPCConfig.Get(_data, npcId) is { NPCSubType: 3 or 4 });
 
     private long Epoch(long nowMs)
     {
@@ -205,6 +210,8 @@ public sealed partial class WildAfkService : IGameTicker
     /// Anything else is written at once and is a barrier for the lazy part.</param>
     private void Save(GameSession s, bool lazy = false)
     {
+        // A failed field checkpoint abandoned this role's state: it reloads from SQL, nothing of it is saved now.
+        if (s.FieldGains is { Abandoned: true }) return;
         var state = s.Activities.WildAfk!;
         var bytes = JsonSerializer.SerializeToUtf8Bytes(state);
         if (lazy)
@@ -281,6 +288,8 @@ public sealed partial class WildAfkService : IGameTicker
             Save(s); // disconnected: preserve the ending period until login can settle its held award
             return;
         }
+        // Stage C3: the ending day's deferred kill records are written before the new day replaces them.
+        if (reset && publish && s.FieldGains?.Parts.ContainsKey("wild_afk") == true) await FieldGainsService.FlushNowAsync(s);
         if (reset)
         {
             Restore(state, now);
@@ -359,6 +368,9 @@ public sealed partial class WildAfkService : IGameTicker
     /// is marked saved once it committed. A write still in flight is overtaken synchronously, as Save does.</summary>
     private async Task CheckpointAsync(GameSession s, State state)
     {
+        // Stage C3: deferred kills' records are in the state; the role's field checkpoint writes it with them, now (it is
+        // the only write of the part admitted until then).
+        if (s.FieldGains?.Parts.ContainsKey("wild_afk") == true) { await FieldGainsService.FlushNowAsync(s); return; }
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(state);
         if (state.Persisted is { } last && last.AsSpan().SequenceEqual(bytes) && !_lazySave.IsDirty(s)) return;
         if (_lazySave.InFlight(s) || s.Role is not { } role) { Save(s); return; }
@@ -532,6 +544,7 @@ public sealed partial class WildAfkService : IGameTicker
     public async Task SettingsChangedAsync(GameSession s, SettingWildAFKInfo setting)
     {
         if (s.Activities.WildAfk is not { } state) return;
+        using var fieldHold = await FieldGainsService.HoldAsync(s); // stage C3: written at once below
         using var scope = await EnterStateScopeAsync(s, state, "settings");
         if (_loop.Owners != null && scope == null) return;
         await state.Gate.WaitAsync();
@@ -570,6 +583,7 @@ public sealed partial class WildAfkService : IGameTicker
     public async Task ToggleAsync(GameSession s, bool enabled, bool legacy = false)
     {
         if (s.Activities.WildAfk is not { } state) return;
+        using var fieldHold = await FieldGainsService.HoldAsync(s); // stage C3: written at once below
         using var scope = await EnterStateScopeAsync(s, state, "toggle");
         if (_loop.Owners != null && scope == null) return;
         await state.Gate.WaitAsync();
@@ -611,6 +625,7 @@ public sealed partial class WildAfkService : IGameTicker
     public async Task CollectAsync(GameSession s, SetMonsterCollectionReq req)
     {
         if (s.Activities.WildAfk is not { } state) return;
+        using var fieldHold = await FieldGainsService.HoldAsync(s); // stage C3: written at once below
         using var scope = await EnterStateScopeAsync(s, state, "collect");
         if (_loop.Owners != null && scope == null) return;
         await state.Gate.WaitAsync();
@@ -641,6 +656,7 @@ public sealed partial class WildAfkService : IGameTicker
     public async Task SnapshotAsync(GameSession s)
     {
         if (s.Activities.WildAfk is not { } state) return;
+        using var fieldHold = await FieldGainsService.HoldAsync(s); // stage C3: written at once below
         using var scope = await EnterStateScopeAsync(s, state, "snapshot");
         if (_loop.Owners != null && scope == null) return;
         await state.Gate.WaitAsync();
@@ -710,6 +726,22 @@ public sealed partial class WildAfkService : IGameTicker
             catch (TimeoutException) { return; }
     }
 
+    /// <summary>Stage C3: a deferred kill's record stays in memory; the role's field checkpoint writes the state as it then
+    /// stands and marks exactly that capture persisted (lazy clock writes are held meanwhile, WildAfkPersistence.Held).</summary>
+    private void JournalPart(GameSession s, State state, FieldGainsJournal journal) => journal.Touch(new("wild_afk", () =>
+    {
+        long version = _lazySave.Version(s), capturedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(state);
+        return (bytes, () =>
+        {
+            if (!Owns(s, state)) return;
+            state.Persisted = bytes;
+            state.LazyMarked = null;
+            _lazySave.PersistedUpTo(s, version, capturedAt);
+        }
+        );
+    }));
+
     private void StageAfkKill(GameSession s, MonsterUnit monster, RewardSettlement settlement,
         IReadOnlyList<(int Entry, int Count)> items, long baseExp, long jobExp)
     {
@@ -724,7 +756,8 @@ public sealed partial class WildAfkService : IGameTicker
         // dirty needs no write of its own: it is part of the record written with the reward. (A durable write here on
         // every field kill while Bonus Time runs made each kill wait on SQLite, #484.) The reward awaits an in-flight write
         // first (SettleLazyClockAsync), so this only remains for a write that started meanwhile.
-        if (_lazySave.InFlight(s)) Save(s);
+        // Not while the field journal holds the part: the write in flight was overtaken before the journal took it.
+        if (_lazySave.InFlight(s) && s.FieldGains?.Parts.ContainsKey("wild_afk") != true) Save(s);
         long at = Now;
         // The record below captures the whole current state: once it commits, every change made so far is durable.
         long version = _lazySave.Version(s), capturedAt = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -768,11 +801,12 @@ public sealed partial class WildAfkService : IGameTicker
             if (!Owns(s, state)) return;
             state.Info = next.Info;
             state.TotalDrops = next.TotalDrops;
+            if (renewMonitor) state.LastKillAtMs = at;
+            if (settlement.Deferred && s.FieldGains is { } journal) { JournalPart(s, state, journal); return; }
             state.Persisted = after;
             state.LazyMarked = null;
             // Without this the part stayed dirty since before the kill and its 30 s deadline wrote the clock again.
             _lazySave.PersistedUpTo(s, version, capturedAt);
-            if (renewMonitor) state.LastKillAtMs = at;
         };
         settlement.AfkRecordStaged = true;
         state.KillsStaged++;

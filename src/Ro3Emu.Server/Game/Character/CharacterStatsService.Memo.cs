@@ -134,7 +134,7 @@ public sealed partial class CharacterStatsService
             if (buff.ExpireMs > now && buff.ExpireMs < nextExpiry) nextExpiry = buff.ExpireMs;
         return new StatsMemoEntry
         {
-            BuiltMs = now, NextBuffExpiryMs = nextExpiry, Progress = p, Career = p.Career, Level = p.Level,
+            BuiltMs = Math.Min(now, session.StatsBaseBuiltMs), NextBuffExpiryMs = nextExpiry, Progress = p, Career = p.Career, Level = p.Level,
             S0 = p.Stats[0], S1 = p.Stats[1], S2 = p.Stats[2], S3 = p.Stats[3], S4 = p.Stats[4], S5 = p.Stats[5],
             SpeedBonus = session.Combat.SpeedBonus, Mount = MountService.Rider(session), StatusBits = session.StatusBits,
             SceneGeneration = session.SceneGeneration, Skills = SkillSignature(p), Items = ItemSignature(session.Items),
@@ -147,13 +147,13 @@ public sealed partial class CharacterStatsService
 
     /// <summary>A build that knows whether a totem's HP condition read the current HP (<see cref="GameSession.StatsReadHp"/>).
     /// Nested builds (the condition's own MaxHP probe) leave the outer build's answer alone.</summary>
-    private StatSheet TrackedBuild(GameSession session, RoleProgress p, out bool readHp, bool count = true)
+    private StatSheet TrackedBuild(GameSession session, RoleProgress p, out bool readHp, bool count = true, BaseMode mode = BaseMode.Off)
     {
         bool outer = session.StatsBuildDepth++ == 0;
         if (outer) { session.StatsReadHp = false; if (count) Builds++; }
         try
         {
-            var sheet = BuildStats(session, p);
+            var sheet = BuildStats(session, p, mode);
             readHp = session.StatsReadHp;
             return sheet;
         }
@@ -167,16 +167,130 @@ public sealed partial class CharacterStatsService
     /// </summary>
     private void VerifyMemo(GameSession session, RoleProgress p, StatSheet reused, StatsMemoEntry memo)
     {
-        var fresh = TrackedBuild(session, p, out _, count: false);
-        if (SameValues(fresh.Data, reused.Data) && SameValues(fresh.Base, reused.Base)) return;
+        var fresh = TrackedBuild(session, p, out bool freshHp, count: false);
+        if (SameValues(fresh.Data, reused.Data) && SameValues(fresh.Base, reused.Base) && freshHp == memo.ReadHp) return;
         if (session.NowMs >= memo.NextBuffExpiryMs) return;
         var differs = fresh.Data.Keys.Union(reused.Data.Keys)
             .Where(id => fresh.Data.GetValueOrDefault(id) != reused.Data.GetValueOrDefault(id))
             .Select(id => $"{id}: {reused.Data.GetValueOrDefault(id)} -> {fresh.Data.GetValueOrDefault(id)}");
         Environment.FailFast($"Stale stats memo for role {session.Role?.Id} ({session.NowMs - memo.BuiltMs} ms old): " +
-            string.Join(", ", differs));
+            string.Join(", ", differs) + (freshHp != memo.ReadHp ? $", reads HP {memo.ReadHp} -> {freshHp}" : ""));
+    }
 
-        static bool SameValues(IReadOnlyDictionary<int, long> a, IReadOnlyDictionary<int, long> b) =>
-            a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out long v) && v == kv.Value);
+    /// <summary>Ro3Emu:Testing:VerifyStatsCache: a sheet built on a reused base layer must equal one built without it,
+    /// its dependence on HP (a totem's op 10) included.</summary>
+    private void VerifyBaseSheet(GameSession session, RoleProgress p, StatSheet built, bool readsHp, long builtAt)
+    {
+        var fresh = TrackedBuild(session, p, out bool freshHp, count: false);
+        if (SameValues(fresh.Data, built.Data) && SameValues(fresh.Base, built.Base) && freshHp == readsHp) return;
+        // A buff that reached its expiry between the two builds (a real clock) is not a difference, as in VerifyMemo.
+        if (session.Buffs.Any(b => b.ExpireMs > builtAt && b.ExpireMs <= session.NowMs)) return;
+        Environment.FailFast($"Stats built on a stale base layer for role {session.Role?.Id}: reads HP {readsHp} -> {freshHp}, " +
+            string.Join(", ", fresh.Data.Keys.Union(built.Data.Keys).Where(id => fresh.Data.GetValueOrDefault(id) != built.Data.GetValueOrDefault(id))
+                .Select(id => $"{id}: {built.Data.GetValueOrDefault(id)} -> {fresh.Data.GetValueOrDefault(id)}")));
+
+    }
+
+    private static bool SameValues(IReadOnlyDictionary<int, long> a, IReadOnlyDictionary<int, long> b) =>
+        a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out long v) && v == kv.Value);
+
+    /// <summary>How a build may use the base layer (<see cref="BaseContributions"/>).</summary>
+    private enum BaseMode
+    {
+        /// <summary>Built from the inputs and not kept: a nested build, a projection, a path outside combat.</summary>
+        Off,
+        /// <summary>Built from the inputs and kept: a <see cref="Refresh"/> after a change that was not only buffs.</summary>
+        Rebuild,
+        /// <summary>The kept layer while its inputs are unchanged (a combat path, a refresh after a buff change).</summary>
+        Reuse,
+    }
+
+    /// <summary>Base layers built where one could be reused or kept (not counting nested, projected or verification builds)
+    /// and reused: what the layer saves.</summary>
+    internal long BaseBuilds { get; private set; }
+    internal long BaseReuses { get; private set; }
+
+    /// <summary>
+    /// The base layer of a sheet (<see cref="BaseContributions"/>) and what it was computed from: the memo's key without
+    /// what buffs, HP and combat move (the buff list, HP, the speed bonus, the season talent switch), which the volatile
+    /// part reads on every build. A buff change refreshes the sheet (<see cref="CharacterStatsService.RefreshBuffStatsAsync"/>)
+    /// without dropping this layer; any other refresh rebuilds it. Never older than <see cref="StatsMemoMaxAgeMs"/>.
+    /// </summary>
+    private sealed class StatsBaseEntry
+    {
+        internal required long BuiltMs;
+        internal required RoleProgress Progress;
+        internal required int Career, S0, S1, S2, S3, S4, S5;
+        internal required long Level, Mount, StatusBits, SceneGeneration, Skills, Items;
+        internal required bool Dead, AllFunctionsOpen;
+        internal required (long Method, object? Levels) GuildTech;
+        internal required object?[] Inputs;
+        internal required BaseContributions Base;
+    }
+
+    private BaseContributions BaseLayer(GameSession session, RoleProgress p, BaseMode mode)
+    {
+        long now = session.NowMs;
+        // Only the outer build of a memo path says when its layer was built: a nested or verification build (Off) runs
+        // inside or after it and leaves both fields alone.
+        if (mode != BaseMode.Off) { session.StatsBaseReused = false; session.StatsBaseBuiltMs = now; }
+        if (mode == BaseMode.Reuse && session.StatsBaseMemo is StatsBaseEntry kept && BaseUnchanged(kept, session, p, now))
+        {
+            BaseReuses++;
+            session.StatsBaseReused = true;
+            session.StatsBaseBuiltMs = kept.BuiltMs;
+            if (_verifyMemo) VerifyBase(session, p, kept);
+            return kept.Base;
+        }
+        var built = BuildBase(session, p);
+        if (mode == BaseMode.Off) return built; // also every verification build
+        BaseBuilds++;
+        session.StatsBaseMemo = BaseEntry(session, p, now, built);
+        return built;
+    }
+
+    private bool BaseUnchanged(StatsBaseEntry kept, GameSession session, RoleProgress p, long now) =>
+        now >= kept.BuiltMs && now - kept.BuiltMs <= StatsMemoMaxAgeMs
+        && ReferenceEquals(kept.Progress, p) && kept.Career == p.Career && kept.Level == p.Level
+        && kept.S0 == p.Stats[0] && kept.S1 == p.Stats[1] && kept.S2 == p.Stats[2]
+        && kept.S3 == p.Stats[3] && kept.S4 == p.Stats[4] && kept.S5 == p.Stats[5]
+        && kept.Mount == MountService.Rider(session) && kept.StatusBits == session.StatusBits && kept.Dead == session.Dead
+        && kept.SceneGeneration == session.SceneGeneration && kept.AllFunctionsOpen == session.Profile.GmAllFunctionsOpen
+        && SameInputs(kept.Inputs, session)
+        && GuildTechKey(session) is var tech && tech.Method == kept.GuildTech.Method
+        && ReferenceEquals(tech.Levels, kept.GuildTech.Levels)
+        && kept.Base.Handlers == character.ExtraAttributes.Handlers
+        && kept.Skills == SkillSignature(p) && kept.Items == ItemSignature(session.Items);
+
+    private StatsBaseEntry BaseEntry(GameSession session, RoleProgress p, long now, BaseContributions built) => new()
+    {
+        BuiltMs = now, Progress = p, Career = p.Career, Level = p.Level,
+        S0 = p.Stats[0], S1 = p.Stats[1], S2 = p.Stats[2], S3 = p.Stats[3], S4 = p.Stats[4], S5 = p.Stats[5],
+        Mount = MountService.Rider(session), StatusBits = session.StatusBits, Dead = session.Dead,
+        SceneGeneration = session.SceneGeneration, AllFunctionsOpen = session.Profile.GmAllFunctionsOpen,
+        Inputs = Inputs(session), GuildTech = GuildTechKey(session), Skills = SkillSignature(p), Items = ItemSignature(session.Items),
+        Base = built,
+    };
+
+    /// <summary>Ro3Emu:Testing:VerifyStatsCache: a reused base layer must equal one built from the inputs now.</summary>
+    private void VerifyBase(GameSession session, RoleProgress p, StatsBaseEntry kept)
+    {
+        var fresh = BuildBase(session, p);
+        bool same = fresh.Raw.Count == kept.Base.Raw.Count
+            && fresh.Raw.All(kv => kept.Base.Raw.TryGetValue(kv.Key, out double v) && v.Equals(kv.Value))
+            && fresh.Eligible.AsSpan().SequenceEqual(kept.Base.Eligible)
+            && fresh.Rows.SequenceEqual(kept.Base.Rows)
+            && fresh.Providers.Length == kept.Base.Providers.Length
+            && fresh.Providers.Zip(kept.Base.Providers).All(pair => pair.First is null
+                ? pair.Second is null : pair.Second is not null && pair.First.AsSpan().SequenceEqual(pair.Second));
+        if (same) return;
+        var differs = fresh.Raw.Keys.Union(kept.Base.Raw.Keys)
+            .Where(id => !fresh.Raw.GetValueOrDefault(id).Equals(kept.Base.Raw.GetValueOrDefault(id)))
+            .Select(id => $"{id}: {kept.Base.Raw.GetValueOrDefault(id)} -> {fresh.Raw.GetValueOrDefault(id)}")
+            .Concat(fresh.Raw.Keys.Except(kept.Base.Raw.Keys).Concat(kept.Base.Raw.Keys.Except(fresh.Raw.Keys)).Select(id => $"{id} present in one only"))
+            .Concat(Enumerable.Range(0, 6).Where(i => !fresh.Eligible[i].Equals(kept.Base.Eligible[i]))
+                .Select(i => $"stat {i + 1}: {kept.Base.Eligible[i]} -> {fresh.Eligible[i]}"));
+        Environment.FailFast($"Stale stats base layer for role {session.Role?.Id} ({session.NowMs - kept.BuiltMs} ms old): " +
+            string.Join(", ", differs));
     }
 }

@@ -49,6 +49,7 @@ public sealed partial class CombatEffectsService
     }
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> _stealthRows = new();
+    private BuffDetectionRows? _detectionRows;
 
     /// <summary>The widest radius (cm) within which the player detects hidden units; 0 when none.</summary>
     internal int DetectionRadiusCm(GameSession player)
@@ -56,11 +57,11 @@ public sealed partial class CombatEffectsService
         long radius = 0;
         foreach (var buff in player.Buffs)
         {
-            if (buff.ExpireMs <= Now || BuffConfig.Get(_data, buff.ConfigId) is not { } row) continue;
-            if (row.BuffCategory.Contains(DetectionCategory))
-                radius = Math.Max(radius, DetectionLogic(player, row.LogicData.FirstOrDefault()));
+            if (buff.ExpireMs <= Now || (_detectionRows ??= new(_data)).Of(buff.ConfigId) is not { } row) continue;
+            if (row.Detection)
+                radius = Math.Max(radius, DetectionLogic(player, row.Logic));
             else if (buff.IsGuardianOwned && row.BuffId == GuardianGroup.ScoutDetection)
-                radius = Math.Max(radius, row.LogicData.FirstOrDefault());
+                radius = Math.Max(radius, row.Logic);
             else if (row.BuffId == SightGroup && SkillConfig.Get(_data, SightSkill) is { } sight)
                 radius = Math.Max(radius, (long)sight.Range.FirstOrDefault());
         }
