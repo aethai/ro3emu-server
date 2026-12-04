@@ -9,7 +9,8 @@ internal sealed class TestZoneClock(TimeZoneInfo zone) : TimeProvider
     internal static TestZoneClock? For(int? offsetMinutes)
     {
         if (offsetMinutes is not int minutes) return null;
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(Math.Abs(minutes), 14 * 60, "Ro3Emu:Testing:LocalUtcOffsetMinutes");
+        if (minutes is < -14 * 60 or > 14 * 60)
+            throw new ArgumentOutOfRangeException(nameof(offsetMinutes), minutes, "Ro3Emu:Testing:LocalUtcOffsetMinutes is between -840 and 840.");
         string name = $"ro3emu-test{minutes:+0;-0}";
         return new(TimeZoneInfo.CreateCustomTimeZone(name, TimeSpan.FromMinutes(minutes), name, name));
     }

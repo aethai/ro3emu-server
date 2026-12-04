@@ -166,11 +166,15 @@ public sealed partial class WildAfkService : IGameTicker
     private bool IsMvp(int npcId) => _mvpNpcs.TryGetValue(npcId, out bool mvp) ? mvp
         : _mvpNpcs.GetOrAdd(npcId, Data.Config.NPCConfig.Get(_data, npcId) is { NPCSubType: 3 or 4 });
 
+    /// <summary>The game's own zone (the loop clock's), as the daily reset (DailyActivityService) reads it.</summary>
+    private TimeZoneInfo Zone => _loop.Time.LocalTimeZone;
+    private DateTime LocalDate(long unixSeconds) => TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(unixSeconds), Zone).Date;
+
     private long Epoch(long nowMs)
     {
-        var local = DateTimeOffset.FromUnixTimeMilliseconds(nowMs).LocalDateTime;
+        var local = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(nowMs), Zone).DateTime;
         var day = local.AddHours(-(Data.Config.PublicParams.Of(_data).OnHookDailyRefreshTime ?? 5)).Date.AddHours((Data.Config.PublicParams.Of(_data).OnHookDailyRefreshTime ?? 5));
-        return new DateTimeOffset(day).ToUnixTimeSeconds();
+        return GameCalendar.ToUnixSeconds(day, Zone);
     }
 
     /// <summary>Before quest login: persisted seconds, rollover and a safe full 5035 even for a locked new role.</summary>
@@ -243,8 +247,8 @@ public sealed partial class WildAfkService : IGameTicker
     {
         long epoch = Epoch(now);
         if (epoch <= state.DailyEpoch) return false;
-        var previous = DateTimeOffset.FromUnixTimeSeconds(state.DailyEpoch).LocalDateTime.Date;
-        var current = DateTimeOffset.FromUnixTimeSeconds(epoch).LocalDateTime.Date;
+        var previous = LocalDate(state.DailyEpoch);
+        var current = LocalDate(epoch);
         long days = Math.Max(1, (current - previous).Days);
         state.Info.HighMultiplierTimeSeconds = Math.Min(CapSeconds, state.Info.HighMultiplierTimeSeconds + days * DailySeconds);
         state.Info.TodayKillCount = 0;
