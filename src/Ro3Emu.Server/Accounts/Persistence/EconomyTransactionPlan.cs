@@ -261,6 +261,7 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
             "dungeon-reward" => ["dungeons"],
             "tower-reward" => ["tower"],
             "monster-kill" => [],
+            EconomyMutation.FieldCheckpoint => [],
             "world-revive" => [],
             _ => throw new InvalidOperationException("Unknown E04 command.")
         };
@@ -278,10 +279,11 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
             _ => []
         };
         var sourceExtra = extra.Take(extra.Length - cardSuffix).ToArray();
-        bool columnsValid = mutation.CommandKind == "monster-kill"
+        bool columnsValid = mutation.CommandKind is "monster-kill" or EconomyMutation.FieldCheckpoint
             ? true // The ordered typed grammar below validates the optional kill/card/AFK children.
             : actualColumns.SequenceEqual(requiredColumns.Concat(cardColumns));
-        string[] allowedColumns = mutation.CommandKind == "monster-kill"
+        string[] allowedColumns = mutation.CommandKind == EconomyMutation.FieldCheckpoint ? FieldCheckpointColumns
+            : mutation.CommandKind == "monster-kill"
             ? ["library", "task_followup", "tower", "tasks", "wild_afk", "area_concur", "life_restrict"]
             : mutation.CommandKind is "gather-yield" or "dungeon-reward"
                 ? [.. requiredColumns, "library", "task_followup"] : requiredColumns;
@@ -322,6 +324,9 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
                 sourceExtra is [RoleBlobWritePlan { Column: "dungeons" }, AuctionRunClearPlan, DungeonObligationCompletePlan completed] &&
                 completed.SourceKey == mutation.SourceKey,
             "tower-reward" => trailing is [TowerFirstPassWritePlan],
+            // One role's own parts, each at most once; never quest credit, a follow-up debt or a dungeon obligation.
+            EconomyMutation.FieldCheckpoint => extra.All(x => x is RoleBlobWritePlan blob && FieldCheckpointColumns.Contains(blob.Column)) &&
+                actualColumns.Distinct(StringComparer.Ordinal).Count() == actualColumns.Length,
             _ => trailing.Length == 0
         };
         if (!columnsValid ||
@@ -336,6 +341,10 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
         bool AllowedEntity(OwnerRevisionKey key) => mutation.CommandKind == "dungeon-reward" &&
             key.Kind is "auction_run" or "dungeon_reward_obligation";
     }
+
+    /// <summary>The parts a field-kill checkpoint may write besides inventory and progress: Bonus Time, Monster Hunt counters,
+    /// the Codex kill counts, and the battle pass state its kill EXP moves (EconomyMutation.FieldCheckpoint).</summary>
+    internal static readonly string[] FieldCheckpointColumns = ["wild_afk", "area_concur", "library", "new_activities", "activity_runtime"];
 
     private List<EconomyLeg> BuildLegs(Dictionary<(EconomyAsset Asset, EconomyLocation Location), EconomyHolding> before,
         Dictionary<(EconomyAsset Asset, EconomyLocation Location), EconomyHolding> after,
@@ -420,7 +429,7 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
                     : commandKind switch
                     {
                         "gather-yield" => EconomyReason.GatherYield,
-                        "monster-kill" => EconomyReason.MonsterDrop,
+                        "monster-kill" or EconomyMutation.FieldCheckpoint => EconomyReason.MonsterDrop,
                         "dungeon-reward" or "tower-reward" or "cd13e/tower-milestone" or
                             "cd13e/journey-victory" => EconomyReason.ActivityReward,
                         "cd13e/quest-award" => EconomyReason.QuestReward,
@@ -663,11 +672,12 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
             "dungeon-reward" => sourceValues.Length is >= 4 and <= 7 ? sourceValues.Length : -1,
             "tower-reward" => 4,
             "monster-kill" => sourceValues.Length is >= 2 and <= 8 ? sourceValues.Length : -1,
+            EconomyMutation.FieldCheckpoint => sourceValues.Length <= 2 + FieldCheckpointColumns.Length ? sourceValues.Length : -1,
             _ => 2
         };
         if (sourceValues.Length != expected) throw new InvalidDataException("Reward child result count is invalid.");
         if (commandKind == "dungeon-reward" && sourceValues[^1] is not 1 ||
-            commandKind == "gather-yield" && sourceValues.Skip(2).Any(x => x is not 1) ||
+            commandKind is "gather-yield" or EconomyMutation.FieldCheckpoint && sourceValues.Skip(2).Any(x => x is not 1) ||
             commandKind == "monster-kill" && sourceValues.Skip(2).Where((_, index) => index != 1)
                 .Any(x => x is not 1) ||
             commandKind == "dungeon-reward" && sourceValues[2] is not 1 ||

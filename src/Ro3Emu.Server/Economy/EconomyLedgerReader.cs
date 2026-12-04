@@ -558,7 +558,7 @@ public static class EconomyLedgerReader
 
         private static EconomyReason ExpectedEconomicReason(string? command, EconomyLegKind kind) => command switch
         {
-            "monster-kill" when kind == EconomyLegKind.Source => EconomyReason.MonsterDrop,
+            "monster-kill" or EconomyMutation.FieldCheckpoint when kind == EconomyLegKind.Source => EconomyReason.MonsterDrop,
             "gather-yield" when kind == EconomyLegKind.Source => EconomyReason.GatherYield,
             "gather-yield" when kind == EconomyLegKind.Sink => EconomyReason.LifeCost,
             "tower-reward" when kind == EconomyLegKind.Source => EconomyReason.ActivityReward,
@@ -1097,6 +1097,7 @@ public static class EconomyLedgerReader
         string[] allowed = commandKind switch
         {
             "monster-kill" => ["inventory", "progress", "library", "task_followup", "tower", "tasks", "wild_afk", "area_concur", "life_restrict"],
+            EconomyMutation.FieldCheckpoint => [.. required, .. Accounts.Persistence.EconomyTransactionPlan.FieldCheckpointColumns],
             "cd13e/daily-reset" => [.. required, "wild_afk"],
             "gather-yield" => [.. required, "library", "task_followup"],
             "dungeon-reward" => [.. required, "auction_order", "library", "task_followup"],

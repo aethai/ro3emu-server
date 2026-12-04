@@ -128,8 +128,16 @@ public sealed class EconomyMutation
         return (Convert.ToHexString(SHA256.HashData(payload)), payload);
     }
 
+    /// <summary>
+    /// The field-kill checkpoint (stage C, Tier 2): the gains of one role's ordinary field kills since its last durable
+    /// state, written as one receipt with summed source legs (reason MonsterDrop) and summed reward evidence. A batch never
+    /// carries a level change, a card, quest credit or a dungeon obligation: those kills stay monster-kill receipts.
+    /// Its source key is field-checkpoint/{role}/{process run}/{sequence} (SingleUseSources).
+    /// </summary>
+    public const string FieldCheckpoint = "field-checkpoint";
+
     public static bool IsRewardCommand(string command) => command is
-        "monster-kill" or "gather-yield" or "dungeon-reward" or "tower-reward" or "world-revive" or
+        "monster-kill" or FieldCheckpoint or "gather-yield" or "dungeon-reward" or "tower-reward" or "world-revive" or
         "cd13e/quest-award" or "cd13e/achievement-award" or "cd13e/advguild-award" or "cd13e/monsterhunt-award"
             or "cd13e/guild-award" or "cd13e/growthclass-award" or "cd13e/library-award" or "cd13e/firstheart-award"
             or "cd13e/daily-stage" or "cd13e/journey-victory" or

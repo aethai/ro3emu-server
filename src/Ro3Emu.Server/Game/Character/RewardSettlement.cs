@@ -10,6 +10,11 @@ public sealed record RewardSourceId(string Realm, string Run, string Generation)
 {
     internal static readonly string ProcessRun = Guid.NewGuid().ToString("N");
     public string Key => $"kill/{Realm}/{Run}/{Generation}";
+
+    /// <summary>The natural source of a role's field-kill checkpoint (EconomyMutation.FieldCheckpoint): the process run makes a
+    /// key no later run can repeat, so ReceiptExpiry may delete it whole.</summary>
+    internal static string FieldCheckpointKey(long role, long sequence) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{Economy.EconomyMutation.FieldCheckpoint}/{role}/{ProcessRun}/{sequence}");
 }
 
 /// <summary>One frozen natural reward source. Completion belongs to the economic receipt, not its packets.</summary>

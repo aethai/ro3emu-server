@@ -8,6 +8,7 @@ namespace Ro3Emu.Server.Accounts.Persistence;
 /// exact shape of the source key its builder mints, so a kind that also carries deterministic keys (cd13e/grant's
 /// job-exp-catchup/..., a ProgressionEconomy call given its own key) never matches by accident. Every key here is single use:
 /// - server GUIDs no later request can produce again: monster kills (RewardSourceId kill/{realm}/{run}/{generation}),
+///   field-kill checkpoints (field-checkpoint/{role}/{process run}/{sequence}: a new process run never repeats an old key),
 ///   gathering (gather/{run}/{node generation}/{guid}, gather/direct/{run}/{guid}), and the per-call keys
 ///   {kind}/{role}/{guid} of login reconciles, item-consuming casts, EXP grants and bound grants;
 /// - quest awards task/{role}/{quest}/{count}/{daily epoch}/{weekly epoch} whose day has closed: deliveries carry the
@@ -24,6 +25,9 @@ internal static partial class SingleUseSources
 
     [GeneratedRegex("^kill/" + Hex + "/" + Hex + "/" + Hex + "$", RegexOptions.CultureInvariant)]
     private static partial Regex Kill();
+
+    [GeneratedRegex("^field-checkpoint/[0-9]+/" + Hex + "/[0-9]+$", RegexOptions.CultureInvariant)]
+    private static partial Regex FieldCheckpoint();
 
     [GeneratedRegex("^gather/(" + Hex + "/" + Hex + "|direct/" + Hex + ")/" + Hex + "$", RegexOptions.CultureInvariant)]
     private static partial Regex Gather();
@@ -51,6 +55,7 @@ internal static partial class SingleUseSources
     internal static bool Expirable(string commandKind, string sourceKey, long nowUtcMs) => commandKind switch
     {
         "monster-kill" => Kill().IsMatch(sourceKey),
+        Economy.EconomyMutation.FieldCheckpoint => FieldCheckpoint().IsMatch(sourceKey),
         "gather-yield" => Gather().IsMatch(sourceKey),
         "cd13e/character-exp" => sourceKey.StartsWith("exp/", StringComparison.Ordinal) && RoleGuid().IsMatch(sourceKey),
         "cd13e/grant" => sourceKey.StartsWith("grant/", StringComparison.Ordinal) && RoleGuid().IsMatch(sourceKey),
