@@ -55,6 +55,7 @@ public sealed partial class MountService : IGameTicker
     {
         this._wardrobe = wardrobe;
         combat.BeforeCast.Subscribe(DismountForCastAsync);
+        combat.BeforeCastWrites = DismountsForCast;
         combat.GrantedSkill.Subscribe((s, id) => FlySkills(data, s) is { } fly && id == (s.WorldState.Flying ? fly.Down : fly.Up));
         this._data = data; this._character = character; this._roles = roles; this._functions = functions;
         this._world = world; this._loop = loop; this._sessions = sessions; this._deadlines = deadlines; this._clock = clock;
@@ -287,11 +288,16 @@ public sealed partial class MountService : IGameTicker
     /// MountFlightSwitchAsync). The caller holds the character lock.
     /// </summary>
     /// <returns>The milliseconds the cast waits for the dismount to play, zero when nobody got off.</returns>
-    private async Task<int> DismountForCastAsync(GameSession s, int skillId)
+    private bool DismountsForCast(GameSession s, int skillId)
     {
         long id = s.Mounts == null ? 0 : Rider(s);
-        if (id == 0 || Slot(id) != SystemSlot || s.WorldState.Flying
-            || FlySkills(_data, s) is { } fly && (skillId == fly.Up || skillId == fly.Down)) return 0;
+        return id != 0 && Slot(id) == SystemSlot && !s.WorldState.Flying
+            && !(FlySkills(_data, s) is { } fly && (skillId == fly.Up || skillId == fly.Down));
+    }
+
+    private async Task<int> DismountForCastAsync(GameSession s, int skillId)
+    {
+        if (!DismountsForCast(s, skillId)) return 0;
         var next = s.Mounts!.Clone();
         if (next.MountIds.TryGetValue(SystemSlot, out var choice)) choice.IsRiding = false;
         var state = CopyState(s); state.QuestMount = 0;
