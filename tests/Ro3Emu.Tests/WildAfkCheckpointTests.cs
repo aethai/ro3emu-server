@@ -1,11 +1,13 @@
+using Romsg;
 using Ro3Emu.Bot;
 using Ro3Emu.Server.Game;
+using Ro3Emu.Server.Game.Persistence;
 
 namespace Ro3Emu.Tests;
 
 /// <summary>
 /// Every Bonus Time test again with field kills deferred to the role's checkpoint (stage C3), plus what only that mode
-/// has: a deferred kill's clock and count reach SQL with the checkpoint, and with the role's leaving.
+/// has: a deferred kill's record (its count and the running clock) reaches SQL with the checkpoint, and with logging out.
 /// </summary>
 public sealed class WildAfkCheckpointTests : WildAfkTests
 {
@@ -15,46 +17,56 @@ public sealed class WildAfkCheckpointTests : WildAfkTests
     public async Task ADeferredKillsClockAndCountReachSqlWithTheCheckpoint()
     {
         await using var bot = await InWorld();
-        await Eligible(bot);
-        await Warp(bot, 10111);
-        await Auto(bot, true);
-        await Kill(bot);
-        await Barrier(bot);
-        long role = (long)bot.Self!.Uuid;
-        long kills = StoredAfk(role).Info.TodayKillCount;
+        var (lazy, role, kills, seconds) = await DeferredKill(bot);
 
-        await KillRecorded(bot);
-        // A kill with a drop that is not plain writes on its own; an ordinary one waits for the checkpoint.
-        if (await State(bot, s => s.FieldGains?.Parts.ContainsKey("wild_afk") == true))
-            Assert.Equal(kills, StoredAfk(role).Info.TodayKillCount);
         await Barrier(bot);
-        Assert.Equal(kills + 1, StoredAfk(role).Info.TodayKillCount);
-        Assert.False(await State(bot, s => s.FieldGains?.Dirty == true));
+        var stored = StoredAfk(role).Info;
+        Assert.Equal(kills + 1, stored.TodayKillCount);
+        Assert.True(stored.HighMultiplierTimeSeconds < seconds, "the checkpoint did not write the running clock");
+        Assert.False(await State(bot, s => s.FieldGains?.Dirty == true || lazy.IsDirty(s)));
     }
 
     [ClientDataFact]
-    public async Task LeavingWritesADeferredKillsClock()
+    public async Task LoggingOutWritesADeferredKillsClock()
     {
         await using var bot = await InWorld();
+        var (_, role, kills, seconds) = await DeferredKill(bot);
+
+        // The role's cleanup writes the journal (its field-checkpoint step) before WildAfkService.Leave.
+        await bot.SendGameAsync(MsgId.Logout, new LogoutReq());
+        await Next(bot, MsgId.Logout, LogoutResp.Parser);
+        var stored = StoredAfk(role).Info;
+        Assert.Equal(kills + 1, stored.TodayKillCount);
+        Assert.True(stored.HighMultiplierTimeSeconds < seconds, "leaving did not write the running clock");
+    }
+
+    /// <summary>A running, lazily dirty clock and one ordinary kill (Zeny only, no Exploration Note) that is deferred:
+    /// SQL still holds the count and the clock from before it.</summary>
+    private async Task<(WildAfkPersistence Lazy, long Role, long Kills, long Seconds)> DeferredKill(BotClient bot)
+    {
         await Eligible(bot);
         await Warp(bot, 10111);
         await Auto(bot, true);
         await Kill(bot);
         await Barrier(bot);
+        var lazy = Service<WildAfkPersistence>();
+        lazy.Interval = TimeSpan.FromHours(1);
         long role = (long)bot.Self!.Uuid;
-        long kills = StoredAfk(role).Info.TodayKillCount;
+        await RunningClock(bot);
+        await LazilyDirtyClock(bot, lazy);
+        var before = StoredAfk(role).Info;
 
-        await KillRecorded(bot);
-        var session = Session(bot);
-        // The role's cleanup (as on a disconnect): its field-checkpoint step writes the journal before WildAfkService.Leave.
-        await OnLoop(() => Service<RoleSessionService>().OnDisconnectedAsync(session));
-        Assert.Equal(kills + 1, StoredAfk(role).Info.TodayKillCount);
-    }
+        var rewards = Service<RewardService>();
+        var (resolve, notes) = (rewards.ResolveKillForTest, rewards.ExplorationNotes);
+        rewards.ResolveKillForTest = (_, _) => ([(500, 5)], 10, 0); // plain: no new bag row, no level up
+        rewards.ExplorationNotes = null; // a note is written on its own
+        try { await KillRecorded(bot); }
+        finally { (rewards.ResolveKillForTest, rewards.ExplorationNotes) = (resolve, notes); }
 
-    /// <summary>The character gate's barrier writes a dirty journal.</summary>
-    private Task Barrier(BotClient bot)
-    {
-        var session = Session(bot);
-        return OnLoop(async () => { using var held = await CharacterService.LockAsync(session); });
+        Assert.True(await State(bot, s => s.FieldGains is { Dirty: true } journal && journal.Parts.ContainsKey("wild_afk")));
+        var unwritten = StoredAfk(role).Info;
+        Assert.Equal(before.TodayKillCount, unwritten.TodayKillCount);
+        Assert.Equal(before.HighMultiplierTimeSeconds, unwritten.HighMultiplierTimeSeconds);
+        return (lazy, role, before.TodayKillCount, before.HighMultiplierTimeSeconds);
     }
 }
