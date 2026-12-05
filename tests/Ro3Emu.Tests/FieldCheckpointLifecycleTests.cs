@@ -1,6 +1,7 @@
 using Romsg;
 using Ro3Emu.LoadTest;
 using Ro3Emu.Server;
+using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Game;
 using Ro3Emu.Server.Economy;
 using static Ro3Emu.Tests.FieldCheckpointCrashTests;
@@ -11,7 +12,7 @@ namespace Ro3Emu.Tests;
 /// Stage C (chaos): a server update and a quick relog with deferred field kills in memory. Stopping the server (the
 /// update's shutdown) writes them before it ends; logging out writes them before the role is let go, and logging straight
 /// back in finds them in SQL and in memory, deferring again. A market operation that takes the deferred drops writes them
-/// first, and a client that drops its connection again and again loses none of them.
+/// first, for both players, and a client that drops its connection again and again loses none of them.
 /// </summary>
 public sealed class FieldCheckpointLifecycleTests
 {
@@ -78,7 +79,7 @@ public sealed class FieldCheckpointLifecycleTests
     }
 
     [Fact]
-    public async Task AMarketOperationThatTakesDeferredDropsWritesThemFirst()
+    public async Task AMarketHandoffOfDeferredDropsWritesBothJournalsFirst()
     {
         string dir = Path.Combine(Path.GetTempPath(), "ro3emu-c4-market-" + Guid.NewGuid().ToString("N"));
         var server = await StartAsync(dir);
@@ -86,26 +87,37 @@ public sealed class FieldCheckpointLifecycleTests
         {
             await server.Service<FieldGainsService>().PrimedForTest;
             var catalog = EconomyCatalog.Load(SyntheticData.Dir);
-            var s = server.Session(await server.InWorldAsync("Market"));
-            long role = s.Role!.Id;
-            await BarrierAsync(server, s);
-            int baseline = DurableStack(server, role);
+            var seller = server.Session(await server.InWorldAsync("Seller"));
+            var buyer = server.Session(await server.InWorldAsync("Buyer"));
+            long sellerId = seller.Role!.Id, buyerId = buyer.Role!.Id;
+            await BarrierAsync(server, seller);
+            await BarrierAsync(server, buyer);
+            int sellerBase = DurableStack(server, sellerId), buyerBase = DurableStack(server, buyerId);
             var opening = S3EconomyReader.Read(dir, catalog);
-            for (int i = 0; i < Kills; i++) await KillAsync(server, s);
-            int taken = baseline + 1; // more than SQL holds until the kills are written
+            for (int i = 0; i < Kills; i++) await KillAsync(server, seller);
+            await KillAsync(server, buyer);
+            Assert.Equal(sellerBase, DurableStack(server, sellerId));
+            Assert.Equal(buyerBase, DurableStack(server, buyerId));
+            Assert.True(await server.OnLoopAsync(() => Task.FromResult(
+                seller.FieldGains is { Dirty: true, Kills: Kills } && buyer.FieldGains is { Dirty: true, Kills: 1 })));
+            int handed = sellerBase + 1; // more than SQL holds until the seller's kills are written
 
             var store = server.Service<MarketStore>();
-            Assert.Equal(0, await server.OnLoopAsync(() => store.RunAsync(s, tx =>
+            Assert.Equal(0, await server.OnLoopAsync(() => store.RunAsync(seller, tx =>
             {
-                MarketFixtureEconomy.Edit(tx, tx.Role(role), p => p.Items.Single(i => i.Entry == Consumable).Stack -= taken);
+                tx.Role(sellerId).Items.Single(i => i.Entry == Consumable).Stack -= handed;
+                var bag = tx.Role(buyerId).Items;
+                bag.Add(new InvItem { Entry = Consumable, Stack = handed, Pack = 1, Sort = bag.Max(i => i.Sort) + 1 });
                 return 0;
             })));
 
-            Assert.Equal(1, Receipts(server, EconomyMutation.FieldCheckpoint));
-            Assert.Equal(baseline + Kills * PerKill - taken, DurableStack(server, role));
-            Assert.Equal(baseline + Kills * PerKill - taken, await server.OnLoopAsync(() => Task.FromResult(Stack(s))));
-            Assert.False(await server.OnLoopAsync(() => Task.FromResult(s.FieldGains is { Dirty: true })));
-            AssertBalancesExact(opening, S3EconomyReader.Read(dir, catalog), dir, catalog);
+            Assert.Equal(2, Receipts(server, EconomyMutation.FieldCheckpoint));
+            Assert.Equal(sellerBase + Kills * PerKill - handed, DurableStack(server, sellerId));
+            Assert.Equal(buyerBase + PerKill + handed, DurableStack(server, buyerId));
+            Assert.Equal(sellerBase + Kills * PerKill - handed, await server.OnLoopAsync(() => Task.FromResult(Stack(seller))));
+            Assert.Equal(buyerBase + PerKill + handed, await server.OnLoopAsync(() => Task.FromResult(Stack(buyer))));
+            Assert.False(await server.OnLoopAsync(() => Task.FromResult(seller.FieldGains is { Dirty: true } || buyer.FieldGains is { Dirty: true })));
+            AssertBalancesExact(opening, S3EconomyReader.Read(dir, catalog), dir, catalog, [sellerId, buyerId]);
         }
         finally
         {
@@ -137,6 +149,7 @@ public sealed class FieldCheckpointLifecycleTests
             for (int drop = 1; drop <= Drops; drop++)
             {
                 for (int i = 0; i < Kills; i++) await KillAsync(server, s);
+                Assert.Equal(baseline + (drop - 1) * Kills * PerKill, DurableStack(server, role));
                 await bot.DisposeAsync(); // the socket closes without a logout
                 bot = await server.InWorldAsync("Storm", create: false);
                 s = server.Session(bot);
@@ -156,16 +169,20 @@ public sealed class FieldCheckpointLifecycleTests
 
     /// <summary>
     /// Every asset balances to the unit and nothing is corrupt. The checker follows a role's EXP only across reward
-    /// receipts: a market receipt also writes the role's progress (its currencies), so the EXP chain after it is
-    /// reported as not covered, as it is for a shop purchase after a kill.
+    /// receipts: a market receipt also writes the role's progress (its currencies), so after it the chain is reported as
+    /// not covered, as it is for a shop purchase after a kill. Only those reports are allowed: one for the market receipt
+    /// and one for each role whose chain it broke; none for a checkpoint receipt.
     /// </summary>
-    private static void AssertBalancesExact(EconomySnapshot opening, EconomySnapshot closing, string dir, EconomyCatalog catalog)
+    private static void AssertBalancesExact(EconomySnapshot opening, EconomySnapshot closing, string dir, EconomyCatalog catalog,
+        long[] roles)
     {
         var ledger = S3EconomyReader.ReadLedger(dir, catalog, opening, closing)!;
         Assert.True(ledger.CompleteHistory, string.Join("; ", ledger.Issues.Select(x => x.Detail)));
         var check = EconomyExactnessChecker.Check(opening, closing, ledger);
-        var unexpected = check.Issues.Where(x => x.Kind != EconomyIssueKind.Coverage || !x.Key.StartsWith("progress/", StringComparison.Ordinal));
-        Assert.True(!unexpected.Any(), string.Join("; ", unexpected.Select(x => x.Kind + " " + x.Key + " " + x.Detail)));
+        var market = ledger.Receipts.Where(x => x.CommandKind.StartsWith("market/", StringComparison.Ordinal)).Select(x => "progress/" + x.OperationId).ToHashSet();
+        var allowed = market.Concat(roles.Select(r => "progress/" + r)).ToHashSet();
+        var unexpected = check.Issues.Where(x => x.Kind != EconomyIssueKind.Coverage || !allowed.Contains(x.Key)).ToArray();
+        Assert.True(unexpected.Length == 0, string.Join("; ", unexpected.Select(x => x.Kind + " " + x.Key + " " + x.Detail)));
         Assert.All(check.Assets, x => { Assert.Equal("0", x.Residual); Assert.Equal("0", x.LegResidual); });
     }
 }
