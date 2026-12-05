@@ -228,6 +228,40 @@ public sealed class DeadlinesTests : IAsyncLifetime
         });
     }
 
+    [Fact]
+    public async Task ADetachedNeverAttachedSessionTakesNoDeadlineUntilAttached()
+    {
+        var session = NewSession();
+        await OnLoop(() =>
+        {
+            _deadlines.Detach(session);
+            Assert.Equal(default, _deadlines.Set(session, "job", Epoch, (s, due, lease, ct) => Task.CompletedTask));
+            Assert.Equal(default, _deadlines.Capture(session));
+            Assert.Equal(0, _deadlines.Count);
+            _deadlines.Attach(session);
+            Assert.NotEqual(default, _deadlines.Set(session, "job", Epoch.AddYears(1), (s, due, lease, ct) => Task.CompletedTask));
+            Assert.Equal(1, _deadlines.Count);
+        });
+    }
+
+    [Fact]
+    public async Task ASessionStaysWithItsOwnDeadlinesAndDisposalDropsItsLiveEntries()
+    {
+        var session = NewSession();
+        using var other = new Deadlines(_loop, _clock);
+        await OnLoop(() =>
+        {
+            _deadlines.Set(session, "job", Epoch.AddYears(1), (s, due, lease, ct) => Task.CompletedTask);
+            // The slot is shared by every instance: a second one must not take over or drop the first one's entries.
+            Assert.Throws<InvalidOperationException>(() => other.Set(session, "job", Epoch, (s, due, lease, ct) => Task.CompletedTask));
+            Assert.Equal(1, _deadlines.Count);
+            _deadlines.Dispose();
+        });
+        await _deadlines.DisposalComplete.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(0, await OnLoop(() => _deadlines.Count));
+        Assert.Null(await OnLoop(() => _deadlines.ScheduledDue(session, "job")));
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private (WeakReference Session, WeakReference Capture) CreateAndDetach()
     {
