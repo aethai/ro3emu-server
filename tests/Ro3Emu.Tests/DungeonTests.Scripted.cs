@@ -489,6 +489,10 @@ public sealed partial class DungeonTests
         await PlotEnd(alice, 140010);
 
         await Stage(alice, 2, quest: 1);
+        // A step waiting for its story finishes for the whole room: 84011 then runs under the realm (PlotEndAdmissionTests).
+        var loop = Service<GameLoop>();
+        var owners = System.Text.Json.JsonSerializer.SerializeToNode(await loop.InvokeAsync(() => Task.FromResult(loop.Owners!.Snapshot())))!;
+        Assert.True(owners["realmByOrigin"]!.AsObject().ContainsKey("dispatcher/84011"));
         var actors = await ActorsIn(alice, 6);
         Assert.Equal(3, actors.Count(a => a.NpcId == 400137)); // the bells
         var katie = actors.Single(a => a.NpcId == 400134);

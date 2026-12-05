@@ -196,6 +196,9 @@ public sealed partial class ScriptedDungeonService
     public Task PlotEndedAsync(GameSession s, long plotId) =>
         Active(s) is { } a && Step(a) != null ? StepEventAsync(a, s, [(Kind.Plot, plotId)]) : Task.CompletedTask;
 
+    /// <summary>What <see cref="PlotEndedAsync"/> needs before it acts: the dispatcher takes the realm only then.</summary>
+    public bool AwaitsPlot(GameSession s) => Active(s) is { } a && Step(a) != null;
+
     /// <summary>
     /// GM test aid !actors [npcId]: the current step, what completes it, and its scene actors with their interactions,
     /// reach (NPCConfig _iInteractDistance) and buffs; with an NPC id, a jump 1 m beside that actor; "walk x z" arrives
