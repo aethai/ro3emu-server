@@ -288,27 +288,31 @@ public sealed partial class EmojiService : IGameTicker
         await EndAsync(session);
     }
 
-    /// <summary>Ends the player's emote (and its duo partners'): 13 SMIdle with the old param as lastParam.</summary>
+    /// <summary>Ends the player's emote (and its duo partners'): 13 SMIdle with the old param as lastParam. Every
+    /// member's emote is cleared before the first send, so a partner's next emote started meanwhile is not cleared too;
+    /// a partner whose session changed role during an earlier send is skipped.</summary>
     public async Task EndAsync(GameSession session, bool silent = false)
     {
         if (session.Social.Emote == null) return;
-        var group = Group(session);
-        foreach (var member in group)
+        List<(GameSession Member, long RoleId, AOIAttrChange Idle)> ended = [];
+        foreach (var member in Group(session))
         {
             var old = member.Social.Emote;
             member.Social.Emote = null;
             _active.Remove(member);
-            if (old == null || silent && member == session) continue;
-            await ToPlayerAndViewersAsync(member, new AOIAttrChange
+            if (old == null || (silent && member == session) || member.Role is not { } role) continue;
+            ended.Add((member, role.Id, new AOIAttrChange
             {
-                EntityUuid = (ulong)member.Role!.Id,
+                EntityUuid = (ulong)role.Id,
                 BehaviorStateMachine = new AoiBehaviorStateMachineInfo
                 {
                     CurState = ObjectState.EObjectStateSmidle, LastState = old.State, StartStateTime = NowMs,
                     LastParam = Param(old),
                 },
-            });
+            }));
         }
+        foreach (var (member, roleId, idle) in ended)
+            if (member.Role?.Id == roleId) await ToPlayerAndViewersAsync(member, idle);
     }
 
     /// <summary>Scene change: the player leaves every viewer's AOI, so its own state just goes; a partner ends.</summary>

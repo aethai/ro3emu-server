@@ -39,8 +39,7 @@ public sealed partial class TavernService
                     : 0;
             }
         }
-        var receiver = code == 0 ? Online(req.TargetGuid) : null;
-        if (code == 0 && receiver == null) code = ErrorCodes.TavernRecipientOffline;
+        if (code == 0 && Online(req.TargetGuid) == null) code = ErrorCodes.TavernRecipientOffline;
         if (code == 0 && !await PayGiftAsync(s, req)) code = ErrorCodes.ItemsShort;
         if (code != 0)
         {
@@ -56,7 +55,9 @@ public sealed partial class TavernService
             UserBarRoomHot = starAdd, HotAdd = hotAdd,
         });
         LogGift(_log, s.Role.Name, req.GiftNum, req.GiftId, guid, hotAdd, starAdd, req.TargetGuid);
-        if (starAdd > 0) _loop.PostOwned(receiver!, () => CreditStarAsync(receiver!, starAdd), "tavern star power");
+        // Looked up again: the receiver's session may have switched roles while the payment committed.
+        if (starAdd > 0 && Online(req.TargetGuid) is { } live)
+            _loop.PostOwned(live, () => CreditStarAsync(live, starAdd), "tavern star power");
         await PushChangeAsync(guid, except: self);
     }
 

@@ -417,10 +417,9 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
 
     /// <summary>
     /// 30451 DUNGEON_TEAM_TRANSFER: the Virtual team's current leader (TeamLeader) hands the role off to another
-    /// present member of the same camp. It changes the match, not just the sender's role, so it keeps the default
-    /// realm-wide admission like the match's own timeline work (PostLegacy). No client-visible result mapping is named
-    /// for this response; ErrorCodes.
-    /// NoPermission (not the leader) and ErrorCodes.Parameter (no such present camp member) are (inferred).
+    /// present member of the same camp. It runs under the sender's role admission: the match changes in one
+    /// step on the loop, before the first send. No client-visible result mapping is named for this response;
+    /// ErrorCodes.NoPermission (not the leader) and ErrorCodes.Parameter (no such present camp member) are (inferred).
     /// </summary>
     public async Task TransferAsync(GameSession s, DungeonTeamTransferReq req)
     {
@@ -444,8 +443,7 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
     /// <summary>
     /// 30448 DUNGEON_TEAM_FOLLOW: a camp member toggles following its Virtual team's or squad's leader. Its own
     /// roster entry (DungeonTeamMemberInfo.followType) and every other present camp member's 30449 notice mirror the
-    /// new state; it changes the match, not just the sender's role, so it keeps the default realm-wide admission
-    /// like Transfer (30451). No client-visible result mapping is named for this response; ErrorCodes.Parameter
+    /// new state; it runs under the role admission like Transfer (30451). No client-visible result mapping is named for this response; ErrorCodes.Parameter
     /// (isFollow true with no followType named) is (inferred).
     /// </summary>
     public async Task FollowAsync(GameSession s, DungeonTeamFollowReq req)
@@ -474,8 +472,8 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
     /// <summary>
     /// 30450 DUNGEON_TEAM_SWAP_POSITION: a squad's own leader swaps two of its members' slots in the next 30441
     /// roster. The request names no squad, so it is read as the sender's own one (inferred: the panel only ever
-    /// shows the viewer reordering its own squad). It changes the match, not just the sender's own role, so it
-    /// keeps the default realm-wide admission like Transfer (30451) and Follow (30448). No client-visible result
+    /// shows the viewer reordering its own squad). It runs under the role admission like Transfer (30451) and Follow
+    /// (30448). No client-visible result
     /// mapping is named; ErrorCodes.NoPermission (not that squad's leader) and ErrorCodes.Parameter (an empty or
     /// repeated position) are (inferred).
     /// </summary>
@@ -508,8 +506,8 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
     /// 30442 DUNGEON_TEAM_SET_FLAG: a squad's own leader marks or clears its own flag. The request's own slot is
     /// read as the sender's own squadIdx (inferred, like SwapPosition's own-squad reading: the panel only ever
     /// shows the viewer marking its own squad). FlagType.Player names a present member of that squad (inferred,
-    /// like Transfer's own target); FlagType.None clears the flag. It changes the match, not just the sender's own
-    /// role, so it keeps the default realm-wide admission like Transfer/Follow/SwapPosition. No client-visible
+    /// like Transfer's own target); FlagType.None clears the flag. It runs under the role admission
+    /// like Transfer/Follow/SwapPosition. No client-visible
     /// result mapping is named (LC_DAL_VirtualTeam's own 30443 handler is empty; the client's flag display reads
     /// the next 30441 roster instead); ErrorCodes.NoPermission (not that squad's leader) and ErrorCodes.Parameter
     /// (a Player flag naming no present member of that squad) are (inferred).
@@ -548,8 +546,7 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
     /// 30444 DUNGEON_TEAM_RALLY: a squad's own leader calls its squad to convene (the request names no squad or
     /// point, read as the sender's own squad like SwapPosition and SetFlag). LC_DAL_VirtualTeam's own 30445 handler
     /// opens a countdown invite from PublicParamConfig TeamGatheringTime; it does not itself move anyone. It
-    /// changes the match, not just the sender's own role, so it keeps the default realm-wide admission like
-    /// Transfer/Follow/SwapPosition/SetFlag. No client-visible result mapping is named; ErrorCodes.NoPermission
+    /// runs under the role admission like Transfer/Follow/SwapPosition/SetFlag. No client-visible result mapping is named; ErrorCodes.NoPermission
     /// (not that squad's leader) is (inferred).
     /// </summary>
     public async Task RallyAsync(GameSession s, DungeonTeamRallyReq req)
@@ -574,8 +571,8 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
     /// 30446 DUNGEON_TEAM_RALLY_REPLY: a camp member answers its own squad's most recent Rally (30444); the request
     /// names no squad, read as the sender's own one like Rally itself. LC_DAL_VirtualTeam's own 30447 handler
     /// switches an agreeing replier into follow mode by sending its own Follow (30448) on the client's own
-    /// initiative; the server does not mirror that here. It changes the match, not just the sender's own role, so
-    /// it keeps the default realm-wide admission like Rally. ErrorCodes.Parameter (the sender's own squad has no
+    /// initiative; the server does not mirror that here. It runs under the role admission like
+    /// Rally. ErrorCodes.Parameter (the sender's own squad has no
     /// pending Rally) is (inferred).
     /// </summary>
     public async Task RallyReplyAsync(GameSession s, DungeonTeamRallyReplyReq req)

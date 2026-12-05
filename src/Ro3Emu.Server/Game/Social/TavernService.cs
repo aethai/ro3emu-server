@@ -169,27 +169,27 @@ public sealed partial class TavernService : Messaging.IMessageModule, IGameTicke
 
     public void Map(Messaging.MessageRoutes routes)
     {
-        routes.Map(CreateMsg, "tavern", (s, _, body) => CreateAsync(s, CreateBarRoomReq.Parser.ParseFrom(body.Span)));
-        routes.Map(EnterMsg, "tavern", (s, _, body) => EnterAsync(s, EnterBarRoomReq.Parser.ParseFrom(body.Span)));
-        routes.Map(ExitMsg, "tavern", (s, _, body) => ExitAsync(s, ExitBarRoomReq.Parser.ParseFrom(body.Span)));
-        routes.Map(GetMsg, "tavern", (s, _, _) => GetAsync(s));
-        routes.Map(InviteMsg, "tavern", (s, _, body) => InviteAsync(s, InviteEnterBarRoomReq.Parser.ParseFrom(body.Span)));
-        routes.Map(InviteResponseMsg, "tavern", (s, _, body) => InviteResponseAsync(s, ResponseInviteEnterBarRoomReq.Parser.ParseFrom(body.Span)));
-        routes.Map(ApplyMicMsg, "tavern", (s, _, body) => ApplyMicAsync(s, ApplyOpenMicReq.Parser.ParseFrom(body.Span)));
-        routes.Map(DownMicMsg, "tavern", (s, _, body) => DownMicAsync(s, DownMicReq.Parser.ParseFrom(body.Span)));
-        routes.Map(HandleApplyMsg, "tavern", (s, _, body) => HandleApplyAsync(s, OwnerHandleOpenMicReq.Parser.ParseFrom(body.Span)));
-        routes.Map(MicTypeMsg, "tavern", (s, _, body) => MicTypeAsync(s, ModifyControlMicTypeReq.Parser.ParseFrom(body.Span)));
+        routes.Map(CreateMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => CreateAsync(s, CreateBarRoomReq.Parser.ParseFrom(body.Span)));
+        routes.Map(EnterMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => EnterAsync(s, EnterBarRoomReq.Parser.ParseFrom(body.Span)));
+        routes.Map(ExitMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => ExitAsync(s, ExitBarRoomReq.Parser.ParseFrom(body.Span)));
+        routes.Map(GetMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, _) => GetAsync(s));
+        routes.Map(InviteMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => InviteAsync(s, InviteEnterBarRoomReq.Parser.ParseFrom(body.Span)));
+        routes.Map(InviteResponseMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => InviteResponseAsync(s, ResponseInviteEnterBarRoomReq.Parser.ParseFrom(body.Span)));
+        routes.Map(ApplyMicMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => ApplyMicAsync(s, ApplyOpenMicReq.Parser.ParseFrom(body.Span)));
+        routes.Map(DownMicMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => DownMicAsync(s, DownMicReq.Parser.ParseFrom(body.Span)));
+        routes.Map(HandleApplyMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => HandleApplyAsync(s, OwnerHandleOpenMicReq.Parser.ParseFrom(body.Span)));
+        routes.Map(MicTypeMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => MicTypeAsync(s, ModifyControlMicTypeReq.Parser.ParseFrom(body.Span)));
         routes.Map(MicOrderMsg, "tavern", (s, _, body) => MicOrderAsync(s, SetMicOrderReq.Parser.ParseFrom(body.Span)));
-        routes.Map(TransferMsg, "tavern", (s, _, body) => TransferAsync(s, TransferOwnerReq.Parser.ParseFrom(body.Span)));
-        routes.Map(SetInfoMsg, "tavern", (s, _, body) => SetInfoAsync(s, SetBarRoomInfoReq.Parser.ParseFrom(body.Span)));
-        routes.Map(ForbidMsg, "tavern", (s, _, body) => ForbidAsync(s, ForbiddenUserReq.Parser.ParseFrom(body.Span)));
-        routes.Map(UnforbidMsg, "tavern", (s, _, body) => UnforbidAsync(s, CanecelForbiddenUserReq.Parser.ParseFrom(body.Span)));
+        routes.Map(TransferMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => TransferAsync(s, TransferOwnerReq.Parser.ParseFrom(body.Span)));
+        routes.Map(SetInfoMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => SetInfoAsync(s, SetBarRoomInfoReq.Parser.ParseFrom(body.Span)));
+        routes.Map(ForbidMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => ForbidAsync(s, ForbiddenUserReq.Parser.ParseFrom(body.Span)));
+        routes.Map(UnforbidMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => UnforbidAsync(s, CanecelForbiddenUserReq.Parser.ParseFrom(body.Span)));
         routes.Map(KickMsg, "tavern", (s, _, body) => KickAsync(s, KickUserReq.Parser.ParseFrom(body.Span)));
-        routes.Map(UnkickMsg, "tavern", (s, _, body) => UnkickAsync(s, CancelKickUserReq.Parser.ParseFrom(body.Span)));
-        routes.Map(ShutUpMsg, "tavern", (s, _, body) => CloseMicsAsync(s, ShutUpAllReq.Parser.ParseFrom(body.Span).BarRoomGuid, true));
-        routes.Map(UnshutUpMsg, "tavern", (s, _, body) => CloseMicsAsync(s, CancelShutUpAllReq.Parser.ParseFrom(body.Span).BarRoomGuid, false));
-        routes.Map(MuteMsg, "tavern", (s, _, body) => MuteAsync(s, MuteBarRoomPlayerReq.Parser.ParseFrom(body.Span)));
-        routes.Map(GiftMsg, "tavern", (s, _, body) => GiftAsync(s, PresentGiftReq.Parser.ParseFrom(body.Span)));
+        routes.Map(UnkickMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => UnkickAsync(s, CancelKickUserReq.Parser.ParseFrom(body.Span)));
+        routes.Map(ShutUpMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => CloseMicsAsync(s, ShutUpAllReq.Parser.ParseFrom(body.Span).BarRoomGuid, true));
+        routes.Map(UnshutUpMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => CloseMicsAsync(s, CancelShutUpAllReq.Parser.ParseFrom(body.Span).BarRoomGuid, false));
+        routes.Map(MuteMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => MuteAsync(s, MuteBarRoomPlayerReq.Parser.ParseFrom(body.Span)));
+        routes.Map(GiftMsg, "tavern", Messaging.RouteAdmission.Role, (s, _, body) => GiftAsync(s, PresentGiftReq.Parser.ParseFrom(body.Span)));
     }
 
     // ---- for the relay and the chat ----

@@ -72,14 +72,21 @@ public sealed partial class TavernService
         BarRoomTotalDetail? info = null;
         List<GameSession> others = [];
         lock (_sync)
-            if (_rooms.TryGetValue(guid, out var room)) // the room may have closed meanwhile
+        {
+            // Checked again: while the old room was left, the room may have closed, filled up or blocked the caller.
+            code = !_rooms.TryGetValue(guid, out var room) ? ErrorCodes.TavernCleared
+                : room.Blocked.ContainsKey(self) ? ErrorCodes.TavernBlocked
+                : room.Members.Count >= (Data.Config.PublicParams.Of(_data).BarroomPersonNum ?? DefaultPersonNum) ? ErrorCodes.TavernFull
+                : 0;
+            if (code == 0)
             {
-                room.Members[self] = new Member(NowSec(), s.Role.Area);
+                room!.Members[self] = new Member(NowSec(), s.Role.Area);
                 _roomOf[self] = guid;
                 info = Detail(room);
                 others = OnlineMembersLocked(room, except: self);
             }
-        await reply(info == null ? ErrorCodes.TavernCleared : 0, info);
+        }
+        await reply(code, info);
         if (info == null) return;
         await SyncAsync(s);
         var enter = new BarRoomUserEnterNotify { UserId = self };

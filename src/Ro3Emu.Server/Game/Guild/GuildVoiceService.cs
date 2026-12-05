@@ -75,19 +75,19 @@ public sealed class GuildVoiceService(GameData data, GuildStore store, GuildServ
 
     public void Map(Messaging.MessageRoutes routes)
     {
-        routes.Map(AllMemberCountMsg, "guildVoice", (s, _, _) => s.SendGameAsync(AllMemberCountMsg, Counts(s)));
-        routes.Map(JoinMsg, "guildVoice", (s, _, body) => JoinAsync(s, GuildVoiceChannelJoinReq.Parser.ParseFrom(body.Span)));
-        routes.Map(LeaveMsg, "guildVoice", (s, _, body) => LeaveAsync(s, GuildVoiceChannelLeaveReq.Parser.ParseFrom(body.Span)));
-        routes.Map(SetSpeakModeMsg, "guildVoice", (s, _, body) => SetModeAsync(s, GuildVoiceChannelSetSpeakModeReq.Parser.ParseFrom(body.Span)));
-        routes.Map(ApplyMicMsg, "guildVoice", (s, _, body) => ApplyAsync(s, GuildVoiceChannelApplyMicReq.Parser.ParseFrom(body.Span)));
-        routes.Map(HandleApplyMsg, "guildVoice", (s, _, body) => HandleApplyAsync(s, GuildVoiceChannelHandleApplyReq.Parser.ParseFrom(body.Span)));
-        routes.Map(SetSpeakPermissionMsg, "guildVoice", (s, _, body) => SetPermissionAsync(s, GuildVoiceChannelSetSpeakPermissionReq.Parser.ParseFrom(body.Span)));
-        routes.Map(KickMsg, "guildVoice", (s, _, body) => KickAsync(s, GuildVoiceChannelKickPlayerReq.Parser.ParseFrom(body.Span)));
-        routes.Map(UnbanMsg, "guildVoice", (s, _, body) => UnbanAsync(s, GuildVoiceChannelUnbanPlayerReq.Parser.ParseFrom(body.Span)));
-        routes.Map(BlackListMsg, "guildVoice", (s, _, body) => BlackListAsync(s, GuildVoiceChannelGetBlackListReq.Parser.ParseFrom(body.Span)));
-        routes.Map(NotInCooldownMsg, "guildVoice", (s, _, _) => s.SendGameAsync(NotInCooldownMsg, Invitable(s)));
-        routes.Map(InviteMsg, "guildVoice", (s, _, body) => InviteAsync(s, GuildVoiceChannelInviteReq.Parser.ParseFrom(body.Span)));
-        routes.Map(InviteResponseMsg, "guildVoice", (s, _, body) => InviteResponseAsync(s, GuildVoiceChannelInviteResponseReq.Parser.ParseFrom(body.Span)));
+        routes.Map(AllMemberCountMsg, "guildVoice", Messaging.RouteAdmission.Role, (s, _, _) => s.SendGameAsync(AllMemberCountMsg, Counts(s)));
+        routes.Map(JoinMsg, "guildVoice", Messaging.RouteAdmission.Role, (s, _, body) => JoinAsync(s, GuildVoiceChannelJoinReq.Parser.ParseFrom(body.Span)));
+        routes.Map(LeaveMsg, "guildVoice", Messaging.RouteAdmission.Role, (s, _, body) => LeaveAsync(s, GuildVoiceChannelLeaveReq.Parser.ParseFrom(body.Span)));
+        routes.Map(SetSpeakModeMsg, "guildVoice", Messaging.RouteAdmission.Role, (s, _, body) => SetModeAsync(s, GuildVoiceChannelSetSpeakModeReq.Parser.ParseFrom(body.Span)));
+        routes.Map(ApplyMicMsg, "guildVoice", Messaging.RouteAdmission.Role, (s, _, body) => ApplyAsync(s, GuildVoiceChannelApplyMicReq.Parser.ParseFrom(body.Span)));
+        routes.Map(HandleApplyMsg, "guildVoice", Messaging.RouteAdmission.Role, (s, _, body) => HandleApplyAsync(s, GuildVoiceChannelHandleApplyReq.Parser.ParseFrom(body.Span)));
+        routes.Map(SetSpeakPermissionMsg, "guildVoice", Messaging.RouteAdmission.Role, (s, _, body) => SetPermissionAsync(s, GuildVoiceChannelSetSpeakPermissionReq.Parser.ParseFrom(body.Span)));
+        routes.Map(KickMsg, "guildVoice", Messaging.RouteAdmission.Role, (s, _, body) => KickAsync(s, GuildVoiceChannelKickPlayerReq.Parser.ParseFrom(body.Span)));
+        routes.Map(UnbanMsg, "guildVoice", Messaging.RouteAdmission.Role, (s, _, body) => UnbanAsync(s, GuildVoiceChannelUnbanPlayerReq.Parser.ParseFrom(body.Span)));
+        routes.Map(BlackListMsg, "guildVoice", Messaging.RouteAdmission.Role, (s, _, body) => BlackListAsync(s, GuildVoiceChannelGetBlackListReq.Parser.ParseFrom(body.Span)));
+        routes.Map(NotInCooldownMsg, "guildVoice", Messaging.RouteAdmission.Role, (s, _, _) => s.SendGameAsync(NotInCooldownMsg, Invitable(s)));
+        routes.Map(InviteMsg, "guildVoice", Messaging.RouteAdmission.Role, (s, _, body) => InviteAsync(s, GuildVoiceChannelInviteReq.Parser.ParseFrom(body.Span)));
+        routes.Map(InviteResponseMsg, "guildVoice", Messaging.RouteAdmission.Role, (s, _, body) => InviteResponseAsync(s, GuildVoiceChannelInviteResponseReq.Parser.ParseFrom(body.Span)));
     }
 
     /// <summary>A member's guild or rank changed (GuildService.MembershipChanged, inside its commit): checked on the loop.</summary>

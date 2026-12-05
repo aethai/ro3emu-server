@@ -151,7 +151,7 @@ public sealed class ActivitiesMessages(
 
     private void MapDailyAndDungeons(MessageRoutes routes)
     {
-        routes.Map<TeamConfirmRemindersReq>(DungeonService.ConfirmReminder, "dungeons", RouteAdmission.Default, async (session, remind) =>
+        routes.Map<TeamConfirmRemindersReq>(DungeonService.ConfirmReminder, "dungeons", RouteAdmission.Role, async (session, remind) =>
         {
             if (!await timedBattles.TryRemindRiftAsync(session, remind)) await dungeons.RemindAsync(session, remind);
         });
@@ -195,12 +195,12 @@ public sealed class ActivitiesMessages(
         routes.Map<QueryHallOfFameInfoReq>(DungeonService.HallOfFame, "dungeons", RouteAdmission.Role, dungeons.HallOfFameAsync);
         routes.Map<MultiDungeonMarkSacredBlessingsReq>(DungeonService.MarkBlessings, "dungeons", RouteAdmission.Role, dungeons.MarkBlessingsAsync);
         routes.Map<MultiDungeonClaimHonorAwardReq>(DungeonService.ClaimHonor, "dungeons", RouteAdmission.Economic, dungeons.ClaimHonorAsync);
-        routes.Map<DungeonTeamTransferReq>(CasualBattleService.Transfer, "dungeons", RouteAdmission.Default, casual.TransferAsync);
-        routes.Map<DungeonTeamFollowReq>(CasualBattleService.Follow, "dungeons", RouteAdmission.Default, casual.FollowAsync);
-        routes.Map<DungeonTeamSwapPositionReq>(CasualBattleService.SwapPosition, "dungeons", RouteAdmission.Default, casual.SwapPositionAsync);
-        routes.Map<DungeonTeamSetFlagReq>(CasualBattleService.SetFlag, "dungeons", RouteAdmission.Default, casual.SetFlagAsync);
-        routes.Map<DungeonTeamRallyReq>(CasualBattleService.Rally, "dungeons", RouteAdmission.Default, casual.RallyAsync);
-        routes.Map<DungeonTeamRallyReplyReq>(CasualBattleService.RallyReply, "dungeons", RouteAdmission.Default, casual.RallyReplyAsync);
+        routes.Map<DungeonTeamTransferReq>(CasualBattleService.Transfer, "dungeons", RouteAdmission.Role, casual.TransferAsync);
+        routes.Map<DungeonTeamFollowReq>(CasualBattleService.Follow, "dungeons", RouteAdmission.Role, casual.FollowAsync);
+        routes.Map<DungeonTeamSwapPositionReq>(CasualBattleService.SwapPosition, "dungeons", RouteAdmission.Role, casual.SwapPositionAsync);
+        routes.Map<DungeonTeamSetFlagReq>(CasualBattleService.SetFlag, "dungeons", RouteAdmission.Role, casual.SetFlagAsync);
+        routes.Map<DungeonTeamRallyReq>(CasualBattleService.Rally, "dungeons", RouteAdmission.Role, casual.RallyAsync);
+        routes.Map<DungeonTeamRallyReplyReq>(CasualBattleService.RallyReply, "dungeons", RouteAdmission.Role, casual.RallyReplyAsync);
         routes.Map<MultiDungeonPraiseReq>(PraiseService.Praise, "praise", RouteAdmission.Role, praise.PraiseAsync);
         routes.Map<DungeonModuleButtonReq>(DungeonService.ModuleButton, "dungeons", RouteAdmission.Default, dungeons.ModuleButtonAsync);
     }
@@ -217,7 +217,7 @@ public sealed class ActivitiesMessages(
         routes.Map<SetMonsterCollectionReq>(WildAfkService.Collection, "afk", RouteAdmission.Role, afk.CollectAsync);
         routes.Map(WildAfkService.Start, "afk", RouteAdmission.Role, s => afk.ToggleAsync(s, true));
         routes.Map(WildAfkService.Pause, "afk", RouteAdmission.Role, s => afk.ToggleAsync(s, false));
-        routes.Map<SetHighMagnificationReq>(WildAfkService.Magnification, "afk", RouteAdmission.Default, (s, req) => afk.ToggleAsync(s, req.Status, legacy: true));
+        routes.Map<SetHighMagnificationReq>(WildAfkService.Magnification, "afk", RouteAdmission.Role, (s, req) => afk.ToggleAsync(s, req.Status, legacy: true));
         routes.Map(WildAfkService.Snapshot, "afk", RouteAdmission.Role, afk.SnapshotAsync);
     }
 
