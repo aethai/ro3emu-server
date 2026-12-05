@@ -169,13 +169,27 @@ public sealed partial class TaskService
     internal const int TBarroomActTime = 106010;
 
     private readonly ConditionalWeakTable<MonsterUnit, HashSet<long>> _participants = [];
-    private readonly HashSet<GameSession> _refreshQueued = [];
+    private static readonly PostedMark RefreshPosted = new();
 
+    /// <summary>Re-reads the role's quest targets once the queued work runs; several marks before it make one refresh.
+    /// Hooks fire on any loop (a guild war settles on the world's): the mark is set on the role's own loop.</summary>
     internal void QueueRefresh(GameSession session)
     {
-        if (session.Tasks == null || !_refreshQueued.Add(session)) return;
-        _loop.PostOwned(session, async () => { _refreshQueued.Remove(session); await RefreshAsync(session); },
-            discarded: () => _refreshQueued.Remove(session));
+        // A refresh already queued reads everything this one would.
+        if (session.Tasks == null || RefreshPosted.IsSet(session) || session.Role is not { } role) return;
+        if (_loop.OffOwnerLoop(session))
+        {
+            // By id: a career change in between replaces the Role record of the same character.
+            _loop.PostRuntimeOn(session, () =>
+            {
+                if (session.Role?.Id == role.Id) QueueRefresh(session);
+                return Task.CompletedTask;
+            }, "quest refresh");
+            return;
+        }
+        if (RefreshPosted.TrySet(session) is not { } mark) return;
+        _loop.PostOwned(session, async () => { mark.Value = false; await RefreshAsync(session); },
+            discarded: () => mark.Value = false);
     }
 
     /// <summary>

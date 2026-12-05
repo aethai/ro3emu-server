@@ -124,12 +124,13 @@ internal sealed class FieldJournalFirstException() : Exception("The field journa
 /// caller only presents or syncs), and writers that do not take that lock call <see cref="HoldAsync"/> first.
 /// </summary>
 public sealed class FieldGainsService(IOptions<ServerOptions> options, GameLoop loop, TimeProvider clock, AccountStore accounts)
-    : IGameTicker
+    : IShardTicker
 {
     private readonly TaskCompletionSource _primed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _priming;
-    private readonly HashSet<GameSession> _dirty = [];
-    private readonly List<GameSession> _due = [];
+    /// <summary>The roles with an open journal, per loop (a session that moved is handed to its new loop).</summary>
+    private readonly ShardLocal<HashSet<GameSession>> _dirty = new(loop, () => []);
+    private readonly ShardLocal<List<GameSession>> _due = new(loop, () => []);
     private long _sequence;
 
     internal FieldKillCheckpointOptions Options => options.Value.FieldKillCheckpoint;
@@ -138,15 +139,31 @@ public sealed class FieldGainsService(IOptions<ServerOptions> options, GameLoop 
     /// <summary>A checkpoint sequence unique in this process run (FieldCheckpointKey also carries the run).</summary>
     internal long NextSequence() => Interlocked.Increment(ref _sequence);
 
-    internal void Opened(GameSession session) { lock (_dirty) _dirty.Add(session); }
-    internal void Closed(GameSession session) { lock (_dirty) _dirty.Remove(session); }
+    internal void Opened(GameSession session)
+    {
+        loop.Shards?.Touch(session, "dirty");
+        var dirty = _dirty.For(session);
+        lock (dirty) dirty.Add(session);
+    }
+
+    /// <summary>The journal was written or abandoned. A copy left on a loop the session has left is dropped by that
+    /// loop's next step (its journal is no longer dirty).</summary>
+    internal void Closed(GameSession session)
+    {
+        var dirty = _dirty.For(session);
+        lock (dirty) dirty.Remove(session);
+    }
 
     /// <summary>Tests: the first guid block is in hand (fetched at the first tick when checkpoints are on).</summary>
     internal Task PrimedForTest => _primed.Task;
 
-    public void Tick(GameTime time)
+    public TimeSpan Interval => TimeSpan.Zero;
+
+    public void Tick(GameTime time) => loop.TickShards(this, time);
+
+    public void Tick(GameTime time, ShardView shard)
     {
-        if (!_priming && Options.Enabled)
+        if (shard.IsWorld && !_priming && Options.Enabled)
         {
             _priming = true;
             // The first kills that create a row find guids in hand instead of being written on their own.
@@ -155,25 +172,39 @@ public sealed class FieldGainsService(IOptions<ServerOptions> options, GameLoop 
             guids.PendingRefill.ContinueWith(_ => _primed.TrySetResult(), TaskScheduler.Default);
         }
         long now = NowMs;
-        lock (_dirty)
+        var dirty = _dirty[shard.Shard];
+        var due = _due[shard.Shard];
+        lock (dirty)
         {
-            if (_dirty.Count == 0) return;
-            foreach (var session in _dirty)
+            if (dirty.Count == 0) return;
+            foreach (var session in dirty)
+            {
+                // Moved to another loop since the journal opened: handed over below, without this loop reading it.
+                if ((loop.Shards?.ShardOf(session) ?? LoopShards.World) != shard.Shard) due.Add(session);
                 // A full journal is due at once, unless a refused write already set its retry time.
-                if (session.FieldGains is not { Dirty: true } journal || journal.DueMs <= now || !journal.Sealed && journal.Kills >= Options.MaxKills)
-                    _due.Add(session);
-            foreach (var session in _due) _dirty.Remove(session);
+                else if (session.FieldGains is not { Dirty: true } journal || journal.DueMs <= now || !journal.Sealed && journal.Kills >= Options.MaxKills)
+                    due.Add(session);
+            }
+            foreach (var session in due) dirty.Remove(session);
         }
         try
         {
-            foreach (var session in _due)
-                if (session.FieldGains is { Dirty: true, Abandoned: false } journal)
+            foreach (var session in due)
+            {
+                int owner = loop.Shards?.ShardOf(session) ?? LoopShards.World;
+                if (owner != shard.Shard)
+                {
+                    var moved = _dirty[owner];
+                    lock (moved) moved.Add(session);
+                }
+                else if (session.FieldGains is { Dirty: true, Abandoned: false } journal)
                 {
                     journal.Sealed = true;
                     loop.PostOwned(session, () => Started(FlushAsync(session)), "field checkpoint");
                 }
+            }
         }
-        finally { _due.Clear(); }
+        finally { due.Clear(); }
     }
 
     /// <summary>Tests: each due checkpoint the ticker started.</summary>

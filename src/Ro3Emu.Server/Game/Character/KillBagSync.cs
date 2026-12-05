@@ -18,16 +18,20 @@ namespace Ro3Emu.Server.Game;
 /// </list>
 /// </summary>
 public sealed class KillBagSync(IOptions<ServerOptions> options, CharacterService character, GameLoop loop, TimeProvider clock)
-    : IGameTicker
+    : IShardTicker
 {
     private sealed class Held
     {
-        public required long RoleId;
+        public long RoleId;
         public long FirstKill, LastKill;
     }
 
-    private readonly Dictionary<GameSession, Held> _held = [];
-    private readonly List<(GameSession Session, long RoleId)> _due = [];
+    /// <summary>The held sync of a session (on the session: it follows it to another loop; a new role starts without).</summary>
+    private static readonly SessionSlot<Held> HeldSlot = new();
+
+    /// <summary>The sessions each loop checks for a held sync (a session that moved is handed to its new loop).</summary>
+    private readonly ShardLocal<HashSet<GameSession>> _holding = new(loop, () => []);
+    private readonly ShardLocal<List<(GameSession Session, long RoleId)>> _due = new(loop, () => []);
 
     private long Now => clock.GetUtcNow().ToUnixTimeMilliseconds();
 
@@ -36,57 +40,62 @@ public sealed class KillBagSync(IOptions<ServerOptions> options, CharacterServic
     {
         if (options.Value.KillBagSyncMs <= 0 || session.Role is not { } role) return false;
         long now = Now;
-        lock (_held)
+        // By id: a career change replaces the session's Role record but keeps the character.
+        var held = session.GetSlot(HeldSlot);
+        if (held == null || held.RoleId != role.Id)
         {
-            // By id: a career change replaces the session's Role record but keeps the character.
-            if (!_held.TryGetValue(session, out var held) || held.RoleId != role.Id)
-                _held[session] = held = new Held { RoleId = role.Id, FirstKill = now };
-            held.LastKill = now;
+            session.SetSlot(HeldSlot, held = new Held { RoleId = role.Id, FirstKill = now });
+            loop.Shards?.Touch(session, "dirty");
+            _holding.For(session).Add(session);
         }
+        held.LastKill = now;
         return true;
     }
 
-    /// <summary>Any 5009 sends the whole current bag (CharacterService.SyncItemsAsync): what was held is in it.</summary>
-    public void Sent(GameSession session)
-    {
-        lock (_held) _held.Remove(session);
-    }
+    /// <summary>Any 5009 sends the whole current bag (CharacterService.SyncItemsAsync): what was held is in it. The loop
+    /// that checks the session drops it at its next step.</summary>
+    public void Sent(GameSession session) => session.SetSlot(HeldSlot, null);
 
-    public void Tick(GameTime time)
+    public TimeSpan Interval => TimeSpan.Zero;
+
+    public void Tick(GameTime time) => loop.TickShards(this, time);
+
+    public void Tick(GameTime time, ShardView shard)
     {
+        var holding = _holding[shard.Shard];
+        if (holding.Count == 0) return;
         long now = Now, quiet = options.Value.KillBagSyncMs, max = Math.Max(options.Value.KillBagSyncMaxMs, quiet);
-        lock (_held)
+        var due = _due[shard.Shard];
+        foreach (var session in holding)
         {
-            if (_held.Count == 0) return;
-            foreach (var (session, held) in _held)
-            {
-                bool left = session.Role?.Id != held.RoleId;
-                // In reconnect grace an increment would go out on the lost transport yet count as sent (Synced): keep
-                // holding until the client is back.
-                if (!left && (session.TransportLost || !session.ReceivesMessages)) continue;
-                if (left || now >= Math.Min(held.LastKill + quiet, held.FirstKill + max)) _due.Add((session, held.RoleId));
-            }
-            foreach (var (session, _) in _due) _held.Remove(session);
+            int owner = loop.Shards?.ShardOf(session) ?? LoopShards.World;
+            // Moved to another loop since the kill: that loop checks it (without this one reading it).
+            if (owner != shard.Shard) { _holding[owner].Add(session); due.Add((session, -1)); continue; }
+            if (session.GetSlot(HeldSlot) is not { } held) { due.Add((session, -1)); continue; }
+            bool left = session.Role?.Id != held.RoleId;
+            // In reconnect grace an increment would go out on the lost transport yet count as sent (Synced): keep
+            // holding until the client is back.
+            if (!left && (session.TransportLost || !session.ReceivesMessages)) continue;
+            if (!left && now < Math.Min(held.LastKill + quiet, held.FirstKill + max)) continue;
+            session.SetSlot(HeldSlot, null);
+            // The role left or switched: its next login sends the whole bag.
+            due.Add((session, left ? -1 : held.RoleId));
         }
-        // The role left or switched: its next login sends the whole bag.
-        foreach (var (session, roleId) in _due)
-            if (session.Role?.Id == roleId) loop.PostOwned(session, () => FlushAsync(session, roleId), "kill bag sync");
-        _due.Clear();
+        foreach (var (session, roleId) in due)
+        {
+            holding.Remove(session);
+            if (roleId >= 0) loop.PostOwned(session, () => FlushAsync(session, roleId), "kill bag sync");
+        }
+        due.Clear();
     }
 
     /// <summary>The sessions holding a kill's bag sync (tests).</summary>
-    internal int HeldCount
-    {
-        get { lock (_held) return _held.Count; }
-    }
+    internal int HeldCount => _holding.All.SelectMany(set => set).Distinct().Count(s => s.GetSlot(HeldSlot) != null);
 
     private async Task FlushAsync(GameSession session, long roleId)
     {
         using var held = await CharacterService.LockAsync(session, flush: false); // a 5009 of what memory holds
-        lock (_held)
-        {
-            if (_held.ContainsKey(session)) return; // a new hold flushes later and carries this one
-        }
+        if (session.GetSlot(HeldSlot) != null) return; // a new hold flushes later and carries this one
         if (session.Role?.Id != roleId || session.Progress == null) return;
         await character.SyncItemsAsync(session);
     }

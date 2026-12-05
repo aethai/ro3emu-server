@@ -11,7 +11,8 @@ public sealed class KillBagSyncTests
     private static Role Farmer() => new(1, "acc", 1, "Farmer", 1, 1000, 1, 0, 0, 0, 10111, 0, 0, 0, 0);
 
     private static KillBagSync Sync(Microsoft.Extensions.Time.Testing.FakeTimeProvider clock, int quietMs = 2000, int maxMs = 15000) =>
-        new(Options.Create(new ServerOptions { KillBagSyncMs = quietMs, KillBagSyncMaxMs = maxMs }), null!, null!, clock);
+        new(Options.Create(new ServerOptions { KillBagSyncMs = quietMs, KillBagSyncMaxMs = maxMs }), null!,
+            new GameLoop(Microsoft.Extensions.Logging.Abstractions.NullLogger<GameLoop>.Instance), clock);
 
     [Fact]
     public void KillsAreHeldUntilAPauseAndAnyOtherSyncReleasesThem()

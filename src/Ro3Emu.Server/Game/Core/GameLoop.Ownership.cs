@@ -46,6 +46,10 @@ public sealed partial class GameLoop
     public void PostRuntimeOn(GameSession session, Func<Task> work, [CallerMemberName] string origin = "runtime")
         => PostCore(OnSession(session, () => RunRuntimeIntentAsync(origin, work)), bind: false);
 
+    /// <summary><see cref="PostRuntimeOn"/> after a delay: runs on the session's loop whatever its role is then.</summary>
+    public void ScheduleRuntimeOn(GameSession session, TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "runtime")
+        => ScheduleCore(delay, OnSession(session, () => RunRuntimeIntentAsync(origin, work)), bind: false);
+
     /// <summary><see cref="TrackDetached"/> on the loop that would own <paramref name="session"/> (its lazy writes).</summary>
     public void TrackDetachedOn(GameSession session, string name, Func<Task> work) => TrackDetached(name, OnSession(session, work));
 
@@ -66,6 +70,14 @@ public sealed partial class GameLoop
     /// </summary>
     internal LoopShards.Scope EnterSession(GameSession session) =>
         Shards is { } shards ? shards.Enter(shards.ShardOf(session)) : default;
+
+    /// <summary>
+    /// Whether the running work is off the loop that would own <paramref name="session"/> (off the loop thread, or on
+    /// another shard): state the session's loop owns (its slots, a service's per-loop sets) is then reached by posting
+    /// to that loop first.
+    /// </summary>
+    public bool OffOwnerLoop(GameSession session) =>
+        !IsOnLoop || Shards is { } shards && shards.Current != shards.ShardOf(session);
 
     /// <summary><see cref="OnSessionAsync(GameSession, Func{Task})"/> without a closure while the split is off (every tick).</summary>
     public Task OnSessionAsync(GameSession session, Func<GameSession, Task> work) =>
