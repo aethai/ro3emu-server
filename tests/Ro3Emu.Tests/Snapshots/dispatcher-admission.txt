@@ -21,7 +21,7 @@
 2001	session Realm:legacy: dispatcher/2001	refused
 2002	session role:WholeRole dispatcher/2002	refused
 2003	session role:WholeRole dispatcher/2003	refused
-2004	session Realm:legacy: dispatcher/2004	refused
+2004	session role:WholeRole dispatcher/2004	refused
 2005	session role:WholeRole dispatcher/2005	refused
 5001	session Realm:legacy: dispatcher/unrouted	refused
 5002	session Realm:legacy: dispatcher/unrouted	refused
@@ -121,7 +121,7 @@
 30129	session Realm:legacy: dispatcher/unrouted	refused
 30130	session Realm:legacy: dispatcher/unrouted	refused
 30131	economic dispatcher/economic request	refused
-30132	session Realm:legacy: dispatcher/30132	refused
+30132	session role:WholeRole dispatcher/30132	refused
 30300	session Realm:legacy: dispatcher/30300	refused
 30301	session Realm:legacy: dispatcher/unrouted	refused
 30302	session Realm:legacy: dispatcher/unrouted	refused
@@ -133,7 +133,7 @@
 30401	session Realm:legacy: dispatcher/unrouted	refused
 30402	session Realm:legacy: dispatcher/30402	refused
 30403	session role:WholeRole dispatcher/30403	refused
-30404	session Realm:legacy: dispatcher/30404	refused
+30404	session role:WholeRole dispatcher/30404	refused
 30406	session Realm:legacy: dispatcher/30406	refused
 30407	economic dispatcher/economic request	refused
 30408	session Realm:legacy: dispatcher/unrouted	refused
@@ -675,7 +675,7 @@
 43405	session role:WholeRole dispatcher/43405	refused
 43406	session role:WholeRole dispatcher/43406	refused
 43407	session Realm:legacy: dispatcher/unrouted	refused
-43408	session Realm:legacy: dispatcher/43408	refused
+43408	session role:WholeRole dispatcher/43408	refused
 43409	session role:WholeRole dispatcher/43409	refused
 43410	session role:WholeRole dispatcher/43410	refused
 43411	session role:WholeRole dispatcher/43411	refused
@@ -807,7 +807,7 @@
 82559	session role:WholeRole dispatcher/82559	refused
 82560	session role:WholeRole dispatcher/82560	refused
 82583	session role:WholeRole dispatcher/82583	refused
-82584	session Realm:legacy: dispatcher/82584	refused
+82584	session role:WholeRole dispatcher/82584	refused
 82585	session role:WholeRole dispatcher/82585	refused
 82586	session Realm:legacy: dispatcher/unrouted	refused
 82587	economic dispatcher/economic request	refused
@@ -899,16 +899,16 @@
 82903	session role:WholeRole dispatcher/82903	refused
 82951	economic dispatcher/economic request	refused
 82960	session role:WholeRole dispatcher/82960	refused
-82961	session Realm:legacy: dispatcher/82961	refused
-82962	session Realm:legacy: dispatcher/82962	refused
+82961	session role:WholeRole dispatcher/82961	refused
+82962	session role:WholeRole dispatcher/82962	refused
 82963	session role:WholeRole dispatcher/82963	refused
 82964	economic dispatcher/economic request	refused
 82965	session role:WholeRole dispatcher/82965	refused
-82966	session Realm:legacy: dispatcher/82966	refused
+82966	session role:WholeRole dispatcher/82966	refused
 82967	economic dispatcher/economic request	refused
 82968	session Realm:legacy: dispatcher/82968	refused
 82969	session Realm:legacy: dispatcher/82969	refused
-82970	session Realm:legacy: dispatcher/82970	refused
+82970	session role:WholeRole dispatcher/82970	refused
 82971	session Realm:legacy: dispatcher/82971	refused
 82972	session Realm:legacy: dispatcher/82972	refused
 82973	session Realm:legacy: dispatcher/82973	refused
@@ -1007,7 +1007,7 @@
 83410	economic dispatcher/economic request	refused
 83421	economic dispatcher/economic request	refused
 83422	economic dispatcher/economic request	refused
-83450	session Realm:legacy: dispatcher/83450	refused
+83450	session role:WholeRole dispatcher/83450	refused
 83480	session role:WholeRole dispatcher/83480	refused
 83481	session role:WholeRole dispatcher/83481	refused
 83490	session role:WholeRole dispatcher/83490	refused
