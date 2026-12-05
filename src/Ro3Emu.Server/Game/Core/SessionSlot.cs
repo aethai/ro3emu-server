@@ -44,9 +44,10 @@ internal static class SessionSlotRegistry
 }
 
 /// <summary>
-/// A service's "session -> value" table kept on the sessions in a <see cref="SessionSlot{T}"/> (whose
-/// <c>clearOnRoleReset</c> decides whether entries survive role select): the dictionary calls a hot path reads (a PvP hit's match lookup) become slot reads on the session, counted
-/// by <see cref="LoopShards"/> when another loop reads or writes them. The service adds and removes entries itself.
+/// A service's "session -> value" table kept on the sessions in a <see cref="SessionSlot{T}"/>, whose
+/// <c>clearOnRoleReset</c> decides whether entries survive role select. The dictionary calls a hot path reads (a PvP
+/// hit's match lookup) become slot reads on the session, counted by <see cref="LoopShards"/> when another loop reads or
+/// writes them. The service adds and removes entries itself.
 /// </summary>
 public sealed class SessionMap<T>(SessionSlot<T> slot) where T : class
 {
