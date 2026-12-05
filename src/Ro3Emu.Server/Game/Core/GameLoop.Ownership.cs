@@ -50,6 +50,13 @@ public sealed partial class GameLoop
     public void ScheduleRuntimeOn(GameSession session, TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "runtime")
         => ScheduleCore(delay, OnSession(session, () => RunRuntimeIntentAsync(origin, work)), bind: false);
 
+    /// <summary>Queued work on the loop that would own <paramref name="session"/>, entering no scope (it admits its own
+    /// keys): <see cref="Post"/> for a session's work. With the loop split off this is just <see cref="Post"/>.</summary>
+    internal void PostOn(GameSession session, Func<Task> work) => PostCore(OnSession(session, work), bind: false);
+
+    /// <summary>Queued work on the world loop whichever loop queues it, entering no scope (a global deadline).</summary>
+    internal void PostOnWorld(Func<Task> work) => PostCore(work, bind: false);
+
     /// <summary><see cref="TrackDetached"/> on the loop that would own <paramref name="session"/> (its lazy writes).</summary>
     public void TrackDetachedOn(GameSession session, string name, Func<Task> work) => TrackDetached(name, OnSession(session, work));
 

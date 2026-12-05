@@ -191,6 +191,55 @@ public sealed class LoopShardsTests
     private Task ScheduledOnWorld() { _onWorld.SetResult(_shards?.Current ?? -1); return Task.CompletedTask; }
 
     [Fact]
+    public async Task ASessionDeadlineRunsOnTheSessionsLoopAndAGlobalOneOnTheWorlds()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, 2);
+        await loop.StartAsync(default);
+        var session = new GameSession(null!, null!)
+        {
+            Role = new Ro3Emu.Server.Accounts.Role(7, "a7", 1, "role7", 1, 1000, 1, 1, 0, 0, 10100, 0, 0, 0, 0),
+            SceneEntry = 10100,
+            Shards = shards,
+        };
+        int own = shards.ShardOf(session);
+        Assert.NotEqual(LoopShards.World, own);
+        var deadlines = new Deadlines(loop);
+        var onSession = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var onWorld = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var onRealm = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var due = DateTimeOffset.UtcNow.AddSeconds(-1);
+        await loop.InvokeAsync(async () =>
+        {
+            // The session's own work sets its deadline; the world sets the global one. Even a tick run from a map's work
+            // posts the global callback on the world's loop.
+            await shards.RunAsync(own, () =>
+            {
+                deadlines.Set(session, "k", due, (_, _, _, _) => { onSession.TrySetResult(shards.Current); return Task.CompletedTask; });
+                return Task.CompletedTask;
+            });
+            deadlines.SetGlobal("g", due, (_, _, _) => { onWorld.TrySetResult(shards.Current); return Task.CompletedTask; });
+            await shards.RunAsync(own, () => { deadlines.Tick(default); return Task.CompletedTask; });
+        });
+        Assert.Equal(own, await onSession.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(LoopShards.World, await onWorld.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        var snapshot = Snapshot(shards);
+        Assert.True(snapshot.GetProperty("touches").GetInt64() > 0);
+        Assert.Equal(0, snapshot.GetProperty("violations").GetInt64());
+        // A realm-scoped session deadline runs on the world's loop (its check of the session counts as a crossing).
+        await loop.InvokeAsync(() => shards.RunAsync(own, () =>
+        {
+            deadlines.Set(session, "r", due, (_, _, _, _) => { onRealm.TrySetResult(shards.Current); return Task.CompletedTask; },
+                realmScope: true);
+            deadlines.Tick(default);
+            return Task.CompletedTask;
+        }));
+        Assert.Equal(LoopShards.World, await onRealm.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        await loop.StopAsync(default);
+        deadlines.Dispose();
+    }
+
+    [Fact]
     public async Task SessionAndMapWorkRunsOnItsOwnersLoopUnderTheCallersName()
     {
         using var metrics = new ServerMetrics(observeRuntime: false);
