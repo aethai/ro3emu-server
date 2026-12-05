@@ -65,17 +65,15 @@ public sealed class PostedMark
 
     public bool IsSet(GameSession s) => s.GetSlot(_slot)?.Value == true;
 
-    /// <summary>Sets the mark; false when it was already set.</summary>
-    public bool TrySet(GameSession s)
+    /// <summary>
+    /// Sets the mark and returns it (null when it was already set). The posted work and its discard clear the returned
+    /// box, so a refresh posted for a role that was switched away never clears the new role's mark.
+    /// </summary>
+    public StrongBox<bool>? TrySet(GameSession s)
     {
         var mark = s.GetOrCreateSlot(_slot);
-        if (mark.Value) return false;
+        if (mark.Value) return null;
         mark.Value = true;
-        return true;
-    }
-
-    public void Clear(GameSession s)
-    {
-        if (s.GetSlot(_slot) is { } mark) mark.Value = false;
+        return mark;
     }
 }

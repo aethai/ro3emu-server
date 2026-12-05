@@ -214,15 +214,15 @@ public sealed partial class FirstHeartService : IShardTicker
 
     private void PostRefresh(GameSession s)
     {
-        if (!RefreshPosted.TrySet(s)) return;
+        if (RefreshPosted.TrySet(s) is not { } mark) return;
         _loop.PostOwned(s, async () =>
         {
-            RefreshPosted.Clear(s);
+            mark.Value = false;
             if (!Ready(s)) return;
             bool changed;
             using (await CharacterService.Lock(s)) changed = Ready(s) && await RefreshAsync(s);
             if (changed) await SyncAsync(s);
-        }, "firstheart refresh", discarded: () => RefreshPosted.Clear(s));
+        }, "firstheart refresh", discarded: () => mark.Value = false);
     }
 
     /// <summary>Under the character lock: save the brought-up-to-date state when it changed.</summary>

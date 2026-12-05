@@ -659,39 +659,39 @@ public sealed partial class AchievementService : IShardTicker
 
     private void PostRecheck(GameSession s)
     {
-        if (!Ready(s) || !RecheckPosted.TrySet(s)) return;
+        if (!Ready(s) || RecheckPosted.TrySet(s) is not { } mark) return;
         _loop.PostOwned(s, async () =>
         {
-            RecheckPosted.Clear(s);
+            mark.Value = false;
             if (!Ready(s)) return;
             using var gate = await LockAsync(s);
             if (!Ready(s)) return;
             var next = s.Activities.Achievements!.Clone();
             if (EvaluateSnapshots(s, next, NowMs)) await CommitProgressAsync(s, next);
-        }, "achievement recheck", discarded: () => RecheckPosted.Clear(s));
+        }, "achievement recheck", discarded: () => mark.Value = false);
     }
 
     private void QueueFriendRecheck(long roleId)
     {
         if (_sessions.ByRole(roleId) is not { } s) return;
         // A relation changes on the loop of whoever changed it; the role's mark belongs to the role's own loop.
-        if (_loop.Shards is { } shards && shards.Current != shards.ShardOf(s))
-            _loop.PostRuntimeOn(s, () => { QueueFriendRecheck(s); return Task.CompletedTask; }, "achievement friends");
+        if (!_loop.IsOnLoop || _loop.Shards is { } shards && shards.Current != shards.ShardOf(s))
+            _loop.PostRuntimeFor(s, () => { QueueFriendRecheck(s); return Task.CompletedTask; }, "achievement friends");
         else QueueFriendRecheck(s);
     }
 
     private void QueueFriendRecheck(GameSession s)
     {
-        if (!Ready(s) || !FriendsPosted.TrySet(s)) return;
+        if (!Ready(s) || FriendsPosted.TrySet(s) is not { } mark) return;
         _loop.PostOwned(s, async () =>
         {
-            FriendsPosted.Clear(s);
+            mark.Value = false;
             if (!Ready(s)) return;
             using var gate = await LockAsync(s);
             if (!Ready(s)) return;
             var next = s.Activities.Achievements!.Clone();
             if (await EvaluateFriendsAsync(s, next, NowMs)) await CommitProgressAsync(s, next);
-        }, "achievement friends", discarded: () => FriendsPosted.Clear(s));
+        }, "achievement friends", discarded: () => mark.Value = false);
     }
 
     /// <summary>106007 for <paramref name="count"/> more deliveries of <paramref name="task"/> (TaskService.QuestDelivered,
@@ -723,10 +723,10 @@ public sealed partial class AchievementService : IShardTicker
 
     private void QueueLoginDay(GameSession s)
     {
-        if (!Ready(s) || !RecheckPosted.TrySet(s)) return;
+        if (!Ready(s) || RecheckPosted.TrySet(s) is not { } mark) return;
         _loop.PostOwned(s, async () =>
         {
-            RecheckPosted.Clear(s);
+            mark.Value = false;
             if (!Ready(s)) return;
             using var gate = await LockAsync(s);
             if (!Ready(s)) return;
@@ -745,7 +745,7 @@ public sealed partial class AchievementService : IShardTicker
             if (!Ready(s)) return;
             EvaluateSnapshots(s, next, now);
             await CommitProgressAsync(s, next);
-        }, "achievement day", discarded: () => RecheckPosted.Clear(s));
+        }, "achievement day", discarded: () => mark.Value = false);
     }
 
     /// <summary>

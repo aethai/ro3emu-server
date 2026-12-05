@@ -438,14 +438,14 @@ public sealed partial class PowerService : IShardTicker
                 _log.LogDebug(e, "Power probe of {Role} skipped", s.Role!.Id);
                 continue;
             }
-            RefreshPosted.TrySet(s);
+            if (RefreshPosted.TrySet(s) is not { } mark) continue;
             _loop.PostOwned(s, async () =>
             {
-                RefreshPosted.Clear(s);
+                mark.Value = false;
                 if (!Live(s)) return;
                 using var gate = await CharacterService.Lock(s);
                 if (Live(s)) await PublishAsync(s);
-            }, "power refresh", discarded: () => RefreshPosted.Clear(s));
+            }, "power refresh", discarded: () => mark.Value = false);
         }
     }
 
