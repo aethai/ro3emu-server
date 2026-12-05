@@ -336,7 +336,7 @@ public sealed partial class MvpService : IGameTicker
             foreach (var deadline in due)
             {
                 st.Pending++;
-                _loop.TrackRuntimeDetached("MVP deadline", () => RunDeadlineAsync(st, deadline.Work));
+                _loop.TrackRuntimeDetached(st.Runtime.WorldScene, "MVP deadline", () => RunDeadlineAsync(st, deadline.Work));
             }
         }
         _sinceCheck += time.Delta;

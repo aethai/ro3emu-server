@@ -12,7 +12,7 @@ public sealed partial class CombatService
     internal void ScheduleRuntime(long map, TimeSpan delay, Func<Task> callback)
     {
         _pendingSceneWork[map] = _pendingSceneWork.GetValueOrDefault(map) + 1;
-        _loop.ScheduleRuntime(delay, async () =>
+        _loop.ScheduleRuntime(map, delay, async () =>
         {
             try { await callback(); }
             finally

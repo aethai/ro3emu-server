@@ -1179,7 +1179,7 @@ public sealed partial class CombatService : IGameTicker
         {
             if (s.Role == null || s.Progress == null) continue;
             if (s.Combat.SkillObjects.Count > 0)
-                foreach (var unit in s.Combat.SkillObjects.ToArray()) _loop.TrackRuntimeDetached("skill object tick", () => TickSkillObjectAsync(unit));
+                foreach (var unit in s.Combat.SkillObjects.ToArray()) _loop.TrackRuntimeDetached(s, "skill object tick", () => TickSkillObjectAsync(unit));
             if (s.Attack is { } a && !s.Dead && now >= a.NextSwingMs)
             {
                 bool gaveUp = false;
@@ -1194,8 +1194,8 @@ public sealed partial class CombatService : IGameTicker
                 {
                     s.Attack = null;
                     if (s.SkillCast?.Request.SkillId == a.SkillId)
-                        _loop.TrackRuntimeDetached("cast cancellation", () => CancelCastAsync(s, SkillInterruptedInfo.Types.SkillInterruptType.LockerInvalid));
-                    else _loop.TrackRuntimeDetached("skill end send", () => s.SendGameAsync(SkillEnd, new SkillEndNotify
+                        _loop.TrackRuntimeDetached(s, "cast cancellation", () => CancelCastAsync(s, SkillInterruptedInfo.Types.SkillInterruptType.LockerInvalid));
+                    else _loop.TrackRuntimeDetached(s, "skill end send", () => s.SendGameAsync(SkillEnd, new SkillEndNotify
                     {
                         SrcID = s.Role.Id, Type = SkillEndNotify.Types.SkillEndType.Interrupted,
                         InterruptedInfo = new SkillInterruptedInfo { Type = SkillInterruptedInfo.Types.SkillInterruptType.LockerInvalid },
@@ -1205,13 +1205,13 @@ public sealed partial class CombatService : IGameTicker
                 {
                     _character.ReuseStatsInThisWork(s);
                     a.NextSwingMs = NextSwing(a.NextSwingMs, now, SkillMs(s, row));
-                    _loop.TrackRuntimeDetached("combat swing", () => SwingAsync(s, a.Target, a.SkillId, ++_sessionIds));
+                    _loop.TrackRuntimeDetached(s, "combat swing", () => SwingAsync(s, a.Target, a.SkillId, ++_sessionIds));
                 }
             }
             if ((s.StatusBits & FightBit) != 0 && now - s.Combat.LastCombatMs > OutOfCombatMs)
             {
                 s.StatusBits &= ~FightBit;
-                _loop.TrackRuntimeDetached("combat status send", () => ToPlayerAndViewersAsync(s, AoiAttrChange, Status(s.Role.Id, s.StatusBits)));
+                _loop.TrackRuntimeDetached(s, "combat status send", () => ToPlayerAndViewersAsync(s, AoiAttrChange, Status(s.Role.Id, s.StatusBits)));
             }
         }
         if (_fightingMonsters.Count > 0)
@@ -1220,7 +1220,7 @@ public sealed partial class CombatService : IGameTicker
                 _fightingMonsters.Remove(m);
                 if ((m.StatusBits & FightBit) == 0) continue;
                 m.StatusBits &= ~FightBit;
-                _loop.TrackRuntimeDetached("monster status send", () => _world.ToUnitViewersAsync(m, AoiAttrChange, Status(m.Uid, m.StatusBits)));
+                _loop.TrackRuntimeDetached(m.WorldScene, "monster status send", () => _world.ToUnitViewersAsync(m, AoiAttrChange, Status(m.Uid, m.StatusBits)));
             }
         // Every role still regenerates once per AutoRecoverInterval, but in its own phase (role id slot), so one
         // tick no longer computes every online stat sheet at once (150 roles = a 116 ms tick every 5 s).
@@ -1236,7 +1236,7 @@ public sealed partial class CombatService : IGameTicker
                 {
                     long phase = (s.Role.Id % slots + slots) % slots;
                     for (long k = first; k <= slot; k++)
-                        if (k % slots == phase) { _loop.TrackRuntimeDetached("combat regeneration", () => RegenAsync(s)); break; }
+                        if (k % slots == phase) { _loop.TrackRuntimeDetached(s, "combat regeneration", () => RegenAsync(s)); break; }
                 }
         }
     }

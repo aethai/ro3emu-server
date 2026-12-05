@@ -99,7 +99,7 @@ public sealed partial class BuffService
             long remaining = carried.ExpireMs == long.MaxValue ? 3_600_000 : carried.ExpireMs - now;
             int duration = (int)Math.Clamp(remaining, halo.Rule.TickMs * 3L, int.MaxValue);
             halo.Busy = true;
-            _loop.TrackRuntimeDetached("aura tick", () => ReconcileHaloAsync(halo, duration));
+            _loop.TrackRuntimeDetached(halo.Carrier.WorldScene, "aura tick", () => ReconcileHaloAsync(halo, duration));
         }
     }
 

@@ -127,6 +127,15 @@ public sealed class LoopShardsTests
         var snapshot = await http.GetFromJsonAsync<JsonElement>("/ro3emu/metrics/shards");
         Assert.True(snapshot.GetProperty("enabled").GetBoolean());
         Assert.True(snapshot.GetProperty("touches").GetInt64() > 0);
+        // Role work queued from the world loop (a service ticker's post) runs on the loop of the session's map.
+        var session = server.Session(alice);
+        var shards = server.Service<LoopShards>();
+        var ran = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await server.OnLoopAsync(() => server.Loop.PostOwned(session, () => { ran.SetResult(shards.Current); return Task.CompletedTask; }));
+        int expected = await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(session)));
+        Assert.NotEqual(LoopShards.World, expected);
+        Assert.Equal(expected, await ran.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+
         (await http.PostAsync("/ro3emu/metrics/reset", null)).EnsureSuccessStatusCode();
         Assert.Equal(0, (await http.GetFromJsonAsync<JsonElement>("/ro3emu/metrics/shards")).GetProperty("touches").GetInt64());
     }
