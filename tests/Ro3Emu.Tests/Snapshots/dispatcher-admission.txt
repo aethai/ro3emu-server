@@ -1058,8 +1058,8 @@
 83907	session Realm:legacy: dispatcher/unrouted	refused
 83908	economic dispatcher/economic request	refused
 84000	session role:WholeRole dispatcher/84000	refused
-84011	session Realm:legacy: dispatcher/84011	refused
-84012	session Realm:legacy: dispatcher/84012	refused
+84011	economic dispatcher/economic request	refused
+84012	economic dispatcher/economic request	refused
 84021	session Realm:legacy: dispatcher/unrouted	refused
 84031	economic dispatcher/economic request	refused
 84032	economic dispatcher/economic request	refused

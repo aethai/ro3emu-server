@@ -215,6 +215,9 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     public Task<bool> EnterFromRegionAsync(GameSession s, MapRegion region) => Scripted.EnterFromRegionAsync(s, region);
     public Task<bool> TryInteractAsync(GameSession s, NpcInteractionReq req) => Scripted.TryInteractAsync(s, req);
     public Task PlotEndedAsync(GameSession s, long plotId) => Scripted.PlotEndedAsync(s, plotId);
+
+    /// <summary>A scripted scene step is running for <paramref name="s"/>, so a story's end may finish it.</summary>
+    public bool AwaitsPlot(GameSession s) => Scripted.AwaitsPlot(s);
     public Task PlayerMovedAsync(GameSession s) => Scripted.PlayerMovedAsync(s);
     internal static float RideLength(IReadOnlyList<(float X, float Y, float Z)> path) => ScriptedDungeonService.RideLength(path);
     internal static (float X, float Y, float Z, float Face) RideAt(IReadOnlyList<(float X, float Y, float Z)> path, float metres) =>

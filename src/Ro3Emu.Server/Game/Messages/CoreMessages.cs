@@ -111,13 +111,11 @@ public sealed class CoreMessages(
         routes.Map<ClientNpcInteractReq>(SceneService.ClientNpcInteract, "tasks", RouteAdmission.Role, tasks.OnDialogAsync);
         routes.Map<ClientEnterAreaReq>(SceneService.ClientEnterArea, "tasks", RouteAdmission.Economic, EnterAreaAsync);
         routes.Map<TriggerTaskEventReq>(TaskService.TriggerTaskEvent, "tasks", RouteAdmission.Role, tasks.OnClientInteractAsync);
-        routes.Map<PlotActingEndReq>(TaskService.PlotActingEnd, "tasks", RouteAdmission.Default, async (session, plotEnd) =>
-        {
-            await tasks.OnPlotEndAsync(session, plotEnd);
-            await dungeons.PlotEndedAsync(session, plotEnd.PlotId); // a scripted scene's story
-        });
-        routes.Map<PlotActingTriggerReq>(DungeonService.PlotSceneEvent, "tasks", RouteAdmission.Default,
-            (session, req) => dungeons.PlotEndedAsync(session, req.PlotId));
+        routes.Map<PlotActingEndReq>(TaskService.PlotActingEnd, "tasks", RouteAdmission.Economic,
+            (session, plotEnd) => PlotEndAsync(session, TaskService.PlotActingEnd, plotEnd.PlotId,
+                () => tasks.OnPlotEndAsync(session, plotEnd)));
+        routes.Map<PlotActingTriggerReq>(DungeonService.PlotSceneEvent, "tasks", RouteAdmission.Economic,
+            (session, req) => PlotEndAsync(session, DungeonService.PlotSceneEvent, req.PlotId, () => Task.CompletedTask));
         routes.Map(SceneService.DialogueActionTrigger, "handler", RouteAdmission.Runtime, _ => { },
             runtimeOrigin: IgnoredReport);
         routes.Map(TaskService.ExitCutSceneState, "tasks", RouteAdmission.Role, tasks.ExitCutSceneAsync);
@@ -151,6 +149,33 @@ public sealed class CoreMessages(
         if (!handled)
             await owners.RunSessionAsync(EnterAreaOrigin, [Ownership.ReservationKey.Realm], session,
                 () => EnterAreaCoreAsync(session, area));
+    }
+
+    /// <summary>
+    /// 84011 and 84012. A story's end outside a scripted scene step only advances this role's quests, so it takes the
+    /// role's admission. A step waiting for its story may finish the step for the whole room (teleport, next step,
+    /// settlement), so then quest progress and the step run together under the realm. As for 31209 the test runs again
+    /// under the role admission: a queued operation can start a step meanwhile.
+    /// </summary>
+    private async Task PlotEndAsync(GameSession session, uint msgId, long plotId, Func<Task> quests)
+    {
+        async Task CoreAsync()
+        {
+            await quests();
+            await dungeons.PlotEndedAsync(session, plotId); // a scripted scene's story
+        }
+        if (session.Owners is not { } owners) { await CoreAsync(); return; }
+        if (session.Role is not { } role) return;
+        string origin = $"dispatcher/{msgId}";
+        bool handled = false;
+        if (!dungeons.AwaitsPlot(session))
+            await owners.RunSessionAsync(origin, [Ownership.ReservationKey.Role(role.Id)], session, async () =>
+            {
+                if (dungeons.AwaitsPlot(session)) return;
+                handled = true;
+                await quests();
+            });
+        if (!handled) await owners.RunSessionAsync(origin, [Ownership.ReservationKey.Realm], session, CoreAsync);
     }
 
     private async Task EnterAreaCoreAsync(GameSession session, ClientEnterAreaReq area)
