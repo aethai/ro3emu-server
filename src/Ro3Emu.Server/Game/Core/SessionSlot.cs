@@ -96,6 +96,31 @@ public sealed class SessionMap<T>(SessionSlot<T> slot) where T : class
     }
 }
 
+/// <summary>
+/// A service's set of sessions kept on the sessions in a <see cref="SessionSlot{T}"/>: the <c>HashSet</c> calls
+/// (<c>Add</c>, <c>Remove</c>, <c>Contains</c>) for a per-session flag that is never enumerated.
+/// </summary>
+public sealed class SessionSet(SessionSlot<object> slot)
+{
+    private static readonly object Member = new();
+
+    public bool Contains(GameSession s) => s.GetSlot(slot) != null;
+
+    public bool Add(GameSession s)
+    {
+        if (s.GetSlot(slot) != null) return false;
+        s.SetSlot(slot, Member);
+        return true;
+    }
+
+    public bool Remove(GameSession s)
+    {
+        if (s.GetSlot(slot) == null) return false;
+        s.SetSlot(slot, null);
+        return true;
+    }
+}
+
 public static class SessionMapExtensions
 {
     public static T GetOrCreateValue<T>(this SessionMap<T> map, GameSession s) where T : class, new() =>

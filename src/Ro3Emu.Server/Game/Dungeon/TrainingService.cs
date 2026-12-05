@@ -17,7 +17,7 @@ namespace Ro3Emu.Server.Game;
 /// (inferred), never client damage reports. A normal dummy uses the requested race/element/size; challenge
 /// stats stay fixed, so changing practice settings cannot qualify rewards.
 /// </summary>
-public sealed partial class TrainingService : IGameTicker
+public sealed partial class TrainingService : IShardTicker
 {
     public const uint Sync = 5069, ChallengeMode = 84061, AimAward = 84062, ExitChallengeMode = 84063, UpdateWoodNpc = 84064,
         Reconnect = 84065, ChallengeReconnect = 84066, ChallengeReset = 84067;
@@ -41,7 +41,8 @@ public sealed partial class TrainingService : IGameTicker
     private readonly AwardService _awards;
     private readonly GameLoop _loop;
     private readonly Dictionary<long, MapPoint> _points = [];
-    private readonly Dictionary<GameSession, Attempt> _attempts = [];
+    private static readonly SessionSlot<Attempt> AttemptSlot = new();
+    private readonly SessionMap<Attempt> _attempts = new(AttemptSlot);
     private sealed class Attempt
     {
         public required InstanceService.Room Room;
@@ -339,10 +340,14 @@ public sealed partial class TrainingService : IGameTicker
         finally { a.Settling = false; }
     }
 
-    public void Tick(GameTime time)
+    public TimeSpan Interval => TimeSpan.Zero;
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
+
+    /// <summary>Each loop settles its own sessions' timed-out challenges.</summary>
+    public void Tick(GameTime time, ShardView shard)
     {
-        foreach (var (s, a) in _attempts.ToArray())
-            if (a.Running && !a.Settling && Now >= a.End)
+        foreach (var s in shard.Sessions)
+            if (_attempts.TryGetValue(s, out var a) && a.Running && !a.Settling && Now >= a.End)
             {
                 a.Settling = true; _loop.PostOwned(s, () => FinishAsync(s, a), "training finish",
                 discarded: () => a.Settling = false);

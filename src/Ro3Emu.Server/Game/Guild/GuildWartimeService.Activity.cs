@@ -36,7 +36,8 @@ public sealed partial class GuildWartimeService
     private const int ChestType = 9, DividendMarker = 0, DividendFunction = 1333;
     private const long Week = 7 * 86400;
 
-    private readonly HashSet<GameSession> _depositQueued = [];
+    private static readonly SessionSlot<object> DepositQueuedSlot = new(clearOnRoleReset: false);
+    private readonly SessionSet _depositQueued = new(DepositQueuedSlot);
     private bool _depositHooked;
 
     /// <summary>Monday 05:00 local of this week, unix seconds (the guild activity reset, UITips 17019).</summary>

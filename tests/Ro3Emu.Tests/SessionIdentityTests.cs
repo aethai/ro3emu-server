@@ -159,6 +159,28 @@ public sealed class SessionIdentityTests
     }
 
     [Fact]
+    public void SessionSetAddsOnceRemovesOnceAndFollowsItsSlotOnRoleReset()
+    {
+        var roleSet = new SessionSet(new SessionSlot<object>());
+        var connSet = new SessionSet(new SessionSlot<object>(clearOnRoleReset: false));
+        var session = Game();
+
+        Assert.False(roleSet.Contains(session));
+        Assert.True(roleSet.Add(session));
+        Assert.False(roleSet.Add(session));
+        Assert.True(roleSet.Contains(session));
+        Assert.True(roleSet.Remove(session));
+        Assert.False(roleSet.Remove(session));
+        Assert.False(roleSet.Contains(session));
+
+        roleSet.Add(session);
+        connSet.Add(session);
+        session.ClearRoleLoadState();
+        Assert.False(roleSet.Contains(session));
+        Assert.True(connSet.Contains(session));
+    }
+
+    [Fact]
     public void AMicroConnectionThatChangesAccountStopsReceivingTheFirstOnesPushes()
     {
         var micro = new MicroSessions(NullLogger<MicroSessions>.Instance);
