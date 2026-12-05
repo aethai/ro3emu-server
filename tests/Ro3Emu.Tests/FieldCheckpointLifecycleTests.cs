@@ -180,6 +180,7 @@ public sealed class FieldCheckpointLifecycleTests
         Assert.True(ledger.CompleteHistory, string.Join("; ", ledger.Issues.Select(x => x.Detail)));
         var check = EconomyExactnessChecker.Check(opening, closing, ledger);
         var market = ledger.Receipts.Where(x => x.CommandKind.StartsWith("market/", StringComparison.Ordinal)).Select(x => "progress/" + x.OperationId).ToHashSet();
+        Assert.Single(market);
         var allowed = market.Concat(roles.Select(r => "progress/" + r)).ToHashSet();
         var unexpected = check.Issues.Where(x => x.Kind != EconomyIssueKind.Coverage || !allowed.Contains(x.Key)).ToArray();
         Assert.True(unexpected.Length == 0, string.Join("; ", unexpected.Select(x => x.Kind + " " + x.Key + " " + x.Detail)));

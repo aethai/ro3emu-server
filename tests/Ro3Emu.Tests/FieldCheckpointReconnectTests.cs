@@ -30,9 +30,6 @@ public sealed class FieldCheckpointReconnectTests
         return bot;
     }
 
-    private static Task<bool> InGrace(TestServer server, GameSession s) => server.OnLoopAsync(() =>
-        Task.FromResult(server.Service<ReconnectService>().TicketOf(s)?.GraceUntil != null && s.TransportLost));
-
     [Fact]
     public async Task ASilentReconnectWithinTheGraceKeepsTheJournal()
     {
@@ -41,16 +38,19 @@ public sealed class FieldCheckpointReconnectTests
         try
         {
             await server.Service<FieldGainsService>().PrimedForTest;
+            var catalog = EconomyCatalog.Load(SyntheticData.Dir);
             await using var bot = await WithGateAuthAsync(server, "Grace");
             var s = server.Session(bot);
             long role = s.Role!.Id;
             await BarrierAsync(server, s);
             int baseline = DurableStack(server, role);
+            var opening = S3EconomyReader.Read(dir, catalog);
             for (int i = 0; i < Kills; i++) await KillAsync(server, s);
 
             await bot.DropGameAsync(BotDrop.Graceful);
-            await server.UntilAsync(() => server.Service<ReconnectService>().TicketOf(s)?.GraceUntil != null, "reconnect grace");
-            Assert.True(await InGrace(server, s));
+            // UntilAsync reads on the loop, where the reconnect service keeps its tickets.
+            var reconnect = server.Service<ReconnectService>();
+            await server.UntilAsync(() => reconnect.TicketOf(s)?.GraceUntil != null && s.TransportLost, "reconnect grace");
             // The role stays in the world: nothing is written while the client may come back.
             Assert.Equal(baseline, DurableStack(server, role));
             Assert.True(await server.OnLoopAsync(() => Task.FromResult(s.FieldGains is { Dirty: true, Kills: Kills })));
@@ -64,6 +64,7 @@ public sealed class FieldCheckpointReconnectTests
             await BarrierAsync(server, s);
             Assert.Equal(baseline + (Kills + 1) * PerKill, DurableStack(server, role));
             Assert.Equal(1, Receipts(server, EconomyMutation.FieldCheckpoint));
+            AssertExact(opening, S3EconomyReader.Read(dir, catalog), dir, catalog);
         }
         finally
         {
@@ -80,11 +81,13 @@ public sealed class FieldCheckpointReconnectTests
         try
         {
             await server.Service<FieldGainsService>().PrimedForTest;
+            var catalog = EconomyCatalog.Load(SyntheticData.Dir);
             await using var bot = await WithGateAuthAsync(server, "Expiry");
             var s = server.Session(bot);
             long role = s.Role!.Id;
             await BarrierAsync(server, s);
             int baseline = DurableStack(server, role);
+            var opening = S3EconomyReader.Read(dir, catalog);
             for (int i = 0; i < Kills; i++) await KillAsync(server, s);
             Assert.Equal(baseline, DurableStack(server, role));
 
@@ -93,8 +96,10 @@ public sealed class FieldCheckpointReconnectTests
             Assert.Equal(1, server.Service<ReconnectService>().GracesExpired);
             Assert.Equal(baseline + Kills * PerKill, DurableStack(server, role));
             Assert.Equal(1, Receipts(server, EconomyMutation.FieldCheckpoint));
+            AssertExact(opening, S3EconomyReader.Read(dir, catalog), dir, catalog);
 
-            var again = server.Session(await server.InWorldAsync("Expiry", create: false));
+            await using var relog = await server.InWorldAsync("Expiry", create: false);
+            var again = server.Session(relog);
             Assert.Equal(baseline + Kills * PerKill, await server.OnLoopAsync(() => Task.FromResult(Stack(again))));
         }
         finally
