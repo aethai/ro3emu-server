@@ -7,7 +7,7 @@ namespace Ro3Emu.Tests;
 
 public sealed class LazyRolePartTests
 {
-    private sealed class Part() : LazyRolePart(null!, null!, NullLogger.Instance)
+    private sealed class Part() : LazyRolePart(new GameLoop(NullLogger<GameLoop>.Instance), null!, NullLogger.Instance)
     {
         private readonly Dictionary<GameSession, State> _states = new(ReferenceEqualityComparer.Instance);
         protected override string RevisionPart => "test";

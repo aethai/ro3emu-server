@@ -13,7 +13,7 @@ namespace Ro3Emu.Server.Game.Persistence;
 /// - **Barriers:** saves that must be durable now (leave world, coupled state) stay synchronous and call
 ///   <see cref="Persisted"/>.
 /// </summary>
-public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILogger log) : IGameTicker
+public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILogger log) : IShardTicker
 {
     public sealed class State
     {
@@ -29,7 +29,9 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
     private readonly GameLoop _loop = loop;
     private readonly Accounts.RoleStore _roles = roles;
     private readonly ILogger _log = log;
-    private readonly HashSet<GameSession> _dirty = new(ReferenceEqualityComparer.Instance);
+    /// <summary>The sessions with a dirty part, per loop (a session that moved is handed to its new loop).</summary>
+    private readonly ShardLocal<HashSet<GameSession>> _dirty = new(loop, () => new(ReferenceEqualityComparer.Instance));
+    private readonly ShardLocal<List<GameSession>> _scan = new(loop, () => []);
     private long _writes, _overtaken, _failures;
     private double _maxDirtyMs;
 
@@ -47,6 +49,15 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
 
     internal TimeSpan Interval { get; set; }
 
+    /// <summary>The ticker steps every tick; <see cref="Interval"/> is the write delay of a dirty part.</summary>
+    TimeSpan IShardTicker.Interval => TimeSpan.Zero;
+
+    private void Dirty(GameSession s)
+    {
+        _loop.Shards?.Touch(s, "dirty");
+        _dirty.For(s).Add(s);
+    }
+
     public void MarkDirty(GameSession s, bool urgent)
     {
         // Checked here, not in Eligible: subclasses override Eligible without the base. Bots persist nothing.
@@ -58,7 +69,7 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
         if (part.InFlight) { if (part.DirtyAfterCapture == 0) part.DirtyAfterCapture = now; }
         else if (part.DirtySince == 0) part.DirtySince = now;
         part.Urgent |= urgent;
-        _dirty.Add(s);
+        Dirty(s);
     }
 
     /// <summary>A barrier saved the session's current value durably: nothing older may be written after it.</summary>
@@ -68,7 +79,7 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
         part.Persisted = part.Applied;
         part.DirtySince = part.DirtyAfterCapture = 0;
         part.Urgent = false;
-        if (!part.InFlight) _dirty.Remove(s);
+        if (!part.InFlight) _dirty.For(s).Remove(s); // a copy on a loop the session left is dropped by its next step
     }
 
     /// <summary>The version of the session's current value: a write outside this ticker that captures the value now
@@ -89,7 +100,7 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
         }
         part.DirtySince = part.DirtyAfterCapture = 0;
         part.Urgent = false;
-        if (!part.InFlight) _dirty.Remove(s);
+        if (!part.InFlight) _dirty.For(s).Remove(s);
     }
 
     /// <summary>Whether a change has not been persisted yet (a barrier then has something to save).</summary>
@@ -102,29 +113,38 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
     /// instead of writing over the in-flight value synchronously.</summary>
     public Task WhenSettled(GameSession s) => Get(s) is { InFlight: true, Done: { } done } ? done.Task : Task.CompletedTask;
 
-    public void Tick(GameTime time)
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
+
+    public void Tick(GameTime time, ShardView shard)
     {
-        if (_dirty.Count == 0) return;
+        var dirty = _dirty[shard.Shard];
+        if (dirty.Count == 0) return;
         long now = Stopwatch.GetTimestamp();
-        foreach (var s in _dirty.ToArray())
+        var scan = _scan[shard.Shard];
+        scan.AddRange(dirty);
+        foreach (var s in scan)
         {
+            int owner = _loop.Shards?.ShardOf(s) ?? LoopShards.World;
+            // Moved to another loop since the change: that loop writes it (without this one reading it).
+            if (owner != shard.Shard) { dirty.Remove(s); _dirty[owner].Add(s); continue; }
             var part = Get(s);
-            if (part == null || s.Role == null) { _dirty.Remove(s); continue; }
+            if (part == null || s.Role == null) { dirty.Remove(s); continue; }
             if (part.InFlight || Held(s)) continue;
-            if (part.Applied <= part.Persisted) { _dirty.Remove(s); part.DirtySince = 0; continue; }
+            if (part.Applied <= part.Persisted) { dirty.Remove(s); part.DirtySince = 0; continue; }
             if (!part.Urgent && Stopwatch.GetElapsedTime(part.DirtySince, now) < Interval) continue;
-            Submit(s, part);
+            Submit(s, part, dirty);
         }
+        scan.Clear();
     }
 
-    private void Submit(GameSession s, State part)
+    private void Submit(GameSession s, State part, HashSet<GameSession> dirty)
     {
         var role = s.Role!;
         var owner = s.Owner;
         if (!Eligible(s) || owner == null || owner.State is not (Ownership.RoleOwnerState.Attached or Ownership.RoleOwnerState.Loading)
             || !owner.Revisions.TryGetValue(RevisionPart, out long revision))
         {
-            _dirty.Remove(s); // detached or ineligible: the barrier path owns the value now
+            dirty.Remove(s); // detached or ineligible: the barrier path owns the value now
             return;
         }
         var write = Capture(s);
@@ -182,7 +202,7 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
                     part.DirtySince = written ? (part.DirtyAfterCapture != 0 ? part.DirtyAfterCapture : Stopwatch.GetTimestamp())
                         : failed ? Stopwatch.GetTimestamp() : part.DirtySince;
                     if (failed) part.Urgent = false;
-                    if (ReferenceEquals(s.Role, role)) _dirty.Add(s);
+                    if (ReferenceEquals(s.Role, role)) Dirty(s);
                 }
                 else { part.DirtySince = 0; part.Urgent = false; } // an overtaken capture of a value a barrier saved since
                 part.DirtyAfterCapture = 0;
@@ -193,6 +213,6 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
     public object Snapshot() => new
     {
         lazyWrites = Interlocked.Read(ref _writes), overtaken = Interlocked.Read(ref _overtaken),
-        failures = Interlocked.Read(ref _failures), dirty = _dirty.Count, maxFirstDirtyToCommitMs = _maxDirtyMs,
+        failures = Interlocked.Read(ref _failures), dirty = _dirty.All.Sum(set => set.Count), maxFirstDirtyToCommitMs = _maxDirtyMs,
     };
 }
