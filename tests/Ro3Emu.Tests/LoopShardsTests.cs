@@ -138,12 +138,13 @@ public sealed class LoopShardsTests
         };
         int own = shards.ShardOf(session), map = shards.ShardOf(30);
         Assert.NotEqual(own, map);
-        int trackedOnSession = -1, trackedOnMap = -1;
+        int trackedOnSession = -1, trackedOnMap = -1, detachedOnSession = -1;
         await loop.InvokeAsync(() => shards.RunAsync(map, () =>
         {
             // Each is queued from the other loop: it runs where its session or map is, not where it was queued.
             loop.PostRuntimeOn(session, PostedOnSession);
             loop.TrackRuntimeDetached(session, "t", () => { trackedOnSession = shards.Current; return Task.CompletedTask; });
+            loop.TrackDetachedOn(session, "t", () => { detachedOnSession = shards.Current; return Task.CompletedTask; });
             return shards.RunAsync(own, () =>
             {
                 loop.ScheduleRuntime(30, TimeSpan.Zero, ScheduledOnMap);
@@ -155,7 +156,7 @@ public sealed class LoopShardsTests
         Assert.Equal(own, await _posted.Task.WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal(map, await _scheduled.Task.WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal(LoopShards.World, await _onWorld.Task.WaitAsync(TimeSpan.FromSeconds(10)));
-        Assert.Equal((own, map), (trackedOnSession, trackedOnMap));
+        Assert.Equal((own, map, own), (trackedOnSession, trackedOnMap, detachedOnSession));
 
         await loop.InvokeAsync(() => Task.CompletedTask); // the items before it are recorded once this one runs
         var names = JsonSerializer.SerializeToElement(metrics.Snapshot(), JsonSerializerOptions.Web).GetProperty("loop").GetProperty("itemWork")
@@ -163,6 +164,7 @@ public sealed class LoopShardsTests
         // Named through the loop's and the shards' own wrappers for the caller's work.
         Assert.Contains("LoopShardsTests." + nameof(PostedOnSession), names);
         Assert.Contains("LoopShardsTests." + nameof(ScheduledOnMap), names);
+        Assert.Contains("LoopShardsTests." + nameof(ScheduledOnWorld), names);
         Assert.DoesNotContain(names, n => n.StartsWith("GameLoop", StringComparison.Ordinal) || n.StartsWith("LoopShards.", StringComparison.Ordinal));
         await loop.StopAsync(default); // the loop thread is done before the metrics it writes are disposed
     }
