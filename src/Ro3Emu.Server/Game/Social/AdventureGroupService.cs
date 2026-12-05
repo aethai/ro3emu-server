@@ -28,8 +28,8 @@ namespace Ro3Emu.Server.Game;
 /// </list>
 /// Server rules the client cannot prove are marked (inferred). One realm: every member's bornAreaId is this cluster, so
 /// the server-transfer deadline (AdventureGroupServerTransferContinueTime) never applies.
-/// Routes that change a group take the default Realm reservation (MessageRoutes.Admit): a group operation touches
-/// several roles. The read-only queries take the role admission (AdventureGroupMessages).
+/// A request that changes a group reserves the group and the roles it names (AdventureGroupService.Ownership); the
+/// ritual start keeps the Realm. The read-only queries take the role admission (AdventureGroupMessages).
 /// </summary>
 public sealed partial class AdventureGroupService : IGameTicker
 {

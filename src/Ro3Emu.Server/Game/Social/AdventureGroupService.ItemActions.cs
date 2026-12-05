@@ -15,8 +15,8 @@ public sealed partial class AdventureGroupService
     /// AdventureGroupBaseInfo.availablebackground (21) in the 34012 Change_BaseData push; the group log gains an
     /// EventType_UnlockBg naming the member (eventFirstParam, UI_Sys_AdventureGroup_HomeEventWidgetCtrl). The item and
     /// the group record commit together; Edit_Background then accepts the card (CardUnlocked). Not in a group: 10206;
-    /// already unlocked: 10247. (inferred) Any member may use it; the client names no position. Adventure Group work
-    /// keeps the Realm reservation (AdventureGroupMessages), so the use reserves it too.
+    /// already unlocked: 10247. (inferred) Any member may use it; the client names no position. The use reserves the
+    /// Realm: the item-use admission fixes its keys before the wait, when the sender's group can still change.
     /// </summary>
     private async Task<int> UseBackgroundItemAsync(ItemActionUse use)
     {

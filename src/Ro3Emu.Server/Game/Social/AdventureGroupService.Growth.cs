@@ -123,7 +123,7 @@ public sealed partial class AdventureGroupService
         return GameData.Number(list[index]) == 1;
     }
 
-    public async Task ConveneAsync(GameSession s)
+    private async Task ConveneCoreAsync(GameSession s)
     {
         var g = Own(s);
         long self = s.Role!.Id;

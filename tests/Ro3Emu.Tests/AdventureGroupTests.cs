@@ -291,6 +291,7 @@ public sealed class AdventureGroupTests : IAsyncLifetime
         var relation = await Next(bob, AdventureGroupService.RelationSync, DBAdventureGroupRelationDataIncrement.Parser,
             n => n.HasAdventureGroupId && n.AdventureGroupId == group);
         Assert.Equal(group, relation.AdventureGroupId);
+        Assert.DoesNotContain(await RealmOrigins(), o => o.Contains("dispatcher/340") || o.Contains("advguild/"));
     }
 
     [Fact]
@@ -354,6 +355,16 @@ public sealed class AdventureGroupTests : IAsyncLifetime
         // The last member's leave dissolves the group.
         Assert.Equal(0, (await Ope(bob, OpeType.OpeLeave, new NormalOpeData { AdventureId = group })).Result);
         Assert.Null(Store.Get(group));
+        // Edit, nickname, transfer, kick, leave and apply reserve the group and the roles they name, not the realm.
+        Assert.DoesNotContain(await RealmOrigins(), o => o.Contains("dispatcher/340") || o.Contains("advguild/"));
+    }
+
+    private async Task<IReadOnlyList<string>> RealmOrigins()
+    {
+        var loop = Service<GameLoop>();
+        var report = System.Text.Json.JsonSerializer.SerializeToNode(
+            await loop.InvokeAsync(() => Task.FromResult(loop.Owners!.Snapshot())))!;
+        return [.. report["realmByOrigin"]!.AsObject().Select(o => o.Key)];
     }
 
     [ClientDataFact]
@@ -407,6 +418,7 @@ public sealed class AdventureGroupTests : IAsyncLifetime
         Assert.Equal(0, await Result(alice, AdventureGroupService.Water,
             new WateringSaplingReq { SaplingId = sapling }, body => WateringSaplingRes.Parser.ParseFrom(body).Result));
         Assert.Equal(2, Store.Get(group)!.SaplingWatering);
+        Assert.DoesNotContain(await RealmOrigins(), o => o.Contains("dispatcher/34021") || o.Contains("advguild/"));
         await Until(() => Store.Get(group)!.WeekMoney == 100, "day 2 watering group exp");
 
         // The weekly cap (AdventureGroupMoneyWeeklyLimit 1000) bounds what quests add.
