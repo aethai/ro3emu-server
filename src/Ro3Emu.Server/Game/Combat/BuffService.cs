@@ -20,7 +20,7 @@ public sealed record ActiveBuff(long Guid, int ConfigId, long ExpireMs, int Dura
 /// BuffConfig names, VFX/category and SpecialStatusConfig. 31115-31117 are empty legacy carriers; the client
 /// consumes 2701/2702/2711 through 31048 instead.
 /// </summary>
-public sealed partial class BuffService : IGameTicker
+public sealed partial class BuffService : IShardTicker
 {
     public const uint BuffUpdate = 31104, BuffRemove = 31105, WidgetUpdate = 31130, WidgetRemove = 31131;
     public const uint WorldTreeRevive = 31331, ClientRemoveBuff = 31332, BuffEffectCd = 31333, EnergyNotify = 31334;
@@ -650,14 +650,31 @@ public sealed partial class BuffService : IGameTicker
         Duration = buff.UntilSpent ? 0 : buff.DurationMs, PileCount = buff.PileCount, IsTotalTime = true, SourceId = buff.SourceId,
     };
 
+    public TimeSpan Interval => TimeSpan.Zero;
+
+    /// <summary>One clock reading for every loop's step of a tick (null outside it).</summary>
+    private long? _tickNow;
+
     public void Tick(GameTime time)
     {
-        long now = _loop.NowMs;
-        // Ticks first: a periodic tick due at the expiry moment still lands before the expiry removal below.
-        TickPeriodic(now);
-        TickHalos(now);
-        SweepDecay(now);
-        foreach (var s in _sessions.All())
+        _tickNow = _loop.NowMs;
+        try { _loop.TickShards(this, time); }
+        finally { _tickNow = null; }
+    }
+
+    /// <summary>Each loop expires its own sessions' buffs and steps their energy every tick. The periodic effects, auras,
+    /// decay tracks and unit buffs are shared lists stepped on the world loop's step, which comes first in a tick: with
+    /// the tick's one clock reading, a periodic tick due at the expiry moment still lands before the expiry removal.</summary>
+    public void Tick(GameTime time, ShardView shard)
+    {
+        long now = _tickNow ?? _loop.NowMs;
+        if (shard.IsWorld)
+        {
+            TickPeriodic(now);
+            TickHalos(now);
+            SweepDecay(now);
+        }
+        foreach (var s in shard.Sessions)
         {
             // Every session, every tick: copy the list only when something in it has expired.
             if (AnyExpired(s.Buffs, now))
@@ -666,6 +683,11 @@ public sealed partial class BuffService : IGameTicker
             if (!Bots.BotBrain.Sleeps(s)) TickEnergy(s, now);
             TickImmuneDeath(s, now);
         }
+        if (shard.IsWorld) ExpireUnitBuffs(now);
+    }
+
+    private void ExpireUnitBuffs(long now)
+    {
         List<long>? due = null;
         foreach (var (uid, list) in _unitBuffs) if (list.Count == 0 || AnyExpired(list, now)) (due ??= []).Add(uid);
         if (due != null) foreach (long uid in due)
