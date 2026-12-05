@@ -53,12 +53,14 @@ public sealed partial class PersonalService
     private readonly CharacterService _character;
     private readonly IOptions<ServerOptions> _options;
     private readonly TimeProvider _clock;
+    private readonly GameLoop _loop;
+    private const string UpvotePart = "personal_upvote"; // the column RoleStore.SavePersonalUpvotes writes
 
     public PersonalService(GameData data, RoleStore roles, FunctionService functions, CharacterService character,
-        IOptions<ServerOptions> options, TimeProvider clock)
+        IOptions<ServerOptions> options, TimeProvider clock, GameLoop loop)
     {
         this._data = data; this._roles = roles; this._functions = functions; this._character = character; this._options = options;
-        this._clock = clock;
+        this._clock = clock; this._loop = loop;
         // Action 1002 unlocks at base level 50 (PersonalPerformanceConfig, condition 18000001).
         character.ProgressHandlers.Subscribe(RefreshAsync);
         character.RegisterItemAction(UnlockDecorationAction, UseDecorationItemAsync);
@@ -314,14 +316,42 @@ public sealed partial class PersonalService
     /// <summary>After a committed like (quest target 106902); listeners post their work.</summary>
     public SyncHook<GameSession> Upvoted { get; } = new("PersonalService.Upvoted");
 
-    public async Task UpvoteAsync(GameSession s, UpvotePersonalReq req)
+    /// <summary>
+    /// 82554 like: an economic route that reserves the sender and the liked card's upvote list (its role part
+    /// personal_upvote), not the whole realm.
+    /// </summary>
+    public Task UpvoteAsync(GameSession s, UpvotePersonalReq req)
+    {
+        if (s.Role is not { } role || _loop.Owners is not { } owners) return UpvoteCoreAsync(s, req);
+        Ownership.ReservationKey[] keys = req.RoleId > 0 && req.RoleId != role.Id
+            ? [Ownership.ReservationKey.Role(role.Id), Ownership.ReservationKey.Role(req.RoleId, UpvotePart)]
+            : [Ownership.ReservationKey.Role(role.Id)];
+        return owners.RunSessionAsync("personal upvote", keys, s, () => UpvoteCoreAsync(s, req));
+    }
+
+    /// <summary>
+    /// The liked role exists and takes the write now. One that is logging out or in recovery cannot be pinned: the sender
+    /// gets a refusal instead of no reply. (inferred)
+    /// </summary>
+    private async Task<bool> PinTargetAsync(long target)
+    {
+        if (await _roles.GetAsync(target) == null) return false;
+        var vector = await _roles.ReadRevisionVectorAsync(target);
+        if (vector.Deleted) return false;
+        if (_loop.Owners is not { Current: { } context } owners) return true;
+        var owner = owners.GetOrRegister(vector);
+        if (!context.CanPin(owner) || owner.State == Ownership.RoleOwnerState.Loading) return false;
+        context.Pin(owner);
+        return true;
+    }
+
+    private async Task UpvoteCoreAsync(GameSession s, UpvotePersonalReq req)
     {
         using var held = await CharacterService.Lock(s);
         long target = req.RoleId, now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
         int result = Gate(s);
         if (result == 0 && target == s.Role!.Id) result = ErrUpvoteSelf;
-        if (result == 0 && (target <= 0 || await _roles.GetAsync(target) == null
-            || (await _roles.ReadRevisionVectorAsync(target)).Deleted)) result = ErrParameter;
+        if (result == 0 && (target <= 0 || !await PinTargetAsync(target))) result = ErrParameter;
         if (result == 0 && s.Social.Personal!.UpvoteTimes.ContainsKey(target)) result = ErrUpvoted;
         if (result == 0 && s.Social.Personal!.UpvoteTimes.Count > 0
             && now - s.Social.Personal.UpvoteTimes.Values.Max() < (double)(Data.Config.PublicParams.Of(_data).PersonalLikeCD ?? 1000)) result = ErrUpvoteCooldown;

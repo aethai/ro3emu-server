@@ -124,6 +124,11 @@ public sealed class PersonalTests : IAsyncLifetime
 
         var liked = await Like(alice, bobId);
         Assert.Equal(0, liked.Result);
+        // The like reserves Alice and Bob's received likes, never the realm.
+        var loop = _app.Services.GetRequiredService<GameLoop>();
+        var report = System.Text.Json.JsonSerializer.SerializeToNode(
+            await loop.InvokeAsync(() => Task.FromResult(loop.Owners!.Snapshot())))!;
+        Assert.DoesNotContain(report["realmByOrigin"]!.AsObject(), o => o.Key.Contains("82554") || o.Key.Contains("mail"));
         // The 5016 increment after the reply carries the like's time, which lights the heart.
         long at = (await Next(alice, PersonalService.Sync, DBPersonalInfoIncrement.Parser, i => i.UpvoteTimes.ContainsKey(bobId)))
             .UpvoteTimes[bobId].All;

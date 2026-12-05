@@ -32,8 +32,9 @@ public sealed class SocialMessages(
     private void MapPersonalAndFriends(MessageRoutes routes)
     {
         routes.Map<UpdatePersonalAppearanceReq>(PersonalService.UpdateAppearance, "personal", RouteAdmission.Role, personal.UpdateAppearanceAsync);
-        // A like also writes the liked role's received likes: the default Realm reservation covers both roles.
-        routes.Map<UpvotePersonalReq>(PersonalService.Upvote, "personal", RouteAdmission.Default, personal.UpvoteAsync);
+        // A like also writes the liked role's received likes: the handler reserves the sender and that role's
+        // personal_upvote part.
+        routes.Map<UpvotePersonalReq>(PersonalService.Upvote, "personal", RouteAdmission.Economic, personal.UpvoteAsync);
         routes.Map<UpdateCurPersonalPlanReq>(PersonalService.UpdateCurPlan, "personal", RouteAdmission.Role, personal.UpdateCurPlanAsync);
         routes.Map<UpdatePersonalPlanNameReq>(PersonalService.UpdatePlanName, "personal", RouteAdmission.Role, personal.UpdatePlanNameAsync);
         routes.Map<EquipSocialOutfitReq>(SocialOutfitService.Equip, "socialOutfit", RouteAdmission.Role, socialOutfit.EquipAsync);
@@ -168,7 +169,7 @@ public sealed class SocialMessages(
         routes.Map<UpgradeEmblemReq>(EmblemService.Upgrade, "emblems", RouteAdmission.Role, emblems.UpgradeAsync);
         routes.Map<EmbleSwitchPlanReq>(EmblemService.SwitchPlan, "emblems", RouteAdmission.Role, emblems.SwitchPlanAsync);
         routes.Map<EmblemPlanChangeNameReq>(EmblemService.RenamePlan, "emblems", RouteAdmission.Role, emblems.RenamePlanAsync);
-        routes.Map(ChatService.ImUserSig, "chat", RouteAdmission.Default, chat.UserSigAsync);
+        routes.Map(ChatService.ImUserSig, "chat", RouteAdmission.Role, chat.UserSigAsync);
         routes.Map<JoinChatChannelReq>(ChatService.JoinChannel, "chat", RouteAdmission.Role, chat.JoinAsync);
         routes.Map(ChatService.TunnelUp, "chat", RouteAdmission.Role, (session, _, body) => chat.TunnelAsync(session, body));
         routes.Map(ChatService.VoiceCapability, "chat", RouteAdmission.Role, chat.VoiceCapabilityAsync);

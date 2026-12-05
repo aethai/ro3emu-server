@@ -193,7 +193,7 @@ public sealed class CoreMessages(
                 Rank = await ranks.EquipRankAsync(rank.Rankid, rank.Itemuid)
             });
         });
-        routes.Map(AuctionService.Sync, "handler", RouteAdmission.Default, _ => { });
+        routes.Map(AuctionService.Sync, "handler", RouteAdmission.Role, _ => { });
         routes.Map(AuctionService.Changed, "handler", RouteAdmission.Economic, _ => { });
         routes.Map(AuctionService.DungeonDone, "handler", RouteAdmission.Economic, _ => { });
         routes.Map(AuctionService.DungeonChanged, "handler", RouteAdmission.Economic, _ => { });
