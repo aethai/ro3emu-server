@@ -178,7 +178,10 @@ public sealed class WorldMessages(
         routes.Map<BossAllSkillShowCdReq>(CombatService.BossAllSkillCds, "combat", RouteAdmission.Role, combat.BossCooldownSnapshotAsync);
         routes.Map<BattleTrainingGroundOpReq>(CombatService.TrainingOperation, "combat", RouteAdmission.Role, combat.TrainingOperationAsync);
         routes.Map<EntityReliveReq>(CombatService.Relive, "territory", RouteAdmission.Economic, ReliveAsync);
-        routes.Map<SceneTeleportReq>(SceneService.SceneTeleport, "scene", RouteAdmission.Role, scene.SceneTeleportAsync);
-        routes.Map<ClientCustomJumpMapReq>(SceneService.CustomJumpMap, "scene", RouteAdmission.Default, scene.CustomJumpAsync);
+        // Scene changes keep the realm only when they leave an instance (SceneLeaveAdmission).
+        routes.Map<SceneTeleportReq>(SceneService.SceneTeleport, "scene", RouteAdmission.Economic,
+            (session, req) => SceneLeaveAdmission.RunAsync(session, "dispatcher/30012", () => scene.SceneTeleportAsync(session, req)));
+        routes.Map<ClientCustomJumpMapReq>(SceneService.CustomJumpMap, "scene", RouteAdmission.Economic,
+            (session, req) => SceneLeaveAdmission.RunAsync(session, "dispatcher/30131", () => scene.CustomJumpAsync(session, req)));
     }
 }
