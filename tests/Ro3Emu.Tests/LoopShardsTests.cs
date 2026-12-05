@@ -69,15 +69,56 @@ public sealed class LoopShardsTests
         Assert.NotNull(bound);
         await bound(); // run later, from the world loop
         Assert.Equal(2, seen);
-        // Unbound work (a ticker's post) stays as it is.
+        // Unbound work (a ticker's post), and work queued from the world loop, stays as it is.
         var plain = () => Task.CompletedTask;
         Assert.Same(plain, shards.Bind(plain));
+        await shards.RunAsync(LoopShards.World, () => { Assert.Same(plain, shards.Bind(plain)); return Task.CompletedTask; });
+    }
+
+    [Fact]
+    public void ASessionIsTheWorldsUntilItsRoleIsInAScene()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, 2);
+        var session = new GameSession(null!, null!);
+        Assert.Equal(LoopShards.World, shards.ShardOf(session)); // no role
+        session.Role = new Ro3Emu.Server.Accounts.Role(7, "a7", 1, "role7", 1, 1000, 1, 1, 0, 0, 10100, 0, 0, 0, 0);
+        Assert.Equal(LoopShards.World, shards.ShardOf(session)); // no scene
+        session.SceneEntry = 10100;
+        session.SceneLoading = true;
+        Assert.Equal(LoopShards.World, shards.ShardOf(session)); // the first scene still loading, no map placed
+        Assert.Equal(0, Snapshot(shards).GetProperty("mapsPerShard").EnumerateArray().Sum(x => x.GetInt32()));
+        session.SceneLoading = false;
+        int shard = shards.ShardOf(session);
+        Assert.NotEqual(LoopShards.World, shard);
+        Assert.Equal(shard, shards.ShardOf(session.WorldScene));
+        shards.Unplace(session.WorldScene);
+        Assert.Equal(0, Snapshot(shards).GetProperty("mapsPerShard").EnumerateArray().Sum(x => x.GetInt32()));
+    }
+
+    [Fact]
+    public async Task AViolationNamesTheWorkAndTheCaller()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, 2);
+        await shards.RunAsync(1, () => { TouchOtherMap(shards); return Task.CompletedTask; });
+        var snapshot = Snapshot(shards);
+        Assert.Equal("t M->M off-loop", Assert.Single(snapshot.GetProperty("byOrigin").EnumerateObject()).Name);
+        // The first violation is sampled, with the caller's own method rather than its compiler-generated types.
+        Assert.Contains("LoopShardsTests.TouchOtherMap", Assert.Single(snapshot.GetProperty("bySite").EnumerateObject()).Name);
+    }
+
+    private static void TouchOtherMap(LoopShards shards)
+    {
+        shards.ShardOf(10);
+        shards.TouchMap(20, "t");
     }
 
     [Fact]
     public async Task ARunningServerCountsWithoutChangingWhatPlayersSee()
     {
-        await using var server = await TestServer.StartSyntheticAsync(o => o.Loops.MapLoops = 2);
+        // A fake clock: no regeneration or other timed work touches the players between the reset and the read.
+        await using var server = await TestServer.StartSyntheticAsync(o => o.Loops.MapLoops = 2, TestServer.CreateFakeClock());
         await using var alice = await server.InWorldAsync("Alice");
         await using var bob = await server.InWorldAsync("Bob");
         Assert.NotNull(server.Session(alice).Shards);
@@ -88,5 +129,18 @@ public sealed class LoopShardsTests
         Assert.True(snapshot.GetProperty("touches").GetInt64() > 0);
         (await http.PostAsync("/ro3emu/metrics/reset", null)).EnsureSuccessStatusCode();
         Assert.Equal(0, (await http.GetFromJsonAsync<JsonElement>("/ro3emu/metrics/shards")).GetProperty("touches").GetInt64());
+    }
+
+    [Fact]
+    public async Task OffByDefaultOnARunningServer()
+    {
+        await using var server = await TestServer.StartSyntheticAsync();
+        await using var alice = await server.InWorldAsync("Alice");
+        Assert.Null(server.Session(alice).Shards);
+        Assert.Null(server.Loop.Shards);
+        using var http = Operator.Client(server.Http);
+        var snapshot = await http.GetFromJsonAsync<JsonElement>("/ro3emu/metrics/shards");
+        Assert.False(snapshot.GetProperty("enabled").GetBoolean());
+        Assert.Equal(0, snapshot.GetProperty("touches").GetInt64());
     }
 }

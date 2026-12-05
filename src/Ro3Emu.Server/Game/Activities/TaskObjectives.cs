@@ -592,6 +592,7 @@ public sealed partial class TaskService
 
     internal static async Task<IDisposable> LockTasksAsync(GameSession s)
     {
+        s.Shards?.Touch(s, "task-lock");
         var role = s.Role;
         var attachment = s.Attachment;
         var owner = s.Owner;

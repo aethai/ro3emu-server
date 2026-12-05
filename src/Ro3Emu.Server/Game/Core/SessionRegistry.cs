@@ -46,6 +46,7 @@ public sealed class SessionRegistry(ILogger<SessionRegistry> log, Ownership.Owne
         owners?.AssertLoop();
         session.Owners = owners;
         session.Shards = shards is { Enabled: true } ? shards : null;
+        if (session.Shards != null) shards!.Sessions ??= ByRole;
         GameSession? previous;
         lock (_sync)
         {

@@ -535,6 +535,12 @@ public sealed partial class AccountStore : IDisposable
         foreach (var key in entities)
             if (!plan.ExpectedEntities!.ContainsKey(key))
                 throw new InvalidOperationException($"Missing captured entity {key} for {plan.Label}.");
+        if (_loop?.IsOnLoop == true && _loop.Shards is { } shards)
+        {
+            // Stage E1 accounting: a shared entity's write belongs to the world loop, a role's to its session's loop.
+            if (plan.EntityWrites.Count != 0 || plan.EntityDeltaWrites.Count != 0) shards.TouchWorld("db-entity");
+            foreach (long role in roles) shards.TouchRole(role, "db-role");
+        }
         if (_loop?.IsOnLoop == true && _loop.Owners?.Current is { } context)
         {
             if (context.RuntimeOnly && (plan.RoleWrites.Count != 0 || plan.EntityWrites.Count != 0 || plan.EntityDeltaWrites.Count != 0)
