@@ -91,11 +91,11 @@
 30005	runtime dispatcher/owned continuation	refused
 30006	session Realm:legacy: dispatcher/unrouted	refused
 30007	session role:WholeRole dispatcher/30007	refused
-30012	session role:WholeRole dispatcher/30012	refused
+30012	economic dispatcher/economic request	refused
 30013	session role:WholeRole dispatcher/30013	refused
 30014	session role:WholeRole dispatcher/30014	refused
 30015	session role:WholeRole dispatcher/30015	refused
-30016	session Realm:legacy: dispatcher/30016	refused
+30016	economic dispatcher/economic request	refused
 30106	session Realm:legacy: dispatcher/30106	refused
 30107	session Realm:legacy: dispatcher/unrouted	refused
 30108	session Realm:legacy: dispatcher/unrouted	refused
@@ -120,7 +120,7 @@
 30128	session role:WholeRole dispatcher/30128	refused
 30129	session Realm:legacy: dispatcher/unrouted	refused
 30130	session Realm:legacy: dispatcher/unrouted	refused
-30131	session Realm:legacy: dispatcher/30131	refused
+30131	economic dispatcher/economic request	refused
 30132	session Realm:legacy: dispatcher/30132	refused
 30300	session Realm:legacy: dispatcher/30300	refused
 30301	session Realm:legacy: dispatcher/unrouted	refused

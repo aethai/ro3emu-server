@@ -106,7 +106,8 @@ public sealed class CoreMessages(
         routes.Map<FinishPYDTaskReq>(TaskService.TaskFinishPyd, "tasks", RouteAdmission.Role, tasks.FinishPydAsync);
         routes.Map<SelectTaskQuestBranchReq>(TaskService.TaskSelectQuestBranch, "tasks", RouteAdmission.Role, tasks.SelectBranchAsync);
         routes.Map<LuckyTurnReq>(TaskService.TaskLuckyTurn, "tasks", RouteAdmission.Role, tasks.LuckyTurnAsync);
-        routes.Map<TaskTrackTeleportReq>(TaskService.TaskTrackTeleport, "tasks", RouteAdmission.Default, tasks.TrackTeleportAsync);
+        routes.Map<TaskTrackTeleportReq>(TaskService.TaskTrackTeleport, "tasks", RouteAdmission.Economic,
+            (session, req) => SceneLeaveAdmission.RunAsync(session, "dispatcher/30016", () => tasks.TrackTeleportAsync(session, req)));
         routes.Map<ClientNpcInteractReq>(SceneService.ClientNpcInteract, "tasks", RouteAdmission.Role, tasks.OnDialogAsync);
         routes.Map<ClientEnterAreaReq>(SceneService.ClientEnterArea, "tasks", RouteAdmission.Economic, EnterAreaAsync);
         routes.Map<TriggerTaskEventReq>(TaskService.TriggerTaskEvent, "tasks", RouteAdmission.Role, tasks.OnClientInteractAsync);
