@@ -373,7 +373,7 @@ public sealed partial class MailService(AccountStore accounts, RoleStore roles, 
     /// <paramref name="persist"/> adds may throw to refuse the delivery; nothing of it is then written.
     /// </summary>
     public Task<string> SendRawOnceAsync(long role, string title, string content, IReadOnlyList<Attachment> attachments,
-        string deliveryKey, Action<RoleItemPlanBuilder> persist)
+        string deliveryKey, Action<RoleItemPlanBuilder> persist, Ownership.OwnerContext? ownerContext = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(deliveryKey);
         ArgumentNullException.ThrowIfNull(attachments);
@@ -381,7 +381,7 @@ public sealed partial class MailService(AccountStore accounts, RoleStore roles, 
         return DeliverAsync(role, new Letter
         {
             Title = title, Content = content, DeliveryKey = deliveryKey, Attachments = [.. attachments]
-        }, null, attachments.Count > 0 ? 30 : 7, persist);
+        }, null, attachments.Count > 0 ? 30 : 7, persist, ownerContext);
     }
 
     /// <summary>

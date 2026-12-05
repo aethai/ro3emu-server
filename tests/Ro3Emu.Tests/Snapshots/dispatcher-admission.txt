@@ -906,12 +906,12 @@
 82965	session role:WholeRole dispatcher/82965	refused
 82966	session role:WholeRole dispatcher/82966	refused
 82967	economic dispatcher/economic request	refused
-82968	session Realm:legacy: dispatcher/82968	refused
-82969	session Realm:legacy: dispatcher/82969	refused
+82968	economic dispatcher/economic request	refused
+82969	economic dispatcher/economic request	refused
 82970	session role:WholeRole dispatcher/82970	refused
-82971	session Realm:legacy: dispatcher/82971	refused
-82972	session Realm:legacy: dispatcher/82972	refused
-82973	session Realm:legacy: dispatcher/82973	refused
+82971	economic dispatcher/economic request	refused
+82972	economic dispatcher/economic request	refused
+82973	economic dispatcher/economic request	refused
 82974	session Realm:legacy: dispatcher/unrouted	refused
 82975	economic dispatcher/economic request	refused
 82976	session Realm:legacy: dispatcher/82976	refused

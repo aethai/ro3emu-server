@@ -173,12 +173,12 @@ public sealed class ActivitiesMessages(
         routes.Map<FirstHeartGetScoreRewardReq>(FirstHeartService.GetScoreReward, "firstHeart", RouteAdmission.Economic, firstHeart.ClaimScoreAsync);
         routes.Map<AreaConcurGainMonsterAwardReq>(MonsterHuntService.GainMonsterAward, "monsterHunt", RouteAdmission.Economic, monsterHunt.ClaimMonsterAsync);
         routes.Map<AreaConcurGainAreaAwardReq>(MonsterHuntService.GainAreaAward, "monsterHunt", RouteAdmission.Economic, monsterHunt.ClaimAreaAsync);
-        routes.Map<FlyingDragonStartProduceReq>(FlyingDragonService.Start, "flyingDragon", RouteAdmission.Default, dragon.StartAsync);
-        routes.Map(FlyingDragonService.Assist, "flyingDragon", RouteAdmission.Default, dragon.AssistAsync);
+        routes.Map<FlyingDragonStartProduceReq>(FlyingDragonService.Start, "flyingDragon", RouteAdmission.Economic, dragon.StartAsync);
+        routes.Map(FlyingDragonService.Assist, "flyingDragon", RouteAdmission.Economic, dragon.AssistAsync);
         routes.Map(FlyingDragonService.Query, "flyingDragon", RouteAdmission.Role, dragon.QueryAsync);
-        routes.Map(FlyingDragonService.Accelerate, "flyingDragon", RouteAdmission.Default, dragon.AccelerateAsync);
-        routes.Map(FlyingDragonService.Complete, "flyingDragon", RouteAdmission.Default, dragon.CompleteAsync);
-        routes.Map(FlyingDragonService.ThumbsUp, "flyingDragon", RouteAdmission.Default, dragon.ThumbsUpAsync);
+        routes.Map(FlyingDragonService.Accelerate, "flyingDragon", RouteAdmission.Economic, dragon.AccelerateAsync);
+        routes.Map(FlyingDragonService.Complete, "flyingDragon", RouteAdmission.Economic, dragon.CompleteAsync);
+        routes.Map(FlyingDragonService.ThumbsUp, "flyingDragon", RouteAdmission.Economic, dragon.ThumbsUpAsync);
         routes.Map<HeroicSpiritChallengeReq>(ValhallaService.Challenge, "valhalla", RouteAdmission.Role, valhalla.ChallengeAsync);
         routes.Map(ValhallaService.Pray, "valhalla", RouteAdmission.Economic, valhalla.PrayAsync);
         routes.Map<ConfirmTeamDungeonReq>(DungeonService.Confirm, "dungeons", RouteAdmission.Default, async (session, confirm) =>

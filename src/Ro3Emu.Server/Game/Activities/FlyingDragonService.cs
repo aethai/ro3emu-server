@@ -6,6 +6,7 @@ using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Accounts.Persistence;
 using Ro3Emu.Server.Data;
 using Ro3Emu.Server.Data.Config;
+using Ro3Emu.Server.Economy;
 
 namespace Ro3Emu.Server.Game;
 
@@ -39,6 +40,7 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
     private const string StateKey = "flying_dragon";
     private const int MountId = 60060010, MountItem = 1501004, ProgressFull = 10000, StartReach = 15;
     private const uint SystemBroadcast = 1022;
+    private static readonly Ownership.ReservationKey RitualKey = Ownership.ReservationKey.Entity("server_state", StateKey); // the row the ritual saves
 
     private readonly GameData _data;
     private readonly CharacterService _character;
@@ -47,16 +49,17 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
     private readonly SessionRegistry _sessions;
     private readonly GameLoop _loop;
     private readonly Maps.WorldData _world;
+    private readonly RoleStore _roles;
     private DBFlyingDragonProduceInfo? _state;
     private TimeSpan _lastCheck;
     private long _fullPushed; // the ProcessUniqueId whose full progress every client was last told (in memory only)
 
     public FlyingDragonService(GameData data, CharacterService character, MailService mail, AccountStore accounts,
         SessionRegistry sessions, GameLoop loop, Maps.WorldData world, MvpService mvps, GmCommands gm,
-        Microsoft.Extensions.Options.IOptions<ServerOptions> options)
+        Microsoft.Extensions.Options.IOptions<ServerOptions> options, RoleStore roles)
     {
         this._data = data; this._character = character; this._mail = mail; this._accounts = accounts;
-        this._sessions = sessions; this._loop = loop; this._world = world;
+        this._sessions = sessions; this._loop = loop; this._world = world; this._roles = roles;
         mvps.LordsManePercent = Math.Clamp(options.Value.LordsManePercent, 0, 100);
         loop.Add(this);
         gm.Register("dragon", "info | start [packet 0-3] | progress <0-10000> | complete | end | timeout (Starshatter ritual test aid)", GmAsync);
@@ -70,8 +73,36 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
         _accounts.ReadSync<string?>(new SeasonStateReadPlan(StateKey)) is { Length: > 0 } saved
             ? DBFlyingDragonProduceInfo.Parser.ParseFrom(Convert.FromBase64String(saved)) : new DBFlyingDragonProduceInfo();
 
-    private Task<int> SaveAsync() =>
-        _accounts.WriteLegacyAsync<int>(new SeasonStateWritePlan(StateKey, Convert.ToBase64String(State.ToByteArray())));
+    private static SeasonStateWritePlan Plan(DBFlyingDragonProduceInfo state) =>
+        new(StateKey, Convert.ToBase64String(state.ToByteArray()));
+
+    /// <summary>Saves the next state, then makes it current: a failed write leaves the ritual as it was.</summary>
+    private async Task SaveAsync(DBFlyingDragonProduceInfo next)
+    {
+        var tx = _accounts.NewTransaction();
+        tx.Add(Plan(next));
+        await tx.CommitAsync(_accounts, "flying-dragon/state", _ => _state = next);
+    }
+
+    /// <summary>
+    /// The bar's deadline has passed: the timeout owns the ritual from then on, so no assist, acceleration or ceremony
+    /// can change what it refunds. (inferred: the client only counts down to ProcessEndTimeStamp)
+    /// </summary>
+    private bool Expired(DBProductInfo p) => Now >= p.ProcessEndTimeStamp;
+
+    /// <summary>
+    /// The ritual is one per server: a request reserves it and the sender (plus <paramref name="other"/>, a role it mails)
+    /// instead of the whole realm. The timers stay on the realm, which covers both.
+    /// </summary>
+    private Task RitualAsync(GameSession s, string origin, Func<Task> work, long other = 0)
+    {
+        if (s.Role is not { } role) return Task.CompletedTask;
+        if (_loop.Owners is not { } owners) return work();
+        Ownership.ReservationKey[] keys = other > 0 && other != role.Id
+            ? [RitualKey, Ownership.ReservationKey.Role(role.Id), Ownership.ReservationKey.Role(other)]
+            : [RitualKey, Ownership.ReservationKey.Role(role.Id)];
+        return owners.RunSessionAsync("flying dragon " + origin, keys, s, work);
+    }
 
     private FlyingDragonProductStatus Status => State.ProductInfo != null ? FlyingDragonProductStatus.Product
         : State.CeremonyInfo != null ? FlyingDragonProductStatus.Ceremony : FlyingDragonProductStatus.Idle;
@@ -153,7 +184,9 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
 
     // --- requests ---------------------------------------------------------------------------------------------------
 
-    public async Task StartAsync(GameSession s, FlyingDragonStartProduceReq req)
+    public Task StartAsync(GameSession s, FlyingDragonStartProduceReq req) => RitualAsync(s, "start", () => StartCoreAsync(s, req));
+
+    private async Task StartCoreAsync(GameSession s, FlyingDragonStartProduceReq req)
     {
         int result;
         using (await CharacterService.Lock(s)) result = await StartLockedAsync(s, req.ExtraRewardIndex, anywhere: false);
@@ -177,14 +210,6 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
         long packet = PacketPrice(index) * (Data.Config.PublicParams.Of(_data).DragonTaskHelpTimes ?? 10);
         if (packet > 0) cost.Add(((int)(Data.Config.PublicParams.Of(_data).DragonTaskResortItem ?? 1), packet));
         if (cost.Count == 0) return ErrorCodes.DragonConfig;
-        var paid = await _character.ExchangeLockedAsync(s, new ExchangeRequest
-        {
-            Cost = cost,
-            Popup = false,
-            Persist = tx => tx.WithEconomy(_character.FamilyEconomy(s, "cd13a/character-dragon-start", cost, [],
-                new { Index = index, Packet = packet })),
-        });
-        if (paid == null) return ErrorCodes.DragonItems;
         var next = State.Clone();
         next.ProductInfo = new DBProductInfo
         {
@@ -195,12 +220,25 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
         next.ProcessUniqueId = Math.Max(State.ProcessUniqueId + 1, Now);
         next.OwnerRoleId = role;
         next.StartRoles[role] = Now;
-        _state = next;
-        await SaveAsync();
-        return 0;
+        // The payment and the ritual commit together; memory follows the commit.
+        var paid = await _character.ExchangeLockedAsync(s, new ExchangeRequest
+        {
+            Cost = cost,
+            Popup = false,
+            Persist = tx =>
+            {
+                tx.WithEventEconomy(EventEconomy.ForRole(_data, s, "flying-dragon-start", Source("start", next.ProcessUniqueId, role),
+                    cost, [], new { Index = index, Packet = packet }));
+                tx.Add(Plan(next));
+            },
+            Committed = () => _state = next,
+        });
+        return paid == null ? ErrorCodes.DragonItems : 0;
     }
 
-    public async Task AssistAsync(GameSession s)
+    public Task AssistAsync(GameSession s) => RitualAsync(s, "assist", () => AssistCoreAsync(s));
+
+    private async Task AssistCoreAsync(GameSession s)
     {
         int result;
         using (await CharacterService.Lock(s)) result = await AssistLockedAsync(s);
@@ -211,25 +249,28 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
     private async Task<int> AssistLockedAsync(GameSession s)
     {
         long role = s.Role!.Id;
-        if (State.ProductInfo is not { } p) return ErrorCodes.DragonDone;
+        if (State.ProductInfo is not { } p || Expired(p)) return ErrorCodes.DragonDone;
         if (role == State.OwnerRoleId) return ErrorCodes.DragonSelf;
         if (p.AssistantRoles.ContainsKey(role)) return ErrorCodes.DragonAssisted;
         if (Progress() >= ProgressFull || p.AssistantRoles.Count >= (Data.Config.PublicParams.Of(_data).DragonTaskHelpTimes ?? 10)) return ErrorCodes.DragonDone;
         var goods = HelpReward();
         long share = PacketPrice(p.ExtraRewardIndex);
         if (share > 0) goods.Add(((int)(Data.Config.PublicParams.Of(_data).DragonTaskReturnItem ?? 2), (int)share));
+        var next = State.Clone();
+        next.ProductInfo.AssistantRoles[role] = true;
+        // The reward and the recorded assist commit together, so a restart cannot pay the same role twice.
         var paid = await _character.ExchangeLockedAsync(s, new ExchangeRequest
         {
             Goods = goods,
-            Persist = tx => tx.WithEconomy(_character.FamilyEconomy(s, "cd13a/character-dragon-assist", [], goods,
-                new { Ritual = State.ProcessUniqueId })),
+            Persist = tx =>
+            {
+                tx.WithEventEconomy(EventEconomy.ForRole(_data, s, "flying-dragon-assist", Source("assist", State.ProcessUniqueId, role),
+                    [], goods.Select(g => new AwardGrant(g.Entry, g.Count)), new { Ritual = State.ProcessUniqueId }));
+                tx.Add(Plan(next));
+            },
+            Committed = () => _state = next,
         });
-        if (paid == null) return ErrorCodes.BagFull;
-        var next = State.Clone();
-        next.ProductInfo.AssistantRoles[role] = true;
-        _state = next;
-        await SaveAsync();
-        return 0;
+        return paid == null ? ErrorCodes.BagFull : 0;
     }
 
     /// <summary>DragonTaskHelpReward: AwardConfig _kAward [entry, count, bind] triples (1001: one Minted Coin).</summary>
@@ -238,7 +279,9 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
             && new AwardConfig(rows[0]).Award is { } award
             ? [.. award.Where(a => a.Length >= 2).Select(a => ((int)a[0], (int)a[1]))] : [];
 
-    public async Task AccelerateAsync(GameSession s)
+    public Task AccelerateAsync(GameSession s) => RitualAsync(s, "accelerate", () => AccelerateCoreAsync(s));
+
+    private async Task AccelerateCoreAsync(GameSession s)
     {
         int result;
         using (await CharacterService.Lock(s)) result = await AccelerateLockedAsync(s);
@@ -252,42 +295,45 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
 
     private async Task<int> AccelerateLockedAsync(GameSession s)
     {
-        if (State.ProductInfo is not { } p || p.HasSelfAccelerate) return ErrorCodes.DragonDone;
+        if (State.ProductInfo is not { } p || p.HasSelfAccelerate || Expired(p)) return ErrorCodes.DragonDone;
         if (s.Role!.Id != State.OwnerRoleId) return ErrorCodes.DragonSelf;
         int left = ProgressFull - Progress();
         if (left <= 0) return ErrorCodes.DragonDone;
         var cost = new List<(int Entry, long Count)> { ((int)(Data.Config.PublicParams.Of(_data).DragonTaskSpUPItem ?? 2), left * (Data.Config.PublicParams.Of(_data).DragonTaskSpUPEffi ?? 10)) };
+        var next = State.Clone();
+        next.ProductInfo.HasSelfAccelerate = true;
         var paid = await _character.ExchangeLockedAsync(s, new ExchangeRequest
         {
             Cost = cost,
             Popup = false,
-            Persist = tx => tx.WithEconomy(_character.FamilyEconomy(s, "cd13a/character-dragon-accelerate", cost, [],
-                new { Ritual = State.ProcessUniqueId, Left = left })),
+            Persist = tx =>
+            {
+                tx.WithEventEconomy(EventEconomy.ForRole(_data, s, "flying-dragon-accelerate",
+                    Source("accelerate", State.ProcessUniqueId, State.OwnerRoleId), cost, [], new { Ritual = State.ProcessUniqueId, Left = left }));
+                tx.Add(Plan(next));
+            },
+            Committed = () => _state = next,
         });
-        if (paid == null) return ErrorCodes.DragonItems;
-        var next = State.Clone();
-        next.ProductInfo.HasSelfAccelerate = true;
-        _state = next;
-        await SaveAsync();
-        return 0;
+        return paid == null ? ErrorCodes.DragonItems : 0;
     }
 
-    public async Task CompleteAsync(GameSession s)
+    public Task CompleteAsync(GameSession s) => RitualAsync(s, "complete", () => CompleteCoreAsync(s));
+
+    private async Task CompleteCoreAsync(GameSession s)
     {
-        int result = State.ProductInfo == null ? ErrorCodes.DragonDone
+        int result = State.ProductInfo is not { } p || Expired(p) ? ErrorCodes.DragonDone
             : s.Role!.Id != State.OwnerRoleId ? ErrorCodes.DragonSelf
             : Progress() < ProgressFull ? ErrorCodes.DragonDone : 0;
         if (result == 0)
         {
             long limit = (Data.Config.PublicParams.Of(_data).DragonCeremonyLimited ?? 30);
-            var ended = State.Clone();
             var next = State.Clone();
             next.ProductInfo = null;
             next.CeremonyInfo = new DBCeremonyInfo { CeremonyStartTime = Now, ThumbsUpEndTimeStamp = Now + limit, CanThumbsUp = true };
-            _state = next;
-            await SaveAsync();
-            // The packet's unclaimed shares go back to the owner (DragonTaskPacketMail 1116 "the unclaimed portions").
-            await RefundPacketAsync(s.Role!.Id, ended);
+            // The packet's unclaimed shares go back to the owner (DragonTaskPacketMail 1116 "the unclaimed portions"),
+            // once per ritual: a retry after a failed save does not mail them again.
+            await RefundPacketAsync(s.Role!.Id, State);
+            await SaveAsync(next);
         }
         await s.SendGameAsync(Complete, new FlyingDragonCompleteProduceRes { Result = result });
         if (result == 0)
@@ -299,7 +345,9 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
         }
     }
 
-    public async Task ThumbsUpAsync(GameSession s)
+    public Task ThumbsUpAsync(GameSession s) => RitualAsync(s, "thumbs up", () => ThumbsUpCoreAsync(s));
+
+    private async Task ThumbsUpCoreAsync(GameSession s)
     {
         long role = s.Role!.Id;
         int result = State.CeremonyInfo is not { } c ? ErrorCodes.DragonNoLike
@@ -311,8 +359,7 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
         {
             var next = State.Clone();
             next.CeremonyInfo.ThumbsUpRoles[role] = true;
-            _state = next;
-            await SaveAsync();
+            await SaveAsync(next);
         }
         await s.SendGameAsync(ThumbsUp, new FlyingDragonCeremonyThumbsUpRes { Result = result });
         if (result == 0) await s.SendGameAsync(Notify, new FlyingDragonProductNotify { Info = View(s) });
@@ -324,8 +371,8 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
     {
         if (time.Now - _lastCheck < TimeSpan.FromSeconds(1)) return;
         _lastCheck = time.Now;
-        if (State.CeremonyInfo is { } c && Now >= c.ThumbsUpEndTimeStamp) _loop.PostLegacy(FinishCeremonyAsync, "flying dragon ceremony");
-        else if (State.ProductInfo is { } p && Now >= p.ProcessEndTimeStamp) _loop.PostLegacy(TimeOutAsync, "flying dragon timeout");
+        if (State.CeremonyInfo is { } c && Now >= c.ThumbsUpEndTimeStamp) _loop.PostLegacy(() => FinishCeremonyAsync(), "flying dragon ceremony");
+        else if (State.ProductInfo is { } p && Now >= p.ProcessEndTimeStamp) _loop.PostLegacy(() => TimeOutAsync(), "flying dragon timeout");
         else if (Full && _fullPushed != State.ProcessUniqueId)
         {
             _fullPushed = State.ProcessUniqueId;
@@ -342,33 +389,41 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
     private Task FullAsync() => Full ? PushAllAsync() : Task.CompletedTask;
 
     /// <summary>The ceremony ends: the owner's dragon (item 1501004, use effect 201 permanent) comes by mail; back to Idle.</summary>
-    private async Task FinishCeremonyAsync()
+    private async Task FinishCeremonyAsync(bool force = false)
     {
-        if (State.CeremonyInfo is not { } c || Now < c.ThumbsUpEndTimeStamp) return;
+        if (State.CeremonyInfo is not { } c || (!force && Now < c.ThumbsUpEndTimeStamp)) return;
         long owner = State.OwnerRoleId;
         var next = State.Clone();
         next.CeremonyInfo = null;
         next.OwnerRoleId = 0;
-        _state = next;
-        await SaveAsync();
-        await _mail.SendRawAsync(owner, ItemName(MountItem), ItemName(MountItem), [new MailService.Attachment(MountItem, 1)]);
+        // The dragon's mail goes once per ritual, then the ceremony ends: a failed save retries on the next second
+        // without a second dragon.
+        // A deleted owner gets nothing: the ritual still ends, or it would hold the server's only ritual forever.
+        if (await Recipient(owner))
+            await _mail.SendRawOnceAsync(owner, ItemName(MountItem), ItemName(MountItem), [new MailService.Attachment(MountItem, 1)],
+                DeliveryKey("mount"), _ => { }, _loop.Owners?.Current);
+        await SaveAsync(next);
         await PushAllAsync();
     }
 
     /// <summary>The time ran out before the ceremony: mail 1114 returns the materials and the unpaid packet.</summary>
-    private async Task TimeOutAsync()
+    private async Task TimeOutAsync(bool force = false)
     {
-        if (State.ProductInfo is not { } p || Now < p.ProcessEndTimeStamp) return;
+        if (State.ProductInfo is not { } p || (!force && !Expired(p))) return;
         long owner = State.OwnerRoleId;
-        var ended = State.Clone();
         var next = State.Clone();
         next.ProductInfo = null;
         next.OwnerRoleId = 0;
-        _state = next;
-        await SaveAsync();
-        var material = Material().Select(m => new MailService.Attachment(m.Entry, (int)m.Count)).ToList();
-        await _mail.SendTemplateAsync(owner, (int)(Data.Config.PublicParams.Of(_data).DragonTaskMail ?? 1114), material);
-        await RefundPacketAsync(owner, ended);
+        // Both letters go once per ritual, then the ritual ends: a failed save retries the timeout on the next second
+        // without mailing anything twice.
+        if (await Recipient(owner))
+        {
+            await RefundPacketAsync(owner, State);
+            var material = Material().Select(m => new MailService.Attachment(m.Entry, (int)m.Count)).ToList();
+            await _mail.SendTemplateOnceAsync(owner, (int)(Data.Config.PublicParams.Of(_data).DragonTaskMail ?? 1114), material,
+                DeliveryKey("material"), _ => { }, _loop.Owners?.Current);
+        }
+        await SaveAsync(next);
         await PushAllAsync();
     }
 
@@ -378,16 +433,29 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
         long share = PacketPrice(p.ExtraRewardIndex), helpers = (Data.Config.PublicParams.Of(_data).DragonTaskHelpTimes ?? 10);
         long left = (helpers - p.AssistantRoles.Count) * share;
         if (left <= 0) return;
-        await _mail.SendTemplateAsync(owner, (int)(Data.Config.PublicParams.Of(_data).DragonTaskPacketMail ?? 1116),
-            [new MailService.Attachment((int)(Data.Config.PublicParams.Of(_data).DragonTaskResortItem ?? 1), (int)left)]);
+        await _mail.SendTemplateOnceAsync(owner, (int)(Data.Config.PublicParams.Of(_data).DragonTaskPacketMail ?? 1116),
+            [new MailService.Attachment((int)(Data.Config.PublicParams.Of(_data).DragonTaskResortItem ?? 1), (int)left)],
+            DeliveryKey("packet", ritual.ProcessUniqueId), _ => { }, _loop.Owners?.Current);
     }
+
+    private async Task<bool> Recipient(long role) => role > 0 && await _roles.GetAsync(role) != null;
+
+    /// <summary>An economy record's source: one start, assist or acceleration per role and ritual.</summary>
+    private static string Source(string what, long ritual, long role) =>
+        string.Create(CultureInfo.InvariantCulture, $"{StateKey}/{what}/{ritual}/{role}");
+
+    /// <summary>A ritual's once-only mail (its ProcessUniqueId is unique per ritual).</summary>
+    private string DeliveryKey(string what, long? ritual = null) =>
+        string.Create(CultureInfo.InvariantCulture, $"{StateKey}:{ritual ?? State.ProcessUniqueId}:{what}");
 
     private string ItemName(int entry) => _data.Row("ItemConfig", entry) is { } row && new ItemConfig(row).Name is [var text, ..]
         ? _data.Text(text) : entry.ToString(CultureInfo.InvariantCulture);
 
     // --- test aid ---------------------------------------------------------------------------------------------------
 
-    private async Task GmAsync(GameSession s, string[] a)
+    private Task GmAsync(GameSession s, string[] a) => RitualAsync(s, "gm", () => GmCoreAsync(s, a), State.OwnerRoleId);
+
+    private async Task GmCoreAsync(GameSession s, string[] a)
     {
         if (a.Length >= 1 && a[0] == "start")
         {
@@ -404,7 +472,7 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
         }
         if (a.Length >= 1 && a[0] == "complete")
         {
-            await CompleteAsync(s); // the NPC's "Begin the ritual" without walking there
+            await CompleteCoreAsync(s); // the NPC's "Begin the ritual" without walking there
             return;
         }
         if (a.Length >= 2 && a[0] == "progress" && int.TryParse(a[1], out int value) && State.ProductInfo != null)
@@ -413,24 +481,11 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
             // Move the start back so the per-second growth alone gives the asked progress.
             long perSec = Math.Max(1, (Data.Config.PublicParams.Of(_data).DragonTaskPerSec ?? 50));
             next.ProductInfo.ProcessEndTimeStamp = Now - value / perSec + (Data.Config.PublicParams.Of(_data).DragonTaskLimited ?? 3600);
-            _state = next;
-            await SaveAsync();
+            await SaveAsync(next);
             await PushAllAsync();
         }
-        else if (a.Length >= 1 && a[0] == "end" && State.CeremonyInfo != null)
-        {
-            var next = State.Clone();
-            next.CeremonyInfo.ThumbsUpEndTimeStamp = Now;
-            _state = next;
-            await FinishCeremonyAsync();
-        }
-        else if (a.Length >= 1 && a[0] == "timeout" && State.ProductInfo != null)
-        {
-            var next = State.Clone();
-            next.ProductInfo.ProcessEndTimeStamp = Now;
-            _state = next;
-            await TimeOutAsync();
-        }
+        else if (a.Length >= 1 && a[0] == "end" && State.CeremonyInfo != null) await FinishCeremonyAsync(force: true);
+        else if (a.Length >= 1 && a[0] == "timeout" && State.ProductInfo != null) await TimeOutAsync(force: true);
         await GmCommands.ReplyAsync(s, $"Ritual {Status}: owner {State.OwnerRoleId}, progress {Progress()}, "
             + $"assists {State.ProductInfo?.AssistantRoles.Count ?? 0}, likes {State.CeremonyInfo?.ThumbsUpRoles.Count ?? 0}");
     }
