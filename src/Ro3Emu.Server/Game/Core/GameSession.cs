@@ -137,6 +137,7 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     internal void ClearRoleLoadState()
     {
         RolePositionReady = false;
+        Combat.RegenSlot = long.MinValue;
         GuildOnlinePublished = false;
         Progress = null;
         Guild = null; Tasks = null;
