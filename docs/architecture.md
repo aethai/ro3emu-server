@@ -271,7 +271,20 @@ What is saved later instead:
   Bonus Time. Bonus Time also waits while a kill is being settled (`KillStageHoldMs`, 10 s);
 - the default data staged at role selection, committed right after the selection reply (synchronously instead if the
   selection fails first, or if another plan writes a staged column meanwhile);
-- private chat history, kept in `private-chat.jsonl` and rewritten about 5 s after a change.
+- private chat history, kept in `private-chat.jsonl` and rewritten about 5 s after a change;
+- the plain gains of ordinary field kills (`Ro3Emu:FieldKillCheckpoint`, on by default): a kill that only adds
+  stackable drops, currencies and EXP without a level change, with its Codex count, Monster Hunt counters, Bonus Time
+  record, Pass EXP and the party's EXP shares, applies in memory at once (`FieldGainsJournal`). The role's checkpoint
+  writes them as one receipt 7.5-12.5 s after the first of them, or after 200 kills (`FieldCheckpointWriter`, checked
+  against the journal's sums before it writes). A kill that drops anything else (equipment, a card, an emblem or totem,
+  a timed item, an Exploration Note), levels up or moves quest progress writes the journal first and then itself, as
+  before. Every other write of the role writes the journal first: the barrier in `CharacterService.LockAsync`,
+  `FieldGainsService.HoldAsync` for writers outside it (for example the market, the daily reset, timed-battle
+  settlements, guild, activity and Bonus Time writes), the role's cleanup on logout, handover and shutdown.
+  `AccountStore.RequireFieldGainsWritten` refuses a write of the role's inventory, progress or a journal part that
+  bypassed the barrier. A crash can lose that window of field gains (up to `IntervalMs + OverdueMs`, 30 s, while the
+  writer is behind: no kill joins a journal older than that), never part of a checkpoint (`FieldCheckpointCrashTests`).
+  Bots (SoloWorld) are not deferred.
 
 ### The economy ledger
 
