@@ -57,7 +57,6 @@ public sealed partial class TaskService
     internal const int TFactionPoints = 101022, TFactionCrystal = 107102, TRivalKill = 101023;
 
     private TaskDomainService _domains = null!;
-    private TimeSpan _nextPlotRegionScan;
     internal void BindDomains(TaskDomainService domains) => _domains = domains;
 
     public Func<GameSession, int>? FactionCamp { get; set; }
@@ -930,7 +929,12 @@ public sealed partial class TaskService
     public void OnDungeonRun(GameSession s, long scene, long instance, int step) => _domains.OnDungeonRun(s, scene, instance, step);
     internal IEnumerable<TaskInfo> DungeonRunTasks(GameSession s) => _domains.DungeonRunTasks(s);
     internal long[] DungeonTaskChain(long scene) => _domains.DungeonTaskChain(scene);
-    internal Task ScanPlotRegionsAsync() => _domains.ScanPlotRegionsAsync();
+    /// <summary>One scan over every online role (tests; the ticker scans each loop's own sessions).</summary>
+    internal Task ScanPlotRegionsAsync()
+    {
+        _domains.ScanPlotRegions([.. _sessions.All().Where(s => s.Role != null)]);
+        return Task.CompletedTask;
+    }
     private int AcceptActivityTasks(GameSession session) => _domains.AcceptActivityTasks(session);
     private bool ActivityClaim(GameSession session, TaskDef def) => _domains.ActivityClaim(session, def);
     private void CountLogin(GameSession session) => _domains.CountLogin(session);
@@ -963,15 +967,12 @@ public sealed partial class TaskService
     private static bool TimedBattleTarget(long[] target, int matchEntry) => TaskDomainService.TimedBattleTarget(target, matchEntry);
     public Task OnDraculaWeddingAsync(GameSession session) => _domains.OnDraculaWeddingAsync(session);
 
-    private sealed class PlotRegionTicker(TaskService owner) : IGameTicker
+    private sealed class PlotRegionTicker(TaskService owner) : IShardTicker
     {
-        private static readonly TimeSpan Interval = TimeSpan.FromSeconds(2);
+        public TimeSpan Interval { get; } = TimeSpan.FromSeconds(2);
 
-        public void Tick(GameTime time)
-        {
-            if (time.Now < owner._nextPlotRegionScan) return;
-            owner._nextPlotRegionScan = time.Now + Interval;
-            owner._loop.Post(owner.ScanPlotRegionsAsync);
-        }
+        public void Tick(GameTime time) => owner._loop.TickShards(this, time);
+
+        public void Tick(GameTime time, ShardView shard) => owner._domains.ScanPlotRegions(shard.Sessions);
     }
 }

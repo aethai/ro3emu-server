@@ -24,7 +24,7 @@ namespace Ro3Emu.Server.Game;
 /// 1332501 "Warg Howl" (1032 +500, the ${3} 5%; linked by the name).</item>
 /// </list>
 /// </summary>
-public sealed class RidingEffects : IGameTicker
+public sealed class RidingEffects : IShardTicker
 {
     private const int RideAttribute = 17;
     private const long DragonSubType = 6, WolfSubType = 4;
@@ -41,15 +41,12 @@ public sealed class RidingEffects : IGameTicker
     private readonly BuffService _buffs;
     private readonly MountService _mounts;
     private readonly HashSet<int> _ridingBuffs;
-    private readonly SessionRegistry _sessions;
     private readonly GameLoop _loop;
-    private readonly ConditionalWeakTable<GameSession, StrongBox<long>> _nextHowl = [];
-    private TimeSpan _lastTick;
+    private static readonly SessionSlot<StrongBox<long>> NextHowlSlot = new();
 
     public RidingEffects(GameData data, CombatService combat, BuffService buffs, MountService mounts, CharacterService character,
-        SceneService scenes, SkillService skills, SessionRegistry sessions, GameLoop loop)
+        SceneService scenes, SkillService skills, GameLoop loop)
     {
-        _sessions = sessions;
         _loop = loop;
         _data = data;
         _combat = combat;
@@ -125,18 +122,19 @@ public sealed class RidingEffects : IGameTicker
     }
 
     /// <summary>Wolf Taming's howl: each second, a Ranger whose leased wolf follows unmounted howls when its ${2} is up.</summary>
-    public void Tick(GameTime time)
+    public TimeSpan Interval { get; } = TimeSpan.FromSeconds(1);
+
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
+
+    public void Tick(GameTime time, ShardView shard)
     {
-        if (time.Now - _lastTick < TimeSpan.FromSeconds(1)) return;
-        _lastTick = time.Now;
         long now = _loop.NowMs;
-        foreach (var s in _sessions.All())
+        foreach (var s in shard.Sessions)
         {
-            using var shard = _loop.EnterSession(s);
             if (s.Role is not { } role || s.Dead || s.SceneLoading || Bots.BotBrain.Sleeps(s) || !CareerSpecialService.IsLeasedMount(s, WolfMount)
                 || MountService.Rider(s) == WolfMount
                 || _combat.LearnedPassive(s, WolfTaming) is not { DescData: [_, var every, _, var lasts, ..] }) continue;
-            var next = _nextHowl.GetOrCreateValue(s);
+            var next = s.GetOrCreateSlot(NextHowlSlot);
             if (now < next.Value) continue;
             // Keep the cadence: a howl on time counts from when it was due, not from this one-second tick.
             next.Value = (next.Value > 0 && now - next.Value < 1000 ? next.Value : now) + Seconds(every);
