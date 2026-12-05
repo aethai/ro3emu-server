@@ -188,9 +188,13 @@ public sealed class FlyingDragonTests : IAsyncLifetime
         Assert.True(Count(bob, MintedCoin) > coins);
 
         await Gm(alice, "!dragon progress 10000");
-        long realm = Service<GameLoop>().Owners!.RealmScopes;
         Assert.Equal(0, await Ask(alice, FlyingDragonService.Complete, new FlyingDragonCompleteProduceReq()));
-        Assert.Equal(realm, Service<GameLoop>().Owners!.RealmScopes);
+        // Start, assist and the ceremony with its refund letter never take the realm (the ritual's timers do).
+        var loop = Service<GameLoop>();
+        var report = System.Text.Json.JsonSerializer.SerializeToNode(
+            await loop.InvokeAsync(() => Task.FromResult(loop.Owners!.Snapshot())))!;
+        Assert.DoesNotContain(report["realmByOrigin"]!.AsObject(), o => o.Key.Contains("8296") || o.Key.Contains("8297")
+            || o.Key.Contains("mail"));
         // The nine unclaimed shares come back by mail 1116.
         Assert.Contains(Box(alice).Letters, l => l.TemplateId == 1116 && l.Attachments.Any(a => a.Entry == 1 && a.Count == packet - share));
     }
