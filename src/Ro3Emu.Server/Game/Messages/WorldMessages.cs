@@ -141,7 +141,7 @@ public sealed class WorldMessages(
                 && !await dracula.TryEnterAsync(session, dungeonRequest))
                 await dungeons.EnterAsync(session, dungeonRequest);
         });
-        routes.Map<DungeonWatchChangeTargetReq>(DraculaWeddingService.Watch, "territory", RouteAdmission.Default, dracula.WatchAsync);
+        routes.Map<DungeonWatchChangeTargetReq>(DraculaWeddingService.Watch, "territory", RouteAdmission.Role, dracula.WatchAsync);
         routes.Map(TowerService.LeaveDungeon, "territory", RouteAdmission.Default, async session =>
         {
             if (await territory.LeaveAsync(session) || await league.LeaveAsync(session)) return;
