@@ -155,7 +155,8 @@ public sealed partial class GuildLeagueService
     }
 
     private readonly Dictionary<string, Match> _matches = [];
-    private readonly HashSet<GameSession> _switching = [];
+    private static readonly SessionSlot<object> SwitchingSlot = new();
+    private readonly SessionSet _switching = new(SwitchingSlot);
     internal IReadOnlyCollection<Match> Matches => _matches.Values;
     private static string MatchKey(int index, int round, int tier, int order, int pair) => $"{index}:{round}:{tier}:{order}:{pair}";
 
