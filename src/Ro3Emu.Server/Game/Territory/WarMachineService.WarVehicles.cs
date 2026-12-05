@@ -132,6 +132,15 @@ public sealed partial class WarMachineService
 
     private Task VehicleLeavingAsync(GameSession s) => GetOffAsync(s, interrupt: true);
 
+    /// <summary>A role that leaves the game (disconnect, character select) lets go of its cannon, seat and platform as a
+    /// scene change does: SceneService.Leaving does not run on leave (leave step LeaveWarMachines).</summary>
+    internal async Task LeaveRoleAsync(GameSession s)
+    {
+        await CannonLeavingAsync(s);
+        await VehicleLeavingAsync(s);
+        await PlatformLeavingAsync(s);
+    }
+
     private Task VehicleDiedAsync(GameSession s) => GetOffAsync(s, interrupt: true);
 
     private Task VehicleRiderSeenAsync(GameSession viewer, GameSession subject) => VehicleRiders.RiderSeenAsync(viewer, subject);

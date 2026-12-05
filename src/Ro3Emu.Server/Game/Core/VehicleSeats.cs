@@ -183,11 +183,12 @@ internal sealed class VehicleSeats(GameData data, World world, SessionSlot<Vehic
     public async Task BoardAsync(GameSession s, SeatedVehicle unit, int seat, long interaction)
     {
         unit.Seats[seat] = s;
-        _riders[s] = new Rider(unit, seat, interaction);
+        var rider = new Rider(unit, seat, interaction);
+        _riders[s] = rider;
         var carry = unit.Carry(seat);
         var change = CarryChange(s, unit.Carrier(seat), unit, new AoICarryInfo { AddCarries = { carry } });
         foreach (var viewer in CarryAudience(s, unit)) await send(viewer, WorldCoreService.AoiInfo, change);
-        await StateAsync(s, _riders[s], interrupt: false);
+        await StateAsync(s, rider, interrupt: false);
         if (VehicleSeatConfig.Get(data, unit.SeatRows[seat]) is { } row)
             await send(s, WorldInteractionService.Change3C, new Change3CNtf { CfgId = (int)row.Change3C });
     }
