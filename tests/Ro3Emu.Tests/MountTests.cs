@@ -474,7 +474,7 @@ public sealed class MountTests : IAsyncLifetime
         await player.SendGameAsync(CharacterService.ShortcutBarSave, new ShortcutBarSaveReq { SlotIndex = 0, ItemGuid = guid });
         Assert.Equal(0, (await Next(player, CharacterService.ShortcutBarSave, ShortcutBarSaveRes.Parser)).Result);
         int start = player.Inbox.Snapshot().Count;
-        long before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long before = session.NowMs; // the fixture's clock is frozen: compare with it, not with the wall clock
         await player.SendGameAsync(CharacterService.ShortcutBarUse, new ShortcutBarUseReq { SlotIndex = 0 });
         var reply = await Next(player, CharacterService.ShortcutBarUse, ShortcutBarUseRes.Parser);
         Assert.Equal((0, 0), (reply.Result, reply.SlotIndex));
