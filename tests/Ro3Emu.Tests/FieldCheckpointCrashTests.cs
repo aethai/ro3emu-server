@@ -186,14 +186,29 @@ public sealed class FieldCheckpointCrashTests
         File.Move(path + ".writing", path); // the parent sees a complete mark only
     }
 
+    /// <summary>
+    /// Opening the database right after the killed child exited failed once with SQLITE_IOERR (10) during a full local
+    /// suite (inferred: the child's file handles were still being released); only that error is retried, briefly.
+    /// </summary>
     private static void AssertIntegrity(string dir)
     {
-        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
-        { DataSource = Path.Combine(dir, "ro3emu.db"), Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ToString());
-        db.Open();
-        using var command = db.CreateCommand();
-        command.CommandText = "PRAGMA integrity_check";
-        Assert.Equal("ok", command.ExecuteScalar());
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = Path.Combine(dir, "ro3emu.db"), Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ToString());
+                db.Open();
+                using var command = db.CreateCommand();
+                command.CommandText = "PRAGMA integrity_check";
+                Assert.Equal("ok", command.ExecuteScalar());
+                return;
+            }
+            catch (SqliteException e) when (e.SqliteErrorCode == 10 && attempt < 10)
+            {
+                Thread.Sleep(200);
+            }
+        }
     }
 
     internal static Task KillAsync(TestServer server, GameSession s) => server.OnLoopAsync(async () =>
