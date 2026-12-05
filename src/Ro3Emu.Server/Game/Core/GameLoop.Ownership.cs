@@ -67,6 +67,14 @@ public sealed partial class GameLoop
     internal LoopShards.Scope EnterSession(GameSession session) =>
         Shards is { } shards ? shards.Enter(shards.ShardOf(session)) : default;
 
+    /// <summary>
+    /// Whether the running work is off the loop that would own <paramref name="session"/> (off the loop thread, or on
+    /// another shard): state the session's loop owns (its slots, a service's per-loop sets) is then reached by posting
+    /// to that loop first.
+    /// </summary>
+    public bool OffOwnerLoop(GameSession session) =>
+        !IsOnLoop || Shards is { } shards && shards.Current != shards.ShardOf(session);
+
     /// <summary><see cref="OnSessionAsync(GameSession, Func{Task})"/> without a closure while the split is off (every tick).</summary>
     public Task OnSessionAsync(GameSession session, Func<GameSession, Task> work) =>
         Shards is { } shards ? shards.RunAsync(shards.ShardOf(session), () => work(session)) : work(session);
@@ -98,12 +106,19 @@ public sealed partial class GameLoop
         PostCore(OnSession(session, () => RunRuntimeIntentAsync(origin, () => current() ? work() : Task.CompletedTask)), bind: false);
     }
 
-    /// <summary><see cref="PostRuntimeFor"/> after a delay.</summary>
-    public void ScheduleRuntimeFor(GameSession session, TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "role runtime")
+    /// <summary><see cref="PostRuntimeFor"/> after a delay; <paramref name="discarded"/> runs instead of
+    /// <paramref name="work"/> when the role is no longer current.</summary>
+    public void ScheduleRuntimeFor(GameSession session, TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "role runtime",
+        Action? discarded = null)
     {
         var current = CurrentFor(session);
-        ScheduleCore(delay, OnSession(session, () => RunRuntimeIntentAsync(origin, () => current() ? work() : Task.CompletedTask)),
-            bind: false);
+        Task Run()
+        {
+            if (current()) return work();
+            discarded?.Invoke();
+            return Task.CompletedTask;
+        }
+        ScheduleCore(delay, OnSession(session, () => RunRuntimeIntentAsync(origin, Run)), bind: false);
     }
 
     private static Func<bool> CurrentFor(GameSession session)

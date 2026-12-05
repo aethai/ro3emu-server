@@ -60,7 +60,7 @@ public sealed partial class TaskService
     private const int SeasonTaskType = 12;
 
     private Dictionary<long[], long>? _waitTargets;
-    private readonly HashSet<GameSession> _waitQueued = [];
+    private static readonly PostedMark WaitPosted = new();
     private Dictionary<int, long[]>? _eventTasks;
     private ExploreNodeConfig[]? _exploreNodes;
     private Dictionary<long, MultiverseSettlementTask>? _settlementTasks;
@@ -178,13 +178,17 @@ public sealed partial class TaskService
     {
         if (!WaitTargets().TryGetValue(t, out long task) || s.Tasks?.Infos.GetValueOrDefault(task) is not { } info) return -1;
         long waited = Math.Max(0, (_clock.GetUtcNow().ToUnixTimeMilliseconds() - info.StartTime) / 1000);
-        if (info.Status == Running && waited < t[1] && _waitQueued.Add(s))
-            _loop.Schedule(TimeSpan.FromSeconds(t[1] - waited), () =>
-            {
-                _waitQueued.Remove(s);
-                QueueRefresh(s);
-                return Task.CompletedTask;
-            });
+        if (info.Status != Running || waited >= t[1]) return waited;
+        // The mark is the role's loop's; read from another loop the timer is set unmarked (QueueRefresh still makes one refresh).
+        bool own = !_loop.OffOwnerLoop(s);
+        var mark = own ? WaitPosted.TrySet(s) : null;
+        if (own && mark == null) return waited;
+        _loop.ScheduleRuntimeFor(s, TimeSpan.FromSeconds(t[1] - waited), () =>
+        {
+            mark?.Value = false;
+            QueueRefresh(s);
+            return Task.CompletedTask;
+        }, "quest wait", discarded: () => mark?.Value = false);
         return waited;
     }
 

@@ -675,7 +675,7 @@ public sealed partial class AchievementService : IShardTicker
     {
         if (_sessions.ByRole(roleId) is not { } s) return;
         // A relation changes on the loop of whoever changed it; the role's mark belongs to the role's own loop.
-        if (!_loop.IsOnLoop || _loop.Shards is { } shards && shards.Current != shards.ShardOf(s))
+        if (_loop.OffOwnerLoop(s))
             _loop.PostRuntimeFor(s, () => { QueueFriendRecheck(s); return Task.CompletedTask; }, "achievement friends");
         else QueueFriendRecheck(s);
     }
