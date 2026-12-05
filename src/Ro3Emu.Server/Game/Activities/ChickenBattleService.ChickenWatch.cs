@@ -69,7 +69,7 @@ public sealed partial class ChickenBattleService
         await RunMatchTransitionAsync(match, "chicken watch", async () =>
         {
             long now = NowMs();
-            if (match.Settled || run.Stage != StageStartGame || me.GaveUp || me.State == RoundRoleStatus.InWar
+            if (!Live(session, run) || run.Stage != StageStartGame || me.GaveUp || me.State == RoundRoleStatus.InWar
                 || me.RelifeUntilMs > 0 || !session.Dead || now < me.WatchSwitchMs + WatchSwitchMs) return;
             var target = Team(match, match.Faction[session]).FirstOrDefault(mate => mate != session
                 && match.Participants[mate].Id == req.PlayerId && !mate.Dead && run.Players[mate].State == RoundRoleStatus.InWar

@@ -141,10 +141,10 @@ public sealed partial class ChickenEncounterService
         if (Chicken(session) is (var match, var run, var me))
             await RunMatchTransitionAsync(match, "chicken adventure select", async () =>
             {
-                if (!me.Offers.TryGetValue(req.OperateId, out var offer) || req.CardId.Count != offer.ChooseCount
-                    || req.CardId.Distinct().Count() != req.CardId.Count || req.CardId.Any(id => !offer.Cards.Contains(id))) return;
                 if ((result = CanAct(run, me, session)) != 0) return;
-                result = 0;
+                if (!me.Offers.TryGetValue(req.OperateId, out var offer) || req.CardId.Count != offer.ChooseCount
+                    || req.CardId.Distinct().Count() != req.CardId.Count || req.CardId.Any(id => !offer.Cards.Contains(id)))
+                { result = ErrorCodes.Parameter; return; }
                 await ChooseCardsAsync(match, run, session, me, offer, [.. req.CardId], reply: false);
             });
         await session.SendGameAsync(AdventureSelect, new AdventureEventSelectResp { Result = result, Req = req });
@@ -230,7 +230,7 @@ public sealed partial class ChickenEncounterService
     /// </summary>
     internal Task SyncAdventureAsync(Match match, GameSession session, ChickenPlayer me)
     {
-        if (session.Role == null || !InRoom(match).Contains(session) || Deck() is not { } deck) return Task.CompletedTask;
+        if (session.Role == null || match.Settled || !InRoom(match).Contains(session) || Deck() is not { } deck) return Task.CompletedTask;
         var info = new DBAdventureInfo { CurActiveFunctionId = deck.Pool, CurActiveSourceId = match.Room!.Id };
         var cardDeck = new AdventureCardDeck { FunctionId = deck.Pool, CreateTime = match.Open };
         for (int i = 0; i < me.Cards.Count; i++) cardDeck.Cards[i] = new AdventureCardInfo { CardId = me.Cards[i] };

@@ -151,7 +151,8 @@ public sealed partial class ChickenBattleService
         if (Chicken(session) is (var match, var run, var me))
             await RunMatchTransitionAsync(match, "chicken relife", async () =>
             {
-                if (run.Stage != StageStartGame || me.RelifeUntilMs == 0 || !session.Dead) { result = ErrorCodes.FeatureUnavailable; return; }
+                if (!Live(session, run) || run.Stage != StageStartGame || me.RelifeUntilMs == 0 || !session.Dead)
+                { result = ErrorCodes.FeatureUnavailable; return; }
                 if (req.PositionX is < MapMin or > MapMax || req.PositionY is < MapMin or > MapMax) return;
                 result = 0;
                 me.RelifeX = req.PositionX; me.RelifeZ = req.PositionY;
@@ -304,7 +305,7 @@ public sealed partial class ChickenBattleService
         if (Chicken(session) is (var match, var run, var me))
             await RunMatchTransitionAsync(match, "chicken give up", async () =>
             {
-                if (match.Settled) return;
+                if (!Live(session, run) || me.GaveUp) return;
                 long now = NowMs();
                 me.GaveUp = true;
                 me.State = RoundRoleStatus.Leave;

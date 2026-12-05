@@ -40,7 +40,7 @@ public sealed partial class ChickenBattleService
         if (Chicken(session) is (var match, var run, var me))
             await RunMatchTransitionAsync(match, "chicken follow", async () =>
             {
-                if (match.Settled || run.Stage != StageChoosePos) { result = ErrorCodes.FeatureUnavailable; return; }
+                if (!Live(session, run) || run.Stage != StageChoosePos) { result = ErrorCodes.FeatureUnavailable; return; }
                 long self = match.Participants[session].Id;
                 var team = Team(match, match.Faction[session]).Where(p => p != session && !match.Absent.Contains(p))
                     .ToDictionary(p => match.Participants[p].Id);

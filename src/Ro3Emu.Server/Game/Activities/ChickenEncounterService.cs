@@ -34,8 +34,7 @@ public sealed partial class ChickenEncounterService(TimedBattleService timed, Ch
         ChickenBattleService.RandomPoint(run, cx, cz, radius);
     private MapPoint? WalkablePoint(float x, float z) => _chicken.WalkablePoint(x, z);
     private string NpcName(JsonElement row) => _chicken.NpcName(row);
-    private static int CanAct(ChickenRun run, ChickenPlayer player, GameSession session) =>
-        ChickenBattleService.CanAct(run, player, session);
+    private int CanAct(ChickenRun run, ChickenPlayer player, GameSession session) => _chicken.CanAct(run, player, session);
     private int Fits(ChickenPlayer player, int entry, int wanted) => _chicken.Fits(player, entry, wanted);
     private List<ChickenItem> AddToPack(ChickenRun run, ChickenPlayer player, int entry, int amount) =>
         _chicken.AddToPack(run, player, entry, amount);
