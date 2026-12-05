@@ -23,7 +23,7 @@ namespace Ro3Emu.Server.Game;
 /// Nine rows whose source does not exist or whose meaning is unresolved stay at status 0 (§5, "Blocked").
 /// 76004 (share) has no sender in the client and stays unrouted.
 /// </summary>
-public sealed partial class AchievementService : IGameTicker
+public sealed partial class AchievementService : IShardTicker
 {
     public const uint Sync = 5019, GetReward = 76002, GetPointReward = 76003, UpdateHintLevel = 76009, GetAllReward = 76010;
 
@@ -101,15 +101,13 @@ public sealed partial class AchievementService : IGameTicker
     private readonly TimeProvider _clock;
     private readonly ILogger<AchievementService> _log;
     private Catalog? _catalog;
-    private readonly HashSet<GameSession> _recheckQueued = [];
-    private readonly HashSet<GameSession> _dirty = [];
-    private int _sweepIndex;
+    /// <summary>A re-read (a recheck or the login day) is posted for the role; a friends re-read has its own mark.</summary>
+    private static readonly PostedMark RecheckPosted = new(), FriendsPosted = new();
+    private readonly ShardProbe _probe;
     // Config lookups of the probes (GameData rows are frozen after preload).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, (long Type, long SubType, long Quality)> _items = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, long> _petQuality = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long, long> _wardrobeType = new();
-    private readonly HashSet<GameSession> _friendQueued = [];
-    private TimeSpan _lastTick;
 
     public AchievementService(GameData data, RoleStore roles, CharacterService character, AwardService awards,
         EquipmentService equipment, AppraisalService appraisal, CardService cards, MvpService mvps, TowerService tower,
@@ -118,6 +116,7 @@ public sealed partial class AchievementService : IGameTicker
     {
         this._data = data; this._roles = roles; this._character = character; this._awards = awards; this._tower = tower;
         this._social = social; this._sessions = sessions; this._loop = loop; this._clock = clock; this._log = log;
+        _probe = new ShardProbe(loop, SweepSlices);
         // Snapshot sources: every hook only queues a re-read on the owner loop, so the firing service's locks are
         // released first (several fire inside the character lock or a commit's apply).
         character.StateChanged.Subscribe(QueueRecheck);
@@ -655,36 +654,44 @@ public sealed partial class AchievementService : IGameTicker
     /// Hooks such as StateChanged fire on every bag change (loot), so a role is probed at most once per tick.</summary>
     private void QueueRecheck(GameSession s)
     {
-        if (Ready(s) && !s.IsBot) _dirty.Add(s); // a bot's progress is never saved
+        if (Ready(s) && !s.IsBot) _probe.Mark(s); // a bot's progress is never saved
     }
 
     private void PostRecheck(GameSession s)
     {
-        if (!Ready(s) || !_recheckQueued.Add(s)) return;
+        if (!Ready(s) || !RecheckPosted.TrySet(s)) return;
         _loop.PostOwned(s, async () =>
         {
-            _recheckQueued.Remove(s);
+            RecheckPosted.Clear(s);
             if (!Ready(s)) return;
             using var gate = await LockAsync(s);
             if (!Ready(s)) return;
             var next = s.Activities.Achievements!.Clone();
             if (EvaluateSnapshots(s, next, NowMs)) await CommitProgressAsync(s, next);
-        }, "achievement recheck", discarded: () => _recheckQueued.Remove(s));
+        }, "achievement recheck", discarded: () => RecheckPosted.Clear(s));
     }
 
     private void QueueFriendRecheck(long roleId)
     {
-        var s = _sessions.ByRole(roleId);
-        if (s == null || !Ready(s) || !_friendQueued.Add(s)) return;
+        if (_sessions.ByRole(roleId) is not { } s) return;
+        // A relation changes on the loop of whoever changed it; the role's mark belongs to the role's own loop.
+        if (_loop.Shards is { } shards && shards.Current != shards.ShardOf(s))
+            _loop.PostRuntimeOn(s, () => { QueueFriendRecheck(s); return Task.CompletedTask; }, "achievement friends");
+        else QueueFriendRecheck(s);
+    }
+
+    private void QueueFriendRecheck(GameSession s)
+    {
+        if (!Ready(s) || !FriendsPosted.TrySet(s)) return;
         _loop.PostOwned(s, async () =>
         {
-            _friendQueued.Remove(s);
+            FriendsPosted.Clear(s);
             if (!Ready(s)) return;
             using var gate = await LockAsync(s);
             if (!Ready(s)) return;
             var next = s.Activities.Achievements!.Clone();
             if (await EvaluateFriendsAsync(s, next, NowMs)) await CommitProgressAsync(s, next);
-        }, "achievement friends", discarded: () => _friendQueued.Remove(s));
+        }, "achievement friends", discarded: () => FriendsPosted.Clear(s));
     }
 
     /// <summary>106007 for <paramref name="count"/> more deliveries of <paramref name="task"/> (TaskService.QuestDelivered,
@@ -716,10 +723,10 @@ public sealed partial class AchievementService : IGameTicker
 
     private void QueueLoginDay(GameSession s)
     {
-        if (!Ready(s) || !_recheckQueued.Add(s)) return;
+        if (!Ready(s) || !RecheckPosted.TrySet(s)) return;
         _loop.PostOwned(s, async () =>
         {
-            _recheckQueued.Remove(s);
+            RecheckPosted.Clear(s);
             if (!Ready(s)) return;
             using var gate = await LockAsync(s);
             if (!Ready(s)) return;
@@ -738,34 +745,28 @@ public sealed partial class AchievementService : IGameTicker
             if (!Ready(s)) return;
             EvaluateSnapshots(s, next, now);
             await CommitProgressAsync(s, next);
-        }, "achievement day", discarded: () => _recheckQueued.Remove(s));
+        }, "achievement day", discarded: () => RecheckPosted.Clear(s));
     }
 
     /// <summary>
     /// Every 250 ms the hook-marked roles and one twentieth of all roles (every role once per 5 s) are probed: a role past
     /// a 05:00 boundary counts its login day; otherwise a read-only probe posts a re-read only when owned state improved.
     /// The sweep also catches sources without a hook (wardrobe and mount unlocks, pet hatching, Soul Echo slots, talent
-    /// plans, a guild view changed while offline).
+    /// plans, a guild view changed while offline). Each loop probes its own roles.
     /// </summary>
-    public void Tick(GameTime time)
+    public TimeSpan Interval => ProbeEvery;
+
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
+
+    public void Tick(GameTime time, ShardView shard)
     {
-        if (time.Now - _lastTick < ProbeEvery) return;
-        _lastTick = time.Now;
-        var all = _sessions.Players();
-        var probe = new HashSet<GameSession>(_dirty);
-        _dirty.Clear();
-        if (all.Count > 0)
-        {
-            int slice = (all.Count + SweepSlices - 1) / SweepSlices;
-            for (int i = 0; i < slice; i++) probe.Add(all[(_sweepIndex + i) % all.Count]);
-            _sweepIndex = (_sweepIndex + slice) % all.Count;
-        }
+        var probe = _probe.Take(shard);
         if (probe.Count == 0) return;
         long day = DayBoundary();
         foreach (var s in probe)
         {
-            if (!Ready(s) || _recheckQueued.Contains(s)) continue;
-            if (s.Handoff != null) { _dirty.Add(s); continue; }
+            if (!Ready(s) || RecheckPosted.IsSet(s)) continue;
+            if (s.Handoff != null) { _probe.Again(shard, s); continue; }
             if (s.Activities.AchievementRuntime!.LastLoginDay < day) QueueLoginDay(s);
             else if (SnapshotImproves(s)) PostRecheck(s);
         }
