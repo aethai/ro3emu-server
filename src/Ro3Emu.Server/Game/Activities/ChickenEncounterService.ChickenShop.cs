@@ -112,7 +112,7 @@ public sealed partial class ChickenEncounterService
         if (Chicken(session) is (var match, var run, var me))
             await RunMatchTransitionAsync(match, "chicken shop", () =>
             {
-                if (ShopInReach(run, session, req.NpcGuid) is { Goods.Count: > 0 } shop)
+                if (_chicken.Live(session, run) && ShopInReach(run, session, req.NpcGuid) is { Goods.Count: > 0 } shop)
                 {
                     resp = new GetDungeonShopResp();
                     foreach (var (id, row) in shop.Goods) resp.CommodityInfo[id] = GoodsInfo(shop, me, id, row);

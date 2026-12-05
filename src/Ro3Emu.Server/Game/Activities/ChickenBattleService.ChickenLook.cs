@@ -86,8 +86,8 @@ public sealed partial class ChickenBattleService
         if (Chicken(session) is (var match, var run, var me))
             await RunMatchTransitionAsync(match, "chicken emoji", async () =>
             {
+                if (!Live(session, run) || me.State != RoundRoleStatus.InWar || session.Dead) { result = ErrorCodes.FeatureUnavailable; return; }
                 if (emojiId == 0 || !onWheel(emojiId)) return;
-                if (me.State != RoundRoleStatus.InWar || session.Dead) { result = ErrorCodes.FeatureUnavailable; return; }
                 long now = NowMs() / 1000, bubble = (Data.Config.PublicParams.Of(_data).BubbleTime ?? 0) is var b and > 0 ? b : DefaultBubbleSeconds;
                 if (now < me.EmojiAtSec + bubble) { result = ErrTooFrequent; return; }
                 me.EmojiAtSec = now;
@@ -116,7 +116,7 @@ public sealed partial class ChickenBattleService
         if (id is CustomShopSign or CustomAdventureSign or CustomAmbulanceSign && Chicken(session) is (var match, var run, var me))
             await RunMatchTransitionAsync(match, "chicken panel", async () =>
             {
-                if (match.Settled || req.IsOpen && (me.State != RoundRoleStatus.InWar || session.Dead)) return;
+                if (!Live(session, run) || req.IsOpen && (me.State != RoundRoleStatus.InWar || session.Dead)) return;
                 await SetMatchCustomAsync(match, session, LongCustom(id, req.IsOpen ? 1 : 0));
             });
         await session.SendGameAsync(OpenPanel, new ChickenOpenPanelResp { Req = req });

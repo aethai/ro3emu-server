@@ -306,8 +306,9 @@ public sealed partial class DungeonMatchService : IGameTicker
             Result = error, MatchEntryId = req.MatchEntryId,
             PlayerId = s.Role?.Id ?? 0, RemindedPlayerId = req.RemindedPlayerId
         });
-        if (expired) { await ExpireAsync(match!); return; }
-        if (error == 0) await SendQuietAsync(target!, ReminderNotify,
+        // An expired check is closed by its deadline timer and the tick (both on the realm), not by this role-admitted
+        // request: closing it changes every member. The target may have switched roles while the reply was sent.
+        if (error == 0 && !match!.Closed && target!.Role?.Id == req.RemindedPlayerId) await SendQuietAsync(target, ReminderNotify,
             new MatchReadyReminderNotify { MatchEntryId = req.MatchEntryId, ReminderPlayerId = s.Role!.Id });
     }
 

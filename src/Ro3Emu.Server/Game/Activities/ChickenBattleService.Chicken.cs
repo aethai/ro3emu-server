@@ -77,6 +77,10 @@ public sealed partial class ChickenBattleService
             && match.Room is { Closed: false } room && session.InstanceId == room.Id
             && run.Players.TryGetValue(session, out var me) ? (match, run, me) : null;
 
+    /// <summary>The player's own requests are admitted economically: one checks Chicken before it waits for the match's
+    /// keys, and the match may settle (or the player leave it) meanwhile. Inside the scope it is still this run.</summary>
+    internal bool Live(GameSession session, ChickenRun run) => ReferenceEquals(Chicken(session)?.Run, run);
+
     private IEnumerable<GameSession> Team(Match match, int faction) =>
         match.Players.Where(p => match.Faction[p] == faction);
 
@@ -145,7 +149,7 @@ public sealed partial class ChickenBattleService
         if (Chicken(session) is (var match, var run, var me))
             await RunMatchTransitionAsync(match, "chicken career", async () =>
             {
-                if (match.Settled || run.Stage != StageChooseCareer) { result = ErrorCodes.FeatureUnavailable; return; }
+                if (!Live(session, run) || run.Stage != StageChooseCareer) { result = ErrorCodes.FeatureUnavailable; return; }
                 if (CareerRow(req.Career) == null) return;
                 me.Career = req.Career;
                 result = 0;
@@ -164,7 +168,7 @@ public sealed partial class ChickenBattleService
         if (Chicken(session) is (var match, var run, var me))
             await RunMatchTransitionAsync(match, "chicken landing", async () =>
             {
-                if (match.Settled || run.Stage != StageChoosePos) { result = ErrorCodes.FeatureUnavailable; return; }
+                if (!Live(session, run) || run.Stage != StageChoosePos) { result = ErrorCodes.FeatureUnavailable; return; }
                 if (req.PositionX is < MapMin or > MapMax || req.PositionY is < MapMin or > MapMax
                     || req.PositionX == UnchosenX && req.PositionY == UnchosenZ) return;
                 me.LandX = req.PositionX; me.LandZ = req.PositionY; me.LandChosen = true; me.PickOrder = ++run.PickOrder;

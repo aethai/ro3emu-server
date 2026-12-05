@@ -126,26 +126,28 @@ public sealed class ActivitiesMessages(
                 await dungeonMatches.ReadyAsync(session, matchReady);
             else await timedBattles.ReadyAsync(session, matchReady);
         });
-        routes.Map<MatchReadyReminderReq>(DungeonMatchService.Reminder, "dungeonMatches", RouteAdmission.Default, dungeonMatches.RemindAsync);
+        routes.Map<MatchReadyReminderReq>(DungeonMatchService.Reminder, "dungeonMatches", RouteAdmission.Role, dungeonMatches.RemindAsync);
         routes.Map<DragonIslandClaimRankRewardReq>(TimedBattleService.DragonClaim, "timedBattles", RouteAdmission.Default, timedBattles.ClaimDragonAsync);
-        routes.Map<SelectRoleCareerReq>(TimedBattleService.SelectCareer, "timedBattles", RouteAdmission.Default, timedBattles.SelectCareerAsync);
-        routes.Map<SelectRolePositionReq>(TimedBattleService.SelectPosition, "timedBattles", RouteAdmission.Default, timedBattles.SelectPositionAsync);
-        routes.Map<InsertChickenItemReq>(TimedBattleService.InsertItem, "timedBattles", RouteAdmission.Default, timedBattles.InsertAsync);
-        routes.Map<UseChickenItemReq>(TimedBattleService.UseItem, "timedBattles", RouteAdmission.Default, timedBattles.UseAsync);
-        routes.Map<DiscardChickenItemReq>(TimedBattleService.DiscardItem, "timedBattles", RouteAdmission.Default, timedBattles.DiscardAsync);
-        routes.Map<PickUpChickenItemReq>(TimedBattleService.PickupItem, "timedBattles", RouteAdmission.Default, timedBattles.PickupAsync);
-        routes.Map<PickUpAllChickenItemReq>(TimedBattleService.PickupAll, "timedBattles", RouteAdmission.Default, timedBattles.PickupAllAsync);
-        routes.Map(TimedBattleService.ForceDead, "timedBattles", RouteAdmission.Default, timedBattles.ForceDeadAsync);
-        routes.Map(TimedBattleService.StartRevive, "timedBattles", RouteAdmission.Default, timedBattles.StartReviveAsync);
-        routes.Map<ChickenRelifeReq>(TimedBattleService.Relife, "timedBattles", RouteAdmission.Default, timedBattles.RelifeAsync);
-        routes.Map<ChickenRelifeOtherReq>(TimedBattleService.RelifeOther, "timedBattles", RouteAdmission.Default, timedBattles.RelifeOtherAsync);
-        routes.Map<ChickenItemUpgradeReq>(TimedBattleService.ItemUpgrade, "timedBattles", RouteAdmission.Default, timedBattles.UpgradeAsync);
-        routes.Map(TimedBattleService.ItemUpgradeAll, "timedBattles", RouteAdmission.Default, timedBattles.UpgradeAllAsync);
-        routes.Map<AdventureEventSelectReq>(TimedBattleService.AdventureSelect, "timedBattles", RouteAdmission.Default, timedBattles.SelectAdventureAsync);
-        routes.Map<AdventureRefreshReq>(TimedBattleService.AdventureRefresh, "timedBattles", RouteAdmission.Default, timedBattles.RefreshAdventureAsync);
-        routes.Map<SelectFollowReq>(TimedBattleService.SelectFollow, "timedBattles", RouteAdmission.Default, timedBattles.SelectFollowAsync);
-        routes.Map<ChickenChangeWatchPlayerReq>(TimedBattleService.ChangeWatch, "timedBattles", RouteAdmission.Default, timedBattles.ChangeWatchAsync);
-        routes.Map<ChickenOpenPanelReq>(TimedBattleService.OpenPanel, "timedBattles", RouteAdmission.Default, timedBattles.OpenPanelAsync);
+        // The Survivor match requests reserve the match and its participants themselves (RunMatchTransitionAsync) and
+        // re-check inside that the match is still live (ChickenBattleService.Live); nothing here leaves the scene.
+        routes.Map<SelectRoleCareerReq>(TimedBattleService.SelectCareer, "timedBattles", RouteAdmission.Economic, timedBattles.SelectCareerAsync);
+        routes.Map<SelectRolePositionReq>(TimedBattleService.SelectPosition, "timedBattles", RouteAdmission.Economic, timedBattles.SelectPositionAsync);
+        routes.Map<InsertChickenItemReq>(TimedBattleService.InsertItem, "timedBattles", RouteAdmission.Economic, timedBattles.InsertAsync);
+        routes.Map<UseChickenItemReq>(TimedBattleService.UseItem, "timedBattles", RouteAdmission.Economic, timedBattles.UseAsync);
+        routes.Map<DiscardChickenItemReq>(TimedBattleService.DiscardItem, "timedBattles", RouteAdmission.Economic, timedBattles.DiscardAsync);
+        routes.Map<PickUpChickenItemReq>(TimedBattleService.PickupItem, "timedBattles", RouteAdmission.Economic, timedBattles.PickupAsync);
+        routes.Map<PickUpAllChickenItemReq>(TimedBattleService.PickupAll, "timedBattles", RouteAdmission.Economic, timedBattles.PickupAllAsync);
+        routes.Map(TimedBattleService.ForceDead, "timedBattles", RouteAdmission.Economic, timedBattles.ForceDeadAsync);
+        routes.Map(TimedBattleService.StartRevive, "timedBattles", RouteAdmission.Economic, timedBattles.StartReviveAsync);
+        routes.Map<ChickenRelifeReq>(TimedBattleService.Relife, "timedBattles", RouteAdmission.Economic, timedBattles.RelifeAsync);
+        routes.Map<ChickenRelifeOtherReq>(TimedBattleService.RelifeOther, "timedBattles", RouteAdmission.Economic, timedBattles.RelifeOtherAsync);
+        routes.Map<ChickenItemUpgradeReq>(TimedBattleService.ItemUpgrade, "timedBattles", RouteAdmission.Economic, timedBattles.UpgradeAsync);
+        routes.Map(TimedBattleService.ItemUpgradeAll, "timedBattles", RouteAdmission.Economic, timedBattles.UpgradeAllAsync);
+        routes.Map<AdventureEventSelectReq>(TimedBattleService.AdventureSelect, "timedBattles", RouteAdmission.Economic, timedBattles.SelectAdventureAsync);
+        routes.Map<AdventureRefreshReq>(TimedBattleService.AdventureRefresh, "timedBattles", RouteAdmission.Economic, timedBattles.RefreshAdventureAsync);
+        routes.Map<SelectFollowReq>(TimedBattleService.SelectFollow, "timedBattles", RouteAdmission.Economic, timedBattles.SelectFollowAsync);
+        routes.Map<ChickenChangeWatchPlayerReq>(TimedBattleService.ChangeWatch, "timedBattles", RouteAdmission.Economic, timedBattles.ChangeWatchAsync);
+        routes.Map<ChickenOpenPanelReq>(TimedBattleService.OpenPanel, "timedBattles", RouteAdmission.Economic, timedBattles.OpenPanelAsync);
         routes.Map<HiddenTreasureRoundInfoReq>(TimedBattleService.OnePieceInfo, "timedBattles", RouteAdmission.Default, timedBattles.OnePieceInfoAsync);
     }
 

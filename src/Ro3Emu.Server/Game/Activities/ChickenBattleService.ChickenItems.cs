@@ -123,9 +123,10 @@ public sealed partial class ChickenBattleService
         return true;
     }
 
-    /// <summary>In the battle stage and alive (the client refuses the same while dead, LC_DunGeon_Chicken.lua:2930-3255).</summary>
-    internal static int CanAct(ChickenRun run, ChickenPlayer me, GameSession session) =>
-        run.Stage != StageStartGame ? ErrorCodes.FeatureUnavailable
+    /// <summary>In the battle stage and alive (the client refuses the same while dead, LC_DunGeon_Chicken.lua:2930-3255),
+    /// and still in this live match (Live).</summary>
+    internal int CanAct(ChickenRun run, ChickenPlayer me, GameSession session) =>
+        !Live(session, run) || run.Stage != StageStartGame ? ErrorCodes.FeatureUnavailable
         : session.Dead || me.State != RoundRoleStatus.InWar ? ErrorCodes.UseWhileDead : 0;
 
     private ChickenChestUnit? ChestInReach(ChickenRun run, GameSession session, long uid, out int error)

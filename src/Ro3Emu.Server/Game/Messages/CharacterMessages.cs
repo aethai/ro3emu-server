@@ -94,7 +94,7 @@ public sealed class CharacterMessages(
         routes.Map<EmojiInviteRefuseReq>(EmojiService.Refuse, "emoji", RouteAdmission.Role, emoji.RefuseAsync);
         // The Survivor emote wheel (43304 edits it, 83304 plays one of it in the match).
         routes.Map<DungeonEmojiInstallReq>(EmojiService.DungeonEmojiInstall, "emoji", RouteAdmission.Role, emoji.InstallDungeonEmojiAsync);
-        routes.Map<DungeonModuleEmojiPlayReq>(TimedBattleService.EmojiPlay, "timedBattles", RouteAdmission.Default,
+        routes.Map<DungeonModuleEmojiPlayReq>(TimedBattleService.EmojiPlay, "timedBattles", RouteAdmission.Economic,
             (session, req) => timedBattles.PlayEmojiAsync(session, req.EmojiId,
                 id => emoji.Wheel(session).Contains(id) && emoji.WheelEmoji(session, id)));
         // Achievements / Trophy (AchievementService). 76004 share has no client sender: unrouted.
