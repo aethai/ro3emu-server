@@ -21,8 +21,9 @@ public sealed partial class WarMachineService
     private long _vehicleBuffGuid = (1L << 56) | (1L << 54);
     private readonly ConcurrentDictionary<long, (VehicleUnit Unit, InstanceService.Room Room)> _vehicles = new();
     internal ConcurrentDictionary<long, (VehicleUnit Unit, InstanceService.Room Room)> Vehicles => _vehicles;
+    private static readonly SessionSlot<VehicleSeats.Rider> VehicleRiderSlot = new(clearOnRoleReset: false);
     private VehicleSeats? _vehicleSeats;
-    private VehicleSeats VehicleRiders => _vehicleSeats ??= new VehicleSeats(_data, _world, Send);
+    private VehicleSeats VehicleRiders => _vehicleSeats ??= new VehicleSeats(_data, _world, VehicleRiderSlot, Send);
 
     /// <summary>
     /// GuildService.WarMachines: the vehicle NPC beside its owner (inferred: 2 m in front, as GVG_S0_BuildMecha is a
@@ -130,6 +131,15 @@ public sealed partial class WarMachineService
     private Task GetOffAsync(GameSession s, bool interrupt) => VehicleRiders.GetOffAsync(s, interrupt);
 
     private Task VehicleLeavingAsync(GameSession s) => GetOffAsync(s, interrupt: true);
+
+    /// <summary>A role that leaves the game (disconnect, character select) lets go of its cannon, seat and platform as a
+    /// scene change does: SceneService.Leaving does not run on leave (leave step LeaveWarMachines).</summary>
+    internal async Task LeaveRoleAsync(GameSession s)
+    {
+        await CannonLeavingAsync(s);
+        await VehicleLeavingAsync(s);
+        await PlatformLeavingAsync(s);
+    }
 
     private Task VehicleDiedAsync(GameSession s) => GetOffAsync(s, interrupt: true);
 

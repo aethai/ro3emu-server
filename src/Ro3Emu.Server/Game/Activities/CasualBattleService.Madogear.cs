@@ -23,8 +23,10 @@ public sealed partial class CasualBattleService
     private const long MadogearUidBase = (1L << 53) | (1L << 52);
     private long _madogearSerial;
     private long _madogearBuffGuid = (1L << 56) | (1L << 53);
+    private static readonly SessionSlot<VehicleSeats.Rider> MadogearRiderSlot = new(clearOnRoleReset: false);
     private VehicleSeats? _madogearSeats;
-    private VehicleSeats MadogearRiders => _madogearSeats ??= new VehicleSeats(_data, _world, (s, id, msg) => s.SendGameAsync(id, msg));
+    private VehicleSeats MadogearRiders => _madogearSeats ??=
+        new VehicleSeats(_data, _world, MadogearRiderSlot, (s, id, msg) => s.SendGameAsync(id, msg));
 
     /// <summary>A Madogear of a camp; its health shows as a monster's.</summary>
     internal sealed class MadogearUnit : SeatedVehicle

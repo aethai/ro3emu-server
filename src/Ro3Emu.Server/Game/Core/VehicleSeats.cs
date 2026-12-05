@@ -83,9 +83,11 @@ internal abstract class SeatedVehicle : MonsterUnit
 /// and left through the seat's _iExitNpcAction (4900025, the QuitStatus of LC_VehicleServer). Who sits where travels as
 /// AOI carry info (LC_VehicleHelper.ProcessVehicle): the passenger's be_carried {vehicle id, slot, carry_type = the
 /// seat's enum_PassengerType} and the vehicle's all/add/remove_carries; the driver then controls the vehicle
-/// (LC_PassengerComponent: ChangeControlUnit), so its 31082 walks are the vehicle's positions.
+/// (LC_PassengerComponent: ChangeControlUnit), so its 31082 walks are the vehicle's positions. Each owner passes its
+/// own static slot for its riders (two games, two tables), kept through role reset: getting off cleans the seat.
 /// </summary>
-internal sealed class VehicleSeats(GameData data, World world, Func<GameSession, uint, IMessage, Task> send)
+internal sealed class VehicleSeats(GameData data, World world, SessionSlot<VehicleSeats.Rider> riders,
+    Func<GameSession, uint, IMessage, Task> send)
 {
     public const int StatusType = 3;
     /// <summary>LC_ConditionDefine: VehicleHasEmptySeat, CheckTakeOnVehicleSeat, InStatus; LC_CommonCondition.CheckCamp.</summary>
@@ -94,7 +96,7 @@ internal sealed class VehicleSeats(GameData data, World world, Func<GameSession,
 
     public sealed record Rider(SeatedVehicle Unit, int Seat, long Interaction);
 
-    private readonly Dictionary<GameSession, Rider> _riders = [];
+    private readonly SessionMap<Rider> _riders = new(riders);
 
     public bool Riding(GameSession s) => _riders.ContainsKey(s);
 
@@ -181,11 +183,12 @@ internal sealed class VehicleSeats(GameData data, World world, Func<GameSession,
     public async Task BoardAsync(GameSession s, SeatedVehicle unit, int seat, long interaction)
     {
         unit.Seats[seat] = s;
-        _riders[s] = new Rider(unit, seat, interaction);
+        var rider = new Rider(unit, seat, interaction);
+        _riders[s] = rider;
         var carry = unit.Carry(seat);
         var change = CarryChange(s, unit.Carrier(seat), unit, new AoICarryInfo { AddCarries = { carry } });
         foreach (var viewer in CarryAudience(s, unit)) await send(viewer, WorldCoreService.AoiInfo, change);
-        await StateAsync(s, _riders[s], interrupt: false);
+        await StateAsync(s, rider, interrupt: false);
         if (VehicleSeatConfig.Get(data, unit.SeatRows[seat]) is { } row)
             await send(s, WorldInteractionService.Change3C, new Change3CNtf { CfgId = (int)row.Change3C });
     }

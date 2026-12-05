@@ -143,11 +143,13 @@ public static class RoleLifecycleOrder
     public const int LeaveCombat = 20;
     public const int LeaveEmoji = 25;
     public const int LeaveInteraction = 30;
+    public const int LeaveMadogear = 35; // Mock Battle's Madogear seat
     public const int LeaveGathering = 40;
     public const int LeaveLifeJob = 50;
     public const int LeaveFriends = 60;
     public const int LeavePosition = 70;
     public const int LeaveSettings = 80;
+    public const int LeaveWarMachines = 85; // cannon, war vehicle seat and summon platform
     public const int LeaveTerritory = 90;
     public const int LeaveWildAfk = 100;
     public const int LeaveDailyBoundary = 110;

@@ -297,6 +297,26 @@ public sealed partial class SiegeTests
     }
 
     [ClientDataFact]
+    public async Task ADriverWhoLogsOutLeavesTheSeatFree()
+    {
+        var (attack, defense) = await SeededSiege("U7");
+        await using var __ = defense;
+        var run = Run(attack);
+        var steel = run.Objects[301];
+        await OnLoop(() => Service<SceneService>().TeleportInMapAsync(Session(attack), new MapPoint(steel.X + 1, steel.Y, steel.Z, 0)));
+        await attack.SendGameAsync(GuildService.ToolAssign, new GuildWartimeToolBelongOperReq
+        { ToolType = WartimeToolType.Vehicle, BagIndex = 1, RoleGuildId = Session(attack).Role!.Id });
+        Assert.Equal(0, (await Next(attack, GuildService.ToolAssign, GuildWartimeToolBelongOperRsp.Parser)).Result);
+        Assert.Equal(0, await Interact(attack, (ulong)steel.Uid, 4900022));
+        var vehicle = (SeatedVehicle)steel;
+        await Until(() => vehicle.Seats.Any(x => x != null));
+
+        // Logging out runs no scene change: the war machines' leave step gets the driver off.
+        await attack.DisposeAsync();
+        await Until(() => vehicle.Seats.All(x => x == null));
+    }
+
+    [ClientDataFact]
     public async Task TheTestAidEndsPrepareAndListsTheUnits()
     {
         var (attack, defense) = await SeededSiege("U7");

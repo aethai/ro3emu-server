@@ -509,6 +509,8 @@ public sealed partial class CasualBattleService : IRoleLifecycle
         builder.OnLogin(RoleLifecycleOrder.LoginCasualBattles, "CasualBattleService.Login", LoginAsync);
         builder.OnLoginKeys(RoleLifecycleOrder.LoginKeysCasual, "CasualBattleService.LoginKeys", LoginKeysAsync);
         builder.OnMove(RoleLifecycleOrder.MoveCasualMadogear, "CasualBattleService.MadogearMoved", MadogearMovedAsync);
+        builder.OnLeave(RoleLifecycleOrder.LeaveMadogear, "madogear", "CasualBattleService.MadogearLeave",
+            s => MadogearRiders.GetOffAsync(s, interrupt: true), kind: LeaveStepKind.Optional);
     }
 }
 
@@ -600,6 +602,8 @@ public sealed partial class TerritoryWarsService : IRoleLifecycle
         builder.OnLoginKeys(RoleLifecycleOrder.LoginKeysTerritory, "TerritoryWarsService.LoginKeys", _ => LoginKeys());
         builder.OnMove(RoleLifecycleOrder.MoveTerritoryVehicle, "TerritoryWarsService.VehicleMoved", VehicleMovedAsync);
         builder.OnMove(RoleLifecycleOrder.MoveTerritoryPlatform, "TerritoryWarsService.PlatformMoved", PlatformMovedAsync);
+        builder.OnLeave(RoleLifecycleOrder.LeaveWarMachines, "war machines", "WarMachineService.LeaveRole",
+            s => Machines.LeaveRoleAsync(s), kind: LeaveStepKind.Optional);
         builder.OnLeave(RoleLifecycleOrder.LeaveTerritory, "territory", "TerritoryWarsService.Disconnect", DisconnectAsync);
     }
 }
