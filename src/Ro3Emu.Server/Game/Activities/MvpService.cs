@@ -336,7 +336,7 @@ public sealed partial class MvpService : IGameTicker
             foreach (var deadline in due)
             {
                 st.Pending++;
-                _loop.TrackRuntimeDetached("MVP deadline", () => RunDeadlineAsync(st, deadline.Work));
+                _loop.TrackRuntimeDetached(st.Runtime.WorldScene, "MVP deadline", () => RunDeadlineAsync(st, deadline.Work));
             }
         }
         _sinceCheck += time.Delta;
@@ -345,17 +345,17 @@ public sealed partial class MvpService : IGameTicker
         long now = _loop.NowMs;
         foreach (var (monster, prepared) in _preparedKills.ToArray())
             if (monster.Dead && !prepared.State.Retired && !prepared.Finalizing)
-                _loop.TrackRuntimeDetached("MVP finalize committed death", () => FinalizePreparedAsync(monster));
+                _loop.TrackRuntimeDetached(monster.WorldScene, "MVP finalize committed death", () => FinalizePreparedAsync(monster));
         foreach (var (monster, unknown) in _unknownKills.ToArray())
             if (!unknown.Resolving && !unknown.State.Retired)
             {
                 unknown.Resolving = true;
-                _loop.TrackRuntimeDetached("MVP resolve uncertain death", () => ResolveUnknownDeathAsync(monster, unknown));
+                _loop.TrackRuntimeDetached(monster.WorldScene, "MVP resolve uncertain death", () => ResolveUnknownDeathAsync(monster, unknown));
             }
         foreach (var st in States().Values.Concat(_lineStates.Values.SelectMany(v => v.Values)))
         {
             if (st.Retired) continue;
-            if (st.Phase == MVP_STATE.Born && st.Unit == null && !st.Spawning) _loop.TrackRuntimeDetached("MVP spawn", () => SpawnAsync(st));
+            if (st.Phase == MVP_STATE.Born && st.Unit == null && !st.Spawning) _loop.TrackRuntimeDetached(st.Runtime.WorldScene, "MVP spawn", () => SpawnAsync(st));
             else if (st.Phase == MVP_STATE.Born && st.Unit is { Dead: false, Hp: > 0 } boss
                 && !_preparedKills.ContainsKey(boss) && !_unknownKills.ContainsKey(boss)) TickBossSkills(st, boss, now);
             else if (st.Phase == MVP_STATE.Reborn)
@@ -372,7 +372,7 @@ public sealed partial class MvpService : IGameTicker
                 if (now >= respawn && !st.Transitioning && st.Unit is not { Dead: false })
                 {
                     st.Transitioning = true;
-                    _loop.TrackRuntimeDetached("MVP respawn", async () =>
+                    _loop.TrackRuntimeDetached(st.Runtime.WorldScene, "MVP respawn", async () =>
                     {
                         try { await SaveStateAsync(st, MVP_STATE.Born, _loop.NowMs, onlyIfReborn: true); }
                         finally { st.Transitioning = false; }

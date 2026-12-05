@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Ro3Emu.Server;
+using Ro3Emu.Server.Diagnostics;
 using Ro3Emu.Server.Game;
 
 namespace Ro3Emu.Tests;
@@ -114,6 +115,54 @@ public sealed class LoopShardsTests
         shards.TouchMap(20, "t");
     }
 
+    private readonly TaskCompletionSource<int> _posted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<int> _scheduled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private LoopShards? _shards;
+
+    private Task PostedOnSession() { _posted.SetResult(_shards?.Current ?? -1); return Task.CompletedTask; }
+    private Task ScheduledOnMap() { _scheduled.SetResult(_shards?.Current ?? -1); return Task.CompletedTask; }
+
+    [Fact]
+    public async Task SessionAndMapWorkRunsOnItsOwnersLoopUnderTheCallersName()
+    {
+        using var metrics = new ServerMetrics(observeRuntime: false);
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance, metrics);
+        var shards = _shards = Shards(loop, 2);
+        await loop.StartAsync(default);
+        var session = new GameSession(null!, null!)
+        {
+            Role = new Ro3Emu.Server.Accounts.Role(7, "a7", 1, "role7", 1, 1000, 1, 1, 0, 0, 10100, 0, 0, 0, 0),
+            SceneEntry = 10100,
+        };
+        int own = shards.ShardOf(session), map = shards.ShardOf(30);
+        Assert.NotEqual(own, map);
+        int trackedOnSession = -1, trackedOnMap = -1;
+        await loop.InvokeAsync(() => shards.RunAsync(map, () =>
+        {
+            // Each is queued from the other loop: it runs where its session or map is, not where it was queued.
+            loop.PostRuntimeOn(session, PostedOnSession);
+            loop.TrackRuntimeDetached(session, "t", () => { trackedOnSession = shards.Current; return Task.CompletedTask; });
+            return shards.RunAsync(own, () =>
+            {
+                loop.ScheduleRuntime(30, TimeSpan.Zero, ScheduledOnMap);
+                loop.TrackRuntimeDetached(30, "t", () => { trackedOnMap = shards.Current; return Task.CompletedTask; });
+                return Task.CompletedTask;
+            });
+        }));
+        Assert.Equal(own, await _posted.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(map, await _scheduled.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal((own, map), (trackedOnSession, trackedOnMap));
+
+        await loop.InvokeAsync(() => Task.CompletedTask); // the items before it are recorded once this one runs
+        var names = JsonSerializer.SerializeToElement(metrics.Snapshot(), JsonSerializerOptions.Web).GetProperty("loop").GetProperty("itemWork")
+            .EnumerateObject().Select(x => x.Name).ToList();
+        // Named through the loop's and the shards' own wrappers for the caller's work.
+        Assert.Contains("LoopShardsTests." + nameof(PostedOnSession), names);
+        Assert.Contains("LoopShardsTests." + nameof(ScheduledOnMap), names);
+        Assert.DoesNotContain(names, n => n.StartsWith("GameLoop", StringComparison.Ordinal) || n.StartsWith("LoopShards.", StringComparison.Ordinal));
+        await loop.StopAsync(default); // the loop thread is done before the metrics it writes are disposed
+    }
+
     [Fact]
     public async Task ARunningServerCountsWithoutChangingWhatPlayersSee()
     {
@@ -127,6 +176,15 @@ public sealed class LoopShardsTests
         var snapshot = await http.GetFromJsonAsync<JsonElement>("/ro3emu/metrics/shards");
         Assert.True(snapshot.GetProperty("enabled").GetBoolean());
         Assert.True(snapshot.GetProperty("touches").GetInt64() > 0);
+        // Role work queued from the world loop (a service ticker's post) runs on the loop of the session's map.
+        var session = server.Session(alice);
+        var shards = server.Service<LoopShards>();
+        var ran = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await server.OnLoopAsync(() => server.Loop.PostOwned(session, () => { ran.SetResult(shards.Current); return Task.CompletedTask; }));
+        int expected = await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(session)));
+        Assert.NotEqual(LoopShards.World, expected);
+        Assert.Equal(expected, await ran.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+
         (await http.PostAsync("/ro3emu/metrics/reset", null)).EnsureSuccessStatusCode();
         Assert.Equal(0, (await http.GetFromJsonAsync<JsonElement>("/ro3emu/metrics/shards")).GetProperty("touches").GetInt64());
     }

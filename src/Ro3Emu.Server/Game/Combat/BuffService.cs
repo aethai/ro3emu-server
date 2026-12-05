@@ -675,7 +675,7 @@ public sealed partial class BuffService : IGameTicker
             {
                 // A unit's buff lives only in memory (RemoveUnitBuffAsync writes nothing): no role or realm reservation.
                 if (_unitOwners.GetValueOrDefault(uid) is { } unit)
-                    ExpireOnce(buff, "unit buff expiration", () => RemoveUnitBuffAsync(unit, buff), runtime: true);
+                    ExpireOnce(buff, "unit buff expiration", () => RemoveUnitBuffAsync(unit, buff), runtime: true, map: unit.WorldScene);
                 else list.Remove(buff);
             }
             if (list.Count == 0) ForgetUnit(uid);
@@ -693,7 +693,7 @@ public sealed partial class BuffService : IGameTicker
     /// <param name="runtime">Run without reservation keys (an in-memory unit buff); otherwise realm-wide.</param>
     /// <param name="owner">A role's own buff: its removal runs as that role's job, as the client's own 31332 removal
     /// does. As a realm job every expiry stopped the whole loop (#484: 7 334 holds in 2.5 h with six players).</param>
-    private void ExpireOnce(ActiveBuff buff, string name, Func<Task> remove, bool runtime = false, GameSession? owner = null)
+    private void ExpireOnce(ActiveBuff buff, string name, Func<Task> remove, bool runtime = false, GameSession? owner = null, long map = 0)
     {
         long now = _loop.NowMs;
         // A loop at its work limit drops the job without running it, so one that never finished is queued again.
@@ -705,7 +705,7 @@ public sealed partial class BuffService : IGameTicker
             finally { _expiring.Remove(buff.Guid); }
         };
         if (owner != null) _loop.PostOwned(owner, work, name, () => _expiring.Remove(buff.Guid));
-        else if (runtime) _loop.TrackRuntimeDetached(name, work);
+        else if (runtime) _loop.TrackRuntimeDetached(map, name, work);
         else _loop.TrackLegacyDetached(name, work);
     }
 

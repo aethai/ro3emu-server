@@ -905,7 +905,7 @@ public sealed partial class WildAfkService : IGameTicker
             bool CurrentTick() => ReferenceEquals(s.Role, role) && ReferenceEquals(s.Activities.WildAfk, state) &&
                 ReferenceEquals(s.Attachment, attachment) &&
                 (_loop.Owners?.IsCurrentAttachedTimer(s, owner, attachment) ?? true);
-            _loop.PostRuntime(async () =>
+            _loop.PostRuntimeOn(s, async () =>
             {
                 try
                 {

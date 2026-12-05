@@ -198,18 +198,27 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     }
 
     /// <summary>Runs work on the loop after a delay (hit moments, corpse removal, respawns). Call from the loop.</summary>
-    public void Schedule(TimeSpan delay, Func<Task> work)
+    public void Schedule(TimeSpan delay, Func<Task> work) => ScheduleCore(delay, work, bind: true);
+
+    /// <summary>
+    /// <paramref name="bind"/> keeps the queueing work's logical loop (<see cref="LoopShards.Bind"/>); work that already
+    /// picks its own loop when it runs passes false, so it is not wrapped twice.
+    /// </summary>
+    private void ScheduleCore(TimeSpan delay, Func<Task> work, bool bind)
     {
         if (Phase != GameLoopPhase.Accepting) return;
-        if (Shards != null) work = Shards.Bind(work);
+        if (bind && Shards != null) work = Shards.Bind(work);
         if (IsOnLoop || !_thread.IsAlive) _timers.Enqueue(work, (Now + delay, ++_timerSeq));
-        else Post(() => { _timers.Enqueue(work, (Now + delay, ++_timerSeq)); return Task.CompletedTask; });
+        else PostCore(() => { _timers.Enqueue(work, (Now + delay, ++_timerSeq)); return Task.CompletedTask; }, bind: false);
     }
 
     /// <summary>Queues work on the loop without waiting for it.</summary>
-    public void Post(Func<Task> work)
+    public void Post(Func<Task> work) => PostCore(work, bind: true);
+
+    /// <summary><see cref="ScheduleCore"/>'s <paramref name="bind"/> for queued work.</summary>
+    private void PostCore(Func<Task> work, bool bind)
     {
-        if (Shards != null) work = Shards.Bind(work);
+        if (bind && Shards != null) work = Shards.Bind(work);
         if (!TryAdmit("post", cleanup: false, out var permit))
             throw new InvalidOperationException("Game loop ordinary work admission is closed or full.");
         permit.Work = work;

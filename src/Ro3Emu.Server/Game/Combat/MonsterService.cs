@@ -322,23 +322,23 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
         _tickNowMs = NowMs;
         // The capture of each state lives in RunDue: a lambda over the loop variable here allocated a closure for
         // every spawn state on every tick, due or not.
-        List<SpawnState>? ready = null;
-        foreach (var state in _spawns.Values)
-            if (!state.Retired && state.Deadlines.Count > 0 && state.Deadlines.Exists(d => d.Due <= time.Now)) (ready ??= []).Add(state);
-        if (ready != null) foreach (var state in ready) RunDue(state, time.Now);
+        List<(RuntimeMapKey, SpawnState)>? ready = null;
+        foreach (var (map, state) in _spawns)
+            if (!state.Retired && state.Deadlines.Count > 0 && state.Deadlines.Exists(d => d.Due <= time.Now)) (ready ??= []).Add((map, state));
+        if (ready != null) foreach (var (map, state) in ready) RunDue(map, state, time.Now);
     }
 
     // Monster timers (deadlines, swings, target changes, speed and health broadcasts) run in runtime scopes.
     // As Realm (1484 target changes, 2009 swings in 5 min of S3 at 500 players) each waited for every reservation to
     // drain and then stopped all owned work, players' walks included. Durable consequences admit their own keys.
-    private void RunDue(SpawnState state, TimeSpan now)
+    private void RunDue(RuntimeMapKey map, SpawnState state, TimeSpan now)
     {
         var due = state.Deadlines.Where(d => d.Due <= now).ToArray();
         state.Deadlines.RemoveAll(d => d.Due <= now);
         foreach (var deadline in due)
         {
             state.Pending++;
-            _loop.TrackRuntimeDetached("monster deadline", () => RunDeadlineAsync(state, deadline.Work));
+            _loop.TrackRuntimeDetached(map.WorldScene, "monster deadline", () => RunDeadlineAsync(state, deadline.Work));
         }
     }
 
