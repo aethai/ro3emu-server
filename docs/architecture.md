@@ -44,8 +44,9 @@ DLLs `Ro3Emu.ClientHooks` and `Ro3Emu.Loc`, the `Ro3Emu.ClientTools` CLI that bu
   verify it (`EconomyLedgerReader`, `EconomySnapshotReader`). The single write path, `EconomyLedgerWrite`, is in
   `Accounts/Persistence`.
 - `Http/`: SDK login and the server list, operator endpoints (`/ro3emu/gm`), gift codes, the panel backends.
-- `Diagnostics/`: metrics (`/ro3emu/metrics`, `/ro3emu/metrics/routes`, `/ro3emu/metrics/persistence`), the loop
-  profile log.
+- `Diagnostics/`: metrics (`/ro3emu/metrics`, `/ro3emu/metrics/routes`, `/ro3emu/metrics/persistence`,
+  `/ro3emu/metrics/shards`: with `Ro3Emu:Loops:MapLoops` above 0, the work that touches a session or map another
+  logical loop would own, see `LoopShards`), the loop profile log.
 - `Micro/`: the micro gate's services: login, cluster and name selection, friends, ranks, user data, platform proxy
   (`MicroServiceRouter`, one `IMicroService` each).
 - `Voice/`: the party voice relay and its tickets. `Updates/`: the server's self-update from GitHub releases.

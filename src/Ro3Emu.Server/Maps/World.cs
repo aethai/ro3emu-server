@@ -111,6 +111,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
 
     public async Task AddUnitAsync(WorldUnit unit)
     {
+        loop.Shards?.TouchMap(unit.WorldScene, "world");
         var entered = new List<GameSession>();
         await unit.PresentationGate.WaitAsync();
         try
@@ -141,6 +142,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     /// </summary>
     public async Task ShowFromAfarAsync(WorldUnit unit)
     {
+        loop.Shards?.TouchMap(unit.WorldScene, "world");
         var entered = new List<GameSession>();
         await unit.PresentationGate.WaitAsync();
         try
@@ -165,6 +167,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
 
     public async Task RemoveUnitAsync(WorldUnit unit)
     {
+        loop.Shards?.TouchMap(unit.WorldScene, "world");
         await unit.PresentationGate.WaitAsync();
         try
         {
@@ -189,6 +192,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     /// </summary>
     public async Task MoveUnitAsync(WorldUnit unit, MovementChangeNtf movement, GameSession? except = null)
     {
+        loop.Shards?.TouchMap(unit.WorldScene, "world");
         var entered = new List<GameSession>();
         // The spatial index follows the new position at once: area hits look units up by cell (MapInstance.Near) and must
         // not miss one whose presentation is still waiting for the gate below.
@@ -313,6 +317,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     /// <summary>The session's player is now in its scene (after ENTITYSELF).</summary>
     public async Task JoinAsync(GameSession session, Func<bool>? current = null)
     {
+        TouchMap(session);
         var entered = new List<WorldUnit>();
         var hold = await HoldAsync(session, joining: true);
         try { if (current?.Invoke() != false) await JoinCoreAsync(session, entered); }
@@ -399,6 +404,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     /// <summary>Replace the deployed actor without spawning before the owner enters the world.</summary>
     public async Task SetPetAsync(GameSession owner, PetFollowerActor? next)
     {
+        TouchMap(owner);
         var hold = await HoldAsync(owner);
         try { await SetPetCoreAsync(owner, next); }
         finally { hold.Release(); }
@@ -456,6 +462,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
 
     public async Task MoveAsync(GameSession session, WalkReq walk, bool forceTeleport = false, MovementChangeNtf? movement = null)
     {
+        TouchMap(session);
         var entered = new List<WorldUnit>();
         var hold = await HoldAsync(session);
         try { await MoveCoreAsync(hold.Dispatch, session, walk, forceTeleport, movement, entered); }
@@ -546,6 +553,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
 
     public async Task TurnAsync(GameSession session, float face)
     {
+        TouchMap(session);
         var hold = await HoldAsync(session);
         try { await TurnCoreAsync(session, face); }
         finally { hold.Release(); }
@@ -571,6 +579,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     /// <summary>The player left the scene (disconnect, logout, role switch, map change).</summary>
     public async Task LeaveAsync(GameSession session, Func<bool>? current = null)
     {
+        TouchMap(session);
         var hold = await HoldAsync(session);
         try { if (current?.Invoke() != false) await LeaveCoreAsync(session); }
         finally { hold.Release(); }
@@ -754,6 +763,12 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
         TryRemoveInstance(instanceId);
     }
 
+    /// <summary>Stage E1 accounting (LoopShards): work changed the map of this player.</summary>
+    private void TouchMap(GameSession session)
+    {
+        if (loop.Shards is { } shards && session.SceneEntry != 0) shards.TouchMap(session.WorldScene, "world");
+    }
+
     public bool TryRemoveInstance(long instanceId)
     {
         if (instanceId == 0 || _scenes.TryGetValue(instanceId, out var players) && players.Count != 0) return false;
@@ -763,6 +778,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
             _maps.Remove(instanceId);
             loop.Remove(map);
         }
+        loop.Shards?.Unplace(instanceId);
         _scenes.Remove(instanceId);
         _grids.Remove(instanceId);
         ForgetDispatch(instanceId);

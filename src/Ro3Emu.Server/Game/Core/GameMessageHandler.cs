@@ -17,7 +17,13 @@ public sealed partial class GameMessageHandler(MsgCatalog catalog, IEnumerable<M
         return routes;
     }
 
-    public Task HandleAsync(GameSession session, uint msgId, ReadOnlyMemory<byte> body)
+    public Task HandleAsync(GameSession session, uint msgId, ReadOnlyMemory<byte> body) =>
+        // Stage E1 accounting (LoopShards): a request runs on the logical loop that would own its session.
+        session.Shards is { } shards
+            ? shards.RunAsync(shards.ShardOf(session), () => DispatchAsync(session, msgId, body))
+            : DispatchAsync(session, msgId, body);
+
+    private Task DispatchAsync(GameSession session, uint msgId, ReadOnlyMemory<byte> body)
     {
         if (!Routes.Accepts(session, msgId))
         {

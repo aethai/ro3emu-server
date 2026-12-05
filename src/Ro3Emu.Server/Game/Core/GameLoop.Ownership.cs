@@ -88,6 +88,17 @@ public sealed partial class GameLoop
 
     private void TickOwned(IGameTicker ticker, GameTime time)
     {
+        if (Shards != null && ticker is Maps.MapInstance map)
+        {
+            using var shard = Shards.Enter(Shards.ShardOf(map.SceneEntry));
+            TickOwnedCore(ticker, time);
+            return;
+        }
+        TickOwnedCore(ticker, time);
+    }
+
+    private void TickOwnedCore(IGameTicker ticker, GameTime time)
+    {
         if (Owners is not { } owners || ticker is Deadlines) { ticker.Tick(time); return; }
         // These families only enqueue intents here; their durable phases declare complete role/event/source keys.
         if (ticker is FestivalService or MvpService or TrainingService or PronteraDefenseService

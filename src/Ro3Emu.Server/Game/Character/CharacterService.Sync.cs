@@ -236,6 +236,7 @@ public sealed partial class CharacterService
         }
         catch { if (acquired) session.StateLock.Release(); scope?.Dispose(); throw; }
         session.StateLockOperation = scope?.Context.Operation ?? -1;
+        session.Shards?.Touch(session, "lock");
         var releaser = new Releaser(session.StateLock, scope, session);
         if (flush && session.FieldGains is { Dirty: true } gains)
         {

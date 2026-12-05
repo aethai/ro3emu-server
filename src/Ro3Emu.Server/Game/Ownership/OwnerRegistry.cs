@@ -298,6 +298,20 @@ public sealed partial class OwnerRegistry
     /// request for them borrows instead of throwing).</summary>
     internal bool CurrentCovers(params ReservationKey[] keys) =>
         Current is not { RuntimeOnly: false } parent || Reservations.Covers(parent.Operation, keys);
+    /// <summary>
+    /// Stage E1 accounting (<see cref="LoopShards"/>): a reservation of the realm or a shared entity belongs to the world
+    /// loop, one of a role to the loop of that role's session. A nested request that borrows its parent's keys counts too.
+    /// </summary>
+    private void TouchShards(ReservationKey[] keys)
+    {
+        if (_loop.Shards is not { } shards) return;
+        foreach (var key in keys)
+            if (key.Kind is ReservationKind.Realm or ReservationKind.Entity) shards.TouchWorld("reserve-world");
+            else if (key.Kind is ReservationKind.RolePart or ReservationKind.RoleLifecycle
+                && long.TryParse(key.Id, System.Globalization.CultureInfo.InvariantCulture, out long role))
+                shards.TouchRole(role, "reserve-role");
+    }
+
     public Task<LegacyOwnerScope> EnterAsync(string origin, params ReservationKey[] keys)
         => EnterAsync(origin, keys, CancellationToken.None);
     internal async Task<LegacyOwnerScope> EnterAsync(string origin, ReservationKey[] keys, CancellationToken cancellation,
@@ -305,6 +319,7 @@ public sealed partial class OwnerRegistry
     {
         AssertLoop();
         cancellation.ThrowIfCancellationRequested();
+        TouchShards(keys);
         var permit = _loop.CurrentWork ?? throw new InvalidOperationException("Owner scope needs an admitted operation.");
         var request = Current;
         if (request?.RuntimeOnly == true) request.AssertRequest();
@@ -359,6 +374,7 @@ public sealed partial class OwnerRegistry
     internal LegacyOwnerScope? TryEnter(string origin, ReservationKey[] keys, AdmissionRetry? retry)
     {
         AssertLoop();
+        TouchShards(keys);
         var permit = _loop.CurrentWork ?? throw new InvalidOperationException("Owner scope needs an admitted operation.");
         var request = Current;
         if (request?.RuntimeOnly == true) request.AssertRequest();

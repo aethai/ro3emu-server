@@ -8,7 +8,7 @@ namespace Ro3Emu.Server.Game;
 /// DisconnectClientInfo (the client shows "logged in elsewhere" style kick), like the original server's replace kick.
 /// </summary>
 public sealed class SessionRegistry(ILogger<SessionRegistry> log, Ownership.OwnerRegistry? owners = null,
-    Ownership.RoleHandover? handover = null)
+    Ownership.RoleHandover? handover = null, LoopShards? shards = null)
 {
     /// <summary>Phonest DisconnectClientReason BE_KICKED; the client then calls onKick and shows its dialog.</summary>
     internal const int ReasonKicked = 21;
@@ -45,6 +45,8 @@ public sealed class SessionRegistry(ILogger<SessionRegistry> log, Ownership.Owne
     {
         owners?.AssertLoop();
         session.Owners = owners;
+        session.Shards = shards is { Enabled: true } ? shards : null;
+        if (session.Shards != null) shards!.Sessions ??= ByRole;
         GameSession? previous;
         lock (_sync)
         {

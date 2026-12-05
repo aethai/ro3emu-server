@@ -423,6 +423,20 @@ public sealed class ServerOptions
     /// "!testing" changes them in memory.
     /// </summary>
     public TestingOptions Testing { get; set; } = new();
+
+    /// <summary>The split of the game loop (stage E). Off by default.</summary>
+    public LoopOptions Loops { get; set; } = new();
+}
+
+/// <summary>
+/// The split of the game loop into a world loop and map loops (stage E of the architecture plan). Today every "loop" is
+/// the one game loop thread: with <see cref="MapLoops"/> above 0 the server only places maps on logical map loops and
+/// counts work that touches a session another loop would own (/ro3emu/metrics/shards). Nothing behaves differently.
+/// </summary>
+public sealed class LoopOptions
+{
+    /// <summary>Logical map loops; 0 (default) turns the accounting off. Accepted from 0 to 64.</summary>
+    public int MapLoops { get; set; }
 }
 
 /// <summary>

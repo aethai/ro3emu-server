@@ -111,6 +111,8 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
         }
     }
     public Ownership.OwnerRegistry? Owners { get; internal set; }
+    /// <summary>Stage E1 accounting (<see cref="LoopShards"/>); null while it is off.</summary>
+    internal LoopShards? Shards { get; set; }
     public Ownership.RoleOwner? Owner { get; internal set; }
     public Ownership.AttachmentLease? Attachment { get; internal set; }
     // Cleanup may run after a selection bound a role but before its per-role loaders finished.
@@ -418,6 +420,7 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
         var writer = new MessagePackWriter(buffer);
         foreach (var arg in args) MessagePackSerializer.Serialize(arg?.GetType() ?? typeof(object), ref writer, arg);
         writer.Flush();
+        Shards?.Touch(this, "send");
         traffic?.Rpc(Account, "s2c-rpc", method, () => string.Join(", ", args.Select(a => a?.ToString() ?? "nil")));
         return Channel.SendAsync(GameGateServer.EntityMessageOut, new EntityMessage
         {
@@ -447,6 +450,7 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
             DeferPrepared(notices, prepared);
             return Task.CompletedTask;
         }
+        Shards?.Touch(this, "send");
         traffic?.ServerToClient(Account, prepared.MsgId, prepared.Type, prepared.BodyMemory);
         Diagnostics.MessageCoverage.Outbound(prepared.MsgId);
         using var measurement = Channel.Metrics?.Outgoing(prepared.MsgId, prepared.BodyLength);
@@ -474,6 +478,7 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
             DeferEntityFrame(notices, msgId, frame, bodyLength);
             return Task.CompletedTask;
         }
+        Shards?.Touch(this, "send");
         Diagnostics.MessageCoverage.Outbound(msgId);
         using var measurement = Channel.Metrics?.Outgoing(msgId, bodyLength);
         return Channel.SendFrameAsync(frame);

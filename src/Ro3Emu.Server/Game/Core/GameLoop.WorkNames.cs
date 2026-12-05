@@ -27,7 +27,7 @@ public sealed partial class GameLoop
 
     // Work is written once, before the permit's first item is queued; dropped once named so a long-lived permit does not
     // keep the caller's closure (its session, request, buffers) alive.
-    private string PermitWork(WorkPermit permit)
+    internal string PermitWork(WorkPermit permit)
     {
         if (permit.WorkName != null) return permit.WorkName;
         permit.WorkName = permit.Work is { } work ? DelegateName(work) : permit.Name;
@@ -83,7 +83,7 @@ public sealed partial class GameLoop
     private static bool IsLoopType(Type? type)
     {
         for (; type != null; type = type.DeclaringType)
-            if (type == typeof(GameLoop)) return true;
+            if (type == typeof(GameLoop) || type == typeof(LoopShards)) return true;
         return false;
     }
 
