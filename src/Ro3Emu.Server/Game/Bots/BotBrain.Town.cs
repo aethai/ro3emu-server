@@ -29,7 +29,7 @@ internal sealed partial class BotBrain
             if (Far(bot, town.Places[mind.Place])) { WalkToPlace(bot, mind, town, mind.Place, now); return; }
         }
         // Now and then it stays where it is a little longer, turning to the NPC again (inferred); a sitter sits on.
-        if (_random.NextDouble() < 0.2) { StayAt(bot, mind, town, now); return; }
+        if (Random.Shared.NextDouble() < 0.2) { StayAt(bot, mind, town, now); return; }
         EndEmote(bot);
         int next = PickNext(town, mind);
         if (town.Path(mind.Place, next) is not { } path) { WalkToPlace(bot, mind, town, next, now); return; }
@@ -48,13 +48,13 @@ internal sealed partial class BotBrain
     }
 
     /// <summary>A neighbour by its kind: hubs far more often than streets, portals now and then, not straight back.</summary>
-    private int PickNext(BotTown town, BotMind mind)
+    private static int PickNext(BotTown town, BotMind mind)
     {
         var next = town.Next(mind.Place);
         if (next.Count == 0) return mind.Place;
         double total = 0;
         foreach (int place in next) total += Weight(town.Places[place].Kind, place == mind.Previous);
-        double roll = _random.NextDouble() * total;
+        double roll = Random.Shared.NextDouble() * total;
         foreach (int place in next)
         {
             roll -= Weight(town.Places[place].Kind, place == mind.Previous);
@@ -85,15 +85,15 @@ internal sealed partial class BotBrain
         var persona = Persona(bot);
         if (place.Kind != BotTown.Kind.Portal && persona != Habit.Afk) FaceToward(bot, mind, place.FaceX, place.FaceZ, 15f);
         if (persona == Habit.Afk && place.Kind != BotTown.Kind.Portal) { Wait(mind, now, 600, 2400); return; }
-        if (persona == Habit.Sitter && place.Kind == BotTown.Kind.Hub && _random.NextDouble() < 0.5)
+        if (persona == Habit.Sitter && place.Kind == BotTown.Kind.Hub && Random.Shared.NextDouble() < 0.5)
         {
             if (bot.Social.Emote?.EmojiId != Meditate) Emote(bot, Meditate);
             Wait(mind, now, 60, 300);
             return;
         }
         // A short emote now and then at a busy place (inferred).
-        if (persona == Habit.Wanderer && place.Kind == BotTown.Kind.Hub && _random.NextDouble() < 0.1)
-            Emote(bot, NoviceEmotes[_random.Next(NoviceEmotes.Length)]);
+        if (persona == Habit.Wanderer && place.Kind == BotTown.Kind.Hub && Random.Shared.NextDouble() < 0.1)
+            Emote(bot, NoviceEmotes[Random.Shared.Next(NoviceEmotes.Length)]);
         switch (place.Kind)
         {
             case BotTown.Kind.Hub: Wait(mind, now, 20, 180); break;
@@ -153,8 +153,8 @@ internal sealed partial class BotBrain
     private (float X, float Y, float Z) Arrival(GameSession bot, BotTown.Landmark place)
     {
         if (place.Kind == BotTown.Kind.Portal) return (place.X, place.Y, place.Z);
-        float angle = (float)(_random.NextDouble() * Math.Tau);
-        float radius = ArcNear + (float)_random.NextDouble() * (place.Kind == BotTown.Kind.Hub ? ArcFar - ArcNear : 1f);
+        float angle = (float)(Random.Shared.NextDouble() * Math.Tau);
+        float radius = ArcNear + (float)Random.Shared.NextDouble() * (place.Kind == BotTown.Kind.Hub ? ArcFar - ArcNear : 1f);
         var map = worldData.Map(bot.SceneEntry);
         var spot = new MapPoint(place.X + MathF.Sin(angle) * radius, place.Y, place.Z + MathF.Cos(angle) * radius, 0);
         var at = map?.Standable(spot) ?? spot;
@@ -168,7 +168,7 @@ internal sealed partial class BotBrain
     {
         float dx = x - mind.Cursor.X, dz = z - mind.Cursor.Z;
         if (dx * dx + dz * dz < 0.01f) return;
-        float face = MathF.Atan2(dx, dz) * 180f / MathF.PI + (float)(_random.NextDouble() * 2 - 1) * jitter;
+        float face = MathF.Atan2(dx, dz) * 180f / MathF.PI + (float)(Random.Shared.NextDouble() * 2 - 1) * jitter;
         loop.PostOwned(bot, () => { bot.Face = face; return services.Aoi.TurnAsync(bot, face); }, "bot face");
     }
 

@@ -17,7 +17,8 @@ internal sealed partial class BotBrain
     /// </summary>
     internal async Task WakeAsync(long worldScene)
     {
-        if (director.Stopping || !_waking.Add(worldScene)) return; // bots on their way out; a wake of this map running
+        var pass = OfMap(worldScene);
+        if (director.Stopping || !pass.Waking.Add(worldScene)) return; // bots on their way out; a wake of this map running
         try
         {
             // Each bot's new state is planned on a scratch mind: its own stays asleep (and untouched by ticks) until it
@@ -33,16 +34,13 @@ internal sealed partial class BotBrain
             }
             var placed = await services.Aoi.RestageUnobservedAsync(worldScene, [.. plans.Select(p => p.Move)]);
             if (director.Stopping) return;
-            _awakeUntil[worldScene] = _now + WakeHold;
-            _awakeThisTick.Remove(worldScene);
+            pass.AwakeUntil[worldScene] = pass.Now + WakeHold;
+            pass.AwakeThisTick.Remove(worldScene);
             var settled = Settle(worldScene, plans, placed);
             foreach (var bot in settled) await SettleAsync(bot);
         }
-        finally { _waking.Remove(worldScene); }
+        finally { pass.Waking.Remove(worldScene); }
     }
-
-    /// <summary>Maps being woken now (loop-owned).</summary>
-    private readonly HashSet<long> _waking = [];
 
     private static bool OnMap(GameSession bot, long worldScene) => bot.Role != null && !bot.SceneLoading && bot.WorldScene == worldScene;
 
@@ -60,7 +58,7 @@ internal sealed partial class BotBrain
                 if (bot.Role is { } role) accounts.MarkBotAwake(role.Id);
                 settled.Add(bot);
             }
-            else Rouse(bot, mind, _now);
+            else Rouse(bot, mind, Here.Now);
         }
         return settled;
     }
@@ -96,17 +94,17 @@ internal sealed partial class BotBrain
     {
         var persona = Persona(bot);
         int place = WeightedPlace(town);
-        if (persona == Habit.Afk || _random.NextDouble() >= 0.35) return StageAtPlace(bot, mind, town, place, persona);
+        if (persona == Habit.Afk || Random.Shared.NextDouble() >= 0.35) return StageAtPlace(bot, mind, town, place, persona);
         mind.Place = place;
         int next = PickNext(town, mind);
         if (town.Path(place, next) is not { Count: > 0 } cached) return StageAtPlace(bot, mind, town, place, persona);
         var from = town.Places[place];
         var path = Laned(bot, cached, town.Places[next], (from.X, from.Z));
         // Somewhere along the walk: a waypoint and a point on the leg before it.
-        int i = _random.Next(path.Count);
+        int i = Random.Shared.Next(path.Count);
         var (ax, ay, az) = i == 0 ? (from.X, from.Y, from.Z) : path[i - 1];
         var (bx, by, bz) = path[i];
-        float t = (float)_random.NextDouble();
+        float t = (float)Random.Shared.NextDouble();
         var ground = worldData.Map(bot.SceneEntry)?.Grounded(new MapPoint(ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t, 0));
         if (ground is not { } point || worldData.Map(bot.SceneEntry)?.Nav is not { } nav || !nav.IsWalkable(point.X, point.Y, point.Z))
             return StageAtPlace(bot, mind, town, place, persona);
@@ -118,7 +116,7 @@ internal sealed partial class BotBrain
         mind.Path = path;
         mind.Next = i;
         mind.Cursor = (x, y, z);
-        mind.LastStep = _now;
+        mind.LastStep = Here.Now;
         mind.State = BotMind.Phase.Walking;
         return new Restage(bot, new MapPoint(x, y, z, face), face);
     }
@@ -132,40 +130,40 @@ internal sealed partial class BotBrain
         mind.Place = place;
         mind.Previous = -1;
         mind.Cursor = (x, y, z);
-        mind.Sit = spot.Kind == BotTown.Kind.Hub && _random.NextDouble() < (persona == Habit.Sitter ? 0.5 : 0.08);
+        mind.Sit = spot.Kind == BotTown.Kind.Hub && Random.Shared.NextDouble() < (persona == Habit.Sitter ? 0.5 : 0.08);
         // Part-way through its stay: the waits still to run, not all from their start (inferred).
-        if (persona == Habit.Afk) Wait(mind, _now, 60, 2400);
-        else if (mind.Sit) Wait(mind, _now, 20, 300);
-        else Wait(mind, _now, 0, spot.Kind == BotTown.Kind.Hub ? 120 : 30);
+        if (persona == Habit.Afk) Wait(mind, Here.Now, 60, 2400);
+        else if (mind.Sit) Wait(mind, Here.Now, 20, 300);
+        else Wait(mind, Here.Now, 0, spot.Kind == BotTown.Kind.Hub ? 120 : 30);
         return new Restage(bot, new MapPoint(x, y, z, face), null);
     }
 
     /// <summary>Farmers: about half in a fight with their own monster, a third on the way to one, the rest resting (inferred).</summary>
     private Restage? StageFarmer(GameSession bot, BotMind mind, HashSet<MonsterUnit> claimed)
     {
-        mind.NextBreak = _now + TimeSpan.FromMinutes(10 + _random.NextDouble() * 15);
-        double roll = _random.NextDouble();
+        mind.NextBreak = Here.Now + TimeSpan.FromMinutes(10 + Random.Shared.NextDouble() * 15);
+        double roll = Random.Shared.NextDouble();
         if (roll >= 0.9) return StageResting(bot, mind);
         if (FreeMonster(bot, mind, claimed) is not { } monster) return null;
         bool fighting = roll < 0.55;
-        float distance = fighting ? (AttackRange(bot) + monster.Template.DamageRadius) * 0.8f : 5f + (float)_random.NextDouble() * 4f;
+        float distance = fighting ? (AttackRange(bot) + monster.Template.DamageRadius) * 0.8f : 5f + (float)Random.Shared.NextDouble() * 4f;
         if (Beside(bot, monster, distance) is not { } spot) return null;
         var (x, y, z) = spot;
         claimed.Add(monster);
         float face = Heading(x, z, monster.X, monster.Z, bot.Face);
         mind.Generation++;
         mind.Target = monster;
-        mind.FightSince = _now;
+        mind.FightSince = Here.Now;
         if (fighting)
         {
             mind.State = BotMind.Phase.Fighting;
-            mind.CastAt = _now + TimeSpan.FromMilliseconds(_random.Next(1500)); // swings out of step with each other
+            mind.CastAt = Here.Now + TimeSpan.FromMilliseconds(Random.Shared.Next(1500)); // swings out of step with each other
             return new Restage(bot, new MapPoint(x, y, z, face), null);
         }
         mind.Path = [(monster.X, monster.Y, monster.Z)];
         mind.Next = 0;
         mind.Cursor = (x, y, z);
-        mind.LastStep = _now;
+        mind.LastStep = Here.Now;
         mind.State = BotMind.Phase.Walking;
         return new Restage(bot, new MapPoint(x, y, z, face), face);
     }
@@ -174,7 +172,7 @@ internal sealed partial class BotBrain
     private (float X, float Y, float Z)? Beside(GameSession bot, MonsterUnit monster, float distance)
     {
         if (worldData.Map(bot.SceneEntry)?.Nav is not { } nav) return null;
-        float start = (float)(_random.NextDouble() * Math.Tau);
+        float start = (float)(Random.Shared.NextDouble() * Math.Tau);
         for (int i = 0; i < 6; i++)
         {
             float angle = start + i * MathF.Tau / 6;
@@ -188,40 +186,40 @@ internal sealed partial class BotBrain
     {
         if ((bot.StatusBits & CombatService.FightBit) != 0) return null; // the emote is refused in combat
         var map = worldData.Map(bot.SceneEntry);
-        float angle = (float)(_random.NextDouble() * Math.Tau), r = (float)_random.NextDouble() * 6f;
+        float angle = (float)(Random.Shared.NextDouble() * Math.Tau), r = (float)Random.Shared.NextDouble() * 6f;
         var spot = new MapPoint(mind.Anchor!.X + MathF.Sin(angle) * r, mind.Anchor.Y, mind.Anchor.Z + MathF.Cos(angle) * r, bot.Face);
         var at = map?.Standable(spot) ?? spot;
         if (map?.Nav is not { } nav || !nav.IsWalkable(at.X, at.Y, at.Z)) return null;
         mind.Sit = true;
         mind.Cursor = (at.X, at.Y, at.Z);
-        Wait(mind, _now, 20, 90);
+        Wait(mind, Here.Now, 20, 90);
         return new Restage(bot, at, null);
     }
 
     /// <summary>A live monster round the farmer's anchor that no other farmer of this wake took.</summary>
     private MonsterUnit? FreeMonster(GameSession bot, BotMind mind, HashSet<MonsterUnit> claimed)
     {
-        _near.Clear();
-        services.Aoi.Map(bot.WorldScene).CollectNear(mind.Anchor!.X, mind.Anchor.Z, ChaseArea, _near);
+        Here.Near.Clear();
+        services.Aoi.Map(bot.WorldScene).CollectNear(mind.Anchor!.X, mind.Anchor.Z, ChaseArea, Here.Near);
         MonsterUnit? best = null;
         float least = float.MaxValue;
-        foreach (var unit in _near)
+        foreach (var unit in Here.Near)
         {
             if (unit is not MonsterUnit m || claimed.Contains(m) || !Huntable(bot, m) || !Alive(bot, m) || !InChaseArea(mind, m)
                 || !services.Combat.CanHitMonster(bot, m)) continue;
-            float d = Distance(m.X, m.Z, mind.Anchor.X, mind.Anchor.Z) + Remoteness(bot, m) + (float)_random.NextDouble() * 10f;
+            float d = Distance(m.X, m.Z, mind.Anchor.X, mind.Anchor.Z) + Remoteness(bot, m) + (float)Random.Shared.NextDouble() * 10f;
             if (d < least) (best, least) = (m, d);
         }
-        _near.Clear();
+        Here.Near.Clear();
         return best;
     }
 
     /// <summary>A place drawn by kind over the whole town: most bots at its hubs.</summary>
-    private int WeightedPlace(BotTown town)
+    private static int WeightedPlace(BotTown town)
     {
         double total = 0;
         foreach (var place in town.Places) total += Weight(place.Kind, back: false);
-        double roll = _random.NextDouble() * total;
+        double roll = Random.Shared.NextDouble() * total;
         for (int i = 0; i < town.Places.Count; i++)
         {
             roll -= Weight(town.Places[i].Kind, back: false);
@@ -239,6 +237,6 @@ internal sealed partial class BotBrain
         if (bot.Role == null || !Awake(bot.WorldScene)) return;
         var mind = bot.GetOrCreateSlot(Mind);
         mind.Anchor ??= bot.Position.Clone();
-        if (mind.State == BotMind.Phase.Asleep) Rouse(bot, mind, _now);
+        if (mind.State == BotMind.Phase.Asleep) Rouse(bot, mind, Here.Now);
     }
 }

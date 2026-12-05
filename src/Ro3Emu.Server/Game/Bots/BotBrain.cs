@@ -11,7 +11,7 @@ namespace Ro3Emu.Server.Game.Bots;
 /// </summary>
 internal sealed partial class BotBrain(BotDirector director, RoleSessionService roleSessions, WorldData worldData, GameLoop loop,
     Accounts.AccountStore accounts, GameMessageHandler messages, BotServices services, IReadOnlySet<long> fields, BotTowns towns)
-    : IGameTicker
+    : IShardTicker
 {
     /// <summary>A bot decides about every 0.85 s: under the client's 1 s walk keep-alive, so viewers see a smooth walk.</summary>
     private const int Phases = 17;
@@ -24,19 +24,13 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
     private static readonly TimeSpan PlanningLimit = TimeSpan.FromSeconds(5);
 
     private static readonly SessionSlot<BotMind> Mind = new(clearOnRoleReset: true);
-    private readonly Random _random = new();
-    /// <summary>Where each phase's slice resumes when the previous pass ran out of its budget.</summary>
-    private readonly int[] _resume = new int[Phases];
-    private int _phase, _pathsInFlight;
-    /// <summary>The latest tick's time: what a path or walk answer posted back to the loop measures against.</summary>
-    private TimeSpan _now;
+    private int _pathsInFlight;
+    /// <summary>Each loop's own turn over the bots it owns and the maps it runs (<see cref="Pass"/>).</summary>
+    private readonly ShardLocal<Pass> _passes = new(loop, () => new());
 
     /// <summary>A map stays awake this long after its last real player left or after a player started entering it, so a
     /// quick way back (a portal, a line switch) finds its bots busy, never asleep (inferred, our own rule).</summary>
     private static readonly TimeSpan WakeHold = TimeSpan.FromSeconds(30);
-    /// <summary>Per map: until when it stays awake without a real player on it (loop-owned).</summary>
-    private readonly Dictionary<long, TimeSpan> _awakeUntil = [];
-    private readonly Dictionary<long, bool> _awakeThisTick = [];
 
     /// <summary>A bot on a farming field (Ro3Emu:SoloWorld:Fields) fights there instead of idling.</summary>
     private bool Farms(GameSession bot) => fields.Contains(bot.SceneEntry) && bot.InstanceId == 0;
@@ -50,34 +44,54 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
     /// <summary>A bot that is asleep; false for any client's session (read on the loop, e.g. by monsters choosing a target).</summary>
     internal static bool Sleeps(GameSession session) => session.IsBot && IsAsleep(session);
 
+    /// <summary>The pass of the loop running now: its tick time, what a path or walk answer posted back measures against.</summary>
+    private Pass Here => _passes[loop.Shards?.Current ?? LoopShards.World];
+
+    /// <summary>The pass of the loop that runs <paramref name="worldScene"/>: where the map's awake state lives.</summary>
+    private Pass OfMap(long worldScene) => _passes[loop.Shards?.ShardOf(worldScene) ?? LoopShards.World];
+
     /// <summary>Whether bots on the map live for real: a real player is there, or was there a moment ago, or is arriving.</summary>
     private bool Awake(long worldScene)
     {
-        if (_awakeThisTick.TryGetValue(worldScene, out bool awake)) return awake;
-        if (services.Aoi.HasPlayers(worldScene)) _awakeUntil[worldScene] = _now + WakeHold;
-        awake = _awakeUntil.TryGetValue(worldScene, out var until) && _now < until;
-        _awakeThisTick[worldScene] = awake;
+        var pass = OfMap(worldScene);
+        if (pass.AwakeThisTick.TryGetValue(worldScene, out bool awake)) return awake;
+        if (services.Aoi.HasPlayers(worldScene)) pass.AwakeUntil[worldScene] = pass.Now + WakeHold;
+        awake = pass.AwakeUntil.TryGetValue(worldScene, out var until) && pass.Now < until;
+        pass.AwakeThisTick[worldScene] = awake;
         return awake;
     }
 
-    public void Tick(GameTime time)
+    public TimeSpan Interval => TimeSpan.Zero;
+
+    public void Tick(GameTime time) => loop.TickShards(this, time);
+
+    /// <summary>One loop's turn: a slice of the bots it owns decides, within the loop's own budget.</summary>
+    public void Tick(GameTime time, ShardView shard)
     {
-        _now = time.Now;
-        _awakeThisTick.Clear();
+        var pass = _passes[shard.Shard];
+        pass.Now = time.Now;
+        pass.AwakeThisTick.Clear();
         if (director.Stopping) return;
-        if (_phase % FightPhases == 0) FightPass(time.Now);
-        var bots = director.Online;
-        int phase = _phase++ % Phases;
+        if (pass.Phase % FightPhases == 0) FightPass(pass, shard.Shard, time.Now);
+        var bots = pass.Bots;
+        bots.Clear();
+        foreach (var session in shard.Sessions) if (session.IsBot) bots.Add(session);
+        int phase = pass.Phase++ % Phases;
         int slice = (bots.Count - phase + Phases - 1) / Phases; // bots phase, phase + Phases, ...
-        if (slice <= 0) return;
+        if (slice > 0) DecideSlice(pass, bots, phase, slice, time.Now);
+        bots.Clear();
+    }
+
+    private void DecideSlice(Pass pass, List<GameSession> bots, int phase, int slice, TimeSpan now)
+    {
         long started = Stopwatch.GetTimestamp();
-        int first = _resume[phase] % slice, done = 0;
+        int first = pass.Resume[phase] % slice, done = 0;
         for (; done < slice; done++)
         {
-            Decide(bots[phase + (first + done) % slice * Phases], time.Now);
+            Decide(bots[phase + (first + done) % slice * Phases], now);
             if (Stopwatch.GetElapsedTime(started).TotalMilliseconds > TickBudgetMs) { done++; break; }
         }
-        _resume[phase] = (first + done) % slice; // a pass cut short resumes where it stopped
+        pass.Resume[phase] = (first + done) % slice; // a pass cut short resumes where it stopped
     }
 
     private void Decide(GameSession bot, TimeSpan now)
@@ -114,7 +128,7 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
         // A meditation kept while asleep ends first: a one-step walk would not end it (only a walk in progress does).
         if (bot.Social.Emote != null) loop.PostOwned(bot, () => services.Emoji.EndAsync(bot), "bot emote end");
         if (Town(bot) != null) { Wait(mind, now, 0, 6); return; } // then on to a place of its town
-        double roll = _random.NextDouble();
+        double roll = Random.Shared.NextDouble();
         if (roll < 0.45) { StartPath(bot, mind, now); return; }
         if (roll < 0.6) { Emote(bot, Meditate); Wait(mind, now, 10, 40); return; }
         Wait(mind, now, 0, 6);
@@ -125,25 +139,25 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
         if (Town(bot) is { Places.Count: > 1 } town) { TownChoose(bot, mind, town, now); return; }
         // A looping emote (meditate, 50002) ends only when asked; walking stops it only mid-walk.
         if (bot.Social.Emote != null) loop.PostOwned(bot, () => services.Emoji.EndAsync(bot), "bot emote end");
-        double roll = _random.NextDouble();
+        double roll = Random.Shared.NextDouble();
         if (roll < 0.55) { StartPath(bot, mind, now); return; }
         if (roll < 0.85) { Turn(bot); Wait(mind, now, 3, 15); return; }
         if (roll < 0.95) { Emote(bot, Meditate); Wait(mind, now, 20, 60); return; }
-        Emote(bot, NoviceEmotes[_random.Next(NoviceEmotes.Length)]);
+        Emote(bot, NoviceEmotes[Random.Shared.Next(NoviceEmotes.Length)]);
         Wait(mind, now, 4, 10);
     }
 
-    private void Wait(BotMind mind, TimeSpan now, int minSeconds, int maxSeconds)
+    private static void Wait(BotMind mind, TimeSpan now, int minSeconds, int maxSeconds)
     {
         mind.State = BotMind.Phase.Waiting;
-        mind.Until = now + TimeSpan.FromSeconds(minSeconds + _random.NextDouble() * (maxSeconds - minSeconds));
+        mind.Until = now + TimeSpan.FromSeconds(minSeconds + Random.Shared.NextDouble() * (maxSeconds - minSeconds));
     }
 
     /// <summary>A path to a random point near the town anchor.</summary>
     private void StartPath(GameSession bot, BotMind mind, TimeSpan now)
     {
         var anchor = mind.Anchor!;
-        StartPathTo(bot, mind, now, anchor.X + (float)(_random.NextDouble() * 2 - 1) * Roam, anchor.Z + (float)(_random.NextDouble() * 2 - 1) * Roam);
+        StartPathTo(bot, mind, now, anchor.X + (float)(Random.Shared.NextDouble() * 2 - 1) * Roam, anchor.Z + (float)(Random.Shared.NextDouble() * 2 - 1) * Roam);
     }
 
     /// <summary>A path to (tx, tz), found off the loop on the map's immutable nav grid.</summary>
@@ -164,7 +178,7 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
             Interlocked.Decrement(ref _pathsInFlight); // freed here, whatever becomes of the answer
             if (director.Stopping) return;
             var path = found.IsCompletedSuccessfully ? found.Result : null;
-            try { loop.Post(() => { Adopt(bot, mind, generation, scene, from, path); return Task.CompletedTask; }); }
+            try { loop.PostOn(bot, () => { Adopt(bot, mind, generation, scene, from, path); return Task.CompletedTask; }); }
             catch (InvalidOperationException) { } // the loop took no more work; the planning limit frees the bot
         }, TaskScheduler.Default);
     }
@@ -174,11 +188,11 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
     {
         if (mind.Generation != generation || mind.State != BotMind.Phase.Planning) return;
         // FindPath gives the waypoints after the start: one for a straight line, more around obstacles.
-        if (path is not { Count: > 0 } || director.Stopping || bot.SceneEntry != scene) { Wait(mind, _now, 2, 6); return; }
+        if (path is not { Count: > 0 } || director.Stopping || bot.SceneEntry != scene) { Wait(mind, Here.Now, 2, 6); return; }
         mind.Path = path;
         mind.Next = 0;
         mind.Cursor = (from.X, from.Y, from.Z);
-        mind.LastStep = _now;
+        mind.LastStep = Here.Now;
         mind.State = BotMind.Phase.Walking;
     }
 
@@ -222,7 +236,7 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
             if (mind.Generation == generation && mind.State == BotMind.Phase.Walking && !Same(bot.Position, walk.Pos))
             {
                 mind.Generation++;
-                Wait(mind, _now, 2, 6);
+                Wait(mind, Here.Now, 2, 6);
             }
         }, "bot walk");
         if (done) Arrived(bot, mind, now); // after its last step is queued: a turn to the NPC comes after it
@@ -238,7 +252,7 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
 
     private void Turn(GameSession bot)
     {
-        float face = (float)(_random.NextDouble() * 360 - 180);
+        float face = (float)(Random.Shared.NextDouble() * 360 - 180);
         loop.PostOwned(bot, () => { bot.Face = face; return services.Aoi.TurnAsync(bot, face); }, "bot turn");
     }
 
@@ -251,6 +265,26 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
     }, "bot emote");
 
     private static bool Same(Vec3 a, Vec3 b) => MathF.Abs(a.X - b.X) < 0.01f && MathF.Abs(a.Z - b.Z) < 0.01f;
+
+    /// <summary>
+    /// What one loop keeps for its bots: its turn (phase, where each phase's slice resumes when a pass ran out of its
+    /// budget), its latest tick time, its fighters, and the awake state of the maps it runs. Loop-owned.
+    /// </summary>
+    private sealed class Pass
+    {
+        internal int Phase;
+        internal readonly int[] Resume = new int[Phases];
+        internal TimeSpan Now;
+        internal readonly List<GameSession> Bots = [];
+        internal readonly HashSet<GameSession> Fighters = [];
+        internal readonly List<GameSession> FightList = [];
+        internal readonly List<WorldUnit> Near = [];
+        /// <summary>Per map: until when it stays awake without a real player on it.</summary>
+        internal readonly Dictionary<long, TimeSpan> AwakeUntil = [];
+        internal readonly Dictionary<long, bool> AwakeThisTick = [];
+        /// <summary>Maps being woken now.</summary>
+        internal readonly HashSet<long> Waking = [];
+    }
 }
 
 /// <summary>One bot's idle state (loop-owned).</summary>
