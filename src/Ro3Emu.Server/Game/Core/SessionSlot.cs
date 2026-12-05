@@ -42,3 +42,35 @@ internal static class SessionSlotRegistry
             if (flags[i]) slots[i] = null;
     }
 }
+
+/// <summary>
+/// A service's "session -> value" table kept on the sessions in a <see cref="SessionSlot{T}"/>, whose
+/// <c>clearOnRoleReset</c> decides whether entries survive role select. The dictionary calls a hot path reads (a PvP
+/// hit's match lookup) become slot reads on the session, counted by <see cref="LoopShards"/> when another loop reads or
+/// writes them. The service adds and removes entries itself.
+/// </summary>
+public sealed class SessionMap<T>(SessionSlot<T> slot) where T : class
+{
+    public bool TryGetValue(GameSession s, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T value)
+    {
+        value = s.GetSlot(slot);
+        return value != null;
+    }
+
+    public T this[GameSession s]
+    {
+        get => s.GetSlot(slot) ?? throw new KeyNotFoundException("The session has no entry.");
+        set => s.SetSlot(slot, value);
+    }
+
+    public T? GetValueOrDefault(GameSession s) => s.GetSlot(slot);
+
+    public bool ContainsKey(GameSession s) => s.GetSlot(slot) != null;
+
+    public bool Remove(GameSession s)
+    {
+        if (s.GetSlot(slot) == null) return false;
+        s.SetSlot(slot, null);
+        return true;
+    }
+}

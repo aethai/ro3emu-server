@@ -50,7 +50,7 @@ public sealed partial class ChickenBattleService
     private BuffService _buffs => _timed.Buffs;
     private GameLoop _loop => _timed.Loop;
     private ILogger _log => _timed.Log;
-    private Dictionary<GameSession, Match> _active => _timed.ActiveMatches;
+    private SessionMap<Match> _active => _timed.ActiveMatches;
     private ChickenEncounterService Encounters => _timed.ChickenEncounters;
 
     private Task RunMatchTransitionAsync(Match match, string origin, Func<Task> work) =>

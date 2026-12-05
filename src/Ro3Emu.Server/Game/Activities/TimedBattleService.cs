@@ -97,7 +97,7 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
     internal GameLoop Loop => _loop;
     internal ILogger<TimedBattleService> Log => _log;
     internal HashSet<long> PendingDeliveryRoles => _pendingDeliveryRoles;
-    internal Dictionary<GameSession, Match> ActiveMatches => _active;
+    internal SessionMap<Match> ActiveMatches => _active;
     internal Dictionary<long, Match> MatchesByRoom => _matches;
 
     internal ChickenBattleService Chicken { get; private set; } = null!;
@@ -218,7 +218,9 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
     /// the queue and is placed in a match together.</summary>
     private readonly Dictionary<GameSession, GameSession[]> _queueGroup = [];
     private readonly Dictionary<GameSession, Match> _preparing = [];
-    private readonly Dictionary<GameSession, Match> _active = [];
+    /// <summary>The match of each player in one (on the session: every PvP hit reads both sides').</summary>
+    private static readonly SessionSlot<Match> ActiveSlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<Match> _active = new(ActiveSlot);
     private readonly Dictionary<long, Match> _matches = [];
     private readonly HashSet<long> _pendingDeliveryRoles = [];
     private long _lastSecond = -1;

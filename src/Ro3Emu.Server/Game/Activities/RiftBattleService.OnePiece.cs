@@ -59,7 +59,8 @@ public sealed partial class RiftBattleService
     private sealed record TreasurePay(GameSession Player, State Next, TimedBattleObligationRow Obligation,
         AwardGrant[] Grants, CharacterService.FirstCardSightPlan? TaskPlan);
 
-    private readonly Dictionary<GameSession, Treasure> _treasure = [];
+    private static readonly SessionSlot<Treasure> TreasureSlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<Treasure> _treasure = new(TreasureSlot);
     private readonly Dictionary<GameSession, RiftVote> _riftVotes = [];
 
     /// <summary>TEST AID set by GM "!rift party [min]" (not original behaviour): the smallest party a stone admits.</summary>

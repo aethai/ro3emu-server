@@ -140,7 +140,9 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
     }
 
     private readonly List<Group> _queue = [];
-    private readonly Dictionary<GameSession, Match> _active = [];
+    /// <summary>The match of each player in one (on the session: every PvP hit reads both sides').</summary>
+    private static readonly SessionSlot<Match> ActiveSlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<Match> _active = new(ActiveSlot);
     private readonly List<Match> _matches = [];
     private long _lastSecond = -1, _formedWindow = -1;
 
