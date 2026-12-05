@@ -268,7 +268,13 @@ public sealed partial class EmojiService : IGameTicker
             emote.CombatMark = member.Combat.LastCombatMs;
         }
         foreach (var member in group) await BroadcastStateAsync(member);
-        foreach (var member in group) await QuestAsync(member);
+        // The request holds only the sender's role: a duo partner's quest progress is written under its own.
+        foreach (var member in group)
+        {
+            int emojiId = member.Social.Emote!.EmojiId;
+            if (member == session) await QuestAsync(member, emojiId);
+            else _loop.PostOwned(member, () => QuestAsync(member, emojiId), "emote quest");
+        }
     }
 
     /// <summary>The player and, for a duo, the partners it names (only those still in the same emote).</summary>
@@ -357,8 +363,8 @@ public sealed partial class EmojiService : IGameTicker
     }
 
     /// <summary>Target 106903 CheckAreaAction [map, region, emojiId]: counted when the emote really plays.</summary>
-    private Task QuestAsync(GameSession session) => session.IsBot ? Task.CompletedTask : // a bot's quests are never saved
-        _tasks.OnEmotePlayedAsync(session, session.Social.Emote!.EmojiId,
+    private Task QuestAsync(GameSession session, int emojiId) => session.IsBot ? Task.CompletedTask : // a bot's quests are never saved
+        _tasks.OnEmotePlayedAsync(session, emojiId,
             (map, region) => session.SceneEntry == map && RegionsOf(map).TryGetValue(region, out var r) && r.Contains(session.Position));
 
     private Dictionary<long, Region> RegionsOf(long map)

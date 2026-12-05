@@ -82,7 +82,7 @@ public sealed class CharacterMessages(
     private void MapEmojiAndGuides(MessageRoutes routes)
     {
         // Emotes and sitting (EmojiService).
-        routes.Map<EmojiStartPlayReq>(EmojiService.StartPlay, "emoji", RouteAdmission.Default, emoji.StartAsync);
+        routes.Map<EmojiStartPlayReq>(EmojiService.StartPlay, "emoji", RouteAdmission.Role, emoji.StartAsync);
         routes.Map(EmojiService.StopPlay, "emoji", RouteAdmission.Role, emoji.StopAsync);
         routes.Map<SetIdleEmojiReq>(EmojiService.SetIdle, "emoji", RouteAdmission.Role, emoji.SetIdleAsync);
         routes.Map<AddEmojiCollectionReq>(EmojiService.AddCollection, "emoji", RouteAdmission.Role,
@@ -90,7 +90,7 @@ public sealed class CharacterMessages(
         routes.Map<DelEmojiCollectionReq>(EmojiService.DelCollection, "emoji", RouteAdmission.Role,
             (session, req) => emoji.CollectionAsync(session, req.EmojiId, add: false));
         routes.Map<EmojiInviteReq>(EmojiService.Invite, "emoji", RouteAdmission.Role, emoji.InviteAsync);
-        routes.Map<EmojiInviteAcceptReq>(EmojiService.Accept, "emoji", RouteAdmission.Default, emoji.AcceptAsync);
+        routes.Map<EmojiInviteAcceptReq>(EmojiService.Accept, "emoji", RouteAdmission.Role, emoji.AcceptAsync);
         routes.Map<EmojiInviteRefuseReq>(EmojiService.Refuse, "emoji", RouteAdmission.Role, emoji.RefuseAsync);
         // The Survivor emote wheel (43304 edits it, 83304 plays one of it in the match).
         routes.Map<DungeonEmojiInstallReq>(EmojiService.DungeonEmojiInstall, "emoji", RouteAdmission.Role, emoji.InstallDungeonEmojiAsync);
