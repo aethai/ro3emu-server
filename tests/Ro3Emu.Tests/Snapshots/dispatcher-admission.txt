@@ -202,7 +202,7 @@
 31035	session Realm:legacy: dispatcher/unrouted	refused
 31036	session Realm:legacy: dispatcher/unrouted	refused
 31037	session Realm:legacy: dispatcher/unrouted	refused
-31038	session Realm:legacy: dispatcher/31038	refused
+31038	session role:WholeRole dispatcher/31038	refused
 31039	session Realm:legacy: dispatcher/unrouted	refused
 31040	session Realm:legacy: dispatcher/unrouted	refused
 31041	session Realm:legacy: dispatcher/unrouted	refused
@@ -211,7 +211,7 @@
 31044	session Realm:legacy: dispatcher/unrouted	refused
 31045	session Realm:legacy: dispatcher/unrouted	refused
 31046	session Realm:legacy: dispatcher/unrouted	refused
-31047	session Realm:legacy: dispatcher/31047	refused
+31047	session role:WholeRole dispatcher/31047	refused
 31048	session Realm:legacy: dispatcher/unrouted	refused
 31049	session Realm:legacy: dispatcher/unrouted	refused
 31050	session Realm:legacy: dispatcher/unrouted	refused
@@ -240,7 +240,7 @@
 31087	session role:WholeRole dispatcher/31087	refused
 31088	session Realm:legacy: dispatcher/unrouted	refused
 31089	session role:WholeRole dispatcher/31089	refused
-31090	session Realm:legacy: dispatcher/31090	refused
+31090	session role:WholeRole dispatcher/31090	refused
 31091	session Realm:legacy: dispatcher/unrouted	refused
 31100	session Realm:legacy: dispatcher/unrouted	refused
 31101	session Realm:legacy: dispatcher/unrouted	refused
@@ -277,7 +277,7 @@
 31133	session role:WholeRole dispatcher/31133	refused
 31134	session Realm:legacy: dispatcher/unrouted	refused
 31135	session Realm:legacy: dispatcher/31135	refused
-31136	session Realm:legacy: dispatcher/31136	refused
+31136	session role:WholeRole dispatcher/31136	refused
 31151	session role:WholeRole dispatcher/31151	refused
 31152	session role:WholeRole dispatcher/31152	refused
 31153	session role:WholeRole dispatcher/31153	refused
@@ -683,7 +683,7 @@
 43501	session Realm:legacy: dispatcher/unrouted	refused
 43502	economic dispatcher/economic request	refused
 43503	economic dispatcher/economic request	refused
-43504	session Realm:legacy: dispatcher/43504	refused
+43504	session role:WholeRole dispatcher/43504	refused
 43505	session Realm:legacy: dispatcher/unrouted	refused
 43510	session Realm:legacy: dispatcher/unrouted	refused
 43511	session Realm:legacy: dispatcher/unrouted	refused

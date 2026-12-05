@@ -128,15 +128,18 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
 
     private ActivityClock.Window? Segment => _clock.Segments(1083, Now).FirstOrDefault(w => w.Contains(Now));
 
+    /// <summary>Economic admission: every 43504 Rainbow Koi bet (BetAsync refuses a wrong activity id inside its own
+    /// round scope) and the festival dungeon's entry reserve for themselves.</summary>
     internal bool IsOwnerRequest(uint message, ReadOnlyMemory<byte> body)
     {
-        if (message == DailyActivityService.RingAccept)
+        try
         {
-            var request = CommonDailyActivityReq.Parser.ParseFrom(body.Span);
-            return request.ActivityId == ActivityId && request.RainbowKoiBet != null;
+            if (message == DailyActivityService.RingAccept)
+                return CommonDailyActivityReq.Parser.ParseFrom(body.Span).RainbowKoiBet != null;
+            if (message == DungeonService.Enter)
+                return EnterDungeonReq.Parser.ParseFrom(body.Span).SceneEntry == Dungeon;
         }
-        if (message == DungeonService.Enter)
-            return EnterDungeonReq.Parser.ParseFrom(body.Span).SceneEntry == Dungeon;
+        catch (Google.Protobuf.InvalidProtocolBufferException) { }
         return false;
     }
 

@@ -155,7 +155,10 @@ public sealed class ActivitiesMessages(
         {
             if (!await timedBattles.TryRemindRiftAsync(session, remind)) await dungeons.RemindAsync(session, remind);
         });
-        routes.Map<CommonDailyActivityReq>(DailyActivityService.RingAccept, "festival", RouteAdmission.Default, async (session, dailyRequest) =>
+        // 43504 multiplexes four requests. The Rainbow Koi bet reserves its own round and daily projection (economic,
+        // FestivalService.IsOwnerRequest); the guild hunting query, the casual sign-up and the ring accept only touch
+        // the sender.
+        routes.Map<CommonDailyActivityReq>(DailyActivityService.RingAccept, "festival", RouteAdmission.Role, async (session, dailyRequest) =>
         {
             if (dailyRequest.RainbowKoiBet != null) await festival.BetAsync(session, dailyRequest);
             else if (dailyRequest.GveHuntingQueryResult != null) await hunting.QueryResultAsync(session, dailyRequest);
