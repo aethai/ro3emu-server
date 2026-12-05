@@ -78,7 +78,7 @@
 5060	session Realm:legacy: dispatcher/unrouted	refused
 5061	session Realm:legacy: dispatcher/unrouted	refused
 5062	session Realm:legacy: dispatcher/unrouted	refused
-5063	session Realm:legacy: dispatcher/5063	refused
+5063	session role:WholeRole dispatcher/5063	refused
 5064	session Realm:legacy: dispatcher/unrouted	refused
 5065	session Realm:legacy: dispatcher/unrouted	refused
 5066	session Realm:legacy: dispatcher/unrouted	refused
@@ -702,7 +702,7 @@
 76004	session Realm:legacy: dispatcher/unrouted	refused
 76009	session role:WholeRole dispatcher/76009	refused
 76010	session role:WholeRole dispatcher/76010	refused
-77001	session Realm:legacy: dispatcher/77001	refused
+77001	session role:WholeRole dispatcher/77001	refused
 77002	session role:WholeRole dispatcher/77002	refused
 77003	session Realm:legacy: dispatcher/unrouted	refused
 77010	session role:WholeRole dispatcher/77010	refused
@@ -803,7 +803,7 @@
 82513	session Realm:legacy: dispatcher/unrouted	refused
 82514	session role:WholeRole dispatcher/82514	refused
 82553	session role:WholeRole dispatcher/82553	refused
-82554	session Realm:legacy: dispatcher/82554	refused
+82554	economic dispatcher/economic request	refused
 82559	session role:WholeRole dispatcher/82559	refused
 82560	session role:WholeRole dispatcher/82560	refused
 82583	session role:WholeRole dispatcher/82583	refused

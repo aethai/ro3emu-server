@@ -53,12 +53,14 @@ public sealed partial class PersonalService
     private readonly CharacterService _character;
     private readonly IOptions<ServerOptions> _options;
     private readonly TimeProvider _clock;
+    private readonly GameLoop _loop;
+    private const string UpvotePart = "personal_upvote"; // the column RoleStore.SavePersonalUpvotes writes
 
     public PersonalService(GameData data, RoleStore roles, FunctionService functions, CharacterService character,
-        IOptions<ServerOptions> options, TimeProvider clock)
+        IOptions<ServerOptions> options, TimeProvider clock, GameLoop loop)
     {
         this._data = data; this._roles = roles; this._functions = functions; this._character = character; this._options = options;
-        this._clock = clock;
+        this._clock = clock; this._loop = loop;
         // Action 1002 unlocks at base level 50 (PersonalPerformanceConfig, condition 18000001).
         character.ProgressHandlers.Subscribe(RefreshAsync);
         character.RegisterItemAction(UnlockDecorationAction, UseDecorationItemAsync);
@@ -314,7 +316,20 @@ public sealed partial class PersonalService
     /// <summary>After a committed like (quest target 106902); listeners post their work.</summary>
     public SyncHook<GameSession> Upvoted { get; } = new("PersonalService.Upvoted");
 
-    public async Task UpvoteAsync(GameSession s, UpvotePersonalReq req)
+    /// <summary>
+    /// 82554 like: an economic route that reserves the sender and the liked card's upvote list (its role part
+    /// personal_upvote), not the whole realm.
+    /// </summary>
+    public Task UpvoteAsync(GameSession s, UpvotePersonalReq req)
+    {
+        if (s.Role is not { } role || _loop.Owners is not { } owners) return UpvoteCoreAsync(s, req);
+        Ownership.ReservationKey[] keys = req.RoleId > 0 && req.RoleId != role.Id
+            ? [Ownership.ReservationKey.Role(role.Id), Ownership.ReservationKey.Role(req.RoleId, UpvotePart)]
+            : [Ownership.ReservationKey.Role(role.Id)];
+        return owners.RunSessionAsync("personal upvote", keys, s, () => UpvoteCoreAsync(s, req));
+    }
+
+    private async Task UpvoteCoreAsync(GameSession s, UpvotePersonalReq req)
     {
         using var held = await CharacterService.Lock(s);
         long target = req.RoleId, now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
