@@ -16,7 +16,7 @@ namespace Ro3Emu.Server.Game;
 /// skill's damage in CombatService.Passives; the mount passives (Riding, Dragon Training, Wolf Taming, Wolf's Fang) are
 /// RidingEffects; Sight Sprout's detection is CombatService.Stealth.
 /// </summary>
-public sealed class PassiveSkills : IGameTicker
+public sealed class PassiveSkills : IShardTicker
 {
     private const int HolySpiritSurgeGroup = 14312;
     private const int DoubleHolyLight = 14311, Judex = 14309, EnchantBlade = 11313, EnergyCoat = 12003,
@@ -54,7 +54,6 @@ public sealed class PassiveSkills : IGameTicker
 
     // A test can fix each ten-thousandth roll without changing the production probability.
     internal Func<int, int> Roll { get; set; } = bound => Random.Shared.Next(bound);
-    private TimeSpan _lastTick;
 
     public PassiveSkills(GameData data, CombatService combat, BuffService buffs, CharacterService character, SceneService scenes,
         SkillService skills, GameLoop loop, SessionRegistry sessions, TeamService teams)
@@ -181,14 +180,15 @@ public sealed class PassiveSkills : IGameTicker
     }
 
     /// <summary>Psychokinetic Astral Body generates its bodies every ${1} seconds, in and out of combat (inferred).</summary>
-    public void Tick(GameTime time)
+    public TimeSpan Interval { get; } = TimeSpan.FromMilliseconds(100);
+
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
+
+    public void Tick(GameTime time, ShardView shard)
     {
-        if (time.Now - _lastTick < TimeSpan.FromMilliseconds(100)) return;
-        _lastTick = time.Now;
         long now = _loop.NowMs;
-        foreach (var s in _sessions.All())
+        foreach (var s in shard.Sessions)
         {
-            using var shard = _loop.EnterSession(s);
             if (s.Role is not { } role || s.Dead || s.SceneLoading || Bots.BotBrain.Sleeps(s) || AstralBodies(s) is not { EveryMs: > 0 } bodies) continue;
             var state = s.GetOrCreateSlot(StateSlot);
             if (state.NextAstralMs == 0) state.NextAstralMs = now + bodies.EveryMs;

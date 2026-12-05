@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.Options;
 using Ro3Emu.Server.Data;
@@ -17,39 +18,38 @@ namespace Ro3Emu.Server.Game;
 /// </list>
 /// Without the option the service does nothing and the client never shows the layer.
 /// </summary>
-public sealed class NightCycleService(IOptions<ServerOptions> options, GameData data, SessionRegistry sessions, GameLoop loop) : IGameTicker
+public sealed class NightCycleService(IOptions<ServerOptions> options, GameData data, GameLoop loop) : IShardTicker
 {
     /// <summary>MapConfig _iSceneType enum_SceneType (Lua_GameDefine): MainCity 0, OutSide 1.</summary>
     private const long MainCityScene = 0, OutSideScene = 1;
 
     internal const string EnableCommand = "time on";
-    private static readonly TimeSpan CheckEvery = TimeSpan.FromSeconds(1);
-    private TimeSpan _nextCheck;
-    private readonly Dictionary<GameSession, bool> _told = [];
+    /// <summary>What the client was last told (outdoor or not); a new role starts untold.</summary>
+    private static readonly SessionSlot<StrongBox<bool>> ToldSlot = new();
 
     /// <summary>A town or a field, entered outside any instance.</summary>
     internal static bool IsOutdoor(long instanceId, long? sceneType) => instanceId == 0 && sceneType is MainCityScene or OutSideScene;
 
     internal static string PlaceCommand(bool outdoor) => "time place " + (outdoor ? "outdoor" : "indoor");
 
-    public void Tick(GameTime time)
+    public TimeSpan Interval { get; } = TimeSpan.FromSeconds(1);
+
+    public void Tick(GameTime time) => loop.TickShards(this, time);
+
+    public void Tick(GameTime time, ShardView shard)
     {
-        if (!options.Value.NightCycle || time.Now < _nextCheck) return;
-        _nextCheck = time.Now + CheckEvery;
-        HashSet<GameSession> seen = [];
-        foreach (var session in sessions.All())
+        if (!options.Value.NightCycle) return;
+        foreach (var session in shard.Players) // a bot has no client hook
         {
-            if (session.Role == null) continue;
-            seen.Add(session);
             if (session.SceneLoading) continue;
-            using var shard = loop.EnterSession(session);
             bool outdoor = IsOutdoor(session.InstanceId, MapConfig.Get(data, session.SceneEntry)?.SceneType);
-            bool first = !_told.TryGetValue(session, out bool was);
-            if (!first && was == outdoor) continue;
-            _told[session] = outdoor;
-            loop.Post(() => TellAsync(session, first, outdoor));
+            var told = session.GetSlot(ToldSlot);
+            if (told != null && told.Value == outdoor) continue;
+            bool first = told == null;
+            if (told == null) session.SetSlot(ToldSlot, new StrongBox<bool>(outdoor));
+            else told.Value = outdoor;
+            loop.PostRuntimeFor(session, () => TellAsync(session, first, outdoor));
         }
-        foreach (var gone in _told.Keys.Where(k => !seen.Contains(k)).ToList()) _told.Remove(gone);
     }
 
     private static async Task TellAsync(GameSession session, bool first, bool outdoor)

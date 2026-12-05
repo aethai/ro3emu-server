@@ -15,7 +15,7 @@ namespace Ro3Emu.Server.Game;
 public sealed partial class TaskDomainService
 {
     private Dictionary<long, (long Scene, long Region)>? _plotRegions;
-    private readonly ConditionalWeakTable<GameSession, Dictionary<(long TaskId, long PlotId), DateTimeOffset>> _plotRegionEntered = [];
+    private static readonly SessionSlot<Dictionary<(long TaskId, long PlotId), DateTimeOffset>> PlotRegionEnteredSlot = new();
 
     /// <summary>plot id -> the scene and region that trigger it; plots without a trigger are absent.</summary>
     private Dictionary<long, (long Scene, long Region)> PlotRegions()
@@ -32,21 +32,20 @@ public sealed partial class TaskDomainService
     }
 
     /// <summary>
-    /// Scans online players for running plot targets whose trigger region holds the player for at least
-    /// <see cref="PlotRegionFallbackDelay"/> without an 84011 report. Runs every two seconds from
-    /// <see cref="PlotRegionTicker"/>.
+    /// Scans online roles for running plot targets whose trigger region holds the player for at least
+    /// <see cref="PlotRegionFallbackDelay"/> without an 84011 report. Runs every two seconds for each loop's own
+    /// sessions (TaskService's PlotRegionTicker).
     /// </summary>
-    internal Task ScanPlotRegionsAsync()
+    internal void ScanPlotRegions(IReadOnlyList<GameSession> sessions)
     {
         var regions = PlotRegions();
-        if (regions.Count == 0) return Task.CompletedTask;
+        if (regions.Count == 0) return;
         var now = _clock.GetUtcNow();
-        foreach (var session in _sessions.All())
+        foreach (var session in sessions)
         {
-            using var shard = _loop.EnterSession(session);
             if (session.Role == null || session.Tasks == null || session.SceneLoading || session.Activities.InCutScene || Bots.BotBrain.Sleeps(session))
             {
-                if (_plotRegionEntered.TryGetValue(session, out var idle)) idle.Clear();
+                session.GetSlot(PlotRegionEnteredSlot)?.Clear();
                 continue;
             }
             HashSet<(long TaskId, long PlotId)>? present = null;
@@ -61,7 +60,7 @@ public sealed partial class TaskDomainService
                     var key = (info.TaskId, plot);
                     present ??= [];
                     present.Add(key);
-                    var entered = _plotRegionEntered.GetOrCreateValue(session);
+                    var entered = session.GetOrCreateSlot(PlotRegionEnteredSlot);
                     if (!entered.TryGetValue(key, out var since))
                     {
                         entered[key] = now;
@@ -77,13 +76,12 @@ public sealed partial class TaskDomainService
                         "quest plot region");
                 }
             }
-            if (_plotRegionEntered.TryGetValue(session, out var tracked) && tracked.Count > 0)
+            if (session.GetSlot(PlotRegionEnteredSlot) is { Count: > 0 } tracked)
             {
                 if (present == null) tracked.Clear();
                 else foreach (var stale in tracked.Keys.Where(k => !present.Contains(k)).ToArray()) tracked.Remove(stale);
             }
         }
-        return Task.CompletedTask;
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Name} waited in trigger region {Region} of plot {Plot} (task {Task}): objective complete")]

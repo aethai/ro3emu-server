@@ -117,6 +117,52 @@ public sealed class LoopShardsTests
         Assert.Equal(0, Snapshot(shards).GetProperty("violations").GetInt64());
     }
 
+    private sealed class StepRecorder(GameLoop loop, LoopShards shards, TimeSpan interval) : IShardTicker
+    {
+        public List<string> Steps { get; } = [];
+        public TimeSpan Interval => interval;
+        public void Tick(GameTime time) => loop.TickShards(this, time);
+
+        public void Tick(GameTime time, ShardView shard)
+        {
+            Steps.Add($"{shard.Shard}@{shards.Current}:{string.Join(",", shard.Sessions.Select(s => s.Role!.Id))}");
+            if (shard.Shard == 1) throw new InvalidOperationException("one loop's step fails");
+        }
+    }
+
+    [Fact]
+    public void AShardTickerStepsEachLoopWithItsOwnSessionsOnItsInterval()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, 2);
+        static GameSession Online(long id, long scene) => new(null!, null!)
+        {
+            Role = new Ro3Emu.Server.Accounts.Role(id, "a" + id, 1, "role" + id, 1, 1000, 1, 1, 0, 0, 10100, 0, 0, 0, 0),
+            SceneEntry = scene,
+        };
+        // Two maps (one per map loop), a role without a scene (the world's) and a session without a role (left out).
+        GameSession[] all = [Online(1, 10100), Online(2, 10200), Online(3, 10100), new(null!, null!), Online(4, 0)];
+        loop.ShardSessions = () => all;
+        var ticker = new StepRecorder(loop, shards, TimeSpan.FromSeconds(1));
+
+        ticker.Tick(new GameTime(TimeSpan.FromMilliseconds(500), default));
+        Assert.Empty(ticker.Steps); // not due yet
+        ticker.Tick(new GameTime(TimeSpan.FromSeconds(1), default));
+        // Every loop steps inside its own shard; the step that throws on loop 1 does not stop loop 2's.
+        Assert.Equal(["0@0:4", "1@1:1,3", "2@2:2"], ticker.Steps);
+        ticker.Tick(new GameTime(TimeSpan.FromSeconds(1.5), default));
+        Assert.Equal(3, ticker.Steps.Count); // the loop keeps one due time for all loops' steps
+        Assert.Equal(LoopShards.World, shards.Current);
+        Assert.Equal(0, Snapshot(shards).GetProperty("violations").GetInt64());
+
+        // Outside the loop's own ticker pass every call sees the sessions as they are now, even at the same time.
+        var everyTick = new StepRecorder(loop, shards, TimeSpan.Zero);
+        everyTick.Tick(new GameTime(TimeSpan.FromSeconds(1), default));
+        all = [all[0]];
+        everyTick.Tick(new GameTime(TimeSpan.FromSeconds(1), default));
+        Assert.Equal(["0@0:4", "1@1:1,3", "2@2:2", "0@0:", "1@1:1", "2@2:"], everyTick.Steps);
+    }
+
     [Fact]
     public async Task AViolationNamesTheWorkAndTheCaller()
     {

@@ -187,14 +187,20 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                 // A stopped loop never ticks this list again. Test phase and ordinary admission
                 // together so shutdown cannot begin between them.
                 if (_phase != GameLoopPhase.Accepting) return false;
-                Post(() => { _tickers.Remove(ticker); _tickersSnapshot = [.. _tickers]; onRemoved?.Invoke(); return Task.CompletedTask; });
+                Post(() => { RemoveTicker(ticker); onRemoved?.Invoke(); return Task.CompletedTask; });
                 return true;
             }
         }
-        _tickers.Remove(ticker);
-        _tickersSnapshot = [.. _tickers];
+        RemoveTicker(ticker);
         onRemoved?.Invoke();
         return true;
+    }
+
+    private void RemoveTicker(IGameTicker ticker)
+    {
+        _tickers.Remove(ticker);
+        _tickersSnapshot = [.. _tickers];
+        if (ticker is IShardTicker shardTicker) _shardTickerDue.Remove(shardTicker);
     }
 
     /// <summary>Runs work on the loop after a delay (hit moments, corpse removal, respawns). Call from the loop.</summary>
@@ -597,6 +603,8 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                         LogRealmPriorityStoodAside(_log, Ownership.ReservationCoordinator.StallGrace.TotalSeconds, Owners.LongHeld(TimeSpan.Zero));
                     long tickerStart = Stopwatch.GetTimestamp();
                     TickSerial++;
+                    // Each ticker's failure is caught below, so the pass always ends here (the shard views' cache).
+                    _inTickerPass = true;
                     foreach (var ticker in Phase == GameLoopPhase.Accepting ? _tickersSnapshot : [])
                     {
                         if (!TryAdmit("ticker " + ticker.GetType().Name, cleanup: false, out var tickerPermit)) break;
@@ -616,6 +624,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                         }
                         _metrics?.RecordTicker(ticker.GetType().Name, Stopwatch.GetElapsedTime(one).TotalMilliseconds);
                     }
+                    _inTickerPass = false;
                     try { ReportStuckWork(now); }
                     catch (Exception e) { LogStuckReportFailed(_log, e); }
                     long finished = Stopwatch.GetTimestamp();

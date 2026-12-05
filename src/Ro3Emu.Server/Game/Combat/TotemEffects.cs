@@ -13,16 +13,14 @@ namespace Ro3Emu.Server.Game;
 /// SpecialEffectConfig operations used by those skills and the source lifetime of opcode-2 passive buffs.
 /// BuffConfig's referenced passive rows have zero time and must be registered, not put on a 60-second timer.
 /// </summary>
-public sealed class TotemEffects : IGameTicker
+public sealed class TotemEffects : IShardTicker
 {
     private readonly GameData _data;
     private readonly CharacterService _character;
     private readonly BuffService _buffs;
     private readonly MonsterService _monsters;
-    private readonly SessionRegistry _sessions;
     private readonly GameLoop _loop;
-    private readonly ConditionalWeakTable<GameSession, Runtime> _runtime = [];
-    private long _nextShieldSweepMs;
+    private static readonly SessionSlot<Runtime> RuntimeSlot = new();
     [ThreadStatic] private static bool _calculatingHpCondition;
 
     private sealed class Runtime
@@ -50,10 +48,10 @@ public sealed class TotemEffects : IGameTicker
     };
 
     public TotemEffects(GameData data, CharacterService character, BuffService buffs, CombatService combat,
-        MonsterService monsters, SessionRegistry sessions, GameLoop loop)
+        MonsterService monsters, GameLoop loop)
     {
         this._data = data; this._character = character; this._buffs = buffs;
-        this._monsters = monsters; this._sessions = sessions;
+        this._monsters = monsters;
         this._loop = loop;
         character.DynamicProperties.Subscribe(ShieldProperties);
         combat.CastLanded.Subscribe(OnCastAsync);
@@ -210,7 +208,7 @@ public sealed class TotemEffects : IGameTicker
     {
         var wanted = Passives(s).Select(p => (p.Item.Guid, p.Id)).ToHashSet();
         var activeSources = wanted.Select(p => p.Guid).ToHashSet();
-        var state = _runtime.GetOrCreateValue(s);
+        var state = s.GetOrCreateSlot(RuntimeSlot);
         foreach (var stale in s.Buffs.Where(b => b.IsTotemOwned && (b.IsPassive && !wanted.Contains((b.SourceId, b.ConfigId))
             || !b.IsPassive && StackSources.TryGetValue(b.ConfigId, out int stackSource)
                 && !wanted.Contains((b.SourceId, stackSource))
@@ -227,39 +225,39 @@ public sealed class TotemEffects : IGameTicker
 
     private IEnumerable<(int Id, long Value)> ShieldProperties(GameSession s)
     {
-        var state = _runtime.GetOrCreateValue(s);
-        long total;
-        lock (state) total = state.Shields.Values.Where(x => x.ExpireMs > _loop.NowMs).Sum(x => x.Amount);
+        long total = 0;
+        if (s.GetSlot(RuntimeSlot) is { } state)
+            lock (state) total = state.Shields.Values.Where(x => x.ExpireMs > _loop.NowMs).Sum(x => x.Amount);
         yield return (2003, total);
     }
 
-    public void Tick(GameTime time)
+    public TimeSpan Interval { get; } = TimeSpan.FromMilliseconds(500);
+
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
+
+    public void Tick(GameTime time, ShardView shard)
     {
         long now = _loop.NowMs;
-        if (now < _nextShieldSweepMs) return;
-        _nextShieldSweepMs = now + 500;
-        foreach (var s in _sessions.All())
+        foreach (var s in shard.Sessions)
         {
-            if (s.Role == null) continue;
+            if (Bots.BotBrain.Sleeps(s) || s.GetSlot(RuntimeSlot) is not { } state) continue;
             bool expired;
-            using (_loop.EnterSession(s))
+            lock (state)
             {
-                if (Bots.BotBrain.Sleeps(s)) continue;
-                var state = _runtime.GetOrCreateValue(s);
-                lock (state)
-                {
-                    var ids = state.Shields.Where(p => p.Value.ExpireMs <= now).Select(p => p.Key).ToArray();
-                    foreach (long id in ids) state.Shields.Remove(id);
-                    expired = ids.Length > 0;
-                }
+                var ids = state.Shields.Where(p => p.Value.ExpireMs <= now).Select(p => p.Key).ToArray();
+                foreach (long id in ids) state.Shields.Remove(id);
+                expired = ids.Length > 0;
             }
-            if (expired) _loop.TrackLegacyDetached("totem shield expiration", () => PublishExpiredShieldAsync(s));
+            // Only the shield's owner refreshes: its stats (the role's key), not the realm.
+            if (expired) _loop.PostOwned(s, () => PublishExpiredShieldAsync(s), "totem shield expiration");
         }
     }
 
     private async Task PublishExpiredShieldAsync(GameSession s)
     {
         if (s.Role == null || s.Progress == null) return;
+        // A map load in between: the next ENTITYSELF carries the stats (like RefreshAsync).
+        if (s.SceneLoading) { _character.Refresh(s); return; }
         try { await _character.RefreshStatsAsync(s); }
         catch (Exception e) when (e is IOException or ObjectDisposedException
             or Accounts.Persistence.PersistenceException or InvalidOperationException)
@@ -278,7 +276,7 @@ public sealed class TotemEffects : IGameTicker
     private bool Proc(GameSession s, long source, int effect, int chanceBp, int cooldownMs)
     {
         if (chanceBp <= 0) return false;
-        var state = _runtime.GetOrCreateValue(s);
+        var state = s.GetOrCreateSlot(RuntimeSlot);
         lock (state)
         {
             long now = _loop.NowMs;
@@ -381,7 +379,7 @@ public sealed class TotemEffects : IGameTicker
         if (damage <= 0) return damage;
         damage = (long)Math.Floor(damage * IncomingMultiplier(s, result));
         if (damage <= 0) return 0;
-        var state = _runtime.GetOrCreateValue(s);
+        var state = s.GetOrCreateSlot(RuntimeSlot);
         long oldShield;
         lock (state) oldShield = state.Shields.Values.Where(x => x.ExpireMs > _loop.NowMs).Sum(x => x.Amount);
         lock (state)
