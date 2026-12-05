@@ -29,7 +29,7 @@ namespace Ro3Emu.Server.Game;
 /// first of its learned level's _kBuff1 (1500602 at level 1).</item>
 /// </list>
 /// </summary>
-public sealed class StealthEffects : IGameTicker
+public sealed class StealthEffects : IShardTicker
 {
     private const uint AoiAttrChange = CombatService.AoiAttrChange;
     private const int StealthAttr = 3010, ShowStealthAttr = 3011, ShowStealth1 = 2;
@@ -44,7 +44,6 @@ public sealed class StealthEffects : IGameTicker
     private readonly GameLoop _loop;
     private static readonly SessionSlot<State> StatesSlot = new(clearOnRoleReset: false);
     private readonly SessionMap<State> _states = new(StatesSlot);
-    private TimeSpan _lastTick;
 
     private sealed class State
     {
@@ -181,12 +180,15 @@ public sealed class StealthEffects : IGameTicker
     }
 
     /// <summary>A live Ruwach finds the nearest hidden enemy within its hit row's range.</summary>
-    public void Tick(GameTime time)
+    public TimeSpan Interval { get; } = TimeSpan.FromMilliseconds(200);
+
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
+
+    /// <summary>Each loop looks for Ruwach reveals among its own sessions.</summary>
+    public void Tick(GameTime time, ShardView shard)
     {
-        if (time.Now - _lastTick < TimeSpan.FromMilliseconds(200)) return;
-        _lastTick = time.Now;
         long now = _loop.NowMs;
-        foreach (var s in _sessions.All())
+        foreach (var s in shard.Sessions)
         {
             if (s.Role == null || s.Dead || s.SceneLoading || Bots.BotBrain.Sleeps(s)
                 || s.Buffs.FirstOrDefault(b => b.ExpireMs > now && b.ConfigId / 100 == RuwachGroup) is not { } ruwach

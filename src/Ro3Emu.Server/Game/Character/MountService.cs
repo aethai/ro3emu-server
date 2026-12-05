@@ -14,7 +14,7 @@ namespace Ro3Emu.Server.Game;
 /// LC_MountServer omits tp on 32743; zero therefore selects the system slot, not an invalid enum.
 /// Mount attributes use the normal StatCalculator pipeline, including per_speed 1131.
 /// </summary>
-public sealed partial class MountService : IGameTicker
+public sealed partial class MountService : IShardTicker
 {
     public const uint Sync = 5012, SetConfig = 32743, ScoreAward = 32744, Ride = 32745, Unlock = 32747;
     public const uint EtchantRefresh = 32748, EtchantSave = 32749, EtchantPlan = 32750;
@@ -29,7 +29,6 @@ public sealed partial class MountService : IGameTicker
     private readonly Deadlines _deadlines;
     private readonly TimeProvider _clock;
     private readonly WardrobeService _wardrobe;
-    private TimeSpan _lastTick;
     private const string ExpiryKey = "mount-expiry";
     private const int SystemSlot = 1;
     private const int FastUseAuto = 3; // enum_FastUseType.AutoUse (Lua_GameDefine.lua)
@@ -391,13 +390,15 @@ public sealed partial class MountService : IGameTicker
         await CommitAsync(s, next, look: _wardrobe.WithoutExpired(s));
     }
 
-    public void Tick(GameTime time)
+    public TimeSpan Interval { get; } = TimeSpan.FromSeconds(1);
+
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
+
+    public void Tick(GameTime time, ShardView shard)
     {
-        if (time.Now - _lastTick < TimeSpan.FromSeconds(1)) return;
-        _lastTick = time.Now;
         // Combat/death can invalidate riding without a MountService event. Preserve that small gate for
-        // riders only; expiry itself is handled by the removable deadline above.
-        foreach (var s in _sessions.All().Where(s => s.Role != null && s.Mounts != null && Rider(s) != 0 && !Bots.BotBrain.Sleeps(s)))
+        // riders only; expiry itself is handled by the removable deadline above. Each loop checks its own riders.
+        foreach (var s in shard.Sessions.Where(s => s.Role != null && s.Mounts != null && Rider(s) != 0 && !Bots.BotBrain.Sleeps(s)))
         {
             var lease = _deadlines.Capture(s);
             _loop.PostOwned(s, () => ReconcileCoreAsync(s, lease));
