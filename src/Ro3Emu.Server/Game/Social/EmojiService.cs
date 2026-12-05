@@ -217,6 +217,7 @@ public sealed partial class EmojiService : IGameTicker
             return;
         }
         int result = Validate(session, req.EmojiId, SingleSort, now);
+        Shown? shown = null;
         if (result == 0)
         {
             session.Social.LastEmoteRequestMs = now;
@@ -227,9 +228,10 @@ public sealed partial class EmojiService : IGameTicker
                 CombatMark = session.Combat.LastCombatMs,
             };
             _active.Add(session);
+            shown = Show(session);
         }
         await session.SendGameAsync(StartPlay, new EmojiStartPlayRsp { Result = result });
-        if (result == 0) await BroadcastStateAsync(session);
+        if (shown is { } state) await BroadcastIfCurrentAsync(state);
     }
 
     /// <summary>Common checks for starting or inviting to an emote of the given PerformanceConfig._iSort.</summary>
@@ -257,6 +259,8 @@ public sealed partial class EmojiService : IGameTicker
     {
         var group = Group(session);
         if (group.Any(s => s.Social.Emote is not { State: ObjectState.EObjectStateSmemojiPlayPrepare, Ready: true })) return;
+        // (inferred) A duo whose partner is gone does not start alone; the ticker ends it (partnerGone).
+        if (group.Count != 1 + (session.Social.Emote?.Targets.Length ?? 0)) return;
         long now = NowMs;
         foreach (var member in group)
         {
@@ -267,8 +271,18 @@ public sealed partial class EmojiService : IGameTicker
             emote.EndMs = duration > 0 ? now + duration : 0; // 0 = loop (Meditate) until something ends it
             emote.CombatMark = member.Combat.LastCombatMs;
         }
-        foreach (var member in group) await BroadcastStateAsync(member);
-        foreach (var member in group) await QuestAsync(member);
+        // Taken before the first send: the request holds only the sender's role, so a partner may stop, walk or leave
+        // while it awaits. A partner's quest progress is written under the partner's own role.
+        var shown = group.Select(Show).ToArray();
+        foreach (var state in shown) await BroadcastIfCurrentAsync(state);
+        foreach (var state in shown)
+        {
+            // A player who stopped, left or switched roles meanwhile does not perform it; PostOwned would take the new role.
+            if (!Current(state)) continue;
+            var (member, emojiId) = (state.Member, state.Emote.EmojiId);
+            if (member == session) await QuestAsync(member, emojiId);
+            else _loop.PostOwned(member, () => QuestAsync(member, emojiId), "emote quest");
+        }
     }
 
     /// <summary>The player and, for a duo, the partners it names (only those still in the same emote).</summary>
@@ -338,10 +352,20 @@ public sealed partial class EmojiService : IGameTicker
         CurState = emote.State, Param = Param(emote), StartStateTime = emote.StateMs,
     };
 
-    private Task BroadcastStateAsync(GameSession session) => ToPlayerAndViewersAsync(session, new AOIAttrChange
+    /// <summary>A player's emote state as it was when taken, for a send after other awaits.</summary>
+    private readonly record struct Shown(GameSession Member, long RoleId, Emote Emote, AOIAttrChange Message);
+
+    private static Shown Show(GameSession member) => new(member, member.Role!.Id, member.Social.Emote!, new AOIAttrChange
     {
-        EntityUuid = (ulong)session.Role!.Id, BehaviorStateMachine = Info(session.Social.Emote!),
+        EntityUuid = (ulong)member.Role.Id, BehaviorStateMachine = Info(member.Social.Emote!),
     });
+
+    /// <summary>Still the same role in the same emote: a partner's stop, walk or logout meanwhile ends the send.</summary>
+    private static bool Current(Shown state) =>
+        state.Member.Role?.Id == state.RoleId && ReferenceEquals(state.Member.Social.Emote, state.Emote);
+
+    private Task BroadcastIfCurrentAsync(Shown state) =>
+        Current(state) ? ToPlayerAndViewersAsync(state.Member, state.Message) : Task.CompletedTask;
 
     /// <summary>The emote state and idle emote carried by the entity a viewer creates (31037, ENTITYSELF).</summary>
     public static void PopulateEntity(GameSession session, EntityBase entity)
@@ -357,8 +381,8 @@ public sealed partial class EmojiService : IGameTicker
     }
 
     /// <summary>Target 106903 CheckAreaAction [map, region, emojiId]: counted when the emote really plays.</summary>
-    private Task QuestAsync(GameSession session) => session.IsBot ? Task.CompletedTask : // a bot's quests are never saved
-        _tasks.OnEmotePlayedAsync(session, session.Social.Emote!.EmojiId,
+    private Task QuestAsync(GameSession session, int emojiId) => session.IsBot ? Task.CompletedTask : // a bot's quests are never saved
+        _tasks.OnEmotePlayedAsync(session, emojiId,
             (map, region) => session.SceneEntry == map && RegionsOf(map).TryGetValue(region, out var r) && r.Contains(session.Position));
 
     private Dictionary<long, Region> RegionsOf(long map)
@@ -387,7 +411,7 @@ public sealed partial class EmojiService : IGameTicker
     {
         float dx = a.Position.X - b.Position.X, dz = a.Position.Z - b.Position.Z;
         float range = (Data.Config.PublicParams.Of(_data).PerformanceDistance ?? 1000) / 100f; // centimetres, like _iDisplacement (inferred)
-        return a.SceneEntry == b.SceneEntry && a.LineNumber == b.LineNumber && dx * dx + dz * dz <= range * range;
+        return a.SceneEntry != 0 && b.SceneEntry != 0 && a.WorldScene == b.WorldScene && dx * dx + dz * dz <= range * range;
     }
 
     private static bool Free(GameSession s) => !s.Dead && !s.SceneLoading && (s.StatusBits & FightBit) == 0
@@ -429,11 +453,16 @@ public sealed partial class EmojiService : IGameTicker
             : !Near(owner, session) ? TooFar
             : !Free(owner) || !Free(session) || owner.Dead || session.Dead ? Busy : 0;
         if (invite != null && (result == 0 || result == InviteExpired)) _invites.Remove(invite);
-        await session.SendGameAsync(Accept, new EmojiInviteAcceptRsp { Result = result });
-        if (result != 0) return;
+        if (result != 0)
+        {
+            await session.SendGameAsync(Accept, new EmojiInviteAcceptRsp { Result = result });
+            return;
+        }
+        // Everything both players' state needs is set before the first send: the request holds only the accepting
+        // player's role, so the inviter may stop, walk or leave while this awaits.
+        long ownerId = owner!.Role!.Id;
         // The client clears all of both players' invites on acceptance (LC_DAL_EmojiAction._deleteAllEmojiInviteAndWaiting).
-        _invites.RemoveAll(i => i.Owner == me || i.Invitee == me || i.Owner == owner!.Role!.Id || i.Invitee == owner.Role!.Id);
-        await owner!.SendGameAsync(InviteResponseNtf, new EmojiInviteResponseNtf { IsAccept = true, EmojiId = req.EmojiId, InviteeId = me });
+        _invites.RemoveAll(i => i.Owner == me || i.Invitee == me || i.Owner == ownerId || i.Invitee == ownerId);
         // Both prepare: the inviter plays index 1 in place, the partner index 2 walks to its spot next to it.
         foreach (var (member, other, index) in new[] { (owner, session, 1), (session, owner, 2) })
         {
@@ -444,8 +473,12 @@ public sealed partial class EmojiService : IGameTicker
             };
             _active.Add(member);
         }
-        await BroadcastStateAsync(owner);
-        await BroadcastStateAsync(session);
+        Shown inviter = Show(owner), partner = Show(session);
+        await session.SendGameAsync(Accept, new EmojiInviteAcceptRsp { Result = 0 });
+        if (Current(inviter))
+            await owner.SendGameAsync(InviteResponseNtf, new EmojiInviteResponseNtf { IsAccept = true, EmojiId = req.EmojiId, InviteeId = me });
+        await BroadcastIfCurrentAsync(inviter);
+        await BroadcastIfCurrentAsync(partner);
     }
 
     public async Task RefuseAsync(GameSession session, EmojiInviteRefuseReq req)

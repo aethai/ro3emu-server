@@ -303,6 +303,10 @@ public sealed class EmojiTests : IAsyncLifetime
         await bob.SendGameAsync(EmojiService.StopPlay, new EmojiStopPlayReq());
         await State(alice, Id(alice), ObjectState.EObjectStateSmidle);
         await State(alice, Id(bob), ObjectState.EObjectStateSmidle);
+        // Accepting and starting hold only the sender's role, not the realm.
+        var report = System.Text.Json.JsonSerializer.SerializeToNode(
+            await loop.InvokeAsync(() => Task.FromResult(loop.Owners!.Snapshot())))!;
+        Assert.DoesNotContain(report["realmByOrigin"]!.AsObject(), o => o.Key.Contains("dispatcher/82602") || o.Key.Contains("dispatcher/82605"));
     }
 
     [ClientDataFact]
