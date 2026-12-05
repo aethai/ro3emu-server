@@ -21,8 +21,9 @@ public sealed partial class WarMachineService
     private long _vehicleBuffGuid = (1L << 56) | (1L << 54);
     private readonly ConcurrentDictionary<long, (VehicleUnit Unit, InstanceService.Room Room)> _vehicles = new();
     internal ConcurrentDictionary<long, (VehicleUnit Unit, InstanceService.Room Room)> Vehicles => _vehicles;
+    private static readonly SessionSlot<VehicleSeats.Rider> VehicleRiderSlot = new(clearOnRoleReset: false);
     private VehicleSeats? _vehicleSeats;
-    private VehicleSeats VehicleRiders => _vehicleSeats ??= new VehicleSeats(_data, _world, Send);
+    private VehicleSeats VehicleRiders => _vehicleSeats ??= new VehicleSeats(_data, _world, VehicleRiderSlot, Send);
 
     /// <summary>
     /// GuildService.WarMachines: the vehicle NPC beside its owner (inferred: 2 m in front, as GVG_S0_BuildMecha is a
