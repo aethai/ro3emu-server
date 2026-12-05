@@ -157,7 +157,8 @@ public sealed class GuildTechService
     }
 
     /// <summary>The <see cref="MemoKey"/> each session's published stats last counted; gone with the session.</summary>
-    private readonly ConditionalWeakTable<GameSession, StrongBox<(long Method, object? Levels)>> _counted = [];
+    private static readonly SessionSlot<StrongBox<(long Method, object? Levels)>> CountedSlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<StrongBox<(long Method, object? Levels)>> _counted = new(CountedSlot);
 
     private StrongBox<(long Method, object? Levels)> Counted(GameSession s) => _counted.GetValue(s, _ => new());
 

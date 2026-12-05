@@ -362,7 +362,8 @@ public sealed partial class ShopService
     }
 
     /// <summary>When this online role's next unclaimed order (received or sent) expires; <see cref="SweepGifts"/> reads only this.</summary>
-    private readonly ConditionalWeakTable<GameSession, StrongBox<long>> _nextGiftExpiry = [];
+    private static readonly SessionSlot<StrongBox<long>> NextGiftExpirySlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<StrongBox<long>> _nextGiftExpiry = new(NextGiftExpirySlot);
 
     private void NoteNextExpiry(GameSession session)
     {
@@ -375,10 +376,10 @@ public sealed partial class ShopService
 
     /// <summary>The client shows an unclaimed gift as "Gift cost refunded by mail" once OrderExpireTime has passed: the
     /// refund is settled then for an online sender or recipient (inferred), not only at that role's next present or pick.</summary>
-    private void SweepGifts()
+    private void SweepGifts(IReadOnlyList<GameSession> sessions)
     {
         long now = Now;
-        foreach (var session in _sessions.All())
+        foreach (var session in sessions)
             if (session.Role != null && _nextGiftExpiry.TryGetValue(session, out var next) && next.Value <= now)
             {
                 next.Value = long.MaxValue; // noted again once settled

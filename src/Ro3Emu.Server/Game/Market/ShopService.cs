@@ -19,7 +19,7 @@ namespace Ro3Emu.Server.Game;
 /// </summary>
 public sealed partial class ShopService(GameData data, CharacterService character, FunctionService functions, RoleStore roles, SeasonService seasons,
     WardrobeService wardrobe, AwardService awards, TimeProvider clock, SessionRegistry sessions, GameLoop loop,
-    FriendStore friends, MailService mail, ILogger<ShopService> log) : IGameTicker
+    FriendStore friends, MailService mail, ILogger<ShopService> log) : IShardTicker
 {
     public const uint ShopSync = 5024;
     public const uint BuyCommodity = 82332, CommodityCollect = 82333, CommodityPresent = 82335, CommodityGetInfo = 82338,
@@ -38,7 +38,6 @@ public sealed partial class ShopService(GameData data, CharacterService characte
     private readonly FriendStore _friends = friends;
     private readonly MailService _mail = mail;
     private readonly ILogger<ShopService> _log = log;
-    private TimeSpan _lastTick;
     /// <summary>The game day the online roles were last synced for. Taken when the server starts: taken by the first
     /// throttled tick instead (a second into the loop), it missed a rollover that came before it.</summary>
     private DateTime _gameDay = DailyActivityService.GameDay(clock.GetLocalNow().DateTime);
@@ -48,11 +47,14 @@ public sealed partial class ShopService(GameData data, CharacterService characte
     /// At the 05:00 game-day rollover the online roles get 5024 again: their daily (and on Monday weekly, on the 1st
     /// monthly) counters now count as zero, and the client only learns that from the sync (LC_DAL_Shop keeps the map).
     /// </summary>
-    public void Tick(GameTime time)
+    public TimeSpan Interval { get; } = TimeSpan.FromSeconds(1);
+
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
+
+    public void Tick(GameTime time, ShardView shard)
     {
-        if (time.Now - _lastTick < TimeSpan.FromSeconds(1)) return;
-        _lastTick = time.Now;
-        SweepGifts();
+        SweepGifts(shard.Sessions);
+        if (!shard.IsWorld) return;
         var day = DailyActivityService.GameDay(_clock.GetLocalNow().DateTime);
         if (day == _gameDay) return;
         _gameDay = day;
