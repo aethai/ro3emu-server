@@ -105,29 +105,29 @@ public sealed class WorldMessages(
     private void MapWorldCore(MessageRoutes routes)
     {
         routes.Map<GMCommandTransmitReq>(WorldCommonService.GmTransmit, "common", RouteAdmission.Default, common.TransmitAsync);
-        routes.Map<InspectCommandReq>(WorldCommonService.Inspect, "common", RouteAdmission.Default, common.InspectAsync);
-        routes.Map(WorldCommonService.OnlineStatusHeart, "common", RouteAdmission.Default, common.OnlineHeartAsync);
-        routes.Map<GMProcReq>(WorldCommonService.LegacyGmProc, "common", RouteAdmission.Default, common.LegacyProcAsync);
+        routes.Map<InspectCommandReq>(WorldCommonService.Inspect, "common", RouteAdmission.Role, common.InspectAsync);
+        routes.Map(WorldCommonService.OnlineStatusHeart, "common", RouteAdmission.Role, common.OnlineHeartAsync);
+        routes.Map<GMProcReq>(WorldCommonService.LegacyGmProc, "common", RouteAdmission.Role, common.LegacyProcAsync);
         routes.Map<UseInteractActionReq>(WorldInteractionService.Action, "interaction", RouteAdmission.Role, interaction.UseActionAsync);
         routes.Map<ChangeVehicleSeatReq>(WorldInteractionService.SeatChange, "interaction", RouteAdmission.Role, interaction.ChangeSeatAsync);
         routes.Map<SyncVehicleReq>(WorldInteractionService.VehicleSync, "interaction", RouteAdmission.Role, interaction.SyncVehicleAsync);
-        routes.Map<GetPlayerInSceneDetailReq>(WorldCoreService.PlayerDetail, "worldCore", RouteAdmission.Default, worldCore.DetailAsync);
-        routes.Map<SceneQueuingReq>(WorldCoreService.SceneQueue, "worldCore", RouteAdmission.Default, worldCore.QueueAsync);
-        routes.Map<SceneQueuingCancel>(WorldCoreService.QueueCancel, "worldCore", RouteAdmission.Default, worldCore.CancelQueueAsync);
+        routes.Map<GetPlayerInSceneDetailReq>(WorldCoreService.PlayerDetail, "worldCore", RouteAdmission.Role, worldCore.DetailAsync);
+        routes.Map<SceneQueuingReq>(WorldCoreService.SceneQueue, "worldCore", RouteAdmission.Role, worldCore.QueueAsync);
+        routes.Map<SceneQueuingCancel>(WorldCoreService.QueueCancel, "worldCore", RouteAdmission.Role, worldCore.CancelQueueAsync);
         routes.Map<QueryCurrentNpcReq>(WorldCoreService.QueryNpc, "worldCore", RouteAdmission.Default, worldCore.QueryNpcAsync);
         routes.Map<SyncAoIUnviewReq>(WorldCoreService.AoiUnview, "worldCore", RouteAdmission.Default, worldCore.UnviewAsync);
-        routes.Map<MonitorCustomDataReq>(WorldCoreService.MonitorCustom, "worldCore", RouteAdmission.Default, worldCore.MonitorAsync);
+        routes.Map<MonitorCustomDataReq>(WorldCoreService.MonitorCustom, "worldCore", RouteAdmission.Role, worldCore.MonitorAsync);
         routes.Map<ScenePerformaceWatchReq>(WorldCoreService.PerformanceWatch, "worldCore", RouteAdmission.Default, worldCore.WatchAsync);
         routes.Map<StuckEscapeReq>(WorldCoreService.StuckEscape, "worldCore", RouteAdmission.Default, worldCore.EscapeAsync);
-        routes.Map(WorldCoreService.RecoverLeave, "worldCore", RouteAdmission.Default, worldCore.RecoverAsync);
-        routes.Map<EntityReliveHelpReq>(WorldCoreService.ReliveHelp, "worldCore", RouteAdmission.Default, worldCore.HelpAsync);
-        routes.Map<EntityReliveInviteAcceptReq>(WorldCoreService.ReliveAccept, "worldCore", RouteAdmission.Default, worldCore.AcceptReviveAsync);
+        routes.Map(WorldCoreService.RecoverLeave, "worldCore", RouteAdmission.Role, worldCore.RecoverAsync);
+        routes.Map<EntityReliveHelpReq>(WorldCoreService.ReliveHelp, "worldCore", RouteAdmission.Role, worldCore.HelpAsync);
+        routes.Map<EntityReliveInviteAcceptReq>(WorldCoreService.ReliveAccept, "worldCore", RouteAdmission.Role, worldCore.AcceptReviveAsync);
         routes.Map(WorldCoreService.ReliveItem, "worldCore", RouteAdmission.Role, worldCore.ItemReviveAsync);
         routes.Map<GuildVoiceTypeDownMessageReq>(WorldCoreService.TypeDown, "worldCore", RouteAdmission.Role, worldCore.TypeDownAsync);
         routes.Map<FlySwitchReq>(WorldCoreService.FlySwitch, "worldCore", RouteAdmission.Role, worldCore.FlySwitchAsync);
         routes.Map<FlyMoveReq>(WorldCoreService.FlyMove, "worldCore", RouteAdmission.Role, worldCore.FlyMoveAsync);
         routes.Map<FreeFallJumpReq>(WorldCoreService.FreeFall, "worldCore", RouteAdmission.Role, worldCore.FreeFallAsync);
-        routes.Map<PlayerAssetReq>(MsgId.PlayerAsset, "worldCore", RouteAdmission.Default, worldCore.AssetsAsync);
+        routes.Map<PlayerAssetReq>(MsgId.PlayerAsset, "worldCore", RouteAdmission.Role, worldCore.AssetsAsync);
     }
 
     private void MapDungeonsAndCombat(MessageRoutes routes)
@@ -148,7 +148,7 @@ public sealed class WorldMessages(
             if (session.Instances.TowerAttempt != null) await tower.LeaveAsync(session);
             else await dungeons.LeaveAsync(session);
         });
-        routes.Map<ChangeViewCfgReq>(ChangeViewCfg, "world", RouteAdmission.Default, async (session, view) =>
+        routes.Map<ChangeViewCfgReq>(ChangeViewCfg, "world", RouteAdmission.Role, async (session, view) =>
         {
             // Graphics quality / visible-count settings: accepted as asked (the AOI keeps its own limits).
             await session.SendGameAsync(ChangeViewCfg, new ChangeViewCfgResp
@@ -159,8 +159,8 @@ public sealed class WorldMessages(
             await worldCore.ViewAsync(session, view.NameBoardMaxCount);
         });
         routes.Map<MiniMapStatus>(SyncMiniMapStatus, "worldCore", RouteAdmission.Role, worldCore.MiniMapAsync);
-        routes.Map<GetSceneLineInfoReq>(SceneGetLineInfo, "scene", RouteAdmission.Default, scene.LineInfoAsync);
-        routes.Map<SwitchSceneLineReq>(MsgId.SwitchSceneLine, "scene", RouteAdmission.Default, scene.SwitchLineAsync);
+        routes.Map<GetSceneLineInfoReq>(SceneGetLineInfo, "scene", RouteAdmission.Role, scene.LineInfoAsync);
+        routes.Map<SwitchSceneLineReq>(MsgId.SwitchSceneLine, "scene", RouteAdmission.Role, scene.SwitchLineAsync);
         routes.Map(MvpService.BriefInfo, "mvps", RouteAdmission.Economic, mvps.BriefAsync);
         routes.Map(MvpService.AwardNum, "mvps", RouteAdmission.Economic, mvps.AwardNumAsync);
         routes.Map<MVPReportRankReq>(MvpService.ReportRank, "mvps", RouteAdmission.Economic, mvps.ReportAsync);
@@ -175,8 +175,8 @@ public sealed class WorldMessages(
         routes.Map<LockEnemyReq>(CombatService.LockEnemy, "combat", RouteAdmission.Role, combat.Lock);
         // Like 31102: InterruptAsync takes its own role admission after landing a shown hit outside it.
         routes.Map<SkillInterruptReq>(CombatService.SkillInterrupt, "combat", RouteAdmission.Economic, combat.InterruptAsync);
-        routes.Map<BossAllSkillShowCdReq>(CombatService.BossAllSkillCds, "combat", RouteAdmission.Default, combat.BossCooldownSnapshotAsync);
-        routes.Map<BattleTrainingGroundOpReq>(CombatService.TrainingOperation, "combat", RouteAdmission.Default, combat.TrainingOperationAsync);
+        routes.Map<BossAllSkillShowCdReq>(CombatService.BossAllSkillCds, "combat", RouteAdmission.Role, combat.BossCooldownSnapshotAsync);
+        routes.Map<BattleTrainingGroundOpReq>(CombatService.TrainingOperation, "combat", RouteAdmission.Role, combat.TrainingOperationAsync);
         routes.Map<EntityReliveReq>(CombatService.Relive, "territory", RouteAdmission.Economic, ReliveAsync);
         routes.Map<SceneTeleportReq>(SceneService.SceneTeleport, "scene", RouteAdmission.Role, scene.SceneTeleportAsync);
         routes.Map<ClientCustomJumpMapReq>(SceneService.CustomJumpMap, "scene", RouteAdmission.Default, scene.CustomJumpAsync);

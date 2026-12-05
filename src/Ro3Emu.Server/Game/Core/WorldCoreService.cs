@@ -436,18 +436,28 @@ public sealed partial class WorldCoreService : IGameTicker
 
     public async Task MonitorAsync(GameSession s, MonitorCustomDataReq req)
     {
-        var valid = req.EntityIds.Count <= 256 && req.EntityIds.All(id => Entity(s, id) != null);
-        if (valid)
+        // Every snapshot is taken before the first send: an entity may leave the scene while a send is awaited.
+        var snapshots = req.EntityIds.Count <= 256 ? MonitorSnapshots(s, req.EntityIds) : null;
+        if (snapshots != null)
         {
             s.WorldState.Monitored.Clear(); s.WorldState.Monitored.UnionWith(req.EntityIds);
-            foreach (long id in s.WorldState.Monitored)
-            {
-                var snapshot = new CustomDataChange { EntityId = id };
-                snapshot.CustomDatas.Add(Entity(s, id)!.CustomDatas);
-                if (snapshot.CustomDatas.Count > 0) await s.SendGameAsync(MonitorSync, snapshot);
-            }
+            foreach (var snapshot in snapshots) await s.SendGameAsync(MonitorSync, snapshot);
         }
-        await s.SendGameAsync(MonitorCustom, new MonitorCustomDataResp { Result = valid ? 0 : ErrorCodes.Parameter });
+        await s.SendGameAsync(MonitorCustom, new MonitorCustomDataResp { Result = snapshots != null ? 0 : ErrorCodes.Parameter });
+    }
+
+    /// <summary>The current custom data of each requested entity, or null when one is not in view.</summary>
+    private List<CustomDataChange>? MonitorSnapshots(GameSession s, IEnumerable<long> ids)
+    {
+        List<CustomDataChange> snapshots = [];
+        foreach (long id in ids.Distinct())
+        {
+            if (Entity(s, id) is not { } entity) return null;
+            var snapshot = new CustomDataChange { EntityId = id };
+            snapshot.CustomDatas.Add(entity.CustomDatas);
+            if (snapshot.CustomDatas.Count > 0) snapshots.Add(snapshot);
+        }
+        return snapshots;
     }
 
     private EntityBase? Entity(GameSession viewer, long id)
