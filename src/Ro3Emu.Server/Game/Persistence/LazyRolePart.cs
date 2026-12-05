@@ -133,7 +133,7 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
         var done = part.Done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         part.Urgent = false;
         part.Submitted = version;
-        _loop.TrackDetached("lazy/" + RevisionPart, async () =>
+        _loop.TrackDetachedOn(s, "lazy/" + RevisionPart, async () =>
         {
             bool written = false, failed = false;
             try
