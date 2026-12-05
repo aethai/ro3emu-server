@@ -121,7 +121,7 @@ public sealed class CoreMessages(
             runtimeOrigin: IgnoredReport);
         routes.Map(TaskService.ExitCutSceneState, "tasks", RouteAdmission.Role, tasks.ExitCutSceneAsync);
         routes.Map<TaskTrackReq>(TaskService.TaskTrack, "tasks", RouteAdmission.Role, tasks.TrackAsync);
-        routes.Map(TaskService.GoodsStack, "tasks", RouteAdmission.Default, tasks.GoodsStackAsync);
+        routes.Map(TaskService.GoodsStack, "tasks", RouteAdmission.Role, tasks.GoodsStackAsync);
         routes.Map<TaskFollowReq>(TaskService.TaskFollow, "tasks", RouteAdmission.Role, tasks.FollowAsync);
         routes.Map<TaskAcceptReq>(TaskService.TaskAccept, "tasks", RouteAdmission.Role, tasks.AcceptAsync);
         routes.Map<TaskDeliveryReq>(TaskService.TaskDelivery, "tasks", RouteAdmission.Role, tasks.DeliverAsync);
@@ -161,26 +161,26 @@ public sealed class CoreMessages(
 
     private void MapStubs(MessageRoutes routes)
     {
-        routes.Map(GuildChallengeService.Notify, "handler", RouteAdmission.Default, _ => { });
-        routes.Map(WorldCoreService.TeleportObject, "handler", RouteAdmission.Default, (session, msgId, _) =>
+        routes.Map(GuildChallengeService.Notify, "handler", RouteAdmission.Role, _ => { });
+        routes.Map(WorldCoreService.TeleportObject, "handler", RouteAdmission.Role, (session, msgId, _) =>
         {
             if (scene.MovesOnSurface(session.SceneEntry)) return Task.CompletedTask;
             return WorldCoreService.ErrorAsync(session, msgId, ErrorCodes.Parameter);
         });
         routes.Map(LifeJobService.CheckCollect, "handler", RouteAdmission.Role,
             session => session.SendGameAsync(LifeJobService.CheckCollect, new CheckCanCollectNtf { Result = ErrorCodes.Parameter }));
-        routes.Map(DungeonService.Result, "handler", RouteAdmission.Default, _ => { });
+        routes.Map(DungeonService.Result, "handler", RouteAdmission.Role, _ => { });
         routes.Map(DungeonService.ResultNotify, "handler", RouteAdmission.Default, _ => { });
         routes.Map(DungeonService.Event, "handler", RouteAdmission.Default, _ => { });
         routes.Map(DungeonService.AwardNotify, "handler", RouteAdmission.Default, _ => { });
         routes.Map(TowerService.Sweep, "handler", RouteAdmission.Role,
             session => session.SendGameAsync(TowerService.Sweep, new ClimTowerSweepRes { Result = ErrorCodes.FeatureUnavailable }));
         routes.Map(TowerService.End, "handler", RouteAdmission.Role, _ => { });
-        routes.Map<WildAfkSaveChargeReq>(WildAfkService.SaveCharge, "handler", RouteAdmission.Default, (session, req) =>
+        routes.Map<WildAfkSaveChargeReq>(WildAfkService.SaveCharge, "handler", RouteAdmission.Role, (session, req) =>
         {
             if (session.Activities.WildAfk is { } state) state.PowerSaving = req.IsSaveCharge;
         });
-        routes.Map(WildAfkService.OfflineReward, "handler", RouteAdmission.Default,
+        routes.Map(WildAfkService.OfflineReward, "handler", RouteAdmission.Role,
             session => session.SendGameAsync(WildAfkService.OfflineReward, new ReceiveOfflineRewardRsp { Result = ErrorCodes.AfkNoSummary }));
         routes.Map(WildAfkService.DungeonStart, "handler", RouteAdmission.Default,
             session => session.SendGameAsync(WildAfkService.DungeonStart, new AfkDungeonStartRsp { Result = ErrorCodes.FeatureUnavailable }));

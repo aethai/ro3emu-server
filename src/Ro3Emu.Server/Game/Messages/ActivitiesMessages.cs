@@ -77,17 +77,17 @@ public sealed class ActivitiesMessages(
         routes.Map<NewActivityGetRewardCommonReq>(NewActivityService.GetReward, "activities", RouteAdmission.Default, activities.ClaimAsync);
         routes.Map<CommonActivityReq>(NewActivityService.Common, "activities", RouteAdmission.Default, activities.CommonAsync);
         routes.Map<CreateOrderReq>(NewActivityService.CreateOrder, "activities", RouteAdmission.Default, activities.CreateOrderAsync);
-        routes.Map<PayResultReq>(NewActivityService.PayResult, "activities", RouteAdmission.Default, activities.PayResultAsync);
-        routes.Map(NewActivityService.FirstRechargeAward, "activities", RouteAdmission.Default, activities.FirstRechargeAwardsAsync);
+        routes.Map<PayResultReq>(NewActivityService.PayResult, "activities", RouteAdmission.Role, activities.PayResultAsync);
+        routes.Map(NewActivityService.FirstRechargeAward, "activities", RouteAdmission.Role, activities.FirstRechargeAwardsAsync);
         routes.Map(NewActivityService.FirstRechargeUpdate, "activities", RouteAdmission.Default, _ => { });
         routes.Map<GetThreeDayLevelAwardReq>(NewActivityService.LevelAward, "activities", RouteAdmission.Default, activities.LevelAwardAsync);
         routes.Map<GetThreeDayFunctionPreviewAwardReq>(NewActivityService.FunctionPreviewAward, "activities", RouteAdmission.Default, activities.FunctionPreviewAsync);
-        routes.Map<NewActivityPreSubmitItemReq>(NewActivityService.PreSubmit, "activities", RouteAdmission.Default, activities.PreSubmitAsync);
+        routes.Map<NewActivityPreSubmitItemReq>(NewActivityService.PreSubmit, "activities", RouteAdmission.Role, activities.PreSubmitAsync);
         routes.Map<NewActivityPreGetDataReq>(NewActivityService.PreGetData, "activities", RouteAdmission.Default, activities.PreGetDataAsync);
         routes.Map<NewActivityPreReceiveRewardReq>(NewActivityService.PreReceive, "activities", RouteAdmission.Default, activities.PreReceiveAsync);
-        routes.Map<NewActivityFragmentGatherAskReq>(NewActivityService.FragmentAsk, "activities", RouteAdmission.Default, activities.FragmentAskAsync);
+        routes.Map<NewActivityFragmentGatherAskReq>(NewActivityService.FragmentAsk, "activities", RouteAdmission.Role, activities.FragmentAskAsync);
         routes.Map<NewActivityFragmentGatherSendReq>(NewActivityService.FragmentSend, "activities", RouteAdmission.Default, activities.FragmentSendAsync);
-        routes.Map<NewActivityFragmentGatherCraftReq>(NewActivityService.FragmentCraft, "activities", RouteAdmission.Default, activities.FragmentCraftAsync);
+        routes.Map<NewActivityFragmentGatherCraftReq>(NewActivityService.FragmentCraft, "activities", RouteAdmission.Role, activities.FragmentCraftAsync);
         routes.Map<NewActivityFragmentGatherProgressReq>(NewActivityService.FragmentProgress, "activities", RouteAdmission.Default, activities.FragmentProgressAsync);
         routes.Map<NewActivityFragmentGatherAskFinishedReq>(NewActivityService.FragmentAskFinished, "activities", RouteAdmission.Default, activities.FragmentAskFinishedAsync);
         routes.Map<WorldExplorationFillPhaseNodeReq>(NewActivityService.WorldFill, "activities", RouteAdmission.Default, activities.WorldFillAsync);
@@ -162,8 +162,8 @@ public sealed class ActivitiesMessages(
             else if (dailyRequest.CasualBattleSignUp != null) await casual.SignUpAsync(session, dailyRequest);
             else await daily.AcceptRingAsync(session, dailyRequest);
         });
-        routes.Map<StageRewardGainReq>(DailyActivityService.StageGain, "daily", RouteAdmission.Default, daily.ClaimAsync);
-        routes.Map<StageRewardBatchGainReq>(DailyActivityService.StageBatchGain, "daily", RouteAdmission.Default, daily.BatchClaimAsync);
+        routes.Map<StageRewardGainReq>(DailyActivityService.StageGain, "daily", RouteAdmission.Role, daily.ClaimAsync);
+        routes.Map<StageRewardBatchGainReq>(DailyActivityService.StageBatchGain, "daily", RouteAdmission.Role, daily.BatchClaimAsync);
         routes.Map<FirstHeartGetTaskRewardReq>(FirstHeartService.GetTaskReward, "firstHeart", RouteAdmission.Economic, firstHeart.ClaimTaskAsync);
         routes.Map<FirstHeartGetScoreRewardReq>(FirstHeartService.GetScoreReward, "firstHeart", RouteAdmission.Economic, firstHeart.ClaimScoreAsync);
         routes.Map<AreaConcurGainMonsterAwardReq>(MonsterHuntService.GainMonsterAward, "monsterHunt", RouteAdmission.Economic, monsterHunt.ClaimMonsterAsync);
@@ -213,12 +213,12 @@ public sealed class ActivitiesMessages(
         routes.Map<QueryClimbTowerFirstPassRangeReq>(TowerService.FirstPassRange, "tower", RouteAdmission.Role, tower.FirstPassRangeAsync);
         routes.Map(TowerService.ClaimFirstPass, "tower", RouteAdmission.Role, tower.ClaimFirstPassAsync);
         routes.Map<SetAutoBattleReq>(WildAfkService.SetAutoBattle, "afk", RouteAdmission.Role, (s, req) => afk.SetAutoBattleAsync(s, req.IsAutoBattle));
-        routes.Map(WildAfkService.Info, "afk", RouteAdmission.Default, afk.InfoAsync);
-        routes.Map<SetMonsterCollectionReq>(WildAfkService.Collection, "afk", RouteAdmission.Default, afk.CollectAsync);
-        routes.Map(WildAfkService.Start, "afk", RouteAdmission.Default, s => afk.ToggleAsync(s, true));
-        routes.Map(WildAfkService.Pause, "afk", RouteAdmission.Default, s => afk.ToggleAsync(s, false));
+        routes.Map(WildAfkService.Info, "afk", RouteAdmission.Role, afk.InfoAsync);
+        routes.Map<SetMonsterCollectionReq>(WildAfkService.Collection, "afk", RouteAdmission.Role, afk.CollectAsync);
+        routes.Map(WildAfkService.Start, "afk", RouteAdmission.Role, s => afk.ToggleAsync(s, true));
+        routes.Map(WildAfkService.Pause, "afk", RouteAdmission.Role, s => afk.ToggleAsync(s, false));
         routes.Map<SetHighMagnificationReq>(WildAfkService.Magnification, "afk", RouteAdmission.Default, (s, req) => afk.ToggleAsync(s, req.Status, legacy: true));
-        routes.Map(WildAfkService.Snapshot, "afk", RouteAdmission.Default, afk.SnapshotAsync);
+        routes.Map(WildAfkService.Snapshot, "afk", RouteAdmission.Role, afk.SnapshotAsync);
     }
 
     // Shared match packets retain legacy admission if either end belongs to an unconverted dungeon family.
