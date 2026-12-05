@@ -329,14 +329,29 @@ public sealed partial class PersonalService
         return owners.RunSessionAsync("personal upvote", keys, s, () => UpvoteCoreAsync(s, req));
     }
 
+    /// <summary>
+    /// The liked role exists and takes the write now. One that is logging out or in recovery cannot be pinned: the sender
+    /// gets a refusal instead of no reply. (inferred)
+    /// </summary>
+    private async Task<bool> PinTargetAsync(long target)
+    {
+        if (await _roles.GetAsync(target) == null) return false;
+        var vector = await _roles.ReadRevisionVectorAsync(target);
+        if (vector.Deleted) return false;
+        if (_loop.Owners is not { Current: { } context } owners) return true;
+        var owner = owners.GetOrRegister(vector);
+        if (!context.CanPin(owner) || owner.State == Ownership.RoleOwnerState.Loading) return false;
+        context.Pin(owner);
+        return true;
+    }
+
     private async Task UpvoteCoreAsync(GameSession s, UpvotePersonalReq req)
     {
         using var held = await CharacterService.Lock(s);
         long target = req.RoleId, now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
         int result = Gate(s);
         if (result == 0 && target == s.Role!.Id) result = ErrUpvoteSelf;
-        if (result == 0 && (target <= 0 || await _roles.GetAsync(target) == null
-            || (await _roles.ReadRevisionVectorAsync(target)).Deleted)) result = ErrParameter;
+        if (result == 0 && (target <= 0 || !await PinTargetAsync(target))) result = ErrParameter;
         if (result == 0 && s.Social.Personal!.UpvoteTimes.ContainsKey(target)) result = ErrUpvoted;
         if (result == 0 && s.Social.Personal!.UpvoteTimes.Count > 0
             && now - s.Social.Personal.UpvoteTimes.Values.Max() < (double)(Data.Config.PublicParams.Of(_data).PersonalLikeCD ?? 1000)) result = ErrUpvoteCooldown;

@@ -32,7 +32,8 @@ public sealed class SocialMessages(
     private void MapPersonalAndFriends(MessageRoutes routes)
     {
         routes.Map<UpdatePersonalAppearanceReq>(PersonalService.UpdateAppearance, "personal", RouteAdmission.Role, personal.UpdateAppearanceAsync);
-        // A like also writes the liked role's received likes: the default Realm reservation covers both roles.
+        // A like also writes the liked role's received likes: the handler reserves the sender and that role's
+        // personal_upvote part.
         routes.Map<UpvotePersonalReq>(PersonalService.Upvote, "personal", RouteAdmission.Economic, personal.UpvoteAsync);
         routes.Map<UpdateCurPersonalPlanReq>(PersonalService.UpdateCurPlan, "personal", RouteAdmission.Role, personal.UpdateCurPlanAsync);
         routes.Map<UpdatePersonalPlanNameReq>(PersonalService.UpdatePlanName, "personal", RouteAdmission.Role, personal.UpdatePlanNameAsync);
