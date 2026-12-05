@@ -673,10 +673,15 @@ public sealed partial class AchievementService : IShardTicker
 
     private void QueueFriendRecheck(long roleId)
     {
-        if (_sessions.ByRole(roleId) is not { } s) return;
-        // A relation changes on the loop of whoever changed it; the role's mark belongs to the role's own loop.
+        if (_sessions.ByRole(roleId) is not { } s || FriendsPosted.IsSet(s)) return;
+        // A relation changes on the loop of whoever changed it; the role's mark belongs to the role's own loop. By id: a
+        // career change in between replaces the Role record of the same character.
         if (_loop.OffOwnerLoop(s))
-            _loop.PostRuntimeFor(s, () => { QueueFriendRecheck(s); return Task.CompletedTask; }, "achievement friends");
+            _loop.PostRuntimeOn(s, () =>
+            {
+                if (s.Role?.Id == roleId) QueueFriendRecheck(s);
+                return Task.CompletedTask;
+            }, "achievement friends");
         else QueueFriendRecheck(s);
     }
 

@@ -213,6 +213,6 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
     public object Snapshot() => new
     {
         lazyWrites = Interlocked.Read(ref _writes), overtaken = Interlocked.Read(ref _overtaken),
-        failures = Interlocked.Read(ref _failures), dirty = _dirty.All.Sum(set => set.Count), maxFirstDirtyToCommitMs = _maxDirtyMs,
+        failures = Interlocked.Read(ref _failures), dirty = _dirty.All.SelectMany(set => set).Distinct().Count(), maxFirstDirtyToCommitMs = _maxDirtyMs,
     };
 }

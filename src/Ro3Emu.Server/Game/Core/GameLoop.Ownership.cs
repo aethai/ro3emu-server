@@ -46,6 +46,10 @@ public sealed partial class GameLoop
     public void PostRuntimeOn(GameSession session, Func<Task> work, [CallerMemberName] string origin = "runtime")
         => PostCore(OnSession(session, () => RunRuntimeIntentAsync(origin, work)), bind: false);
 
+    /// <summary><see cref="PostRuntimeOn"/> after a delay: runs on the session's loop whatever its role is then.</summary>
+    public void ScheduleRuntimeOn(GameSession session, TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "runtime")
+        => ScheduleCore(delay, OnSession(session, () => RunRuntimeIntentAsync(origin, work)), bind: false);
+
     /// <summary><see cref="TrackDetached"/> on the loop that would own <paramref name="session"/> (its lazy writes).</summary>
     public void TrackDetachedOn(GameSession session, string name, Func<Task> work) => TrackDetached(name, OnSession(session, work));
 
@@ -106,19 +110,12 @@ public sealed partial class GameLoop
         PostCore(OnSession(session, () => RunRuntimeIntentAsync(origin, () => current() ? work() : Task.CompletedTask)), bind: false);
     }
 
-    /// <summary><see cref="PostRuntimeFor"/> after a delay; <paramref name="discarded"/> runs instead of
-    /// <paramref name="work"/> when the role is no longer current.</summary>
-    public void ScheduleRuntimeFor(GameSession session, TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "role runtime",
-        Action? discarded = null)
+    /// <summary><see cref="PostRuntimeFor"/> after a delay.</summary>
+    public void ScheduleRuntimeFor(GameSession session, TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "role runtime")
     {
         var current = CurrentFor(session);
-        Task Run()
-        {
-            if (current()) return work();
-            discarded?.Invoke();
-            return Task.CompletedTask;
-        }
-        ScheduleCore(delay, OnSession(session, () => RunRuntimeIntentAsync(origin, Run)), bind: false);
+        ScheduleCore(delay, OnSession(session, () => RunRuntimeIntentAsync(origin, () => current() ? work() : Task.CompletedTask)),
+            bind: false);
     }
 
     private static Func<bool> CurrentFor(GameSession session)

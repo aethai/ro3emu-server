@@ -174,6 +174,16 @@ public sealed class MiscQuestTargetTests : IAsyncLifetime
         Assert.Equal(1, (await QuestProbe.ReadAsync(_app, "alice", 500220))!.CompleteNum[0]);
     }
 
+    /// <summary>309001's timer refreshes the same character after a career change (which replaces the Role record).</summary>
+    [ClientDataFact]
+    public async Task AWaitTargetCompletesAcrossACareerChange()
+    {
+        await using var bot = await InWorld();
+        await Accept(994000); // [309001,5]: accepting arms the five-second timer
+        await Run(s => s.Role = s.Role! with { });
+        Assert.Equal(5, (await Done(994000)).CompleteNum[0]);
+    }
+
     /// <summary>Type 21: a finished World Exploration node offers its quest. Type 12: the season's settlement quest.</summary>
     [ClientDataFact]
     public async Task ExplorationNodeAndSeasonSettlementQuestsAreOffered()
