@@ -31,7 +31,8 @@ public sealed partial class LifeJobService
     private readonly GameLoop _loop;
     private readonly TimeProvider _clock;
     private readonly ILogger<LifeJobService> _log;
-    private readonly Dictionary<GameSession, ForgeAttempt> _forging = [];
+    private static readonly SessionSlot<ForgeAttempt> ForgingSlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<ForgeAttempt> _forging = new(ForgingSlot);
     private sealed record ForgeAttempt(long Recipe, TimeSpan Started, int Duration, long Scene, long Job);
 
     /// <summary>Restriction consumption is durable separately from the current balance; epoch follows To-Do's 05:00.</summary>

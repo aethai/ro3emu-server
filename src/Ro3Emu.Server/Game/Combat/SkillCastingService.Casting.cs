@@ -437,7 +437,9 @@ public sealed partial class SkillCastingService
         finally { if (_landingShownHit.TryGetValue(s, out var current) && ReferenceEquals(current, landing)) _landingShownHit.Remove(s); }
     }
 
-    private readonly Dictionary<GameSession, Task> _landingShownHit = [];
+    private static readonly SessionSlot<Task> LandingShownHitSlot = new(clearOnRoleReset: false);
+
+    private readonly SessionMap<Task> _landingShownHit = new(LandingShownHitSlot);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "A shown hit landed before role {Role}'s next cast failed")]
     private static partial void LogShownHitFailed(ILogger logger, Exception exception, long role);

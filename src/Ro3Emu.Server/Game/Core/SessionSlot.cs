@@ -69,9 +69,12 @@ public sealed class SessionMap<T>(SessionSlot<T> slot) where T : class
 
     public bool ContainsKey(GameSession s) => s.GetSlot(slot) != null;
 
-    public bool Remove(GameSession s)
+    public bool Remove(GameSession s) => Remove(s, out _);
+
+    public bool Remove(GameSession s, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T value)
     {
-        if (s.GetSlot(slot) == null) return false;
+        value = s.GetSlot(slot);
+        if (value == null) return false;
         s.SetSlot(slot, null);
         return true;
     }
