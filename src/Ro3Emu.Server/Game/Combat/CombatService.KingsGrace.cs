@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Romsg;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Data.Config;
@@ -28,7 +27,9 @@ public sealed partial class CombatService
         public long Taken;
     }
 
-    private readonly ConditionalWeakTable<GameSession, Grace> _graces = [];
+    private static readonly SessionSlot<Grace> GracesSlot = new(clearOnRoleReset: false);
+
+    private readonly SessionMap<Grace> _graces = new(GracesSlot);
 
     private static bool SharesWithKingsGrace(ActiveBuff buff) => buff.ConfigId / 100 is KingsGraceGroup or KingsGraceResonanceGroup;
 

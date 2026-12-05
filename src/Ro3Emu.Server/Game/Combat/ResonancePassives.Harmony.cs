@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Romsg;
 using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Maps;
@@ -25,7 +24,9 @@ public sealed partial class ResonancePassives
         public long SoundStreamReadyMs, ResonanceReadyMs, PsalmReadyMs, PsalmCastId = -1; // the cast that last granted the shield
     }
 
-    private readonly ConditionalWeakTable<GameSession, Harmony> _harmony = [];
+    private static readonly SessionSlot<Harmony> HarmonySlot = new(clearOnRoleReset: false);
+
+    private readonly SessionMap<Harmony> _harmony = new(HarmonySlot);
 
     /// <summary>The Arch Bishop's resonance rows on a resolved cast, before the other classes' (one cast may feed several).</summary>
     private async Task ArchBishopAsync(GameSession s, SkillConfig cast, ActiveSkillCast action, IReadOnlyList<MonsterUnit> processed,

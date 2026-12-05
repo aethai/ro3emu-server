@@ -21,8 +21,11 @@ public sealed partial class CombatService
     private const long ParryCooldownMs = 1000, ReflectDamageCooldownMs = 500, ShrinkCooldownMs = 3000, DeathBoundCooldownMs = 200;
     private const long ShrinkSkill = 1141600, DeathBoundSkill = 1131100, AutoCounterSkill = 1110500;
 
-    private readonly ConditionalWeakTable<GameSession, Dictionary<int, long>> _reactionReady = [];
-    private readonly ConditionalWeakTable<GameSession, StrongBox<bool>> _parried = [];
+    private static readonly SessionSlot<Dictionary<int, long>> ReactionReadySlot = new(clearOnRoleReset: false);
+
+    private readonly SessionMap<Dictionary<int, long>> _reactionReady = new(ReactionReadySlot);
+    private static readonly SessionSlot<StrongBox<bool>> ParriedSlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<StrongBox<bool>> _parried = new(ParriedSlot);
 
     private bool ReactionReady(GameSession p, int group, long cooldownMs)
     {

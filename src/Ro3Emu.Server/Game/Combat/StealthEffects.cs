@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Romsg;
 using Ro3Emu.Server.Data;
@@ -43,7 +42,8 @@ public sealed class StealthEffects : IGameTicker
     private readonly World _world;
     private readonly SessionRegistry _sessions;
     private readonly GameLoop _loop;
-    private readonly ConditionalWeakTable<GameSession, State> _states = [];
+    private static readonly SessionSlot<State> StatesSlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<State> _states = new(StatesSlot);
     private TimeSpan _lastTick;
 
     private sealed class State

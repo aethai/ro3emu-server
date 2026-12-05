@@ -738,15 +738,7 @@ public sealed partial class CombatService : IGameTicker
         if (prevented) hp = _character.Stats(target)[2000];
         if (!ReferenceEquals(target.Role, targetRole) || target.SceneLoading || valid?.Invoke() == false) return null;
         target.CurrentHp = hp;
-        if (hp == 0)
-        {
-            lock (_reviveClaims)
-            {
-                target.ReviveDeathSource = RewardSourceId.ProcessRun + "/" + Guid.NewGuid().ToString("N");
-                target.Dead = true;
-                _deathPublications.Add(target);
-            }
-        }
+        if (hp == 0) PlayerRevival.Of(target).Die(target, RewardSourceId.ProcessRun);
         if (hp > 0 && !prevented) KingsGraceTook(target, Math.Max(0, before - hp));
         return (damage, hp, Math.Max(0, before - hp), shieldDamage);
     }
@@ -957,8 +949,7 @@ public sealed partial class CombatService : IGameTicker
     /// <summary>the Dead state to the player and its viewers, the auto-revive countdown.</summary>
     internal async Task PlayerDiesAsync(GameSession p)
     {
-        bool ownsPublication;
-        lock (_reviveClaims) ownsPublication = _deathPublications.Add(p);
+        bool ownsPublication = PlayerRevival.Of(p).ClaimPublication();
         try
         {
             _eventAttacks.Remove(p);
@@ -1009,12 +1000,7 @@ public sealed partial class CombatService : IGameTicker
         {
             if (p.Dead || p.Role == null || p.SceneLoading) return;
             p.CurrentHp = 0;
-            lock (_reviveClaims)
-            {
-                p.ReviveDeathSource = RewardSourceId.ProcessRun + "/" + Guid.NewGuid().ToString("N");
-                p.Dead = true;
-                _deathPublications.Add(p);
-            }
+            PlayerRevival.Of(p).Die(p, RewardSourceId.ProcessRun);
         }
         try
         {
@@ -1048,63 +1034,22 @@ public sealed partial class CombatService : IGameTicker
         NotifyType = EntityBase.Types.NotifyType.Base,
     };
 
-    private readonly HashSet<GameSession> _reviveClaims = [];
-    private readonly HashSet<GameSession> _deathPublications = [];
-    private readonly Dictionary<GameSession, TaskCompletionSource> _reviveAvailabilityWaiters = [];
-
-    internal void ReleaseDeathPublication(GameSession p)
-    {
-        TaskCompletionSource? completed;
-        lock (_reviveClaims)
-        {
-            _deathPublications.Remove(p);
-            completed = TakeReviveAvailabilityWaiter(p);
-        }
-        completed?.TrySetResult();
-    }
+    internal static void ReleaseDeathPublication(GameSession p) => PlayerRevival.Of(p).ReleasePublication();
 
     /// <summary>Let an independent scene-return request wait for reserved death publication and any existing revive
     /// claim before attempting recovery. Callers must recheck role/scene ownership and claim synchronously after
     /// awaiting; never wait while owning either reservation (including from a PlayerDied callback).</summary>
-    public Task WaitForReviveAvailabilityAsync(GameSession p)
-    {
-        lock (_reviveClaims)
-        {
-            if (!_deathPublications.Contains(p) && !_reviveClaims.Contains(p)) return Task.CompletedTask;
-            if (!_reviveAvailabilityWaiters.TryGetValue(p, out var pending))
-                _reviveAvailabilityWaiters[p] = pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            return pending.Task;
-        }
-    }
-
-    // Called only under _reviveClaims: publication and a previous revival must both be finished.
-    private TaskCompletionSource? TakeReviveAvailabilityWaiter(GameSession p) =>
-        !_deathPublications.Contains(p) && !_reviveClaims.Contains(p)
-            && _reviveAvailabilityWaiters.Remove(p, out var completed) ? completed : null;
+    public Task WaitForReviveAvailabilityAsync(GameSession p) => PlayerRevival.Of(p).WaitAvailableAsync();
 
     /// <summary>Reserve one dead player's resurrection before any payment or network await.</summary>
-    public bool TryClaimRevive(GameSession p)
-    {
-        lock (_reviveClaims) return p.Dead && !_deathPublications.Contains(p) && _reviveClaims.Add(p);
-    }
+    public bool TryClaimRevive(GameSession p) => PlayerRevival.Of(p).TryClaim(p);
 
-    public void ReleaseReviveClaim(GameSession p)
-    {
-        TaskCompletionSource? completed;
-        lock (_reviveClaims)
-        {
-            _reviveClaims.Remove(p);
-            completed = TakeReviveAvailabilityWaiter(p);
-        }
-        completed?.TrySetResult();
-    }
+    public void ReleaseReviveClaim(GameSession p) => PlayerRevival.Of(p).ReleaseClaim();
 
     /// <summary>Single successful dead-to-alive transition with HP/SP and the cached AOI state set before any send.</summary>
-    public bool CommitReviveClaim(GameSession p, long hpRate = 10000, long spRate = 10000)
-    {
-        lock (_reviveClaims)
+    public bool CommitReviveClaim(GameSession p, long hpRate = 10000, long spRate = 10000) =>
+        PlayerRevival.Of(p).Commit(p, () =>
         {
-            if (!_reviveClaims.Contains(p) || !p.Dead) return false;
             var stats = _character.Stats(p);
             p.CurrentHp = Math.Max(1, stats[AttributeId.MaxHp] * Math.Clamp(hpRate, 0, 10000) / 10000);
             p.CurrentSp = stats[AttributeId.MaxSp] * Math.Clamp(spRate, 0, 10000) / 10000;
@@ -1112,9 +1057,7 @@ public sealed partial class CombatService : IGameTicker
             p.WorldState.ReviveSource = 0;
             p.WorldState.ReviveExpiresMs = 0;
             _character.Refresh(p);
-            return true;
-        }
-    }
+        });
 
     /// <summary>31013: back to life at the map's resurrection point with full HP/SP (ReviveHP/MP 10000).</summary>
     public async Task<bool> ReviveAsync(GameSession p, EntityReliveReq req)

@@ -214,6 +214,9 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     public bool Dead { get; set; }
     /// <summary>One process run and dead-to-alive cycle identify retries of the same paid revival.</summary>
     internal string? ReviveDeathSource { get; set; }
+    /// <summary>The death publication and revive claim reservations (created with the session, never replaced, so its
+    /// lock is the same for every caller on any thread).</summary>
+    internal PlayerRevival Revival { get; } = new();
 
     /// <summary>The running auto-attack (CombatService). Its target lists this session in MonsterUnit.Attackers, so a kill
     /// ends the loops aimed at it without scanning every session (SessionRegistry.AttackersOf).</summary>

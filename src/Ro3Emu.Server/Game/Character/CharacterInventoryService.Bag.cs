@@ -353,8 +353,7 @@ public sealed partial class CharacterInventoryService
     /// the combine list (LC_CompositionHelper.BuildComposableItemsFromConfig). Pack 3 must also hold cards only: the 5009
     /// handler sorts it with LC_ItemHelper.SortFuncs[4], which compares kCardInfo.iCardStar, filled only for
     /// enum_ItemType.Card, so a card fragment (_iBagTab 3, type 9) beside a same-quality card made the sort throw and
-    /// the client dropped the whole bag.
-    /// </summary>
+    /// the client dropped the whole bag.</summary>
     internal static int ConfigPack(GameData data, JsonElement row)
     {
         long type = GameData.Int(row, "_iType");

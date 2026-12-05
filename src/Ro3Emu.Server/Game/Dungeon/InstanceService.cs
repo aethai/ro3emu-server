@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Romsg;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Maps;
@@ -21,7 +20,8 @@ public sealed partial class InstanceService
     private readonly GameLoop _loop;
     private readonly Dictionary<long, Room> _rooms = [];
     private readonly object _gate = new();
-    private readonly ConditionalWeakTable<GameSession, ReturnRecovery> _pendingReturns = [];
+    private static readonly SessionSlot<ReturnRecovery> PendingReturnsSlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<ReturnRecovery> _pendingReturns = new(PendingReturnsSlot);
 
     public InstanceService(RoleStore roles, SceneService scene, World world, MonsterService monsters, CombatService combat, GameLoop loop)
     {

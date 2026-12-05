@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Ro3Emu.Server.Data;
 using Ro3Emu.Server.Maps;
@@ -19,7 +18,8 @@ public sealed partial class PetCombatService
         public bool NormalOnly;
         public JsonElement? Effect;
     }
-    private readonly ConditionalWeakTable<GameSession, List<GuardianWindow>> _guardianWindows = [];
+    private static readonly SessionSlot<List<GuardianWindow>> GuardianWindowsSlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<List<GuardianWindow>> _guardianWindows = new(GuardianWindowsSlot);
 
     private void RegisterGuardianWindow(GameSession source, GuardianWindow window)
     {

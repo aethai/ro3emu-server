@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Romsg;
 using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Maps;
@@ -30,7 +29,9 @@ public sealed partial class ResonancePassives
         public bool Reset;
     }
 
-    private readonly ConditionalWeakTable<GameSession, DragonForm> _dragonForms = [];
+    private static readonly SessionSlot<DragonForm> DragonFormsSlot = new(clearOnRoleReset: false);
+
+    private readonly SessionMap<DragonForm> _dragonForms = new(DragonFormsSlot);
 
     /// <summary>The Rune Knight's resonance rows on a resolved cast.</summary>
     private async Task RuneKnightAsync(GameSession s, SkillConfig cast, IReadOnlyList<MonsterUnit> processed, SkillHitInfo hit)

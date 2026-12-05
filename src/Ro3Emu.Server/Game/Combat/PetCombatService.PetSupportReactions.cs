@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Ro3Emu.Server.Data;
 
 namespace Ro3Emu.Server.Game;
@@ -13,7 +12,9 @@ public sealed partial class PetCombatService
         public Dictionary<int, long> Until { get; } = [];
     }
 
-    private readonly ConditionalWeakTable<GameSession, RoleReactionCooldowns> _guardianReactionCds = [];
+    private static readonly SessionSlot<RoleReactionCooldowns> GuardianReactionCdsSlot = new(clearOnRoleReset: false);
+
+    private readonly SessionMap<RoleReactionCooldowns> _guardianReactionCds = new(GuardianReactionCdsSlot);
 
     private async Task GuardianSupportReactionAsync(GameSession s, GuardianPetRules.Skill passive, ActiveSkillCast action, Func<bool> current)
     {
