@@ -60,6 +60,13 @@ public sealed partial class GameLoop
     public Task OnSessionAsync(GameSession session, Func<Task> work) =>
         Shards is { } shards ? shards.RunAsync(shards.ShardOf(session), work) : work();
 
+    /// <summary>
+    /// A ticker's synchronous step for one session (its slot state, the posts it queues) on the loop that would own the
+    /// session, until the scope is disposed. With the split off it does nothing.
+    /// </summary>
+    internal LoopShards.Scope EnterSession(GameSession session) =>
+        Shards is { } shards ? shards.Enter(shards.ShardOf(session)) : default;
+
     /// <summary><see cref="OnSessionAsync(GameSession, Func{Task})"/> without a closure while the split is off (every tick).</summary>
     public Task OnSessionAsync(GameSession session, Func<GameSession, Task> work) =>
         Shards is { } shards ? shards.RunAsync(shards.ShardOf(session), () => work(session)) : work(session);

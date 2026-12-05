@@ -102,9 +102,13 @@ public sealed class LoopShards
         return new Scope(this, previous);
     }
 
-    internal readonly struct Scope(LoopShards shards, int? previous) : IDisposable
+    /// <summary>The default scope (the split off) restores nothing.</summary>
+    internal readonly struct Scope(LoopShards? shards, int? previous) : IDisposable
     {
-        public void Dispose() => shards._current.Value = previous;
+        public void Dispose()
+        {
+            if (shards != null) shards._current.Value = previous;
+        }
     }
 
     /// <summary>Queued work keeps the shard of the work that queued it.</summary>

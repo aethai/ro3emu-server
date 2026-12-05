@@ -39,6 +39,7 @@ public sealed class NightCycleService(IOptions<ServerOptions> options, GameData 
         HashSet<GameSession> seen = [];
         foreach (var session in sessions.All())
         {
+            using var shard = loop.EnterSession(session);
             if (session.Role == null) continue;
             seen.Add(session);
             if (session.SceneLoading) continue;

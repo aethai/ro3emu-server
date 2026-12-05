@@ -98,6 +98,26 @@ public sealed class LoopShardsTests
     }
 
     [Fact]
+    public void ATickersStepForOneSessionRunsOnThatSessionsLoop()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var session = new GameSession(null!, null!)
+        {
+            Role = new Ro3Emu.Server.Accounts.Role(7, "a7", 1, "role7", 1, 1000, 1, 1, 0, 0, 10100, 0, 0, 0, 0),
+            SceneEntry = 10100,
+        };
+        using (loop.EnterSession(session)) { } // the split off: nothing to enter or restore
+        var shards = Shards(loop, 2);
+        using (loop.EnterSession(session))
+        {
+            Assert.Equal(shards.ShardOf(session), shards.Current);
+            shards.Touch(session, "slot");
+        }
+        Assert.Equal(LoopShards.World, shards.Current);
+        Assert.Equal(0, Snapshot(shards).GetProperty("violations").GetInt64());
+    }
+
+    [Fact]
     public async Task AViolationNamesTheWorkAndTheCaller()
     {
         using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
