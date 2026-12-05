@@ -19,7 +19,7 @@ namespace Ro3Emu.Server.Game;
 /// _iNormalDrop remains additive under its own configured conditions.
 /// No offline reward formula is present in the current schema; 43405 refuses without granting phantom loot.
 /// </summary>
-public sealed partial class WildAfkService : IGameTicker
+public sealed partial class WildAfkService : IShardTicker
 {
     public const uint Sync = 5035, Info = 43401, Notify = 43402, SaveCharge = 43403, Collection = 43404,
         OfflineReward = 43405, Magnification = 43406, DungeonStart = 43408, Start = 43409, Pause = 43410,
@@ -31,7 +31,6 @@ public sealed partial class WildAfkService : IGameTicker
     private readonly FunctionService _functions;
     private readonly TaskService _tasks;
     private readonly DailyActivityService _daily;
-    private readonly SessionRegistry _sessions;
     private readonly World _world;
     private readonly GameLoop _loop;
     private readonly Persistence.WildAfkPersistence _lazySave;
@@ -50,6 +49,11 @@ public sealed partial class WildAfkService : IGameTicker
         [JsonIgnore] public long LastKillAtMs { get; set; }
         [JsonIgnore] public bool PowerSaving { get; set; }
         [JsonIgnore] public string LastReason { get; set; } = "";
+        /// <summary>The tick slot this state's once-a-second reconcile was last served in (SessionPhases); MinValue
+        /// until a loop first sees it.</summary>
+        [JsonIgnore] public long SecondSlot { get; set; } = long.MinValue;
+        /// <summary>A ticker reconcile is posted and has not finished; the next second skips this state.</summary>
+        [JsonIgnore] internal bool ReconcilePending { get; set; }
         /// <summary>The bytes last written to the role row; an identical state is not written again.</summary>
         [JsonIgnore] public byte[]? Persisted { get; set; }
         /// <summary>The bytes last handed to the lazy save (WildAfkPersistence), not necessarily on disk yet.</summary>
@@ -70,7 +74,7 @@ public sealed partial class WildAfkService : IGameTicker
     }
 
     public WildAfkService(GameData data, RoleStore roles, FunctionService functions, TaskService tasks, DailyActivityService daily,
-        SessionRegistry sessions, World world, GameLoop loop, SceneService scene, CombatService combat, RewardService rewards,
+        World world, GameLoop loop, SceneService scene, CombatService combat, RewardService rewards,
         Persistence.WildAfkPersistence lazySave)
     {
         this._lazySave = lazySave;
@@ -79,7 +83,6 @@ public sealed partial class WildAfkService : IGameTicker
         this._functions = functions;
         this._tasks = tasks;
         this._daily = daily;
-        this._sessions = sessions;
         this._world = world;
         this._loop = loop;
         scene.Leaving.Subscribe(s => SuspendAsync(s));
@@ -889,17 +892,19 @@ public sealed partial class WildAfkService : IGameTicker
         finally { state.Gate.Release(); }
     }
 
-    private readonly HashSet<State> _pendingReconciles = [];
     internal Action<GameSession>? TickAttemptCompletedForTest { get; set; }
-    public void Tick(GameTime time)
+    public TimeSpan Interval => TimeSpan.Zero;
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
+
+    public void Tick(GameTime time, ShardView shard)
     {
-        // Still every session once a second (accrual and suspension follow the clock), each in its own tick.
-        if (_phases.Due(time.Now) is not { } due) return;
-        foreach (var s in _sessions.Players().Where(s => s.Role != null && s.Activities.WildAfk != null && due[SecondPhases.PhaseOf(s)]).ToArray())
+        // Still every player once a second (accrual and suspension follow the clock), each in its own tick by role id.
+        long slot = SessionPhases.SlotOf(time.Now);
+        foreach (var s in shard.Players)
         {
-            var state = s.Activities.WildAfk!;
-            if (!_pendingReconciles.Add(state)) continue;
-            var role = s.Role;
+            if (s.Role is not { } role || s.Activities.WildAfk is not { } state || !SecondDue(role.Id, state, slot)) continue;
+            if (state.ReconcilePending) continue;
+            state.ReconcilePending = true;
             var attachment = s.Attachment;
             var owner = s.Owner;
             bool CurrentTick() => ReferenceEquals(s.Role, role) && ReferenceEquals(s.Activities.WildAfk, state) &&
@@ -911,10 +916,18 @@ public sealed partial class WildAfkService : IGameTicker
                 {
                     if (CurrentTick()) await ReconcileAsync(s, CurrentTick);
                 }
-                finally { _pendingReconciles.Remove(state); TickAttemptCompletedForTest?.Invoke(s); }
+                finally { state.ReconcilePending = false; TickAttemptCompletedForTest?.Invoke(s); }
             });
         }
     }
 
-    private readonly SecondPhases _phases = new();
+    /// <summary>Whether the state's second came round; a state first seen is served at once (a new AFK session does not
+    /// wait up to a second for its phase).</summary>
+    private static bool SecondDue(long roleId, State state, long slot)
+    {
+        long served = state.SecondSlot == long.MinValue ? slot - SessionPhases.Second : state.SecondSlot;
+        bool due = SessionPhases.Due(roleId, SessionPhases.Second, slot, ref served);
+        state.SecondSlot = served;
+        return due;
+    }
 }
