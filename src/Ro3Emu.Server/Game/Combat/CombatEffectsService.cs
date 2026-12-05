@@ -207,5 +207,5 @@ public sealed partial class CombatEffectsService
     private void ClearEventAttack(GameSession s) => _combat.ClearEventAttack(s);
     private static bool SkillAreaContains(JsonElement row, Vec3 origin, Vec3 requested, float face, Vec3 point) =>
         PetCombatService.SkillAreaContains(row, origin, requested, face, point);
-    private void ReleaseDeathPublication(GameSession target) => _combat.ReleaseDeathPublication(target);
+    private static void ReleaseDeathPublication(GameSession target) => CombatService.ReleaseDeathPublication(target);
 }

@@ -1034,7 +1034,7 @@ public sealed partial class CombatService : IGameTicker
         NotifyType = EntityBase.Types.NotifyType.Base,
     };
 
-    internal void ReleaseDeathPublication(GameSession p) => PlayerRevival.Of(p).ReleasePublication();
+    internal static void ReleaseDeathPublication(GameSession p) => PlayerRevival.Of(p).ReleasePublication();
 
     /// <summary>Let an independent scene-return request wait for reserved death publication and any existing revive
     /// claim before attempting recovery. Callers must recheck role/scene ownership and claim synchronously after
