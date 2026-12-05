@@ -1195,15 +1195,7 @@ public sealed partial class CombatService : IShardTicker
     /// <summary>Whether the role's phase came due since <paramref name="served"/> (MinValue: first seen now, due only
     /// if this is its phase slot); a due phase becomes the served one.</summary>
     internal static bool RegenDue(long roleId, long slot, ref long served)
-    {
-        long slots = RegenIntervalMs / GameLoop.TickInterval.Milliseconds;
-        long phase = (roleId % slots + slots) % slots;
-        long due = slot - ((slot - phase) % slots + slots) % slots; // the latest slot of this role's phase
-        if (served == long.MinValue) served = slot - 1;
-        if (due <= served) return false;
-        served = due;
-        return true;
-    }
+        => SessionPhases.Due(roleId, RegenIntervalMs / GameLoop.TickInterval.Milliseconds, slot, ref served);
 
     /// <summary>
     /// HP/SP regeneration every 5 s, in combat too: FinalReHp = ReHP + MaxHP × per_rehp (117/118, inferred formula).
