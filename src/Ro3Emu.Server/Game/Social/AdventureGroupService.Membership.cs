@@ -46,7 +46,7 @@ public sealed partial class AdventureGroupService
         if (!await SaveAsync(g)) return false;
         if (applicant != null) await BroadcastApplicantAsync(g, applicant, added: false);
         await BroadcastMemberAsync(g, member, ChangeType.ChangeMemberAdd, except: roleId);
-        if (Online(roleId) is { } joined)
+        if (Attached(roleId) is { } joined)
         {
             await SendFullAsync(joined, g, joined: true);
             await SyncRelationAsync(joined, g);
@@ -64,7 +64,7 @@ public sealed partial class AdventureGroupService
             AddEvent(g, kicked ? AdventureGroupEventType.EventTypeKick : AdventureGroupEventType.EventTypeLeave, roleId, kicked ? actor : 0, member.Name);
         if (!await SaveAsync(g)) return false;
         await BroadcastMemberAsync(g, member, ChangeType.ChangeMemberDel);
-        if (Online(roleId) is { } former)
+        if (Attached(roleId) is { } former)
         {
             await SendClearAsync(former);
             await SyncRelationAsync(former, null);

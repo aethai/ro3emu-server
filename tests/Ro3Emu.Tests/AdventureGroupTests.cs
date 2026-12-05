@@ -148,6 +148,7 @@ public sealed class AdventureGroupTests : IAsyncLifetime
         long group = mine.Data.Uuid;
         Assert.Equal(AdventureGroupService.StatusHelper, mine.Data.Data.Status);
         Assert.Equal(a, Assert.Single(mine.Data.MemberData).PlayerID);
+        Assert.DoesNotContain(await RealmOrigins(), o => o.Contains("dispatcher/34000") || o.Contains("advguild/create"));
 
         // Support list and responses: bob and carol respond, alice accepts both.
         await bob.SendGameAsync(AdventureGroupService.HelperList, new PullHelperAdventureGroupListReq { Count = 200, ConditionJoinData = new ConditionJoin() });
@@ -459,6 +460,7 @@ public sealed class AdventureGroupTests : IAsyncLifetime
         _clock.Advance(TimeSpan.FromSeconds(1801));
         await GmCreate(alice, "Again");
         Assert.Equal(AdventureGroupService.ErrClaimed, (await Ope(alice, OpeType.OpeTakenLevelUpReward, new NormalOpeData { LevelReward = 1 })).Result);
+        Assert.DoesNotContain(await RealmOrigins(), o => o.Contains("dispatcher/34009") || o.Contains("advguild/member"));
     }
 
     [ClientDataFact]
@@ -529,6 +531,39 @@ public sealed class AdventureGroupTests : IAsyncLifetime
         _clock.Advance(TimeSpan.FromHours(24));
         Assert.Equal(0, await Result(alice, AdventureGroupService.Convene,
             new AdventureGroupConveneReq(), body => AdventureGroupConveneRes.Parser.ParseFrom(body).Result));
+        // The call reserves the group, the answer moves only the responder.
+        Assert.DoesNotContain(await RealmOrigins(), o => o.Contains("dispatcher/34017") || o.Contains("dispatcher/34019")
+            || o.Contains("advguild/convene"));
+    }
+
+    [ClientDataFact]
+    public async Task TheQueriesAndADisbandingStayOffTheRealm()
+    {
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        long a = Id(alice), b = Id(bob);
+        await alice.SendGameAsync(AdventureGroupService.Create,
+            new CreateAdventureGroupReq { Name = "Solo", CreateType = AdventureGroupCreateType.CreateTypeRecruit });
+        Assert.Equal(0, (await Next(alice, AdventureGroupService.Create, CreateAdventureGroupRes.Parser)).Result);
+        long group = (await Full(alice, n => n.Data?.Data?.Name == "Solo")).Data.Uuid;
+        Assert.Equal(0, (await Helper(bob, OpeType.OpeHelperApply, b, group)).Result);
+
+        await alice.SendGameAsync(AdventureGroupService.HelperApplicants, new PullHelperAdventureGroupApplyerReq { AdventureGroupId = group });
+        Assert.Equal(b, Assert.Single((await Next(alice, AdventureGroupService.HelperApplicants, PullHelperAdventureGroupApplyerRes.Parser)).Applyer).PlayerID);
+        await alice.SendGameAsync(AdventureGroupService.MemberData, new PullNormalAdventureGroupMemberReq());
+        Assert.Equal(a, Assert.Single((await Next(alice, AdventureGroupService.MemberData, PullNormalAdventureGroupMemberRes.Parser)).MemberData).PlayerID);
+        await alice.SendGameAsync(AdventureGroupService.Commemorate, new AdventureCommemorateReq());
+        await Next(alice, AdventureGroupService.Commemorate, AdventureCommemorateRes.Parser);
+        await bob.SendGameAsync(AdventureGroupService.Detail, new GetAdventureGroupDetailDataReq { LastAdventureGroupId = group });
+        var detail = await Next(bob, AdventureGroupService.Detail, GetAdventureGroupDetailDataRes.Parser);
+        Assert.True(detail.Data.IsApply);
+
+        // The owner dissolves the support post: the group and its applications are gone.
+        Assert.Equal(0, await Result(alice, AdventureGroupService.Delete, new DeleteAdventureGroupReq(),
+            body => DeleteAdventureGroupRes.Parser.ParseFrom(body).Result));
+        await Full(alice, n => n.Data == null);
+        Assert.Null(Store.Get(group));
+        Assert.DoesNotContain(await RealmOrigins(), o => o.Contains("dispatcher/340") || o.Contains("advguild/"));
     }
 
     private long OwnedSourceCount(string source, string kind)

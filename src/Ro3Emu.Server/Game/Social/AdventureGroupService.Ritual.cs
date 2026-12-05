@@ -377,6 +377,8 @@ public sealed partial class AdventureGroupService
     private async Task RefreshGroupQuestsAsync(GameSession s)
     {
         if (!s.Activities.DailyReady || s.Tasks == null) return;
+        // A role that cannot be pinned (a handover began after the admission) gets its quests at the next login.
+        if (_loop.Owners?.Current is { RuntimeOnly: false } context && s.Owner is { } owner && !context.CanPin(owner)) return;
         Pin(s);
         await _tasks.EnsureDailyTrackingAsync(s, _daily.TrackingTasks(s));
     }
