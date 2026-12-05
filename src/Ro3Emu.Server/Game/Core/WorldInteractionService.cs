@@ -25,7 +25,8 @@ public sealed partial class WorldInteractionService
 
     private sealed record Active(Anchor Npc, int InteractionId, int StatusId, int StatusType, int SeatIndex, bool Scripted = false, long Token = 0);
     private long _seatToken;
-    private readonly Dictionary<GameSession, Active> _active = [];
+    private static readonly SessionSlot<Active> ActiveSlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<Active> _active = new(ActiveSlot);
     private readonly Dictionary<(long Scene, long Npc, int Seat), GameSession> _seats = [];
     private readonly GameData _data;
     private readonly World _world;

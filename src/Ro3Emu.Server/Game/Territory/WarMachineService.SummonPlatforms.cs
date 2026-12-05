@@ -45,7 +45,9 @@ public sealed partial class WarMachineService
         [49] = (4111013, 4111018), [57] = (4111014, 4111019), [DefendersPlatform] = (4111015, 4111020),
     };
 
-    private readonly Dictionary<GameSession, Activation> _activators = [];
+    private static readonly SessionSlot<Activation> ActivatorsSlot = new(clearOnRoleReset: false);
+
+    private readonly SessionMap<Activation> _activators = new(ActivatorsSlot);
     private Dictionary<int, int>? _platformVehicleNpcs;
 
     private sealed record Activation(Battle Battle, PlatformRing Ring, long Interaction, Vec3 Start);

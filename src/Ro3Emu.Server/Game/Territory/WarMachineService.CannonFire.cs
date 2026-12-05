@@ -24,7 +24,8 @@ public sealed partial class WarMachineService
     private const int FireButton = 2;
     private const long BulletUidFlag = 1L << 40;
     private long _bulletSerial;
-    private readonly Dictionary<GameSession, CannonUnit> _operators = [];
+    private static readonly SessionSlot<CannonUnit> OperatorsSlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<CannonUnit> _operators = new(OperatorsSlot);
 
     /// <summary>32700 on a cannon and 32703 from its operator; anything else goes on to its usual owner.</summary>
     public async Task<bool> CannonSharedAsync(GameSession s, uint id, ReadOnlyMemory<byte> body)
