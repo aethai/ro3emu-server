@@ -447,6 +447,21 @@ public sealed class AppearanceShopTests : IAsyncLifetime
         Assert.Equal(ErrorCodes.ShopGiftOrderMissing, (await Pick(bob, sent.OrderId)).Result);
     }
 
+    [ClientDataFact]
+    public async Task ExpiredGiftIsSettledByTheSweepWhileBothSidesStayOnline()
+    {
+        await using var alice = await Enter();
+        var (bob, bobId) = await EnterRecipient("fashionbobsweep", "FashionBobSweep");
+        await using var bobDispose = bob;
+        await Service<FriendStore>().LinkAsync(Alice.Role!.Id, bobId);
+        Assert.Equal(0, (await Present(alice, bobId, TeaParty)).Result);
+        _clock.Advance(TimeSpan.FromHours(25)); // past PublicParamConfig.OrderExpireTime (24h)
+
+        // Neither side acts: the shop's per-loop ticker finds the noted expiry on its loop's sessions within a second.
+        Assert.True(SpinWait.SpinUntil(
+            () => Mailbox(Alice.Role!.Id).Letters.Any(l => l.TemplateId == GiftRefundMailTemplate), TimeSpan.FromSeconds(15)));
+    }
+
     private sealed class ManualClock : TimeProvider
     {
         private long _seconds;
