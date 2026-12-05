@@ -77,11 +77,11 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
         new(StateKey, Convert.ToBase64String(state.ToByteArray()));
 
     /// <summary>Saves the next state, then makes it current: a failed write leaves the ritual as it was.</summary>
-    private Task SaveAsync(DBFlyingDragonProduceInfo next)
+    private async Task SaveAsync(DBFlyingDragonProduceInfo next)
     {
         var tx = _accounts.NewTransaction();
         tx.Add(Plan(next));
-        return tx.CommitAsync(_accounts, "flying-dragon/state", _ => _state = next);
+        await tx.CommitAsync(_accounts, "flying-dragon/state", _ => _state = next);
     }
 
     /// <summary>
