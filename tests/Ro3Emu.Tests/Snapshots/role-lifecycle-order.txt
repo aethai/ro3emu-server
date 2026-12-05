@@ -112,9 +112,10 @@ Move (10)
   80: CombatService.PlayerWalked
   90: EmojiService.PlayerMoved
   100: DungeonService.PlayerMoved
-Leave (24)
+Leave (25)
   10: [scene] SceneService.DisconnectLine (Essential)
   20: [combat] CombatService.ClearSkills (Essential)
+  25: [emoji] EmojiService.Leave (Optional)
   30: [interaction] WorldInteractionService.Disconnect (Essential)
   40: [gathering] GatheringService.Interrupt (Essential)
   50: [life] LifeJobService.Cancel (Essential)

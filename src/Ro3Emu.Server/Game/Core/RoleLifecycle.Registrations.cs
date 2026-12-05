@@ -110,6 +110,7 @@ public sealed partial class EmojiService : IRoleLifecycle
     {
         builder.OnLogin(RoleLifecycleOrder.LoginEmoji, "EmojiService.Login", LoginAsync);
         builder.OnMove(RoleLifecycleOrder.MoveEmoji, "EmojiService.PlayerMoved", PlayerMovedAsync);
+        builder.OnLeave(RoleLifecycleOrder.LeaveEmoji, "emoji", "EmojiService.Leave", LeavingAsync, kind: LeaveStepKind.Optional);
     }
 }
 
