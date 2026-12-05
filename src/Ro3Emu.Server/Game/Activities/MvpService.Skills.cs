@@ -139,7 +139,7 @@ public sealed partial class MvpService
             if (st.LastFightMs == 0 && st.UnFightApplied)
             {
                 st.UnFightApplied = false;
-                _loop.TrackRuntimeDetached("MVP back in combat", () => EnterCombatAsync(boss));
+                _loop.TrackRuntimeDetached(boss.WorldScene, "MVP back in combat", () => EnterCombatAsync(boss));
             }
             st.LastFightMs = now;
             if (st.SkillsStopped || now < st.NextCastMs || boss.BusyUntilMs > now) return;
@@ -153,7 +153,7 @@ public sealed partial class MvpService
             st.SkillReadyMs[plan.Skill] = now + Math.Max(1000, plan.CdMs);
             st.NextCastMs = now + Math.Max(plan.ActionMs, plan.PublicCdMs);
             boss.NextSpecialMs = Math.Max(boss.NextSpecialMs, st.NextCastMs);
-            _loop.TrackRuntimeDetached("MVP skill", () => CastAsync(st, boss, plan));
+            _loop.TrackRuntimeDetached(boss.WorldScene, "MVP skill", () => CastAsync(st, boss, plan));
         }
         else if (st.LastFightMs > 0 && now - st.LastFightMs >= UnFight(boss.Template.NpcId).Ms)
         {
@@ -161,7 +161,7 @@ public sealed partial class MvpService
             st.SkillReadyMs.Clear();
             st.NextCastMs = 0;
             st.UnFightApplied = true;
-            _loop.TrackRuntimeDetached("MVP left combat", () => LeaveCombatAsync(st, boss));
+            _loop.TrackRuntimeDetached(boss.WorldScene, "MVP left combat", () => LeaveCombatAsync(st, boss));
         }
     }
 
