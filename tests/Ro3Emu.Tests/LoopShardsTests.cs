@@ -139,12 +139,12 @@ public sealed class LoopShardsTests
         int trackedOnSession = -1, trackedOnMap = -1;
         await loop.InvokeAsync(() => shards.RunAsync(map, () =>
         {
-            // Queued from the other map's loop: each runs where its session or map is, not where it was queued.
+            // Each is queued from the other loop: it runs where its session or map is, not where it was queued.
             loop.PostRuntimeOn(session, PostedOnSession);
-            loop.ScheduleRuntime(30, TimeSpan.Zero, ScheduledOnMap);
+            loop.TrackRuntimeDetached(session, "t", () => { trackedOnSession = shards.Current; return Task.CompletedTask; });
             return shards.RunAsync(own, () =>
             {
-                loop.TrackRuntimeDetached(session, "t", () => { trackedOnSession = shards.Current; return Task.CompletedTask; });
+                loop.ScheduleRuntime(30, TimeSpan.Zero, ScheduledOnMap);
                 loop.TrackRuntimeDetached(30, "t", () => { trackedOnMap = shards.Current; return Task.CompletedTask; });
                 return Task.CompletedTask;
             });
@@ -160,6 +160,7 @@ public sealed class LoopShardsTests
         Assert.Contains("LoopShardsTests." + nameof(PostedOnSession), names);
         Assert.Contains("LoopShardsTests." + nameof(ScheduledOnMap), names);
         Assert.DoesNotContain(names, n => n.StartsWith("GameLoop", StringComparison.Ordinal) || n.StartsWith("LoopShards.", StringComparison.Ordinal));
+        await loop.StopAsync(default); // the loop thread is done before the metrics it writes are disposed
     }
 
     [Fact]

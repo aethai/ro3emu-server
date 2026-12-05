@@ -47,7 +47,8 @@ public sealed partial class GameLoop
     /// One session's step of a ticker that walks every session (stage E1, <see cref="LoopShards"/>): it runs on the
     /// loop that would own the session. With the loop split off this is just <paramref name="work"/>.
     /// </summary>
-    public Task OnSessionAsync(GameSession session, Func<Task> work) => OnSession(session, work)();
+    public Task OnSessionAsync(GameSession session, Func<Task> work) =>
+        Shards is { } shards ? shards.RunAsync(shards.ShardOf(session), work) : work();
 
     /// <summary><see cref="OnSessionAsync(GameSession, Func{Task})"/> without a closure while the split is off (every tick).</summary>
     public Task OnSessionAsync(GameSession session, Func<GameSession, Task> work) =>

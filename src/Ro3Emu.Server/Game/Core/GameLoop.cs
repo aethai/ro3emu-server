@@ -209,7 +209,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         if (Phase != GameLoopPhase.Accepting) return;
         if (bind && Shards != null) work = Shards.Bind(work);
         if (IsOnLoop || !_thread.IsAlive) _timers.Enqueue(work, (Now + delay, ++_timerSeq));
-        else Post(() => { _timers.Enqueue(work, (Now + delay, ++_timerSeq)); return Task.CompletedTask; });
+        else PostCore(() => { _timers.Enqueue(work, (Now + delay, ++_timerSeq)); return Task.CompletedTask; }, bind: false);
     }
 
     /// <summary>Queues work on the loop without waiting for it.</summary>
