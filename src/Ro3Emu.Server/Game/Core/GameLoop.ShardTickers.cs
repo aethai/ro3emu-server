@@ -4,7 +4,9 @@ public sealed partial class GameLoop
 {
     private readonly Dictionary<IShardTicker, TimeSpan> _shardTickerDue = new(ReferenceEqualityComparer.Instance);
     private ShardView[] _shardViews = [];
-    private TimeSpan _shardViewsAt = TimeSpan.MinValue;
+    /// <summary>The tick whose ticker pass built the views; other callers (tests stepping a ticker) always rebuild.</summary>
+    private long _shardViewsTick = -1;
+    private bool _inTickerPass;
 
     /// <summary>The registered sessions the shard views are built from (the session registry, wired at composition).</summary>
     internal Func<IReadOnlyList<GameSession>>? ShardSessions { get; set; }
@@ -17,7 +19,7 @@ public sealed partial class GameLoop
     {
         if (_shardTickerDue.TryGetValue(ticker, out var due) ? time.Now < due : time.Now < ticker.Interval) return;
         _shardTickerDue[ticker] = time.Now + ticker.Interval;
-        foreach (var view in ShardViews(time.Now))
+        foreach (var view in ShardViews())
         {
             using var shard = Shards is { } shards ? shards.Enter(view.Shard) : default;
             try { ticker.Tick(time, view); }
@@ -26,10 +28,10 @@ public sealed partial class GameLoop
     }
 
     /// <summary>The sessions with a role grouped by the loop that owns them, built once per tick.</summary>
-    private ShardView[] ShardViews(TimeSpan now)
+    private ShardView[] ShardViews()
     {
-        if (_shardViewsAt == now && _shardViews.Length > 0) return _shardViews;
-        _shardViewsAt = now;
+        if (_inTickerPass && _shardViewsTick == TickSerial && _shardViews.Length > 0) return _shardViews;
+        _shardViewsTick = _inTickerPass ? TickSerial : -1;
         int count = (Shards?.MapLoops ?? 0) + 1;
         if (_shardViews.Length != count)
         {

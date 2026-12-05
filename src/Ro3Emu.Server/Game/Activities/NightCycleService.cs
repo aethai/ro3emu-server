@@ -39,15 +39,16 @@ public sealed class NightCycleService(IOptions<ServerOptions> options, GameData 
     public void Tick(GameTime time, ShardView shard)
     {
         if (!options.Value.NightCycle) return;
-        foreach (var session in shard.Sessions)
+        foreach (var session in shard.Players) // a bot has no client hook
         {
             if (session.SceneLoading) continue;
             bool outdoor = IsOutdoor(session.InstanceId, MapConfig.Get(data, session.SceneEntry)?.SceneType);
             var told = session.GetSlot(ToldSlot);
             if (told != null && told.Value == outdoor) continue;
             bool first = told == null;
-            session.SetSlot(ToldSlot, new StrongBox<bool>(outdoor));
-            loop.PostRuntimeOn(session, () => TellAsync(session, first, outdoor));
+            if (told == null) session.SetSlot(ToldSlot, new StrongBox<bool>(outdoor));
+            else told.Value = outdoor;
+            loop.PostRuntimeFor(session, () => TellAsync(session, first, outdoor));
         }
     }
 

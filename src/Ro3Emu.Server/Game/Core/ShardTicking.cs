@@ -32,25 +32,28 @@ public sealed class ShardView(int shard)
 }
 
 /// <summary>
-/// State a service keeps once per loop (a dirty set, a sweep cursor, a scratch list). Sized from the loop split on
-/// first use, so a service may create it before <see cref="LoopShards"/> exists.
+/// State a service keeps once per loop (a dirty set, a sweep cursor, a scratch list). Sized from the loop split when
+/// used, so a service may create it before <see cref="LoopShards"/> exists (a value made before keeps its place as
+/// the world's). One thread for now: E2 sizes it before the loops start.
 /// </summary>
 public sealed class ShardLocal<T>(GameLoop loop, Func<T> create)
 {
-    private T[]? _items;
+    private T[] _items = [];
 
-    public T this[int shard] => (_items ??= Create())[shard];
+    public T this[int shard] => Items()[shard];
 
     /// <summary>The value of the loop that owns <paramref name="session"/> now.</summary>
     public T For(GameSession session) => this[loop.Shards?.ShardOf(session) ?? LoopShards.World];
 
     /// <summary>Every loop's value (the split off: one).</summary>
-    public IReadOnlyList<T> All => _items ??= Create();
+    public IReadOnlyList<T> All => Items();
 
-    private T[] Create()
+    private T[] Items()
     {
-        var items = new T[(loop.Shards?.MapLoops ?? 0) + 1];
-        for (int i = 0; i < items.Length; i++) items[i] = create();
-        return items;
+        int count = (loop.Shards?.MapLoops ?? 0) + 1;
+        if (_items.Length == count) return _items;
+        var items = new T[count];
+        for (int i = 0; i < count; i++) items[i] = i < _items.Length ? _items[i] : create();
+        return _items = items;
     }
 }

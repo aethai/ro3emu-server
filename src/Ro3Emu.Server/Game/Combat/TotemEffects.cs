@@ -225,9 +225,9 @@ public sealed class TotemEffects : IShardTicker
 
     private IEnumerable<(int Id, long Value)> ShieldProperties(GameSession s)
     {
-        var state = s.GetOrCreateSlot(RuntimeSlot);
-        long total;
-        lock (state) total = state.Shields.Values.Where(x => x.ExpireMs > _loop.NowMs).Sum(x => x.Amount);
+        long total = 0;
+        if (s.GetSlot(RuntimeSlot) is { } state)
+            lock (state) total = state.Shields.Values.Where(x => x.ExpireMs > _loop.NowMs).Sum(x => x.Amount);
         yield return (2003, total);
     }
 
@@ -256,6 +256,8 @@ public sealed class TotemEffects : IShardTicker
     private async Task PublishExpiredShieldAsync(GameSession s)
     {
         if (s.Role == null || s.Progress == null) return;
+        // A map load in between: the next ENTITYSELF carries the stats (like RefreshAsync).
+        if (s.SceneLoading) { _character.Refresh(s); return; }
         try { await _character.RefreshStatsAsync(s); }
         catch (Exception e) when (e is IOException or ObjectDisposedException
             or Accounts.Persistence.PersistenceException or InvalidOperationException)
