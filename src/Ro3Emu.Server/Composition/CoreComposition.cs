@@ -78,6 +78,7 @@ internal static partial class CoreComposition
         services.AddSingleton<WorldInteractionService>();
         services.AddSingleton<GmCommands>();
         services.AddSingleton<GameData>();
+        services.AddSingleton<LoopShards>();
         services.AddSingleton<SessionRegistry>();
         services.AddSingleton<GateAuthRegistry>();
         services.AddSingleton<ReconnectService>();

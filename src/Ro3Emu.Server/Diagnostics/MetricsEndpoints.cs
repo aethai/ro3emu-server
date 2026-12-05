@@ -11,8 +11,13 @@ public static class MetricsEndpoints
     {
         app.MapGet("/ro3emu/metrics", (ServerMetrics metrics, SessionCensus census, PublicLineManager lines) =>
             Results.Json(metrics.Snapshot(census.Current, lines))).RequireOperator();
-        app.MapPost("/ro3emu/metrics/reset", (ServerMetrics metrics) =>
-            Results.Json(new { epoch = metrics.Reset() })).RequireOperator();
+        app.MapPost("/ro3emu/metrics/reset", (ServerMetrics metrics, LoopShards shards) =>
+        {
+            shards.Reset();
+            return Results.Json(new { epoch = metrics.Reset() });
+        }).RequireOperator();
+        // Stage E1: what work touches a session or map another logical loop would own (Ro3Emu:Loops:MapLoops).
+        app.MapGet("/ro3emu/metrics/shards", (LoopShards shards) => Results.Json(shards.Snapshot())).RequireOperator();
         // Slowest game messages by total loop time (MessageRoutes, audit F4.1).
         app.MapGet("/ro3emu/metrics/routes", (GameMessageHandler handler) =>
             Results.Json(handler.Routes.Snapshot(40))).RequireOperator();

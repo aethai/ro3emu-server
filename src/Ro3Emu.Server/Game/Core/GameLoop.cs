@@ -132,6 +132,9 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     public long NowSec => _time.GetUtcNow().ToUnixTimeSeconds();
 
     internal Ownership.OwnerRegistry? Owners { get; set; }
+
+    /// <summary>Stage E1 accounting: posts and timers keep the shard of the work that queued them.</summary>
+    internal LoopShards? Shards { get; set; }
     /// <summary>Admitted work older than this is reported once as stuck, connections excepted (inferred; server tuning).</summary>
     internal TimeSpan StuckWorkAge { get; set; } = TimeSpan.FromSeconds(30);
     // Actual executing callback capability, not an AsyncLocal inherited by detached work.
@@ -198,6 +201,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     public void Schedule(TimeSpan delay, Func<Task> work)
     {
         if (Phase != GameLoopPhase.Accepting) return;
+        if (Shards != null) work = Shards.Bind(work);
         if (IsOnLoop || !_thread.IsAlive) _timers.Enqueue(work, (Now + delay, ++_timerSeq));
         else Post(() => { _timers.Enqueue(work, (Now + delay, ++_timerSeq)); return Task.CompletedTask; });
     }
@@ -205,6 +209,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     /// <summary>Queues work on the loop without waiting for it.</summary>
     public void Post(Func<Task> work)
     {
+        if (Shards != null) work = Shards.Bind(work);
         if (!TryAdmit("post", cleanup: false, out var permit))
             throw new InvalidOperationException("Game loop ordinary work admission is closed or full.");
         permit.Work = work;
