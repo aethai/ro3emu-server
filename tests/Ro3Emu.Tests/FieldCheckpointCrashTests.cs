@@ -121,7 +121,7 @@ public sealed class FieldCheckpointCrashTests
         }
     }
 
-    private static void AssertExact(EconomySnapshot opening, EconomySnapshot closing, string dir, EconomyCatalog catalog)
+    internal static void AssertExact(EconomySnapshot opening, EconomySnapshot closing, string dir, EconomyCatalog catalog)
     {
         var ledger = S3EconomyReader.ReadLedger(dir, catalog, opening, closing)!;
         Assert.True(ledger.CompleteHistory, string.Join("; ", ledger.Issues.Select(x => x.Detail)));
