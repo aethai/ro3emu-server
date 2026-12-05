@@ -61,7 +61,7 @@ public sealed class CardEffects
     private readonly CombatService _combat;
     private readonly SessionRegistry _sessions;
     private readonly TimeProvider _clock;
-    private readonly ConditionalWeakTable<GameSession, Runtime> _runtime = [];
+    private static readonly SessionSlot<Runtime> RuntimeSlot = new();
 
     private sealed class Runtime
     {
@@ -135,7 +135,7 @@ public sealed class CardEffects
     {
         if (s.Role == null) return;
         var wanted = Passives(s).Select(p => (Source: p.Card.Guid, p.Id)).ToHashSet();
-        var state = _runtime.GetOrCreateValue(s);
+        var state = s.GetOrCreateSlot(RuntimeSlot);
         bool statsChanged = false;
         foreach (var stale in s.Buffs.Where(b => b.IsPassive && !b.IsTotemOwned && !wanted.Contains((b.SourceId, b.ConfigId))).ToArray())
         {
@@ -201,7 +201,7 @@ public sealed class CardEffects
 
     private bool Ready(GameSession s, long family, long cooldownMs)
     {
-        var state = _runtime.GetOrCreateValue(s);
+        var state = s.GetOrCreateSlot(RuntimeSlot);
         long now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
         lock (state)
         {
@@ -227,7 +227,7 @@ public sealed class CardEffects
     /// <summary>What <see cref="NextHitBonus"/> decided for the hit just dealt: spends the buff, arms it again on a crit.</summary>
     private async Task SettleNextHitAsync(GameSession s)
     {
-        if (!_runtime.TryGetValue(s, out var state)) return;
+        if (s.GetSlot(RuntimeSlot) is not { } state) return;
         if (state.NextHitSpent is { } spent)
         {
             state.NextHitSpent = null;
@@ -574,7 +574,7 @@ public sealed class CardEffects
     private long NextHitBonus(GameSession s, BuffConfig passive, DamageHitResult result)
     {
         if (passive.LogicData is not [var id, var ms]) return 0;
-        var state = _runtime.GetOrCreateValue(s);
+        var state = s.GetOrCreateSlot(RuntimeSlot);
         if (result is DamageHitResult.Critical or DamageHitResult.DoubleCritical) state.NextHitArmed = ((int)id, (int)ms);
         long now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
         if (s.Buffs.FirstOrDefault(b => b.ConfigId == id && b.ExpireMs > now && !ReferenceEquals(b, state.NextHitSpent)) is not { } live

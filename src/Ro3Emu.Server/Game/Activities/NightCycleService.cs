@@ -42,6 +42,7 @@ public sealed class NightCycleService(IOptions<ServerOptions> options, GameData 
             if (session.Role == null) continue;
             seen.Add(session);
             if (session.SceneLoading) continue;
+            using var shard = loop.EnterSession(session);
             bool outdoor = IsOutdoor(session.InstanceId, MapConfig.Get(data, session.SceneEntry)?.SceneType);
             bool first = !_told.TryGetValue(session, out bool was);
             if (!first && was == outdoor) continue;

@@ -55,7 +55,7 @@ public sealed partial class TalentProcs
         public long SceneGeneration;
     }
 
-    private readonly ConditionalWeakTable<GameSession, Reaper> _reapers = [];
+    private static readonly SessionSlot<Reaper> ReaperSlot = new();
 
     /// <summary>Critical Attack's mode row BowlingBashBD01 ([ratio, 5000] / [flat, 400]): "When [Bowling Bash] hits only 1 enemy,
     /// it Deals DMG to that enemy equal to an Extra PATK * ${1}% + ${2}", as a hit of its own (inferred).</summary>
@@ -122,7 +122,7 @@ public sealed partial class TalentProcs
     private async Task ReapAsync(GameSession s, int times)
     {
         if (s.Progress == null || Talent(s, SoulReaper) is not { } description || _skills.Level(s.Progress, SoulDrain) <= 0) return;
-        var reaper = _reapers.GetOrCreateValue(s);
+        var reaper = s.GetOrCreateSlot(ReaperSlot);
         if (reaper.SceneGeneration != s.SceneGeneration) reaper.Matk = 0;
         reaper.SceneGeneration = s.SceneGeneration;
         double next = Math.Min(Value(description, 1), reaper.Matk + Value(description, 0) * times);
@@ -133,14 +133,14 @@ public sealed partial class TalentProcs
 
     private async Task OnDiedAsync(GameSession s)
     {
-        if (!_reapers.TryGetValue(s, out var reaper) || reaper.Matk == 0) return;
+        if (s.GetSlot(ReaperSlot) is not { } reaper || reaper.Matk == 0) return;
         reaper.Matk = 0;
         await _character.RefreshStatsAsync(s);
     }
 
     private IEnumerable<(long Id, double Value)> SoulReaperAttributes(GameSession s)
     {
-        if (_reapers.TryGetValue(s, out var reaper) && reaper.Matk > 0 && reaper.SceneGeneration == s.SceneGeneration
+        if (s.GetSlot(ReaperSlot) is { } reaper && reaper.Matk > 0 && reaper.SceneGeneration == s.SceneGeneration
             && Talent(s, SoulReaper) != null)
             yield return (AttrMatk, reaper.Matk);
     }

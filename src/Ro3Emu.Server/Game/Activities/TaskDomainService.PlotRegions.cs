@@ -43,6 +43,7 @@ public sealed partial class TaskDomainService
         var now = _clock.GetUtcNow();
         foreach (var session in _sessions.All())
         {
+            using var shard = _loop.EnterSession(session);
             if (session.Role == null || session.Tasks == null || session.SceneLoading || session.Activities.InCutScene || Bots.BotBrain.Sleeps(session))
             {
                 if (_plotRegionEntered.TryGetValue(session, out var idle)) idle.Clear();

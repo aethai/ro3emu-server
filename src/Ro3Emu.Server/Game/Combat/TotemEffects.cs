@@ -238,15 +238,20 @@ public sealed class TotemEffects : IGameTicker
         long now = _loop.NowMs;
         if (now < _nextShieldSweepMs) return;
         _nextShieldSweepMs = now + 500;
-        foreach (var s in _sessions.All().Where(s => s.Role != null && !Bots.BotBrain.Sleeps(s)))
+        foreach (var s in _sessions.All())
         {
-            var state = _runtime.GetOrCreateValue(s);
+            if (s.Role == null) continue;
             bool expired;
-            lock (state)
+            using (_loop.EnterSession(s))
             {
-                var ids = state.Shields.Where(p => p.Value.ExpireMs <= now).Select(p => p.Key).ToArray();
-                foreach (long id in ids) state.Shields.Remove(id);
-                expired = ids.Length > 0;
+                if (Bots.BotBrain.Sleeps(s)) continue;
+                var state = _runtime.GetOrCreateValue(s);
+                lock (state)
+                {
+                    var ids = state.Shields.Where(p => p.Value.ExpireMs <= now).Select(p => p.Key).ToArray();
+                    foreach (long id in ids) state.Shields.Remove(id);
+                    expired = ids.Length > 0;
+                }
             }
             if (expired) _loop.TrackLegacyDetached("totem shield expiration", () => PublishExpiredShieldAsync(s));
         }

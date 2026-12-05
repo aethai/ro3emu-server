@@ -28,28 +28,43 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     internal long NowSec => Clock.GetUtcNow().ToUnixTimeSeconds();
     internal DateTime UtcNow => Clock.GetUtcNow().UtcDateTime;
 
-    /// <summary>Gets the service-owned state attached to this session for <paramref name="slot"/>, or null.</summary>
-    public T? GetSlot<T>(SessionSlot<T> slot) where T : class =>
-        (uint)slot.Index < (uint)_slots.Length ? (T?)_slots[slot.Index] : null;
+    /// <summary>
+    /// Gets the service-owned state attached to this session for <paramref name="slot"/>, or null. A slot holds state of
+    /// the loop that owns the session (stage E1 counts each access, <see cref="LoopShards"/>).
+    /// </summary>
+    public T? GetSlot<T>(SessionSlot<T> slot) where T : class
+    {
+        Shards?.Touch(this, "slot");
+        var slots = _slots;
+        return (uint)slot.Index < (uint)slots.Length ? (T?)slots[slot.Index] : null;
+    }
 
     /// <summary>Gets or creates the service-owned state attached to this session for <paramref name="slot"/>.</summary>
     public T GetOrCreateSlot<T>(SessionSlot<T> slot) where T : class, new()
     {
-        if ((uint)slot.Index < (uint)_slots.Length && _slots[slot.Index] is T existing) return existing;
+        Shards?.Touch(this, "slot");
+        var slots = _slots;
+        if ((uint)slot.Index < (uint)slots.Length && slots[slot.Index] is T existing) return existing;
         var created = new T();
-        SetSlot(slot, created);
+        WriteSlot(slot.Index, created);
         return created;
     }
 
     /// <summary>Attaches or clears service-owned state on this session for <paramref name="slot"/>.</summary>
     public void SetSlot<T>(SessionSlot<T> slot, T? value) where T : class
     {
-        if (slot.Index >= _slots.Length)
+        Shards?.Touch(this, "slot");
+        WriteSlot(slot.Index, value);
+    }
+
+    private void WriteSlot(int index, object? value)
+    {
+        if (index >= _slots.Length)
         {
             if (value == null) return;
-            Array.Resize(ref _slots, Math.Max(slot.Index + 1, _slots.Length == 0 ? 8 : _slots.Length * 2));
+            Array.Resize(ref _slots, Math.Max(index + 1, _slots.Length == 0 ? 8 : _slots.Length * 2));
         }
-        _slots[slot.Index] = value;
+        _slots[index] = value;
     }
 
     /// <summary>The current game transport. A silent reconnect (ReconnectService) swaps it on the loop; frames and
