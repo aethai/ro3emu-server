@@ -259,6 +259,8 @@ public sealed partial class EmojiService : IGameTicker
     {
         var group = Group(session);
         if (group.Any(s => s.Social.Emote is not { State: ObjectState.EObjectStateSmemojiPlayPrepare, Ready: true })) return;
+        // (inferred) A duo whose partner is gone does not start alone; the ticker ends it (partnerGone).
+        if (group.Count != 1 + (session.Social.Emote?.Targets.Length ?? 0)) return;
         long now = NowMs;
         foreach (var member in group)
         {
@@ -275,8 +277,10 @@ public sealed partial class EmojiService : IGameTicker
         foreach (var state in shown) await BroadcastIfCurrentAsync(state);
         foreach (var state in shown)
         {
+            // A player who stopped, left or switched roles meanwhile does not perform it; PostOwned would take the new role.
+            if (!Current(state)) continue;
             var (member, emojiId) = (state.Member, state.Emote.EmojiId);
-            if (member == session) { if (Current(state)) await QuestAsync(member, emojiId); }
+            if (member == session) await QuestAsync(member, emojiId);
             else _loop.PostOwned(member, () => QuestAsync(member, emojiId), "emote quest");
         }
     }
@@ -407,7 +411,7 @@ public sealed partial class EmojiService : IGameTicker
     {
         float dx = a.Position.X - b.Position.X, dz = a.Position.Z - b.Position.Z;
         float range = (Data.Config.PublicParams.Of(_data).PerformanceDistance ?? 1000) / 100f; // centimetres, like _iDisplacement (inferred)
-        return a.SceneEntry != 0 && a.WorldScene == b.WorldScene && dx * dx + dz * dz <= range * range;
+        return a.SceneEntry != 0 && b.SceneEntry != 0 && a.WorldScene == b.WorldScene && dx * dx + dz * dz <= range * range;
     }
 
     private static bool Free(GameSession s) => !s.Dead && !s.SceneLoading && (s.StatusBits & FightBit) == 0
