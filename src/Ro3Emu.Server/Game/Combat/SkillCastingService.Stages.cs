@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Romsg;
 using Ro3Emu.Server.Data.Config;
@@ -17,7 +16,8 @@ public sealed partial class SkillCastingService
     private const int FlightOutlastsMs = 500, ShadowReturnMs = 200;
 
     private sealed class ShadowSpot { public Vec3? At; public long Until; public bool Ending; public JsonElement Row; }
-    private readonly ConditionalWeakTable<GameSession, ShadowSpot> _shadowSpots = [];
+    private static readonly SessionSlot<ShadowSpot> ShadowSpotsSlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<ShadowSpot> _shadowSpots = new(ShadowSpotsSlot);
 
     /// <summary>High-Energy Impact: "become Flying and gain a Shield ... You can Move and have [Immunity] during this
     /// time. Tap the skill again or wait until the Flying duration ends to attack Below".

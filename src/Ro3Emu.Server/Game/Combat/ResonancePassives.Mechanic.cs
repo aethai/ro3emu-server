@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Romsg;
 using Ro3Emu.Server.Data.Config;
@@ -27,7 +26,9 @@ public sealed partial class ResonancePassives
         public long BoostedCast = -1; // the Melody Cannon - Enhance cast that had the Crit Chance at its first hit
     }
 
-    private readonly ConditionalWeakTable<GameSession, Mechanic> _mechanics = [];
+    private static readonly SessionSlot<Mechanic> MechanicsSlot = new(clearOnRoleReset: false);
+
+    private readonly SessionMap<Mechanic> _mechanics = new(MechanicsSlot);
 
     /// <summary>The Mechanic's resonance rows on a resolved cast.</summary>
     private async Task MechanicAsync(GameSession s, SkillConfig cast, IReadOnlyList<MonsterUnit> processed, SkillHitInfo hit)

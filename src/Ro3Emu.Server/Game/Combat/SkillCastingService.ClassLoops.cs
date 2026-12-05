@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Romsg;
 using Ro3Emu.Server.Data.Config;
@@ -21,7 +20,8 @@ public sealed partial class SkillCastingService
     private const int JointBeatGroup = 11221, ShatteredPartGroups = 11222, JetAccelerationBuff = 1634901, UltraBashGroup = 11631;
 
     private sealed class Swings { public int Count; }
-    private readonly ConditionalWeakTable<GameSession, Swings> _wargSwings = [];
+    private static readonly SessionSlot<Swings> WargSwingsSlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<Swings> _wargSwings = new(WargSwingsSlot);
 
     private static bool IsArmCannon(string script) => script.StartsWith("ArmCannon", StringComparison.Ordinal);
 

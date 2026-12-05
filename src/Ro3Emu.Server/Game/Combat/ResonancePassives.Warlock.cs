@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Romsg;
 using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Maps;
@@ -25,7 +24,9 @@ public sealed partial class ResonancePassives
         public long FocusReadyMs;
     }
 
-    private readonly ConditionalWeakTable<GameSession, Warlock> _warlocks = [];
+    private static readonly SessionSlot<Warlock> WarlocksSlot = new(clearOnRoleReset: false);
+
+    private readonly SessionMap<Warlock> _warlocks = new(WarlocksSlot);
 
     /// <summary>The Warlock's resonance rows on a resolved cast.</summary>
     private async Task WarlockAsync(GameSession s, SkillConfig cast, ActiveSkillCast action, IReadOnlyList<MonsterUnit> processed, SkillHitInfo hit)

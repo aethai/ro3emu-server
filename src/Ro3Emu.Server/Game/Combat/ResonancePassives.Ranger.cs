@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Romsg;
 using Ro3Emu.Server.Data.Config;
@@ -30,7 +29,9 @@ public sealed partial class ResonancePassives
         public int Extensions;
     }
 
-    private readonly ConditionalWeakTable<GameSession, Ranger> _rangers = [];
+    private static readonly SessionSlot<Ranger> RangersSlot = new(clearOnRoleReset: false);
+
+    private readonly SessionMap<Ranger> _rangers = new(RangersSlot);
 
     private bool Holding(GameSession s, int[] groups) => LiveBuff(s, b => Array.IndexOf(groups, b.ConfigId / 100) >= 0) != null;
 

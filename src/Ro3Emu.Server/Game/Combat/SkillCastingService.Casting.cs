@@ -1006,7 +1006,8 @@ public sealed partial class SkillCastingService
     }
 
     /// <summary>A skill row the server casts for the player on its next walk (Swift Warg after Warg Strike or Warg Hunt, TalentProcs).</summary>
-    private readonly ConditionalWeakTable<GameSession, StrongBox<int>> _castOnNextWalk = [];
+    private static readonly SessionSlot<StrongBox<int>> CastOnNextWalkSlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<StrongBox<int>> _castOnNextWalk = new(CastOnNextWalkSlot);
 
     internal void CastOnNextWalk(GameSession s, int row) => _castOnNextWalk.AddOrUpdate(s, new(row));
 

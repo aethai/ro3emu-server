@@ -47,7 +47,9 @@ internal static class SessionSlotRegistry
 /// A service's "session -> value" table kept on the sessions in a <see cref="SessionSlot{T}"/>, whose
 /// <c>clearOnRoleReset</c> decides whether entries survive role select. The dictionary calls a hot path reads (a PvP
 /// hit's match lookup) become slot reads on the session, counted by <see cref="LoopShards"/> when another loop reads or
-/// writes them. The service adds and removes entries itself.
+/// writes them. The service adds and removes entries itself. It also has the calls of a
+/// <c>ConditionalWeakTable</c> (<c>GetValue</c>, <c>AddOrUpdate</c>, <c>Add</c>, <c>GetOrCreateValue</c>), for the
+/// per-session tables that were one.
 /// </summary>
 public sealed class SessionMap<T>(SessionSlot<T> slot) where T : class
 {
@@ -73,4 +75,26 @@ public sealed class SessionMap<T>(SessionSlot<T> slot) where T : class
         s.SetSlot(slot, null);
         return true;
     }
+
+    public T GetValue(GameSession s, Func<GameSession, T> create)
+    {
+        if (s.GetSlot(slot) is { } value) return value;
+        value = create(s);
+        s.SetSlot(slot, value);
+        return value;
+    }
+
+    public void AddOrUpdate(GameSession s, T value) => s.SetSlot(slot, value);
+
+    public void Add(GameSession s, T value)
+    {
+        if (s.GetSlot(slot) != null) throw new ArgumentException("The session already has an entry.", nameof(s));
+        s.SetSlot(slot, value);
+    }
+}
+
+public static class SessionMapExtensions
+{
+    public static T GetOrCreateValue<T>(this SessionMap<T> map, GameSession s) where T : class, new() =>
+        map.GetValue(s, static _ => new T());
 }

@@ -69,5 +69,7 @@ public sealed partial class PetCombatService
         return used >= maximum ? _buffs.ConsumeGuardianGroupAsync(source, GuardianGroup.WildcatCharge) : Task.CompletedTask;
     }
 
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameSession, Dictionary<long, int>> _guardianDamageCharges = [];
+    private static readonly SessionSlot<Dictionary<long, int>> GuardianDamageChargesSlot = new(clearOnRoleReset: false);
+
+    private readonly SessionMap<Dictionary<long, int>> _guardianDamageCharges = new(GuardianDamageChargesSlot);
 }

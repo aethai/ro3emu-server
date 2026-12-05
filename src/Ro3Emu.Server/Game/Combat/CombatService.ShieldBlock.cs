@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Maps;
@@ -44,7 +43,9 @@ public sealed partial class CombatService
         public long ParryEndsMs;
     }
 
-    private readonly ConditionalWeakTable<GameSession, Block> _blocks = [];
+    private static readonly SessionSlot<Block> BlocksSlot = new(clearOnRoleReset: false);
+
+    private readonly SessionMap<Block> _blocks = new(BlocksSlot);
 
     private ActiveBuff? BlockParry(GameSession s)
     {

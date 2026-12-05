@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Romsg;
 using Ro3Emu.Server.Accounts;
@@ -30,7 +29,8 @@ public sealed partial class CharacterInventoryService
         Func<GameSession, Ownership.ReservationKey[]>? Keys);
 
     private readonly Dictionary<int, ItemAction> _itemActions = [];
-    private readonly ConditionalWeakTable<GameSession, Func<Task>> _itemActionAfterReply = [];
+    private static readonly SessionSlot<Func<Task>> ItemActionAfterReplySlot = new(clearOnRoleReset: false);
+    private readonly SessionMap<Func<Task>> _itemActionAfterReply = new(ItemActionAfterReplySlot);
 
     /// <summary>
     /// Client-hosted actions an item may consist of alone. The client runs them after a successful 31323
