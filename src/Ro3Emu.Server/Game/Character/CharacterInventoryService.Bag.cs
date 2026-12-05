@@ -60,6 +60,15 @@ public sealed partial class CharacterInventoryService
             return ErrorCodes.FeatureUnavailable;
         }
         using var ownerScope = await EnterItemUseAsync(session, req);
+        var (result, move) = await UseItemLockedAsync(session, req, reply);
+        if (move != null) await move();
+        return result;
+    }
+
+    /// <summary>The use under the treasure gate and the state lock. A wing's scene change is returned to run after them:
+    /// leaving a field settles Bonus Time, whose quest rewards take the state lock.</summary>
+    private async Task<(int Result, Func<Task>? Move)> UseItemLockedAsync(GameSession session, ItemUseReq req, bool reply)
+    {
         using var activityGate = await LockTreasureUseAsync(session, req);
         using var _ = await LockAsync(session);
         var item = session.Items.FirstOrDefault(i => i.Guid == req.ItemGuid && i.Grid == 0);
@@ -85,7 +94,7 @@ public sealed partial class CharacterInventoryService
         if (result != 0)
         {
             if (reply) await session.SendGameAsync(ItemUse, new ItemUseResp { Result = result, ItemGuid = req.ItemGuid });
-            return result;
+            return (result, null);
         }
         int entry = item!.Entry;
         // Cooldowns: ItemConfig._iCD for the item, _kCDGroup [group, shareMs] for its group; absolute end times.
@@ -135,7 +144,7 @@ public sealed partial class CharacterInventoryService
         if (result != 0)
         {
             if (reply) await session.SendGameAsync(ItemUse, new ItemUseResp { Result = result, ItemGuid = req.ItemGuid });
-            return result;
+            return (result, null);
         }
         if (specialized == null)
         {
@@ -158,11 +167,10 @@ public sealed partial class CharacterInventoryService
             notify.Items.Add(new ItemCDInfo { ItemId = entry, ItemCd = itemCd, ShareCd = shareCd });
             await session.SendGameAsync(ItemsCdNotify, notify);
         }
-        if (specialized == null) await ApplyUseEffectsAsync(session, row.Value, count, req);
-        else await AfterItemActionAsync(session);
+        var move = specialized == null ? await ApplyUseEffectsAsync(session, row.Value, count, req) : TakeItemActionFollowUp(session);
         foreach (var handler in ItemUsed.Handlers) handler(session, entry, count);
         foreach (var handler in StateChanged.Handlers) handler(session);
-        return 0;
+        return (0, move);
     }
 
     private const int ErrItemInCd = 161;
@@ -257,11 +265,11 @@ public sealed partial class CharacterInventoryService
 
     /// <summary>
     /// ItemConfig._iUseEffect [[actionId, args...]] for server actions (ActionConfig _iEXECHost 1): 100 RecoverFixed
-    /// [1 HP / 2 SP, flat, percent of max /10000], 203 GivePlayerBuff [buffId]. Others are logged.
-    /// </summary>
-    private async Task ApplyUseEffectsAsync(GameSession session, JsonElement row, int count, ItemUseReq? req = null)
+    /// [1 HP / 2 SP, flat, percent of max /10000], 203 GivePlayerBuff [buffId]. Others are logged. Returns a wing jump.</summary>
+    private async Task<Func<Task>?> ApplyUseEffectsAsync(GameSession session, JsonElement row, int count, ItemUseReq? req = null)
     {
-        if (!row.TryGetField("_iUseEffect", out var effects) || effects.ValueKind != JsonValueKind.Array) return;
+        Func<Task>? move = null;
+        if (!row.TryGetField("_iUseEffect", out var effects) || effects.ValueKind != JsonValueKind.Array) return move;
         foreach (var e in effects.EnumerateArray())
         {
             if (e.ValueKind != JsonValueKind.Array || e.GetArrayLength() == 0 || GameData.Number(e[0]) is not { } action) continue;
@@ -279,11 +287,11 @@ public sealed partial class CharacterInventoryService
                 case 203:
                     if (GiveBuff != null) await GiveBuff(session, (int)Arg(1), 0);
                     break;
-                case JumpSameMap when WingJump != null:
-                    await WingJump(session, session.SceneEntry);
+                case JumpSameMap when WingJump is { } sameMap:
+                    move = () => sameMap(session, session.SceneEntry);
                     break;
-                case JumpOtherMap when WingJump != null && req != null && WingDestination(row, req) is { } destination:
-                    await WingJump(session, destination);
+                case JumpOtherMap when WingJump is { } otherMap && req != null && WingDestination(row, req) is { } destination:
+                    move = () => otherMap(session, destination);
                     break;
                 case var client when ClientHosted(client):
                     break;
@@ -292,6 +300,7 @@ public sealed partial class CharacterInventoryService
                     break;
             }
         }
+        return move;
     }
 
     /// <summary>31301 sort: items of the pack ordered by ItemConfig._iSort then id; the reply must echo the request.</summary>

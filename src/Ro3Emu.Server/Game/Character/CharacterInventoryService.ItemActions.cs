@@ -19,7 +19,8 @@ internal sealed record ItemActionUse(GameSession Session, ItemUseReq Request, In
     /// <summary>Argument <paramref name="n"/> (1-based after the action id) of the first entry, 0 when absent.</summary>
     public long Arg(int n) => Effects.Count > 0 && Effects[0].Length > n ? Effects[0][n] : 0;
 
-    /// <summary>Work that follows the 31323 reply (a Quest Fly Wing's jump, as a Fly Wing's), after the item is spent.</summary>
+    /// <summary>Work that follows the 31323 reply (a Quest Fly Wing's jump, as a Fly Wing's), after the item is spent. It runs
+    /// after the use has released the state lock (still in its owner scope): it must not change the inventory or progress.</summary>
     public Func<Task>? AfterReply { get; set; }
 }
 
@@ -127,17 +128,13 @@ public sealed partial class CharacterInventoryService
             .ToList();
         var use = new ItemActionUse(session, req, item, row, count, effects);
         int result = await owner.Handler(use);
-        if (result == 0 && use.AfterReply != null) _itemActionAfterReply.AddOrUpdate(session, use.AfterReply);
+        if (result == 0 && use.AfterReply != null) _itemActionAfterReply.AddOrUpdate(session, use.AfterReply); else _itemActionAfterReply.Remove(session);
         return result;
     }
 
-    /// <summary>Bag.cs, after the 31323 reply of a specialized use: the action's follow-up, if it left one.</summary>
-    private async Task AfterItemActionAsync(GameSession session)
-    {
-        if (!_itemActionAfterReply.TryGetValue(session, out var after)) return;
-        _itemActionAfterReply.Remove(session);
-        await after();
-    }
+    /// <summary>Bag.cs: a specialized use's follow-up, if it left one, to run once the use has released its locks.</summary>
+    private Func<Task>? TakeItemActionFollowUp(GameSession session) =>
+        _itemActionAfterReply.TryGetValue(session, out var after) && _itemActionAfterReply.Remove(session) ? after : null;
 
     private async Task<int> UseClientOnlyItemAsync(GameSession session, ItemUseReq req, InvItem item, JsonElement row, int count,
         int action)
