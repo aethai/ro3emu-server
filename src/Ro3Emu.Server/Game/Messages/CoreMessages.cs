@@ -171,9 +171,9 @@ public sealed class CoreMessages(
         routes.Map(LifeJobService.CheckCollect, "handler", RouteAdmission.Role,
             session => session.SendGameAsync(LifeJobService.CheckCollect, new CheckCanCollectNtf { Result = ErrorCodes.Parameter }));
         routes.Map(DungeonService.Result, "handler", RouteAdmission.Role, _ => { });
-        routes.Map(DungeonService.ResultNotify, "handler", RouteAdmission.Default, _ => { });
-        routes.Map(DungeonService.Event, "handler", RouteAdmission.Default, _ => { });
-        routes.Map(DungeonService.AwardNotify, "handler", RouteAdmission.Default, _ => { });
+        routes.Map(DungeonService.ResultNotify, "handler", RouteAdmission.Role, _ => { });
+        routes.Map(DungeonService.Event, "handler", RouteAdmission.Role, _ => { });
+        routes.Map(DungeonService.AwardNotify, "handler", RouteAdmission.Role, _ => { });
         routes.Map(TowerService.Sweep, "handler", RouteAdmission.Role,
             session => session.SendGameAsync(TowerService.Sweep, new ClimTowerSweepRes { Result = ErrorCodes.FeatureUnavailable }));
         routes.Map(TowerService.End, "handler", RouteAdmission.Role, _ => { });
@@ -183,7 +183,7 @@ public sealed class CoreMessages(
         });
         routes.Map(WildAfkService.OfflineReward, "handler", RouteAdmission.Role,
             session => session.SendGameAsync(WildAfkService.OfflineReward, new ReceiveOfflineRewardRsp { Result = ErrorCodes.AfkNoSummary }));
-        routes.Map(WildAfkService.DungeonStart, "handler", RouteAdmission.Default,
+        routes.Map(WildAfkService.DungeonStart, "handler", RouteAdmission.Role,
             session => session.SendGameAsync(WildAfkService.DungeonStart, new AfkDungeonStartRsp { Result = ErrorCodes.FeatureUnavailable }));
         routes.Map<QueryEquipRankReq>(EquipGetRank, "handler", RouteAdmission.Role, async (session, rank) =>
         {
