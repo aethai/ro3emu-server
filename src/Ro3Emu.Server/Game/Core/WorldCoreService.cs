@@ -498,26 +498,22 @@ public sealed partial class WorldCoreService : IGameTicker
         _loop.PostRuntime(async () => { try { await TickAsync(); } finally { _ticking = false; } });
     }
 
+    private Func<GameSession, Task>? _syncFight;
+
     private async Task TickAsync()
     {
-        foreach (var s in _sessions.All().Where(Ready)) await SyncFightAsync(s);
+        _syncFight ??= s => SyncFightAsync(s);
+        foreach (var s in _sessions.All().Where(Ready)) await _loop.OnSessionAsync(s, _syncFight);
         if (Now < _nextSnapshotMs) return;
         _nextSnapshotMs = Now + 1000;
         foreach (var s in _sessions.All()) _scene.ExpireLineLoad(s);
         await _lines.RetireEmptyAsync();
         var boards = new Dictionary<GameSession, EntityNameBoard>();
-        foreach (var s in _sessions.All().Where(Ready))
-        {
-            // Name boards are what a client draws; a session without one gets none built.
-            if (s.ReceivesMessages) await BoardsAsync(s, boards);
-            if (s.WorldState.MiniMap) await MiniMapSnapshotAsync(s);
-            if (s.WorldState.Flying && (!CanFly(s) || MountFlightLost(s))) await ForceLandAsync(s);
-            if (s.WorldState.TemporaryLeaveUntilMs > 0 && s.WorldState.TemporaryLeaveUntilMs <= Now) await ForceLeaveAsync(s);
-        }
+        foreach (var s in _sessions.All().Where(Ready)) await _loop.OnSessionAsync(s, () => SnapshotAsync(s, boards));
         await AdmitQueuedAsync();
         foreach (var s in _sessions.All().Where(s => Ready(s) && _teams.TeamOf(s.Role!.Id).TeamId == 0 && s.WorldState.TeamTargetSnapshot.Length > 0))
         {
-            await s.SendGameAsync(TeamTargets, new TeamTargetAndEnemy());
+            await _loop.OnSessionAsync(s, () => s.SendGameAsync(TeamTargets, new TeamTargetAndEnemy()));
             s.WorldState.TeamTargetSnapshot = "";
         }
         foreach (var group in _sessions.All().Where(Ready).GroupBy(s => (Team: _teams.TeamOf(s.Role!.Id).TeamId, Scene: s.WorldScene)).Where(g => g.Key.Team != 0))
@@ -530,10 +526,20 @@ public sealed partial class WorldCoreService : IGameTicker
             foreach (var s in group)
             {
                 if (s.WorldState.TeamTargetSnapshot == signature) continue;
-                await s.SendGameAsync(TeamTargets, packet);
+                await _loop.OnSessionAsync(s, () => s.SendGameAsync(TeamTargets, packet));
                 s.WorldState.TeamTargetSnapshot = signature;
             }
         }
+    }
+
+    /// <summary>A session's once-a-second step: name boards, the minimap, a forced landing or leave.</summary>
+    private async Task SnapshotAsync(GameSession s, Dictionary<GameSession, EntityNameBoard> boards)
+    {
+        // Name boards are what a client draws; a session without one gets none built.
+        if (s.ReceivesMessages) await BoardsAsync(s, boards);
+        if (s.WorldState.MiniMap) await MiniMapSnapshotAsync(s);
+        if (s.WorldState.Flying && (!CanFly(s) || MountFlightLost(s))) await ForceLandAsync(s);
+        if (s.WorldState.TemporaryLeaveUntilMs > 0 && s.WorldState.TemporaryLeaveUntilMs <= Now) await ForceLeaveAsync(s);
     }
 
     public async Task ToSelfAndViewersAsync(GameSession s, uint id, IMessage body)
