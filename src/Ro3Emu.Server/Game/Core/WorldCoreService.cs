@@ -474,9 +474,11 @@ public sealed partial class WorldCoreService : IGameTicker
             : Now - s.WorldState.LastEscapeMs < 10_000 ? ErrorCodes.Cooldown : 0;
         var at = _worldData.Map(s.SceneEntry)?.Born;
         if (at == null) error = ErrorCodes.SceneMissing;
+        if (error == 0) s.WorldState.LastEscapeMs = Now; // (inferred) 10-second repeat guard; MapConfig controls availability.
+        long generation = s.SceneGeneration;
         await s.SendGameAsync(StuckEscape, new StuckEscapeRsp { Result = error });
-        if (error != 0) return;
-        s.WorldState.LastEscapeMs = Now; // (inferred) 10-second repeat guard; client MapConfig controls availability.
+        // The born point is the map's the request came from: a scene change while the reply was sent cancels the move.
+        if (error != 0 || s.SceneGeneration != generation || !Ready(s) || s.Dead) return;
         await _scene.TeleportInMapAsync(s, at!.Value);
     }
 

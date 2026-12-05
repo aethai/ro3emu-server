@@ -114,11 +114,11 @@ public sealed class WorldMessages(
         routes.Map<GetPlayerInSceneDetailReq>(WorldCoreService.PlayerDetail, "worldCore", RouteAdmission.Role, worldCore.DetailAsync);
         routes.Map<SceneQueuingReq>(WorldCoreService.SceneQueue, "worldCore", RouteAdmission.Role, worldCore.QueueAsync);
         routes.Map<SceneQueuingCancel>(WorldCoreService.QueueCancel, "worldCore", RouteAdmission.Role, worldCore.CancelQueueAsync);
-        routes.Map<QueryCurrentNpcReq>(WorldCoreService.QueryNpc, "worldCore", RouteAdmission.Default, worldCore.QueryNpcAsync);
-        routes.Map<SyncAoIUnviewReq>(WorldCoreService.AoiUnview, "worldCore", RouteAdmission.Default, worldCore.UnviewAsync);
+        routes.Map<QueryCurrentNpcReq>(WorldCoreService.QueryNpc, "worldCore", RouteAdmission.Role, worldCore.QueryNpcAsync);
+        routes.Map<SyncAoIUnviewReq>(WorldCoreService.AoiUnview, "worldCore", RouteAdmission.Role, worldCore.UnviewAsync);
         routes.Map<MonitorCustomDataReq>(WorldCoreService.MonitorCustom, "worldCore", RouteAdmission.Role, worldCore.MonitorAsync);
-        routes.Map<ScenePerformaceWatchReq>(WorldCoreService.PerformanceWatch, "worldCore", RouteAdmission.Default, worldCore.WatchAsync);
-        routes.Map<StuckEscapeReq>(WorldCoreService.StuckEscape, "worldCore", RouteAdmission.Default, worldCore.EscapeAsync);
+        routes.Map<ScenePerformaceWatchReq>(WorldCoreService.PerformanceWatch, "worldCore", RouteAdmission.Role, worldCore.WatchAsync);
+        routes.Map<StuckEscapeReq>(WorldCoreService.StuckEscape, "worldCore", RouteAdmission.Role, worldCore.EscapeAsync);
         routes.Map(WorldCoreService.RecoverLeave, "worldCore", RouteAdmission.Role, worldCore.RecoverAsync);
         routes.Map<EntityReliveHelpReq>(WorldCoreService.ReliveHelp, "worldCore", RouteAdmission.Role, worldCore.HelpAsync);
         routes.Map<EntityReliveInviteAcceptReq>(WorldCoreService.ReliveAccept, "worldCore", RouteAdmission.Role, worldCore.AcceptReviveAsync);

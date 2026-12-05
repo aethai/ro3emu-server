@@ -418,4 +418,24 @@ public sealed class WorldCoreTests : IAsyncLifetime
         Assert.Contains(mini.MiniInfo, i => i.Uid == (ulong)near!.Uid);
         Assert.DoesNotContain(mini.MiniInfo, i => i.Uid == (ulong)far!.Uid);
     }
+
+    /// <summary>The field requests that only read the scene or move the sender (31047 NPC query, 31038 unview, 31090
+    /// watch, 31136 stuck escape) answer under the sender's role admission. City 10100 allows the escape (MapConfig
+    /// _StuckEscape).</summary>
+    [ClientDataFact]
+    public async Task FieldQueriesAndTheStuckEscapeAnswerUnderTheRoleAdmission()
+    {
+        await using var bot = await InWorld("Escaper");
+        var s = Player("escaper");
+        await ChangeScene(bot, s, 10100);
+        await bot.SendGameAsync(WorldCoreService.QueryNpc, new QueryCurrentNpcReq { NpcConfigID = -1, PointIDs = { 1 } });
+        Assert.Empty((await Next(bot, WorldCoreService.QueryNpc, QueryCurrentNpcResp.Parser)).PointIDs);
+        await bot.SendGameAsync(WorldCoreService.AoiUnview, new SyncAoIUnviewReq { Uuids = { 987654321 } });
+        Assert.Contains(987654321UL, (await Next(bot, WorldCoreService.AoiUnview, AoIViewChangeData.Parser)).LeaveAoi);
+        await bot.SendGameAsync(WorldCoreService.PerformanceWatch, new ScenePerformaceWatchReq { StartWatch = true });
+        Assert.Equal(WatchState.Watching, (await Next(bot, WorldCoreService.WatchState, EntityWatchStateNotify.Parser)).WatchState);
+        await bot.SendGameAsync(WorldCoreService.StuckEscape, new StuckEscapeReq());
+        Assert.Equal(0, (await Next(bot, WorldCoreService.StuckEscape, StuckEscapeRsp.Parser)).Result);
+        await Next(bot, GameAoiSink.MovementChange, MovementChangeNtf.Parser, n => n.Uid == s.Role!.Id);
+    }
 }
