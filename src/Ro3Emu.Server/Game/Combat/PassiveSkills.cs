@@ -188,6 +188,7 @@ public sealed class PassiveSkills : IGameTicker
         long now = _loop.NowMs;
         foreach (var s in _sessions.All())
         {
+            using var shard = _loop.EnterSession(s);
             if (s.Role is not { } role || s.Dead || s.SceneLoading || Bots.BotBrain.Sleeps(s) || AstralBodies(s) is not { EveryMs: > 0 } bodies) continue;
             var state = s.GetOrCreateSlot(StateSlot);
             if (state.NextAstralMs == 0) state.NextAstralMs = now + bodies.EveryMs;
@@ -230,7 +231,8 @@ public sealed class PassiveSkills : IGameTicker
         {
             var role = s.Role;
             long quiet = (long)(Value(prayer.DescData, 4) * 1000);
-            _loop.ScheduleRuntime(TimeSpan.FromMilliseconds(quiet + 50), async () =>
+            // On the session's loop, even if it changed maps meanwhile (stage E1).
+            _loop.ScheduleRuntimeFor(s, TimeSpan.FromMilliseconds(quiet + 50), async () =>
             {
                 if (ReferenceEquals(s.Role, role) && !s.Dead && _loop.NowMs - s.GetOrCreateSlot(StateSlot).LastHitMs >= quiet)
                     await PrayerShieldAsync(s);
