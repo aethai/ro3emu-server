@@ -337,6 +337,32 @@ public sealed class EmojiTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task AnInviteeWhoLogsOutTellsTheInviter()
+    {
+        await using var alice = await InWorld("Alice");
+        var bob = await InWorld("Bob");
+        await LoadedAsync("Bob");
+        var loop = _app.Services.GetRequiredService<GameLoop>();
+        var registry = _app.Services.GetRequiredService<SessionRegistry>();
+        await loop.InvokeAsync(async () =>
+        {
+            var s = registry.All().Single(x => x.Role?.Name == "Alice");
+            s.Profile.Wardrobe!.AllLightUpAppearances[40050030] = new DBAppearanceInfo { AppearanceId = 40050030 };
+            await _app.Services.GetRequiredService<EmojiService>().LoginAsync(s);
+        });
+        ulong bobId = Id(bob);
+        await alice.SendGameAsync(EmojiService.Invite, new EmojiInviteReq { Uuids = { bobId }, EmojiId = Duo });
+        Assert.Equal(0, (await Next(alice, EmojiService.Invite, EmojiInviteRsp.Parser)).Result);
+        await Next(bob, EmojiService.InviteNtf, EmojiInviteNtf.Parser);
+        // Bob's leave step cancels the invite: Alice learns he is unavailable (3605).
+        await bob.DisposeAsync();
+        var response = await Next(alice, EmojiService.InviteResponseNtf, EmojiInviteResponseNtf.Parser);
+        Assert.False(response.IsAccept);
+        Assert.Equal((long)bobId, response.InviteeId);
+        Assert.Equal(3605, response.ErrorCode);
+    }
+
+    [ClientDataFact]
     public async Task MeditatingInThePlazaRegionCompletesTheAreaActionQuest()
     {
         await using var alice = await InWorld("Alice");

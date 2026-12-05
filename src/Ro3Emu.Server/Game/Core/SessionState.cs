@@ -248,6 +248,8 @@ public sealed class SessionSocialState
     public Romsg.DBEmojiInfo? EmojiInfo { get; set; }
     /// <summary>The emote or sitting in progress (state 17 Prepare or 14 Play); runtime only, gone at logout.</summary>
     public EmojiService.Emote? Emote { get; set; }
+    /// <summary>The tick slot of this player's last emote unlock recheck (EmojiService, SessionPhases).</summary>
+    internal long EmoteUnlockSlot { get; set; } = long.MinValue;
     /// <summary>Last accepted emote request (PerformanceConfig._iPerformanceCD).</summary>
     public long LastEmoteRequestMs { get; set; }
     /// <summary>Tavern Star Power, active days and today's time in a room (5043, role blob "barroom"); TavernService.</summary>

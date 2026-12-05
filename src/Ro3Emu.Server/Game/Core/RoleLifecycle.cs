@@ -141,6 +141,7 @@ public static class RoleLifecycleOrder
     // ---- Leave (step names match RoleSessionService.CleanupFailureForTest) ----
     public const int LeaveScene = 10;
     public const int LeaveCombat = 20;
+    public const int LeaveEmoji = 25;
     public const int LeaveInteraction = 30;
     public const int LeaveGathering = 40;
     public const int LeaveLifeJob = 50;
