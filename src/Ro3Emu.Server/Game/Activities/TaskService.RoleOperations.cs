@@ -167,16 +167,24 @@ public sealed partial class TaskService
         return [.. preview.Select(t => ((int)t[0], (int)t[1]))];
     }
 
-    /// <summary>30016 resolves the destination from a running quest's own 142/143 track action.</summary>
+    /// <summary>
+    /// 30016 resolves the destination from a running quest's own 142/143 track action. The quest gate is released before
+    /// the move: leaving the map runs Scene.Leaving, whose Bonus Time settlement refreshes the quests under that gate.
+    /// </summary>
     public async Task TrackTeleportAsync(GameSession session, TaskTrackTeleportReq req)
     {
-        using var gate = await LockTasksAsync(session);
-        if (session.Tasks == null || !session.Tasks.Infos.TryGetValue(req.TaskId, out var info)
-            || info.Status != Running || !Defs().TryGetValue(req.TaskId, out var def))
-        {
+        (long Scene, long Point)? target;
+        using (await LockTasksAsync(session)) target = TrackTarget(session, req.TaskId);
+        if (target is not { } t || !await _scene.TaskTrackTeleportAsync(session, t.Scene, t.Point))
             await TaskErrorAsync(session, TaskTrackTeleport, req.TaskId, ErrorCodes.TaskRequirements);
-            return;
-        }
+    }
+
+    /// <summary>The scene and point of a running quest's current 142/143 track action, or null.</summary>
+    private (long Scene, long Point)? TrackTarget(GameSession session, long taskId)
+    {
+        if (session.Tasks == null || !session.Tasks.Infos.TryGetValue(taskId, out var info)
+            || info.Status != Running || !Defs().TryGetValue(taskId, out var def))
+            return null;
         // Track is positional. The first incomplete target selects the client action (LC_TaskHelper.DealFollow).
         int step = Enumerable.Range(0, def.Targets.Length)
             .FirstOrDefault(i => i < info.CompleteNum.Count && info.CompleteNum[i] != Required(session, def.Targets[i]), -1);
@@ -184,9 +192,9 @@ public sealed partial class TaskService
             || action[0] is not ("142" or "143")
             || !long.TryParse(action[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long sceneId)
             || !long.TryParse(action[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out long pointId)
-            || pointId <= 0 || _worldData.Map(sceneId)?.Points.ContainsKey(pointId) != true
-            || !await _scene.TaskTrackTeleportAsync(session, sceneId, pointId))
-            await TaskErrorAsync(session, TaskTrackTeleport, req.TaskId, ErrorCodes.TaskRequirements);
+            || pointId <= 0 || _worldData.Map(sceneId)?.Points.ContainsKey(pointId) != true)
+            return null;
+        return (sceneId, pointId);
     }
 
     private static Task TaskErrorAsync(GameSession session, uint messageId, long parameter, int error) =>
