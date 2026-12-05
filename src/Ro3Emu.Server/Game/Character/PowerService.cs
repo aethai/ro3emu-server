@@ -46,7 +46,7 @@ namespace Ro3Emu.Server.Game;
 /// <see cref="Throttle"/> (inferred interval). maxHistoryPower is the highest total ever published and is saved,
 /// with the current total for the offline leaderboard, in the role's Soul Echo blob (EmblemState.Power).
 /// </summary>
-public sealed partial class PowerService : IGameTicker
+public sealed partial class PowerService : IShardTicker
 {
     public const uint ChangeNtf = 31502, PackageNtf = 31503;
     private static readonly TimeSpan ProbeEvery = TimeSpan.FromMilliseconds(250);
@@ -72,13 +72,10 @@ public sealed partial class PowerService : IGameTicker
     private readonly EmblemService _emblems;
     private readonly SeasonRefineService _seasonRefine;
     private readonly RoleStore _roles;
-    private readonly SessionRegistry _sessions;
     private readonly GameLoop _loop;
     private readonly ILogger<PowerService> _log;
-    private readonly HashSet<GameSession> _dirty = [];
-    private readonly HashSet<GameSession> _queued = [];
-    private TimeSpan _lastProbe;
-    private int _sweepIndex;
+    private static readonly PostedMark RefreshPosted = new();
+    private readonly ShardProbe _probe;
     private Dictionary<long, double>? _weights;
     private Dictionary<(long Card, long Star), CardConfig>? _cardRows;
     private Dictionary<(long Level, long Part, long Quality), CardUpgradeConfig>? _cardUpgrades;
@@ -91,11 +88,12 @@ public sealed partial class PowerService : IGameTicker
     public Func<GameSession, long>? ParagonPower { get; set; }
 
     public PowerService(GameData data, CharacterService character, SkillService skills, TotemService totems,
-        EmblemService emblems, SeasonRefineService seasonRefine, RoleStore roles, SessionRegistry sessions, GameLoop loop,
+        EmblemService emblems, SeasonRefineService seasonRefine, RoleStore roles, GameLoop loop,
         GmCommands gm, ILogger<PowerService> log)
     {
         this._data = data; this._character = character; this._skills = skills; this._totems = totems; this._emblems = emblems;
-        this._seasonRefine = seasonRefine; this._roles = roles; this._sessions = sessions; this._loop = loop; this._log = log;
+        this._seasonRefine = seasonRefine; this._roles = roles; this._loop = loop; this._log = log;
+        _probe = new ShardProbe(loop, SweepSlices);
         emblems.PublishPower = s => PublishAsync(s, always: true);
         // Hooks only mark the role: several fire inside the character lock or a commit's apply.
         character.StateChanged.Subscribe(Queue);
@@ -410,7 +408,7 @@ public sealed partial class PowerService : IGameTicker
 
     private void Queue(GameSession s)
     {
-        if (Live(s) && !s.IsBot) _dirty.Add(s); // a bot's power record is never saved
+        if (Live(s) && !s.IsBot) _probe.Mark(s); // a bot's power record is never saved
     }
 
     /// <summary>
@@ -418,24 +416,17 @@ public sealed partial class PowerService : IGameTicker
     /// without a hook: skills, pets, totems; 30 s keeps ~5 roles per probe at 500 online) are recomputed read-only; a role whose power differs from what it was told
     /// is published under its own lock, at most once per second (inferred throttle).
     /// </summary>
-    public void Tick(GameTime time)
+    public TimeSpan Interval => ProbeEvery;
+
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
+
+    public void Tick(GameTime time, ShardView shard)
     {
-        if (time.Now - _lastProbe < ProbeEvery) return;
-        _lastProbe = time.Now;
-        var all = _sessions.Players();
-        var probe = new HashSet<GameSession>(_dirty);
-        _dirty.Clear();
-        if (all.Count > 0)
-        {
-            int slice = (all.Count + SweepSlices - 1) / SweepSlices;
-            for (int i = 0; i < slice; i++) probe.Add(all[(_sweepIndex + i) % all.Count]);
-            _sweepIndex = (_sweepIndex + slice) % all.Count;
-        }
         long now = _loop.NowMs;
-        foreach (var s in probe)
+        foreach (var s in _probe.Take(shard))
         {
-            if (!Live(s) || _queued.Contains(s)) continue;
-            if (s.Handoff != null || now - s.PowerPublishedMs < Throttle) { _dirty.Add(s); continue; }
+            if (!Live(s) || RefreshPosted.IsSet(s)) continue;
+            if (s.Handoff != null || now - s.PowerPublishedMs < Throttle) { _probe.Again(shard, s); continue; }
             try
             {
                 var (total, package) = Compute(s);
@@ -447,14 +438,14 @@ public sealed partial class PowerService : IGameTicker
                 _log.LogDebug(e, "Power probe of {Role} skipped", s.Role!.Id);
                 continue;
             }
-            _queued.Add(s);
+            if (RefreshPosted.TrySet(s) is not { } mark) continue;
             _loop.PostOwned(s, async () =>
             {
-                _queued.Remove(s);
+                mark.Value = false;
                 if (!Live(s)) return;
                 using var gate = await CharacterService.Lock(s);
                 if (Live(s)) await PublishAsync(s);
-            }, "power refresh", discarded: () => _queued.Remove(s));
+            }, "power refresh", discarded: () => mark.Value = false);
         }
     }
 

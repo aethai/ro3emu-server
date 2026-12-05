@@ -19,7 +19,7 @@ namespace Ro3Emu.Server.Game;
 /// day N of _kStage [30, N] opens N-1 local 05:00 days later; a task's _iPoint is scored when its reward is claimed;
 /// isAllTaskComplete = every listed task claimed; the configured window (TimeLimit 1010) is permanent, so days never close.
 /// </summary>
-public sealed partial class FirstHeartService : IGameTicker
+public sealed partial class FirstHeartService : IShardTicker
 {
     public const uint Sync = 5049, GetTaskReward = 83500, GetScoreReward = 83501;
     public const long Activity = 114;
@@ -41,25 +41,24 @@ public sealed partial class FirstHeartService : IGameTicker
     private readonly AchievementService _achievements;
     private readonly CharacterService _character;
     private readonly RoleStore _roles;
-    private readonly SessionRegistry _sessions;
     private readonly GameLoop _loop;
     private readonly TimeProvider _clock;
     private readonly ILogger<FirstHeartService> _log;
     private readonly Day[] _days;
     private readonly Dictionary<long, TaskRow> _taskRows = [];
-    private readonly HashSet<GameSession> _dirty = [], _queued = [];
-    private TimeSpan _lastTick;
-    private int _sweepIndex;
+    private static readonly PostedMark RefreshPosted = new();
+    private readonly ShardProbe _probe;
 
     private long Now => _clock.GetUtcNow().ToUnixTimeSeconds();
 
     public FirstHeartService(GameData data, CharacterService character, FunctionService functions, SeasonService seasons,
         ActivityClock activityClock, AwardService awards, TaskService tasks, AchievementService achievements, CardService cards,
-        RoleStore roles, SessionRegistry sessions, GameLoop loop, GmCommands gm, TimeProvider clock, ILogger<FirstHeartService> log)
+        RoleStore roles, GameLoop loop, GmCommands gm, TimeProvider clock, ILogger<FirstHeartService> log)
     {
         this._data = data; this._character = character; this._functions = functions; this._seasons = seasons;
         this._activityClock = activityClock; this._awards = awards; this._tasks = tasks; this._achievements = achievements;
-        this._roles = roles; this._sessions = sessions; this._loop = loop; this._clock = clock; this._log = log;
+        this._roles = roles; this._loop = loop; this._clock = clock; this._log = log;
+        _probe = new ShardProbe(loop, SweepSlices);
         _days = [.. data.Table("FirstHeartGroupConfig").Values
             .Where(r => GameData.Int(r, "_iActivityType") == Type && GameData.Int(r, "_iActivityID") == Activity)
             .Select(r => new Day(GameData.Int(r, "_iID"), (int)(Numbers(r, "_kStage").ElementAtOrDefault(1)), Numbers(r, "_kTasklist")))
@@ -191,28 +190,22 @@ public sealed partial class FirstHeartService : IGameTicker
 
     private void MarkDirty(GameSession s)
     {
-        if (!_loop.IsOnLoop) { _loop.PostRuntime(() => { MarkDirty(s); return Task.CompletedTask; }); return; }
-        if (Ready(s) && !s.IsBot) _dirty.Add(s); // a bot's First Heart state is never saved
+        if (!_loop.IsOnLoop) { _loop.PostRuntimeOn(s, () => { MarkDirty(s); return Task.CompletedTask; }); return; }
+        if (Ready(s) && !s.IsBot) _probe.Mark(s); // a bot's First Heart state is never saved
     }
 
-    /// <summary>Hook-marked roles every second, every role once per five seconds (a day opening, a login day counted).</summary>
-    public void Tick(GameTime time)
+    /// <summary>Hook-marked roles every second, every role once per five seconds (a day opening, a login day counted);
+    /// each loop probes its own roles.</summary>
+    public TimeSpan Interval => ProbeEvery;
+
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
+
+    public void Tick(GameTime time, ShardView shard)
     {
-        if (time.Now - _lastTick < ProbeEvery) return;
-        _lastTick = time.Now;
-        var all = _sessions.Players();
-        var probe = new HashSet<GameSession>(_dirty);
-        _dirty.Clear();
-        if (all.Count > 0)
+        foreach (var s in _probe.Take(shard))
         {
-            int slice = (all.Count + SweepSlices - 1) / SweepSlices;
-            for (int i = 0; i < slice; i++) probe.Add(all[(_sweepIndex + i) % all.Count]);
-            _sweepIndex = (_sweepIndex + slice) % all.Count;
-        }
-        foreach (var s in probe)
-        {
-            if (!Ready(s) || _queued.Contains(s)) continue;
-            if (s.Handoff != null) { _dirty.Add(s); continue; }
+            if (!Ready(s) || RefreshPosted.IsSet(s)) continue;
+            if (s.Handoff != null) { _probe.Again(shard, s); continue; }
             var current = s.Activities.FirstHeart!;
             if (current.ActivityData.GetValueOrDefault(Type)?.IsAllTaskComplete == true) continue;
             if (!Evaluate(s, current.Clone()).Equals(current)) PostRefresh(s);
@@ -221,15 +214,15 @@ public sealed partial class FirstHeartService : IGameTicker
 
     private void PostRefresh(GameSession s)
     {
-        if (!_queued.Add(s)) return;
+        if (RefreshPosted.TrySet(s) is not { } mark) return;
         _loop.PostOwned(s, async () =>
         {
-            _queued.Remove(s);
+            mark.Value = false;
             if (!Ready(s)) return;
             bool changed;
             using (await CharacterService.Lock(s)) changed = Ready(s) && await RefreshAsync(s);
             if (changed) await SyncAsync(s);
-        }, "firstheart refresh", discarded: () => _queued.Remove(s));
+        }, "firstheart refresh", discarded: () => mark.Value = false);
     }
 
     /// <summary>Under the character lock: save the brought-up-to-date state when it changed.</summary>

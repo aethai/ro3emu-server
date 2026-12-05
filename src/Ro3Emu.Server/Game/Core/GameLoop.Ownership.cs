@@ -117,7 +117,8 @@ public sealed partial class GameLoop
                 owner.State is RoleOwnerState.Loading or RoleOwnerState.Attached);
     }
 
-    /// <summary>A detached role timer captures its attachment before queueing; a role switch cancels its intent.</summary>
+    /// <summary>A detached role timer captures its attachment before queueing; a role switch cancels its intent. Either
+    /// <paramref name="work"/> starts or <paramref name="discarded"/> runs (unless the loop stops first).</summary>
     public void PostOwned(GameSession session, Func<Task> work, [CallerMemberName] string origin = "role timer", Action? discarded = null)
         => PostOwned(session, [], work, origin, discarded);
 
@@ -132,16 +133,31 @@ public sealed partial class GameLoop
             ReferenceEquals(session.Attachment, lease) && lease?.Cancelled != true &&
             (owner == null ? lease == null : lease != null && ReferenceEquals(owner.Attachment, lease) &&
                 owner.State is RoleOwnerState.Loading or RoleOwnerState.Attached);
-        PostCore(OnSession(session, async () =>
+        async Task RunAsync()
         {
-            if (!Current()) { discarded?.Invoke(); return; }
-            if (Owners is not { } owners || role == null) { await work(); return; }
-            using var scope = await owners.EnterAsync("timer/" + origin,
-                [.. additionalKeys.Append(ReservationKey.Role(role.Id)).Distinct()]);
-            if (!Current()) { discarded?.Invoke(); return; }
-            if (owner != null) scope.Context.Pin(owner);
-            await work();
-        }), bind: false);
+            bool started = false;
+            try
+            {
+                if (!Current()) return;
+                if (Owners is not { } owners || role == null) { started = true; await work(); return; }
+                using var scope = await owners.EnterAsync("timer/" + origin,
+                    [.. additionalKeys.Append(ReservationKey.Role(role.Id)).Distinct()]);
+                if (!Current()) return;
+                if (owner != null) scope.Context.Pin(owner);
+                started = true;
+                await work();
+            }
+            finally
+            {
+                if (!started) discarded?.Invoke();
+            }
+        }
+        try { PostCore(OnSession(session, RunAsync), bind: false); }
+        catch
+        {
+            discarded?.Invoke();
+            throw;
+        }
     }
 
     private void TickOwned(IGameTicker ticker, GameTime time)
