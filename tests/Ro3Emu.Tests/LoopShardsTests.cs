@@ -121,6 +121,8 @@ public sealed class LoopShardsTests
 
     private Task PostedOnSession() { _posted.SetResult(_shards?.Current ?? -1); return Task.CompletedTask; }
     private Task ScheduledOnMap() { _scheduled.SetResult(_shards?.Current ?? -1); return Task.CompletedTask; }
+    private readonly TaskCompletionSource<int> _onWorld = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Task ScheduledOnWorld() { _onWorld.SetResult(_shards?.Current ?? -1); return Task.CompletedTask; }
 
     [Fact]
     public async Task SessionAndMapWorkRunsOnItsOwnersLoopUnderTheCallersName()
@@ -145,12 +147,14 @@ public sealed class LoopShardsTests
             return shards.RunAsync(own, () =>
             {
                 loop.ScheduleRuntime(30, TimeSpan.Zero, ScheduledOnMap);
+                loop.ScheduleRuntimeOnWorld(TimeSpan.Zero, ScheduledOnWorld); // not the map loop that queued it
                 loop.TrackRuntimeDetached(30, "t", () => { trackedOnMap = shards.Current; return Task.CompletedTask; });
                 return Task.CompletedTask;
             });
         }));
         Assert.Equal(own, await _posted.Task.WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal(map, await _scheduled.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(LoopShards.World, await _onWorld.Task.WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal((own, map), (trackedOnSession, trackedOnMap));
 
         await loop.InvokeAsync(() => Task.CompletedTask); // the items before it are recorded once this one runs

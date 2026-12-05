@@ -357,7 +357,8 @@ public sealed partial class TerritoryEscortService
     {
         long delayMs = monster.Template.BodyRemainMs + 250;
         _cartRespawnAfter[monster.Uid] = _loop.NowMs + delayMs;
-        _loop.ScheduleRuntime(TimeSpan.FromMilliseconds(delayMs), RefreshCartActorsAsync);
+        // The escort's actors are the world's: the refresh does not run on the loop of the map the cart died on.
+        _loop.ScheduleRuntimeOnWorld(TimeSpan.FromMilliseconds(delayMs), RefreshCartActorsAsync);
     }
 
     private async Task BroadcastCartDestroyedAsync(CartState cart, long scene)

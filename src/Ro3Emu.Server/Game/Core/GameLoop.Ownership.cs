@@ -21,6 +21,13 @@ public sealed partial class GameLoop
     public void PostRuntime(Func<Task> work, [CallerMemberName] string origin = "runtime")
         => Post(() => RunRuntimeIntentAsync(origin, work));
 
+    /// <summary>
+    /// <see cref="ScheduleRuntime(TimeSpan, Func{Task}, string)"/> for the world's own work (an event spanning maps, its
+    /// shared actors): it runs on the world loop even when a map's work queued it (<see cref="LoopShards.World"/>).
+    /// </summary>
+    public void ScheduleRuntimeOnWorld(TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "runtime")
+        => ScheduleCore(delay, () => RunRuntimeIntentAsync(origin, work), bind: false);
+
     /// <summary><see cref="ScheduleRuntime(TimeSpan, Func{Task}, string)"/> for one map's work (a cast's later hit).</summary>
     public void ScheduleRuntime(long worldScene, TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "runtime")
         => ScheduleCore(delay, OnMap(worldScene, () => RunRuntimeIntentAsync(origin, work)), bind: false);
@@ -38,6 +45,9 @@ public sealed partial class GameLoop
     /// </summary>
     public void PostRuntimeOn(GameSession session, Func<Task> work, [CallerMemberName] string origin = "runtime")
         => PostCore(OnSession(session, () => RunRuntimeIntentAsync(origin, work)), bind: false);
+
+    /// <summary><see cref="TrackDetached"/> on the loop that would own <paramref name="session"/> (its lazy writes).</summary>
+    public void TrackDetachedOn(GameSession session, string name, Func<Task> work) => TrackDetached(name, OnSession(session, work));
 
     /// <summary>Runtime work of one map (its monsters' timers, its units' buffs) on the loop that would own the map.</summary>
     public void TrackRuntimeDetached(long worldScene, string name, Func<Task> work)
