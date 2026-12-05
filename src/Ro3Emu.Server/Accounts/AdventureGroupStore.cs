@@ -102,6 +102,7 @@ public sealed class AdventureGroupStore(AccountStore accounts)
     private long _cachedGeneration = -1;
     private Dictionary<long, (byte[] Json, OwnerRevisionValue? Revision)> _byId = [];
     private Dictionary<long, long> _groupOfRole = [];
+    private Dictionary<long, long[]> _appliedBy = [];
 
     private void Refresh()
     {
@@ -115,11 +116,13 @@ public sealed class AdventureGroupStore(AccountStore accounts)
             ids[row.Id] = (JsonSerializer.SerializeToUtf8Bytes(row), row.CapturedRevision);
             foreach (long role in row.Members.Keys) roles[role] = row.Id;
         }
+        var applied = rows.SelectMany(row => row.Applications.Keys.Select(role => (Role: role, Group: row.Id)))
+            .GroupBy(x => x.Role).ToDictionary(x => x.Key, x => x.Select(y => y.Group).ToArray());
         lock (_cacheLock)
         {
+            _byId = ids; _groupOfRole = roles; _appliedBy = applied;
             // A read during which a commit landed is returned below but not kept.
-            if (_accounts.Caches.Current(WrittenCache.AdventureGroup) != generation) { _byId = ids; _groupOfRole = roles; _cachedGeneration = -1; return; }
-            _byId = ids; _groupOfRole = roles; _cachedGeneration = generation;
+            _cachedGeneration = _accounts.Caches.Current(WrittenCache.AdventureGroup) == generation ? generation : -1;
         }
     }
 
@@ -140,6 +143,20 @@ public sealed class AdventureGroupStore(AccountStore accounts)
     {
         Refresh();
         lock (_cacheLock) return _groupOfRole.TryGetValue(roleId, out long id) && _byId.TryGetValue(id, out var hit) ? Copy(hit) : null;
+    }
+
+    /// <summary>The role's group id (0 = none) without copying the aggregate.</summary>
+    public long GroupIdOf(long roleId)
+    {
+        Refresh();
+        lock (_cacheLock) return _groupOfRole.GetValueOrDefault(roleId);
+    }
+
+    /// <summary>The groups holding an application of the role, without copying them.</summary>
+    public IReadOnlyList<long> AppliedGroupIds(long roleId)
+    {
+        Refresh();
+        lock (_cacheLock) return _appliedBy.GetValueOrDefault(roleId) ?? [];
     }
 
     public IReadOnlyList<State> List()

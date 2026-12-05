@@ -204,7 +204,7 @@ public sealed partial class AdventureGroupService
     // ---------------------------------------------------------------- the three steps
 
     /// <summary>34015: the leader hangs the declaration on the chosen sapling (step 1 of the ritual).</summary>
-    public async Task SelectSaplingAsync(GameSession s, SelectSaplingReq req)
+    private async Task SelectSaplingCoreAsync(GameSession s, SelectSaplingReq req)
     {
         var g = Own(s);
         var r = g == null ? null : RitualHere(s, g);
@@ -228,7 +228,7 @@ public sealed partial class AdventureGroupService
     }
 
     /// <summary>34021: the ritual's watering (step 2) or a normal group's daily watering of its tree in Prontera.</summary>
-    public async Task WaterAsync(GameSession s, WateringSaplingReq req)
+    private async Task WaterCoreAsync(GameSession s, WateringSaplingReq req)
     {
         var g = Own(s);
         long self = s.Role!.Id;
@@ -286,7 +286,7 @@ public sealed partial class AdventureGroupService
     }
 
     /// <summary>34016: the declaration (text 1-30 characters or a voice of at most 15 s and 100 KB, HLP:103-146).</summary>
-    public async Task DeclareAsync(GameSession s, AdventureGroupDeclarationReq req)
+    private async Task DeclareCoreAsync(GameSession s, AdventureGroupDeclarationReq req)
     {
         var g = Own(s);
         long self = s.Role!.Id;
@@ -377,6 +377,8 @@ public sealed partial class AdventureGroupService
     private async Task RefreshGroupQuestsAsync(GameSession s)
     {
         if (!s.Activities.DailyReady || s.Tasks == null) return;
+        // A role that cannot be pinned (a handover began after the admission) gets its quests at the next login.
+        if (_loop.Owners?.Current is { RuntimeOnly: false } context && s.Owner is { } owner && !context.CanPin(owner)) return;
         Pin(s);
         await _tasks.EnsureDailyTrackingAsync(s, _daily.TrackingTasks(s));
     }

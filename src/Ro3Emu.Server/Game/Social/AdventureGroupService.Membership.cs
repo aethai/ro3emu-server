@@ -46,7 +46,7 @@ public sealed partial class AdventureGroupService
         if (!await SaveAsync(g)) return false;
         if (applicant != null) await BroadcastApplicantAsync(g, applicant, added: false);
         await BroadcastMemberAsync(g, member, ChangeType.ChangeMemberAdd, except: roleId);
-        if (Online(roleId) is { } joined)
+        if (Attached(roleId) is { } joined)
         {
             await SendFullAsync(joined, g, joined: true);
             await SyncRelationAsync(joined, g);
@@ -64,7 +64,7 @@ public sealed partial class AdventureGroupService
             AddEvent(g, kicked ? AdventureGroupEventType.EventTypeKick : AdventureGroupEventType.EventTypeLeave, roleId, kicked ? actor : 0, member.Name);
         if (!await SaveAsync(g)) return false;
         await BroadcastMemberAsync(g, member, ChangeType.ChangeMemberDel);
-        if (Online(roleId) is { } former)
+        if (Attached(roleId) is { } former)
         {
             await SendClearAsync(former);
             await SyncRelationAsync(former, null);
@@ -88,7 +88,7 @@ public sealed partial class AdventureGroupService
 
     // ---------------------------------------------------------------- 34000 / 34001
 
-    public async Task CreateAsync(GameSession s, CreateAdventureGroupReq req)
+    private async Task CreateCoreAsync(GameSession s, CreateAdventureGroupReq req)
     {
         var resp = new CreateAdventureGroupRes { Req = req.Clone() };
         int remaining = 0;
@@ -133,7 +133,7 @@ public sealed partial class AdventureGroupService
     }
 
     /// <summary>34001: the owner dissolves the group (the recruit board's "Cancel recruitment" on a support group).</summary>
-    public async Task DeleteAsync(GameSession s)
+    private async Task DeleteCoreAsync(GameSession s)
     {
         var g = Own(s);
         int code = g == null ? ErrNotInGroup : g.Owner != s.Role!.Id ? ErrPermission
@@ -144,7 +144,7 @@ public sealed partial class AdventureGroupService
 
     // ---------------------------------------------------------------- 34005 support recruitment
 
-    public async Task HelperOpeAsync(GameSession s, HelperAdventureGroupApplyerOpeReq req)
+    private async Task HelperOpeCoreAsync(GameSession s, HelperAdventureGroupApplyerOpeReq req)
     {
         long self = s.Role!.Id;
         var resp = new HelperAdventureGroupApplyerOpeRes { Op = req.Op, TargetPlayerid = req.TargetPlayerid, AdventureGroupId = req.AdventureGroupId };
@@ -231,7 +231,7 @@ public sealed partial class AdventureGroupService
 
     // ---------------------------------------------------------------- 34009 normal group
 
-    public async Task NormalOpeAsync(GameSession s, NormalAdventureGroupOpeReq req)
+    private async Task NormalOpeCoreAsync(GameSession s, NormalAdventureGroupOpeReq req)
     {
         var data = req.Opedata ?? new NormalOpeData();
         var resp = new NormalAdventureGroupOpeRes { Tp = req.Tp, Opedata = data.Clone() };
@@ -416,7 +416,7 @@ public sealed partial class AdventureGroupService
     /// One field per request (LC_AdventureGroupServer.RequestEditAdventureGroup, SRV:344-505); the response must echo
     /// every current field, the DAL copies them all (DAL:514-594).
     /// </summary>
-    public async Task EditAsync(GameSession s, AdventureGroupEditReq req)
+    private async Task EditCoreAsync(GameSession s, AdventureGroupEditReq req)
     {
         var g = Own(s);
         var d = req.Data ?? new editData();

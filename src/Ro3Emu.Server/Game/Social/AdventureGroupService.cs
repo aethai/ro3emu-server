@@ -28,8 +28,8 @@ namespace Ro3Emu.Server.Game;
 /// </list>
 /// Server rules the client cannot prove are marked (inferred). One realm: every member's bornAreaId is this cluster, so
 /// the server-transfer deadline (AdventureGroupServerTransferContinueTime) never applies.
-/// Routes that change a group take the default Realm reservation (MessageRoutes.Admit): a group operation touches
-/// several roles. The read-only queries take the role admission (AdventureGroupMessages).
+/// A request that changes a group reserves the group and the roles it names (AdventureGroupService.Ownership); the
+/// ritual start keeps the Realm. The read-only queries take the role admission (AdventureGroupMessages).
 /// </summary>
 public sealed partial class AdventureGroupService : IGameTicker
 {
@@ -94,7 +94,7 @@ public sealed partial class AdventureGroupService : IGameTicker
         this._character = character; this._functions = functions; this._awards = awards; this._tasks = tasks;
         this._daily = daily; this._teams = teams; this._instances = instances; this._scene = scene; this._loop = loop;
         this._clock = clock; this._options = options; this._log = log;
-        character.RegisterItemAction(UnlockBackgroundAction, UseBackgroundItemAsync, keys: _ => [Ownership.ReservationKey.Realm]);
+        character.RegisterItemAction(UnlockBackgroundAction, UseBackgroundItemAsync, keys: ItemKeys);
         // The creation instance's saplings and mentor: scene-editor monster points 26..36 of sc_prontera_001_dg02 carry
         // npcId 0 (HLP:70-97 tSaplingToMonsterAreaMap / iDungeonOathNpc), so the server places them.
         world.PlacePointNpcs(DungeonScene, [.. SaplingNpcs.Select((npc, i) => (npc, 26 + i)), (OathNpc, 36)]);
@@ -167,6 +167,11 @@ public sealed partial class AdventureGroupService : IGameTicker
     // ---------------------------------------------------------------- sessions
 
     private GameSession? Online(long id) => _sessions.ByRole(id) is { Progress: not null } s ? s : null;
+
+    /// <summary>An online member that finished its login: group pushes and 5068 go only to these. A member still
+    /// loading gets its group from <see cref="LoginAsync"/>; one in a handover is leaving.</summary>
+    private GameSession? Attached(long id) =>
+        Online(id) is { Owner: null or { State: Ownership.RoleOwnerState.Attached } } s ? s : null;
     private AdventureGroupStore.State? Own(GameSession s) => s.Role == null ? null : _store.ForRole(s.Role.Id);
     private bool Open(GameSession s) => _functions.IsOpen(s, Function);
     private static bool Normal(AdventureGroupStore.State? g) => g?.Status == StatusNormal;
@@ -314,7 +319,7 @@ public sealed partial class AdventureGroupService : IGameTicker
     private static Task SendClearAsync(GameSession s) => s.SendGameAsync(FullData, new AdventureGroupDataNotify());
 
     private IEnumerable<GameSession> OnlineMembers(AdventureGroupStore.State g) =>
-        g.Members.Keys.Select(Online).OfType<GameSession>();
+        g.Members.Keys.Select(Attached).OfType<GameSession>();
 
     private async Task BroadcastAsync(AdventureGroupStore.State g, AdventureGroupDataChangeNotify change, long except = 0)
     {
