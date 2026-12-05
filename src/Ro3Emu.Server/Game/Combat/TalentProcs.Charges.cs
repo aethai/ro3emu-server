@@ -63,11 +63,11 @@ public sealed partial class TalentProcs
         public long SneakUntil, EmberUntil;
     }
 
-    private readonly ConditionalWeakTable<GameSession, ChargeState> _charges = [];
+    private static readonly SessionSlot<ChargeState> ChargeSlot = new();
 
     private async Task ChargesAsync(GameSession s, ActiveSkillCast action, SkillConfig cast, IReadOnlyList<MonsterUnit> processed)
     {
-        var state = _charges.GetOrCreateValue(s);
+        var state = s.GetOrCreateSlot(ChargeSlot);
         int group = (int)cast.SkillId;
         long now = _loop.NowMs;
         var target = processed.FirstOrDefault(m => m.Uid == action.Request.TargetId) ?? (processed.Count > 0 ? processed[0] : null);

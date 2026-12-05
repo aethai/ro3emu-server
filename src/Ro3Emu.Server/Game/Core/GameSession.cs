@@ -28,13 +28,20 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     internal long NowSec => Clock.GetUtcNow().ToUnixTimeSeconds();
     internal DateTime UtcNow => Clock.GetUtcNow().UtcDateTime;
 
-    /// <summary>Gets the service-owned state attached to this session for <paramref name="slot"/>, or null.</summary>
-    public T? GetSlot<T>(SessionSlot<T> slot) where T : class =>
-        (uint)slot.Index < (uint)_slots.Length ? (T?)_slots[slot.Index] : null;
+    /// <summary>
+    /// Gets the service-owned state attached to this session for <paramref name="slot"/>, or null. A slot holds state of
+    /// the loop that owns the session (stage E1 counts each access, <see cref="LoopShards"/>).
+    /// </summary>
+    public T? GetSlot<T>(SessionSlot<T> slot) where T : class
+    {
+        Shards?.Touch(this, "slot");
+        return (uint)slot.Index < (uint)_slots.Length ? (T?)_slots[slot.Index] : null;
+    }
 
     /// <summary>Gets or creates the service-owned state attached to this session for <paramref name="slot"/>.</summary>
     public T GetOrCreateSlot<T>(SessionSlot<T> slot) where T : class, new()
     {
+        Shards?.Touch(this, "slot");
         if ((uint)slot.Index < (uint)_slots.Length && _slots[slot.Index] is T existing) return existing;
         var created = new T();
         SetSlot(slot, created);

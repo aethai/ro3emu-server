@@ -47,7 +47,7 @@ internal static class SkillParameterRules
     // go every few seconds, and each change used to re-serialize the session's rows. Cleared when it grows past the cap.
     private static readonly ConditionalWeakTable<GameData, ConcurrentDictionary<(int Row, string Mods), JsonElement>> SharedRows = [];
     private const int SharedRowsCap = 20_000;
-    private static readonly ConditionalWeakTable<GameSession, SessionCache> Sessions = [];
+    private static readonly SessionSlot<SessionCache> CacheSlot = new();
 
     /// <summary>The session's modifiers and effective rows, kept while its buff set is unchanged: auto-attack swings
     /// and casts read them several times each, and the rows are re-serialized JSON.</summary>
@@ -120,7 +120,7 @@ internal static class SkillParameterRules
 
     private static SessionCache Cache(GameSession session, GameData data)
     {
-        var cache = Sessions.GetOrCreateValue(session);
+        var cache = session.GetOrCreateSlot(CacheSlot);
         long now = session.NowMs;
         // A cheap fingerprint of what Active depends on: the buffs that carry modifiers (their piles and whether each is
         // still live), whether each buff group a talent waits on is live, the talent modifiers and, when one needs a

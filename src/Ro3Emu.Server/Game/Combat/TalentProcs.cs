@@ -291,7 +291,7 @@ public sealed partial class TalentProcs
     private readonly SessionRegistry _sessions;
     private readonly SkillService _skills;
     private readonly GameLoop _loop;
-    private readonly ConditionalWeakTable<GameSession, Dictionary<long, long>> _readyAt = [];
+    private static readonly SessionSlot<Dictionary<long, long>> ReadySlot = new();
     private readonly Dictionary<(long Id, long Level), SkillConfig?> _procRows = [];
     /// <summary>A proc group's mode-0 rows by level, once per group: a scan of every SkillConfig row on each proc cost
     /// USE_SKILL_REQ ~16 ms in the loop at 500 bots.</summary>
@@ -374,7 +374,7 @@ public sealed partial class TalentProcs
 
     private bool Ready(GameSession s, long buff, long cooldownMs)
     {
-        var ready = _readyAt.GetOrCreateValue(s);
+        var ready = s.GetOrCreateSlot(ReadySlot);
         long now = _loop.NowMs;
         if (ready.GetValueOrDefault(buff) > now) return false;
         if (cooldownMs > 0) ready[buff] = now + cooldownMs;

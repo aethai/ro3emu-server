@@ -43,7 +43,7 @@ public sealed class PassiveSkills : IGameTicker
     private readonly GameLoop _loop;
     private readonly SessionRegistry _sessions;
     private readonly TeamService _teams;
-    private readonly ConditionalWeakTable<GameSession, State> _states = [];
+    private static readonly SessionSlot<State> StateSlot = new();
 
     private sealed class State
     {
@@ -99,7 +99,7 @@ public sealed class PassiveSkills : IGameTicker
 
     private bool Ready(GameSession s, int group, long cooldownMs)
     {
-        var ready = _states.GetOrCreateValue(s).ReadyAt;
+        var ready = s.GetOrCreateSlot(StateSlot).ReadyAt;
         long now = _loop.NowMs;
         if (ready.GetValueOrDefault(group) > now) return false;
         ready[group] = now + cooldownMs;
@@ -189,7 +189,7 @@ public sealed class PassiveSkills : IGameTicker
         foreach (var s in _sessions.All())
         {
             if (s.Role is not { } role || s.Dead || s.SceneLoading || Bots.BotBrain.Sleeps(s) || AstralBodies(s) is not { EveryMs: > 0 } bodies) continue;
-            var state = _states.GetOrCreateValue(s);
+            var state = s.GetOrCreateSlot(StateSlot);
             if (state.NextAstralMs == 0) state.NextAstralMs = now + bodies.EveryMs;
             if (now < state.NextAstralMs) continue;
             // Keep the cadence: a body on time counts from when it was due, not from this tick.
@@ -206,7 +206,7 @@ public sealed class PassiveSkills : IGameTicker
     private async Task OnTakenAsync(MonsterUnit attacker, GameSession s, long damage)
     {
         if (damage <= 0 || s.Role == null || s.Dead) return;
-        _states.GetOrCreateValue(s).LastHitMs = _loop.NowMs;
+        s.GetOrCreateSlot(StateSlot).LastHitMs = _loop.NowMs;
         // Energy Coat: "When you take damage, gain [Energy Coat] for ${1} sec., increasing your damage reduction by ${2}%.
         // Cooldown: ${3} sec." _kLogicData [the reduction buff, ms, piles].
         if (Learned(s, EnergyCoat) is { Skill: var coat, Own: { LogicData: [var buff, var ms, ..] } }
@@ -232,7 +232,7 @@ public sealed class PassiveSkills : IGameTicker
             long quiet = (long)(Value(prayer.DescData, 4) * 1000);
             _loop.ScheduleRuntime(TimeSpan.FromMilliseconds(quiet + 50), async () =>
             {
-                if (ReferenceEquals(s.Role, role) && !s.Dead && _loop.NowMs - _states.GetOrCreateValue(s).LastHitMs >= quiet)
+                if (ReferenceEquals(s.Role, role) && !s.Dead && _loop.NowMs - s.GetOrCreateSlot(StateSlot).LastHitMs >= quiet)
                     await PrayerShieldAsync(s);
             });
         }
