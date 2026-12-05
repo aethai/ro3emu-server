@@ -117,7 +117,7 @@ public sealed partial class SkillCastingService
     private Task ApplySkillBuffAsync(StatSheet casterStats, GameSession recipient, int buffId, int durationMs, long sourceId) =>
         _combat.ApplySkillBuffAsync(casterStats, recipient, buffId, durationMs, sourceId);
     private SkillConfig? LearnedPassive(GameSession session, int group) => _combat.LearnedPassive(session, group);
-    private Dictionary<GameSession, CombatService.EventAttack> EventAttacks => _combat.EventAttacks;
+    private SessionMap<CombatService.EventAttack> EventAttacks => _combat.EventAttacks;
     private Task SwingEventAsync(GameSession source, GameSession target, int skillId, long castId) =>
         _combat.SwingEventAsync(source, target, skillId, castId);
 }

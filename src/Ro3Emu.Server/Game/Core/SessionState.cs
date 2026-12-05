@@ -9,6 +9,8 @@ public sealed class SessionCombatState
     public Dictionary<(int Group, int Mode), long> SkillModeCds { get; } = [];
     public CombatService.ProtocolState SkillProtocol { get; set; } = new();
     public long LastCombatMs { get; set; }
+    /// <summary>The last regeneration phase slot served for the role (CombatService.TickRegen); MinValue until seen.</summary>
+    public long RegenSlot { get; set; } = long.MinValue;
     /// <summary>Buff-owned portions of 2701/2702/2711; 2701 also contains CombatService's fighting bit.</summary>
     public ulong BuffStatusBits { get; set; }
     public ulong ForbiddenBits { get; set; }

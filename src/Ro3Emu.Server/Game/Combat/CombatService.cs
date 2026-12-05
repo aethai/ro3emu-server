@@ -32,7 +32,7 @@ public sealed class AttackLoop
 /// player death (31049 state) and revive (31013), regeneration. The damage formula is reconstructed from the operand
 /// names and constants the client carries (§3.6): everything there is marked inferred.
 /// </summary>
-public sealed partial class CombatService : IGameTicker
+public sealed partial class CombatService : IShardTicker
 {
     public const uint LockEnemy = 31029;
     public const uint UseSkill = 31102;
@@ -50,7 +50,7 @@ public sealed partial class CombatService : IGameTicker
     private const long CutSceneProtectionMs = 120_000;
     private const long AttackOutOfReachMs = 3000; // (inferred) a loop on a target it cannot reach ends instead of waiting for ever
     private const long OutOfCombatMs = 10000;          // PublicParamConfig.OutOfCombatTime
-    private const long RegenIntervalMs = 5000;         // PublicParamConfig.AutoRecoverInterval
+    internal const long RegenIntervalMs = 5000;         // PublicParamConfig.AutoRecoverInterval
     public const uint SkillCdUpdate = 31113;
 
     private readonly World _world;
@@ -69,7 +69,6 @@ public sealed partial class CombatService : IGameTicker
     /// fixed rolls, so a prepared lethal basic attack cannot randomly miss (the "first swing missed" flaky class).</summary>
     internal CombatRolls Rolls { get; set; } = new();
     private long _sessionIds;
-    private long _regenSlot = -1;
     /// <summary>Monsters whose fight bit is set: the out-of-combat check walks these instead of every unit of every
     /// map each tick. Entries leave on the clear or when the unit leaves the world.</summary>
     private readonly HashSet<MonsterUnit> _fightingMonsters = [];
@@ -1114,11 +1113,17 @@ public sealed partial class CombatService : IGameTicker
         await PlayerRevived.InvokeAsync(p);
     }
 
-    public void Tick(GameTime time)
+    public TimeSpan Interval => TimeSpan.Zero;
+
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
+
+    /// <summary>Each loop steps its own sessions every tick: event attacks, auto-attack swings, the fight bit and the
+    /// regeneration phases. The monsters' fight bit is map state, cleared on the world loop's step.</summary>
+    public void Tick(GameTime time, ShardView shard)
     {
         long now = Now;
-        TickEventPvP(now);
-        foreach (var s in _sessions.All())
+        TickEventPvP(now, shard.Sessions);
+        foreach (var s in shard.Sessions)
         {
             if (s.Role == null || s.Progress == null) continue;
             if (s.Combat.SkillObjects.Count > 0)
@@ -1157,7 +1162,7 @@ public sealed partial class CombatService : IGameTicker
                 _loop.TrackRuntimeDetached(s, "combat status send", () => ToPlayerAndViewersAsync(s, AoiAttrChange, Status(s.Role.Id, s.StatusBits)));
             }
         }
-        if (_fightingMonsters.Count > 0)
+        if (shard.IsWorld && _fightingMonsters.Count > 0)
             foreach (var m in _fightingMonsters.Where(m => (m.StatusBits & FightBit) == 0 || now - m.LastCombatMs > OutOfCombatMs).ToArray())
             {
                 _fightingMonsters.Remove(m);
@@ -1165,23 +1170,39 @@ public sealed partial class CombatService : IGameTicker
                 m.StatusBits &= ~FightBit;
                 _loop.TrackRuntimeDetached(m.WorldScene, "monster status send", () => _world.ToUnitViewersAsync(m, AoiAttrChange, Status(m.Uid, m.StatusBits)));
             }
-        // Every role still regenerates once per AutoRecoverInterval, but in its own phase (role id slot), so one
-        // tick no longer computes every online stat sheet at once (150 roles = a 116 ms tick every 5 s).
+        TickRegen(now, shard.Sessions);
+    }
+
+    /// <summary>
+    /// Every role regenerates once per AutoRecoverInterval, but in its own phase (role id slot), so one tick does not
+    /// compute every online stat sheet at once (150 roles = a 116 ms tick every 5 s). The last phase slot served is the
+    /// role's own (<see cref="SessionCombatState.RegenSlot"/>): a late tick still serves a skipped phase, and a move to a
+    /// loop whose clock is a slot ahead or behind neither skips nor doubles a cycle.
+    /// </summary>
+    private void TickRegen(long now, IReadOnlyList<GameSession> sessions)
+    {
         long slot = now / GameLoop.TickInterval.Milliseconds;
-        if (slot != _regenSlot)
+        foreach (var s in sessions)
         {
-            long slots = RegenIntervalMs / GameLoop.TickInterval.Milliseconds;
-            // A late tick also serves the phases it skipped, so no role misses a cycle.
-            long first = _regenSlot < 0 ? slot : Math.Max(_regenSlot + 1, slot - slots + 1);
-            _regenSlot = slot;
-            foreach (var s in _sessions.All())
-                if (s.Role != null && !Bots.BotBrain.Sleeps(s))
-                {
-                    long phase = (s.Role.Id % slots + slots) % slots;
-                    for (long k = first; k <= slot; k++)
-                        if (k % slots == phase) { _loop.TrackRuntimeDetached(s, "combat regeneration", () => RegenAsync(s)); break; }
-                }
+            if (s.Role == null || Bots.BotBrain.Sleeps(s)) continue;
+            long served = s.Combat.RegenSlot;
+            bool due = RegenDue(s.Role.Id, slot, ref served);
+            s.Combat.RegenSlot = served;
+            if (due) _loop.TrackRuntimeDetached(s, "combat regeneration", () => RegenAsync(s));
         }
+    }
+
+    /// <summary>Whether the role's phase came due since <paramref name="served"/> (MinValue: first seen now, due only
+    /// if this is its phase slot); a due phase becomes the served one.</summary>
+    internal static bool RegenDue(long roleId, long slot, ref long served)
+    {
+        long slots = RegenIntervalMs / GameLoop.TickInterval.Milliseconds;
+        long phase = (roleId % slots + slots) % slots;
+        long due = slot - ((slot - phase) % slots + slots) % slots; // the latest slot of this role's phase
+        if (served == long.MinValue) served = slot - 1;
+        if (due <= served) return false;
+        served = due;
+        return true;
     }
 
     /// <summary>

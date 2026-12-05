@@ -13,8 +13,10 @@ namespace Ro3Emu.Server.Game;
 public sealed partial class CombatService
 {
     internal sealed record EventAttack(GameSession Target, int SkillId, long NextSwing, float StartX, float StartZ);
-    private readonly Dictionary<GameSession, EventAttack> _eventAttacks = [];
-    internal Dictionary<GameSession, EventAttack> EventAttacks => _eventAttacks;
+    /// <summary>A role's running event attack on another player; the role's own (gone with a role select).</summary>
+    private static readonly SessionSlot<EventAttack> EventAttackSlot = new();
+    private readonly SessionMap<EventAttack> _eventAttacks = new(EventAttackSlot);
+    internal SessionMap<EventAttack> EventAttacks => _eventAttacks;
 
     private bool CanEventHit(GameSession source, GameSession target) => source != target
         && source.Role != null && target.Role != null && !source.Dead && !target.Dead
@@ -174,17 +176,18 @@ public sealed partial class CombatService
         return DescribedStuns.GetOrAdd(ms, d => JsonSerializer.SerializeToElement(new long[] { BuffService.StunGroup * 100 + 1, 10000, d }));
     }
 
-    private void TickEventPvP(long now)
+    private void TickEventPvP(long now, IReadOnlyList<GameSession> sessions)
     {
-        foreach (var (source, attack) in _eventAttacks.ToArray())
+        foreach (var source in sessions)
         {
+            if (!_eventAttacks.TryGetValue(source, out var attack)) continue;
             if (!CanPlayerHit(source, attack.Target) || !CanSee(source, attack.Target) || PlayerDistance(source, attack.Target) > 30
                 || MonsterService.Distance(attack.StartX, attack.StartZ, source.Position.X, source.Position.Z) > 1.5f)
             { _eventAttacks.Remove(source); continue; }
             if (now < attack.NextSwing || !SwingPlayedOut(source.SkillCast, now) || _data.Row("SkillConfig", attack.SkillId) is not { } row
                 || PlayerDistance(source, attack.Target) > Range(row) + 1.5f) continue;
             _eventAttacks[source] = attack with { NextSwing = NextSwing(attack.NextSwing, now, SkillMs(source, row)) };
-            _loop.PostRuntime(() => SwingEventAsync(source, attack.Target, attack.SkillId, ++_sessionIds));
+            _loop.PostRuntimeOn(source, () => SwingEventAsync(source, attack.Target, attack.SkillId, ++_sessionIds), "event pvp swing");
         }
     }
 
