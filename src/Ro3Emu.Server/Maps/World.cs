@@ -66,7 +66,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     /// (<see cref="GameSession.ArrivalShard"/>), the first attach of a login included (stage E1.4).</summary>
     internal async Task<bool> ArriveAsync(GameSession session, long worldScene, Func<Task<bool>> work)
     {
-        if (loop.Shards is not { } shards || worldScene == 0) return await work();
+        if (loop.Shards is not { Enabled: true } shards || worldScene == 0) return await work();
         int shard = shards.ShardOf(worldScene);
         session.ArrivalShard = shard;
         try { return await shards.RunAsync(shard, work); }
@@ -433,7 +433,14 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     /// <summary>Replace the deployed actor without spawning before the owner enters the world.</summary>
     public async Task SetPetAsync(GameSession owner, PetFollowerActor? next)
     {
-        if (Joined(owner)) TouchMap(owner); // off the map (a login) it only sets the owner's pet
+        // A login's pet: the role has never joined a map, so nothing on one shows it yet (the join does).
+        lock (_sync)
+            if (owner.Owner?.State == Game.Ownership.RoleOwnerState.Loading && owner.AoiMember == null && owner.Profile.PetActor == null)
+            {
+                owner.Profile.PetActor = next;
+                return;
+            }
+        TouchMap(owner);
         var hold = await HoldAsync(owner);
         try { await SetPetCoreAsync(owner, next); }
         finally { hold.Release(); }

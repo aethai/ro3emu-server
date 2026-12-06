@@ -659,6 +659,37 @@ public sealed class LoopShardsTests
     }
 
     [Fact]
+    public async Task ARoleHandedOverWhileItsFirstSceneIsPreparedStaysTheWorlds()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o => o.Loops.MapLoops = 2, TestServer.CreateFakeClock());
+        var shards = server.Service<LoopShards>();
+        var handover = server.Service<Ro3Emu.Server.Game.Ownership.RoleHandover>();
+        var sessions = server.Service<SessionRegistry>();
+        GameSession? alice = null;
+        int? arrival = null, pinned = null;
+        var phases = new List<int>();
+        handover.PhaseForTest = (_, s) => { if (ReferenceEquals(s, alice)) phases.Add(shards.Current); };
+        // A drop while the login's first scene is prepared on the map's loop: the role select, still loading, unwinds on
+        // the world's loop, so its handover runs there too.
+        server.Service<SceneService>().PlayerEntering.Subscribe(map =>
+        {
+            alice ??= sessions.All().First(s => s.Role?.Name == "Alice");
+            arrival = shards.Current;
+            using (shards.Enter(LoopShards.World)) _ = handover.Begin(alice);
+            pinned = alice.HandoverShard;
+            return Task.CompletedTask;
+        });
+        await Assert.ThrowsAnyAsync<Exception>(() => server.InWorldAsync("Alice"));
+        await server.UntilAsync(() => alice?.Owner == null && alice?.HandoverShard == null, "Alice's role handed over");
+
+        Assert.NotEqual(LoopShards.World, arrival);
+        Assert.Equal(LoopShards.World, pinned);
+        Assert.NotEmpty(phases);
+        Assert.All(phases, shard => Assert.Equal(LoopShards.World, shard));
+        Assert.Null(alice!.ArrivalShard);
+    }
+
+    [Fact]
     public async Task AGuildlessRolePublishesItsSceneLoadWithoutTheGuildCatalogsKey()
     {
         await using var server = await TestServer.StartSyntheticAsync(o => o.Loops.MapLoops = 2, TestServer.CreateFakeClock());
@@ -695,6 +726,7 @@ public sealed class LoopShardsTests
         var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
         Assert.DoesNotContain(origins, o => o.Contains("W->M role select", StringComparison.Ordinal));
         Assert.DoesNotContain(origins, o => o.Contains(" M->M ", StringComparison.Ordinal));
+        Assert.Null(a.ArrivalShard);
     }
 
     /// <summary>A town on another loop than <paramref name="scene"/>'s.</summary>

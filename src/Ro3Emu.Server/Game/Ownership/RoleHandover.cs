@@ -30,8 +30,9 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
         owners.AssertLoop();
         // Stage E1.4: the handover runs on the loop of the role's map whichever loop asks (a disconnect or a grace expiry
         // on the world's), and stays there while its cleanup takes the session off the map. The loop is taken before the
-        // role leaves Loading below (a cancelled role select stays the world's).
-        int? shard = loop.Shards?.ShardOf(session);
+        // role leaves Loading below (a cancelled role select stays the world's, even while its first scene is being
+        // prepared on the map's loop: the select unwinds on the world's).
+        int? shard = session.Owner?.State == RoleOwnerState.Loading ? LoopShards.World : loop.Shards?.ShardOf(session);
         using var onSession = loop.EnterSession(session);
         Beginning?.Invoke(session);
         session.CancelPendingCharacterIntents();
