@@ -31,7 +31,7 @@ public sealed partial class AdventureActivityService
             || session.Activities.ActivityRuntime.EveSettledCycleStart == info.CycleStartTime) return;
         // EveWriteLeadSeconds makes this unreachable with the shared key unless an operation outlives the lead window;
         // fail before any write rather than at the commit's reservation check.
-        if (_loop.Owners is { } owners && !owners.CurrentCovers(EveKey(info.CycleStartTime, writes: true)))
+        if (_loop.Owners is { } owners && !owners.CurrentCovers(EveKey(info.CycleStartTime)))
             throw new OperationCanceledException("Season Eve settlement needs the exclusive Eve key; the next admission settles it.");
 
         // No settlement plan has been admitted yet. A role-screen request may cancel this

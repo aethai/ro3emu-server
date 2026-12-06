@@ -360,10 +360,11 @@ public sealed partial class NewActivityTests
     }
 
     [ClientDataFact]
-    public async Task EveKeyIsSharedUntilTheSettlementLeadWindowOnEveryActivityPath()
+    public async Task NoEveKeyUntilTheSettlementLeadWindowOnEveryActivityPath()
     {
         // Every activity path (local, social, login) settles an ended Eve cycle before refreshing the calendar, so
-        // the Eve global key must be exclusive by the time a settlement can be due, not only once it is.
+        // the Eve global key must be held by the time a settlement can be due, not only once it is; before that no
+        // path but the Eve adventures (117) reads the row.
         _clock.SetLocal(2026, 10, 8, 0, 1);
         await using var bot = await InWorld("EveKey");
         await Gm(bot, "!lvl 99");
@@ -376,14 +377,18 @@ public sealed partial class NewActivityTests
             OnLoop(() => { key = activities.EveKeyFor(session, request); return Task.CompletedTask; }).GetAwaiter().GetResult();
             return key;
         }
-        long end = 0;
-        await OnLoop(() => { end = session.Activities.NewActivities!.ActivityInfo[117].CycleEndTime; return Task.CompletedTask; });
+        long end = 0, cycle = 0;
+        await OnLoop(() =>
+        {
+            (end, cycle) = (session.Activities.NewActivities!.ActivityInfo[117].CycleEndTime, session.Activities.NewActivities.ActivityInfo[117].CycleStartTime);
+            return Task.CompletedTask;
+        });
         Assert.True(end > _clock.GetUtcNow().ToUnixTimeSeconds());
 
-        Assert.Equal("shared", Key()!.Value.Part);
-        Assert.NotEqual("shared", Key(new CommonActivityReq { ActivityId = 117 })!.Value.Part); // Eve adventures write
+        Assert.Null(Key()); // no other activity path reads the Eve row
+        Assert.Equal(NewActivityService.EveKey(cycle), Key(new CommonActivityReq { ActivityId = 117 })); // Eve adventures read and write it
 
         _clock.AdvanceSeconds((int)(end - _clock.GetUtcNow().ToUnixTimeSeconds() - 299));
-        Assert.NotEqual("shared", Key()!.Value.Part);
+        Assert.Equal(NewActivityService.EveKey(cycle), Key());
     }
 }

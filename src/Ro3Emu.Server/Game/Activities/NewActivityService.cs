@@ -238,7 +238,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
                 // Nested in the role select: the Eve key the select reserved (LoginKeys) decides, so the login
                 // never asks for more than its parent holds when the lead window opens in between.
                 loadedEveEnded: eve != null && eveCycle > 0
-                    && _loop.Owners.CurrentCovers(EveKey(eveCycle, writes: true))) : null;
+                    && _loop.Owners.CurrentCovers(EveKey(eveCycle))) : null;
         if (ownerScope == null) await session.ActivityGate.WaitAsync();
         try
         {
