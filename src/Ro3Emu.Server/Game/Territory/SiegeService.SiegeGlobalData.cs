@@ -57,6 +57,6 @@ public sealed partial class SiegeService
             msg.GlobalDatas[unit.Uid] = SiegeGlobalEntry(point, unit);
         }
         if (msg.GlobalDatas.Count > 0)
-            await RoleFanout.EachAsync(SiegeLoadedMembers(battle), s => Send(s, GlobalObjectNotify, msg));
+            await RoleFanout.EachOnSessionAsync(SiegeLoadedMembers(battle), s => Send(s, GlobalObjectNotify, msg));
     }
 }

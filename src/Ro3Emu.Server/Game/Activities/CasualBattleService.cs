@@ -312,7 +312,7 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
     private Task BroadcastAsync(Match match)
     {
         var info = Info(match);
-        return RoleFanout.EachAsync(match.Players.Values.Where(p => !p.Left && match.Loaded.Contains(p.Session)
+        return RoleFanout.EachOnSessionAsync(match.Players.Values.Where(p => !p.Left && match.Loaded.Contains(p.Session)
             && p.Session.InstanceId == match.Room.Id).Select(p => p.Session), s => s.SendGameAsync(DungeonService.BaseInfo, info));
     }
 
@@ -398,7 +398,7 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
     }
 
     private static Task BroadcastCampAsync(Match match, int camp, uint id, IMessage msg) =>
-        RoleFanout.EachAsync(match.Players.Values.Where(p => p.Camp == camp && !p.Left && match.Loaded.Contains(p.Session))
+        RoleFanout.EachOnSessionAsync(match.Players.Values.Where(p => p.Camp == camp && !p.Left && match.Loaded.Contains(p.Session))
             .Select(p => p.Session), s => s.SendGameAsync(id, msg));
 
     /// <summary>The camp's current Virtual team leader: its own Transfer (30451) target while still present in the
@@ -413,7 +413,7 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
     private Task SendTeamRosterAsync(Match match, int camp)
     {
         var notify = TeamRoster(match, camp);
-        return RoleFanout.EachAsync(match.Players.Values.Where(p => p.Camp == camp && !p.Left && match.Loaded.Contains(p.Session))
+        return RoleFanout.EachOnSessionAsync(match.Players.Values.Where(p => p.Camp == camp && !p.Left && match.Loaded.Contains(p.Session))
             .Select(p => p.Session), s => s.SendGameAsync(DungeonService.TeamInfo, notify));
     }
 

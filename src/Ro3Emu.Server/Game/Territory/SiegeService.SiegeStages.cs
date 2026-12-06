@@ -83,7 +83,7 @@ public sealed partial class SiegeService
     {
         var info = SiegeBaseInfo(battle);
         info.ChangeType = DungeonBaseInfoNotify.Types.eChangeType.Change;
-        return RoleFanout.EachAsync(SiegeLoadedMembers(battle), s => Send(s, 30401, info));
+        return RoleFanout.EachOnSessionAsync(SiegeLoadedMembers(battle), s => Send(s, 30401, info));
     }
 
     /// <summary>
@@ -104,7 +104,7 @@ public sealed partial class SiegeService
             var entry = SiegeGlobalEntry(SiegeCampGatePoint, campGate);
             entry.Hp = 0; // deletes it in the client (LC_SceneCom_GlobalObjMgr.lua:91)
             var msg = new GlobalObjectDataNotify { GlobalDatas = { [campGate.Uid] = entry } };
-            await RoleFanout.EachAsync(SiegeLoadedMembers(battle), s => Send(s, GlobalObjectNotify, msg));
+            await RoleFanout.EachOnSessionAsync(SiegeLoadedMembers(battle), s => Send(s, GlobalObjectNotify, msg));
         }
     }
 
