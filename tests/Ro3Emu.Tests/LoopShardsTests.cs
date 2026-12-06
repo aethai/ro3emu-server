@@ -297,7 +297,7 @@ public sealed class LoopShardsTests
         var snapshot = Snapshot(shards);
         Assert.True(snapshot.GetProperty("touches").GetInt64() > 0);
         Assert.Equal(0, snapshot.GetProperty("violations").GetInt64());
-        // A realm-scoped session deadline runs on the world's loop (its check of the session counts as a crossing).
+        // A realm-scoped session deadline runs on the world's loop (its check of the session counts under Realm).
         await loop.InvokeAsync(() => shards.RunAsync(own, () =>
         {
             deadlines.Set(session, "r", due, (_, _, _, _) => { onRealm.TrySetResult(shards.Current); return Task.CompletedTask; },

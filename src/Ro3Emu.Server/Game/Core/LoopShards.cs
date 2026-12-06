@@ -176,7 +176,9 @@ public sealed class LoopShards
         int current = Current;
         Interlocked.Increment(ref _touches);
         if (owner == current) return;
-        if (_loop.CurrentWork?.Ownership is { RealmAdmittedAt: not 0 }) { Interlocked.Increment(ref _underRealm); return; }
+        // Only the world's loop may hold Realm after the split, and only while the scope lasts.
+        if (current == World && _loop.CurrentWork?.Ownership is { RealmAdmittedAt: not 0, Active: true })
+        { Interlocked.Increment(ref _underRealm); return; }
         long n = Interlocked.Increment(ref _violations);
         string origin = $"{kind} {Label(current)}->{Label(owner)} {Origin()}";
         string? site = n % StackSampleEvery == 1 ? $"{kind} {Site()}" : null;
