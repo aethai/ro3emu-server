@@ -190,7 +190,7 @@ public sealed partial class BuffService : IShardTicker
         if (await RejectIncomingAsync(p, row, options.GuardianOwned, sourceId)) return;
         if (durationMs <= 0) durationMs = (int)GameData.Int(row, "_iTime");
         if (durationMs <= 0) durationMs = 60000;
-        if (sourceId != p.Role.Id && !ApplyDecay(TargetOf(p), p.SceneEntry, configId, ref durationMs)) return;
+        if (sourceId != p.Role.Id && Decays(configId) && !ApplyDecay(TargetOf(p), p.SceneEntry, configId, ref durationMs)) return;
         long now = _loop.NowMs;
         int group = (int)GameData.Int(row, "_iBuffID");
         bool multiSource = GameData.Int(row, "_iMultiSource") != 0;
@@ -252,7 +252,7 @@ public sealed partial class BuffService : IShardTicker
     {
         if (_data.Row("BuffConfig", configId) is not { } row
             || p.Buffs.Any(b => b.IsPassive && b.IsTotemOwned == totemOwned && b.ConfigId == configId && b.SourceId == sourceId)) return;
-        var buff = new ActiveBuff(++_guids, configId, long.MaxValue, 0,
+        var buff = new ActiveBuff(Interlocked.Increment(ref _guids), configId, long.MaxValue, 0,
             [.. GameData.Pairs(row, "_kChangeAttri").Where(c => c.Value != 0)], sourceId, IsPassive: true, IsTotemOwned: totemOwned,
             ShowIcon: GameData.Int(row, "_iShowIcon") != 0);
         p.Buffs.Add(buff);
@@ -276,7 +276,7 @@ public sealed partial class BuffService : IShardTicker
         var changes = GameData.Pairs(row, "_kChangeAttri").Where(c => c.Value != 0)
             .Select(c => (c.Id, c.Value * count)).ToArray();
         long now = _loop.NowMs;
-        var buff = new ActiveBuff(existing?.Guid ?? ++_guids, configId, now + durationMs, durationMs, changes, sourceId, count,
+        var buff = new ActiveBuff(existing?.Guid ?? Interlocked.Increment(ref _guids), configId, now + durationMs, durationMs, changes, sourceId, count,
             IsTotemOwned: true);
         if (existing != null) p.Buffs.Remove(existing);
         p.Buffs.Add(buff);
@@ -296,7 +296,7 @@ public sealed partial class BuffService : IShardTicker
         if (_data.Row("BuffConfig", configId) is not { } row || durationMs <= 0) return;
         var existing = p.Buffs.FirstOrDefault(b => b.IsTotemOwned && !b.IsPassive && b.ConfigId == configId && b.SourceId == sourceId);
         long now = _loop.NowMs;
-        var buff = new ActiveBuff(existing?.Guid ?? ++_guids, configId, now + durationMs, durationMs,
+        var buff = new ActiveBuff(existing?.Guid ?? Interlocked.Increment(ref _guids), configId, now + durationMs, durationMs,
             [.. GameData.Pairs(row, "_kChangeAttri").Where(c => c.Value != 0)], sourceId, IsTotemOwned: true);
         if (existing != null) p.Buffs.Remove(existing);
         p.Buffs.Add(buff);
@@ -325,7 +325,8 @@ public sealed partial class BuffService : IShardTicker
     public async Task AddSupportAsync(WorldUnit unit, int configId, int durationMs, long sourceId, long shieldAmount = 0,
         double attributeMultiplier = 1, bool guardianOwned = false)
     {
-        if (_data.Row("BuffConfig", configId) is not { } row || GameData.Int(row, "_iBuffID") <= 0) return;
+        // A unit taken off its map gets nothing: its state went with it (ForgetUnit) and is not made again.
+        if (unit.Removed || _data.Row("BuffConfig", configId) is not { } row || GameData.Int(row, "_iBuffID") <= 0) return;
         TryUnitBuffs(unit, out var live);
         // The resist first: Element Control strikes on it, and an MVP's born buff answers both.
         if (live != null && sourceId != unit.Uid && UnitResistsControl(live, row))
@@ -336,7 +337,7 @@ public sealed partial class BuffService : IShardTicker
         if (live != null && ImmuneTo(live, row)) return;
         if (durationMs <= 0) durationMs = (int)GameData.Int(row, "_iTime");
         if (durationMs <= 0) durationMs = 60000;
-        if (sourceId != unit.Uid && !ApplyDecay(TargetOf(unit), unit.SceneEntry, configId, ref durationMs)) return;
+        if (sourceId != unit.Uid && Decays(configId) && !ApplyDecay(TargetOf(unit), unit.SceneEntry, configId, ref durationMs)) return;
         var list = UnitBuffList(unit);
         int group = (int)GameData.Int(row, "_iBuffID");
         bool multiSource = GameData.Int(row, "_iMultiSource") != 0;
@@ -347,7 +348,12 @@ public sealed partial class BuffService : IShardTicker
         // (inferred) Match the player path: named layer types increase piles; other types refresh.
         int pile = existing != null && existing.ExpireMs > _loop.NowMs && stackType is 1 or 2 or 3 or 7
             ? Math.Min(maxStack, existing.PileCount + 1) : 1;
-        if (existing != null && existing.ConfigId != configId) { await RemoveUnitBuffAsync(unit, existing); existing = null; }
+        if (existing != null && existing.ConfigId != configId)
+        {
+            await RemoveUnitBuffAsync(unit, existing);
+            if (unit.Removed) return; // taken off its map during the removal
+            existing = null;
+        }
         var buff = new ActiveBuff(existing?.Guid ?? Interlocked.Increment(ref _guids), configId,
             _loop.NowMs + durationMs, durationMs,
             [.. GameData.Pairs(row, "_kChangeAttri").Select(c => (c.Id, c.Value * pile * attributeMultiplier))], sourceId, pile,
@@ -499,6 +505,8 @@ public sealed partial class BuffService : IShardTicker
         long now = _loop.NowMs;
         foreach (var buff in p.Buffs.Where(b => b.ExpireMs <= now).ToList()) await RemoveAsync(p, buff);
         if (p.Role == null || p.Buffs.Count == 0) return;
+        // The auras the player carries into the loaded scene start there (the old map's entries ended with the move).
+        if (!p.SceneLoading) foreach (var buff in p.Buffs) TrackHalo(p, buff);
         var all = new BuffUpdateNotify { UnitId = p.Role.Id, IsViewSync = true };
         all.Buffs.Add(p.Buffs.Where(Visible).Select(Wire));
         if (all.Buffs.Count == 0) return;

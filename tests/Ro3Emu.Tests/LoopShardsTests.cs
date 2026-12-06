@@ -400,6 +400,41 @@ public sealed class LoopShardsTests
             o => Assert.True(o.Contains(nameof(TestServer), StringComparison.Ordinal) || o.Contains(nameof(LoopShardsTests), StringComparison.Ordinal), o));
     }
 
+    [ClientDataFact]
+    public async Task WithTheLoopSplitAnAuraStaysOnItsMapAndStartsAgainWhereItsCarrierLoads()
+    {
+        const int HolyLight = 2328101, HolyLightBuff = 2328301; // the carrier keeps it across maps (_iSceneClear 0)
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        await using var alice = await server.InWorldAsync("Alice");
+        await using var bob = await server.InWorldAsync("Bob");
+        var (a, b) = (server.Session(alice), server.Session(bob));
+        var buffs = server.Service<BuffService>();
+        var scenes = server.Service<SceneService>();
+        var shards = server.Service<LoopShards>();
+        await server.OnLoopAsync(() => scenes.TeleportInMapAsync(b, new MapPoint(a.Position.X + 2, a.Position.Y, a.Position.Z, 0)));
+        await server.OnLoopAsync(() => buffs.AddAsync(a, HolyLight, 60_000, a.Role!.Id));
+        await server.UntilAsync(() => b.Buffs.Any(x => x.ConfigId == HolyLightBuff), "the aura on Bob");
+        // Alice goes to a map of the other loop: Bob, left behind, loses the aura on his map's loop, and Alice's aura
+        // carries starts again once her new scene is loaded.
+        long start = a.SceneEntry, away = await server.OnLoopAsync(() => Task.FromResult(OtherLoopsMap(shards, start)));
+        await server.OnLoopAsync(() => shards.Reset());
+        await server.OnLoopAsync(async () => Assert.True(await scenes.EnterSceneAsync(a, away)));
+        await TestServer.NextAsync(alice, MsgId.SwitchSceneLine, Romsg.SwitchSceneLineResp.Parser, r => r.SceneEntry == away);
+        await alice.SendGameAsync(MsgId.SceneLoaded, new Romsg.SceneLoadedReq { SceneId = away });
+        await server.UntilAsync(() => !b.Buffs.Any(x => x.ConfigId == HolyLightBuff), "Bob losing the aura");
+        await server.UntilAsync(() => a.Buffs.Any(x => x.ConfigId == HolyLight) && buffs.HaloCount == 1, "Alice's aura registered on her new map");
+        var origins = JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("aura", StringComparison.Ordinal));
+    }
+
+    /// <summary>A town on another loop than <paramref name="scene"/>'s.</summary>
+    private static long OtherLoopsMap(LoopShards shards, long scene)
+    {
+        foreach (long candidate in (long[])[10100, 10200, 10300, 10400, 10500, 10600, 10700])
+            if (candidate != scene && shards.ShardOf(candidate) != shards.ShardOf(scene)) return candidate;
+        throw new InvalidOperationException("No town on another loop.");
+    }
+
     [Fact]
     public async Task OffByDefaultOnARunningServer()
     {

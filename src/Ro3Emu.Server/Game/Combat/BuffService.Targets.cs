@@ -24,6 +24,8 @@ public sealed partial class BuffService
         public Dictionary<long, int>? ImmunityCharges;
         /// <summary>Expiries queued and not yet finished, by buff GUID, with the time each was queued.</summary>
         public Dictionary<long, long>? Expiring;
+        /// <summary>A unit's loop when its state was made: the <c>_buffedUnits</c> set it is in.</summary>
+        public int Shard;
 
         public bool Empty => (Buffs?.Count ?? 0) == 0 && (Periodic?.Count ?? 0) == 0 && (Decay?.Count ?? 0) == 0
             && (ImmunityCharges?.Count ?? 0) == 0 && (Expiring?.Count ?? 0) == 0;
@@ -43,9 +45,9 @@ public sealed partial class BuffService
     private TargetBuffs TargetOf(WorldUnit unit)
     {
         if (_unitTargets.TryGetValue(unit, out var target)) return target;
-        target = new TargetBuffs();
-        _unitTargets.Add(unit, target);
-        _buffedUnits.ForMap(unit.WorldScene).Add(unit);
+        target = new TargetBuffs { Shard = _loop.Shards?.ShardOf(unit.WorldScene) ?? LoopShards.World };
+        _unitTargets.AddOrUpdate(unit, target);
+        _buffedUnits[target.Shard].Add(unit);
         return target;
     }
 
@@ -59,10 +61,11 @@ public sealed partial class BuffService
     /// <summary>The unit's buff list, created with its state on first use.</summary>
     private List<ActiveBuff> UnitBuffList(WorldUnit unit) => TargetOf(unit).Buffs ??= [];
 
-    /// <summary>A unit left its map: its buff state goes with it (the buffs end without a word, as the uid table's did).</summary>
+    /// <summary>A unit left its map: its buff state goes with it (the buffs end without a word, as the uid table's did).
+    /// The set is the one the state was filed in: the map may be closed (and unplaced) by now.</summary>
     private void ForgetUnit(WorldUnit unit)
     {
-        if (_unitTargets.Remove(unit)) _buffedUnits.ForMap(unit.WorldScene).Remove(unit);
+        if (_unitTargets.Remove(unit, out var target)) _buffedUnits[target.Shard].Remove(unit);
     }
 
     /// <summary>One loop's step of its units: their ticking buffs first (a tick due at the expiry moment still lands),

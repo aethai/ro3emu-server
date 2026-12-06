@@ -69,9 +69,10 @@ public sealed partial class CombatService : IShardTicker
     /// fixed rolls, so a prepared lethal basic attack cannot randomly miss (the "first swing missed" flaky class).</summary>
     internal CombatRolls Rolls { get; set; } = new();
     private long _sessionIds;
-    /// <summary>Monsters whose fight bit is set: the out-of-combat check walks these instead of every unit of every
-    /// map each tick. Entries leave on the clear or when the unit leaves the world.</summary>
-    private readonly HashSet<MonsterUnit> _fightingMonsters = [];
+    /// <summary>Monsters whose fight bit is set, by the loop of their map: each loop's out-of-combat check walks its own
+    /// instead of every unit of every map each tick. Entries leave on the clear, or at that loop's next tick once the unit
+    /// is off its map (its map may be closed and unplaced by then, so the loop is not looked up again).</summary>
+    private readonly ShardLocal<HashSet<MonsterUnit>> _fightingMonsters;
 
     public const int BeforeKilledOrderTower = -200;
     public const int BeforeKilledOrderDungeon = -100;
@@ -520,6 +521,7 @@ public sealed partial class CombatService : IShardTicker
         this._sessions = sessions;
         this._data = data;
         this._loop = loop;
+        _fightingMonsters = new(loop, () => []);
         this._log = log;
         AfterLethalPublication = new("Combat.AfterLethalPublication", log, isolateErrors: true, isolateCancellation: true);
         _buffs.UnitChanged.Subscribe(PublishMonsterAttributesAsync);
@@ -532,7 +534,6 @@ public sealed partial class CombatService : IShardTicker
         scene.Leaving.Subscribe(buffs.ClearOnSceneAsync, order: SceneService.LeaveOrderCombat);
         character.ExtraAttributes.Subscribe(PassiveAttributes);
         character.ExtraAttributes.Subscribe(ResonanceAttributes); // Job Resonance stats (CombatService.Restraint)
-        world.UnitRemoved.Add(unit => { if (unit is MonsterUnit m) _fightingMonsters.Remove(m); return Task.CompletedTask; });
         skills.Learned.Subscribe(character.RefreshStatsAsync);
         buffs.Changed.Subscribe(skills.RefreshFollowUpsAsync);
         GrantedSkill.Subscribe((s, id) => SkillConfig.Get(_data, id) is { } row && skills.FollowUpStatus(s, row) != null);
@@ -930,7 +931,7 @@ public sealed partial class CombatService : IShardTicker
         m.LastCombatMs = Now;
         if ((m.StatusBits & FightBit) != 0) return;
         m.StatusBits |= FightBit;
-        _fightingMonsters.Add(m);
+        _fightingMonsters.ForMap(m.WorldScene).Add(m);
         await _world.ToUnitViewersAsync(m, AoiAttrChange, Status(m.Uid, m.StatusBits));
     }
 
@@ -1158,11 +1159,12 @@ public sealed partial class CombatService : IShardTicker
                 _loop.TrackRuntimeDetached(s, "combat status send", () => ToPlayerAndViewersAsync(s, AoiAttrChange, Status(s.Role.Id, s.StatusBits)));
             }
         }
-        if (shard.IsWorld && _fightingMonsters.Count > 0)
-            foreach (var m in _fightingMonsters.Where(m => (m.StatusBits & FightBit) == 0 || now - m.LastCombatMs > OutOfCombatMs).ToArray())
+        var fighting = _fightingMonsters[shard.Shard];
+        if (fighting.Count > 0)
+            foreach (var m in fighting.Where(m => m.Removed || (m.StatusBits & FightBit) == 0 || now - m.LastCombatMs > OutOfCombatMs).ToArray())
             {
-                _fightingMonsters.Remove(m);
-                if ((m.StatusBits & FightBit) == 0) continue;
+                fighting.Remove(m);
+                if (m.Removed || (m.StatusBits & FightBit) == 0) continue;
                 m.StatusBits &= ~FightBit;
                 _loop.TrackRuntimeDetached(m.WorldScene, "monster status send", () => _world.ToUnitViewersAsync(m, AoiAttrChange, Status(m.Uid, m.StatusBits)));
             }

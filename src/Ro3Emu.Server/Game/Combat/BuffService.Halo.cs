@@ -21,6 +21,10 @@ public sealed partial class BuffService
     {
         public required GameSession Carrier { get; init; }
         public required long CarrierId { get; init; }
+        /// <summary>The carrier's scene and its entry into it when the aura was registered: the aura lives on that map's
+        /// loop, and a carrier that leaves or re-enters ends it there (<see cref="CarrierBuff"/>).</summary>
+        public required long WorldScene { get; init; }
+        public required long SceneGeneration { get; init; }
         public required long Guid { get; init; }
         public required BuffRuleTables.HaloRule Rule { get; init; }
         public long NextMs { get; set; }
@@ -46,8 +50,9 @@ public sealed partial class BuffService
         public List<(float D2, object Target)> Candidates { get; } = [];
     }
 
-    /// <summary>The carried auras by the loop of their carrier when each was registered. A carrier that loads another
-    /// map ends its aura there (<see cref="CarrierBuff"/>), so an entry never outlives its carrier's stay on the loop.</summary>
+    /// <summary>The carried auras by the loop of the carrier's map when each was registered. A carrier that leaves the map
+    /// ends its aura there (<see cref="CarrierBuff"/>) and registers it again once the new scene is loaded
+    /// (<see cref="ResendAsync"/>), so an entry never outlives its carrier's stay on the map.</summary>
     private readonly ShardLocal<List<HaloInstance>> _halos;
     private readonly ShardLocal<HaloScratch> _haloScratch;
 
@@ -60,19 +65,23 @@ public sealed partial class BuffService
 
     private void TrackHalo(GameSession carrier, ActiveBuff buff)
     {
-        if (carrier.Role == null || !Rules.Halos.TryGetValue(buff.ConfigId, out var rule) || rule.Applied.Length == 0) return;
+        // A carrier still loading registers it when the scene is loaded (ResendAsync): its first tick would end it.
+        if (carrier.Role == null || carrier.SceneLoading || !Rules.Halos.TryGetValue(buff.ConfigId, out var rule) || rule.Applied.Length == 0) return;
         var halos = _halos.For(carrier);
-        foreach (var halo in halos) if (halo.Guid == buff.Guid && ReferenceEquals(halo.Carrier, carrier)) return;
+        foreach (var halo in halos)
+            if (halo.Guid == buff.Guid && ReferenceEquals(halo.Carrier, carrier) && halo.SceneGeneration == carrier.SceneGeneration) return;
         halos.Add(new HaloInstance
         {
             Carrier = carrier, CarrierId = carrier.Role.Id, Guid = buff.Guid, Rule = rule, NextMs = _loop.NowMs,
+            WorldScene = carrier.WorldScene, SceneGeneration = carrier.SceneGeneration,
         });
     }
 
     private static ActiveBuff? CarrierBuff(HaloInstance halo, long now)
     {
         var carrier = halo.Carrier;
-        if (carrier.Role?.Id != halo.CarrierId || carrier.Dead || carrier.SceneLoading) return null;
+        if (carrier.Role?.Id != halo.CarrierId || carrier.Dead || carrier.SceneLoading
+            || carrier.WorldScene != halo.WorldScene || carrier.SceneGeneration != halo.SceneGeneration) return null;
         foreach (var buff in carrier.Buffs) if (buff.Guid == halo.Guid) return buff.ExpireMs > now ? buff : null;
         return null;
     }
@@ -95,7 +104,8 @@ public sealed partial class BuffService
                 halo.Desired.Clear();
                 if (halo.Affected.Count == 0) continue;
                 halo.Busy = true;
-                _loop.TrackRuntimeDetached(halo.Carrier, "aura end", () => ReconcileHaloAsync(halo, 0));
+                // On the aura's map, where its targets are: the carrier may already be on another.
+                _loop.TrackRuntimeDetached(halo.WorldScene, "aura end", () => ReconcileHaloAsync(halo, 0));
                 continue;
             }
             CollectHaloTargets(halo, _haloScratch[shard]);
@@ -109,7 +119,7 @@ public sealed partial class BuffService
             long remaining = carried.ExpireMs == long.MaxValue ? 3_600_000 : carried.ExpireMs - now;
             int duration = (int)Math.Clamp(remaining, halo.Rule.TickMs * 3L, int.MaxValue);
             halo.Busy = true;
-            _loop.TrackRuntimeDetached(halo.Carrier, "aura tick", () => ReconcileHaloAsync(halo, duration));
+            _loop.TrackRuntimeDetached(halo.WorldScene, "aura tick", () => ReconcileHaloAsync(halo, duration));
         }
     }
 
@@ -206,7 +216,9 @@ public sealed partial class BuffService
         {
             if (target is GameSession p)
             {
-                if (p.Role == null || p.Buffs.Any(b => b.ConfigId == id && b.ExpireMs > halo.RefreshBefore)) continue;
+                // A target that left the aura's map meanwhile is not given it there.
+                if (p.Role == null || p.SceneLoading || p.WorldScene != halo.WorldScene
+                    || p.Buffs.Any(b => b.ConfigId == id && b.ExpireMs > halo.RefreshBefore)) continue;
                 await AddAsync(p, id, durationMs, halo.CarrierId);
             }
             else if (target is WorldUnit unit && _world.Map(unit.WorldScene).Contains(unit))
@@ -224,7 +236,9 @@ public sealed partial class BuffService
         {
             if (target is GameSession p)
             {
-                if (p.Buffs.FirstOrDefault(b => b.ConfigId == id && b.SourceId == halo.CarrierId) is { } buff) await RemoveAsync(p, buff);
+                // A target that left the map lost the aura buffs with the scene (_iSceneClear 1 on every applied row).
+                if (p.WorldScene == halo.WorldScene
+                    && p.Buffs.FirstOrDefault(b => b.ConfigId == id && b.SourceId == halo.CarrierId) is { } buff) await RemoveAsync(p, buff);
             }
             else if (target is WorldUnit unit && TryUnitBuffs(unit, out var list)
                      && list.FirstOrDefault(b => b.ConfigId == id && b.SourceId == halo.CarrierId) is { } unitBuff)

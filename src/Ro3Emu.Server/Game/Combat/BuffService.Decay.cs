@@ -13,6 +13,9 @@ public sealed partial class BuffService
     private BuffRuleTables? _rules;
     private BuffRuleTables Rules => _rules ??= BuffRuleTables.For(_data);
 
+    /// <summary>Whether a buff falls under a SpecialStatusDecay row at all (most do not: no decay state is made for them).</summary>
+    private bool Decays(int configId) => Rules.DecaysByBuff.ContainsKey(configId);
+
     /// <summary>Whether <see cref="ApplyDecay"/> would refuse this buff now, without recording an application.</summary>
     private bool DecayRefuses(TargetBuffs? target, long sceneEntry, int configId)
     {
