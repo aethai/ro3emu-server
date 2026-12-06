@@ -77,14 +77,14 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
         public bool Complete { get; set; }
     }
 
-    private sealed record Zone(float X, float Z, float Width, float Length, float Direction)
+    /// <summary>
+    /// An answer zone tested with LC_AreaHelper.CheckInArea's footprint (<see cref="Ro3Emu.Server.Maps.MapRegion"/>):
+    /// regions 27/28 are shapeType 1, a circle of radius length (5.8), not a 5.8 square. Judging them as a square
+    /// eliminated every candidate standing on the drawn answer circle.
+    /// </summary>
+    private sealed record Zone(Ro3Emu.Server.Maps.MapRegion Region)
     {
-        public bool Contains(Vec3 p)
-        {
-            double radians = Direction * Math.PI / 180, dx = p.X - X, dz = p.Z - Z;
-            return Math.Abs(dx * Math.Cos(radians) + dz * Math.Sin(radians)) <= Width / 2
-                && Math.Abs(dz * Math.Cos(radians) - dx * Math.Sin(radians)) <= Length / 2;
-        }
+        public bool Contains(Vec3 p) => Region.Contains(p.X, p.Z);
     }
 
     public FestivalService(GameData data, AccountStore accounts, RoleStore roles, CharacterService character, FunctionService functions,
@@ -105,9 +105,11 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
                         if (regions.TryGetProperty(id.ToString(), out var region))
                         {
                             var center = region.GetProperty("center");
-                            _zones[id] = new(center.GetProperty("x").GetSingle(), center.GetProperty("z").GetSingle(),
-                                region.GetProperty("width").GetSingle(), region.GetProperty("length").GetSingle(),
-                                region.GetProperty("direction").GetSingle());
+                            _zones[id] = new(new Ro3Emu.Server.Maps.MapRegion(id, center.GetProperty("x").GetSingle(), 0,
+                                center.GetProperty("z").GetSingle(), region.GetProperty("width").GetSingle(),
+                                region.GetProperty("length").GetSingle(), "",
+                                region.TryGetProperty("shapeType", out var shape) ? shape.GetInt32() : 2,
+                                region.GetProperty("direction").GetSingle()));
                         }
             }
         }
