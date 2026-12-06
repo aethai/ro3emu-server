@@ -387,7 +387,7 @@ public sealed partial class RoleSessionService(
 
     internal async Task WalkAsync(GameSession session, WalkReq walk)
     {
-        if (session.Role == null || walk.Pos == null || session.SceneLoading) return;
+        if (session.Role == null || walk.Pos == null || session.SceneLoading || session.WorldState.Flying) return;
         if (session.Dead || buffs.HasForbidden(session, ForbiddenState.Walk))
         {
             // The client cannot move now: what it reports later may not include distance covered meanwhile.
@@ -401,7 +401,12 @@ public sealed partial class RoleSessionService(
         // round trip later, well after a charge of 80-160 ms. Taken, it put the server back where the move began: viewers
         // saw the player go back, and the next 31112 (startPos) or walk-check correction took the client there too.
         // (inferred) Such a walk is dropped, without a correction (SkillCarry.Predates).
-        if (session.Carry is { } carry && carry.Predates(walk.Pos, (long)NowMs())) return;
+        if (session.Carry is { } carry)
+        {
+            long nowMs = (long)NowMs();
+            if (carry.Predates(walk.Pos, nowMs)) return;
+            if (carry.Expired(nowMs)) session.ClearCarry();
+        }
         if (!await scene.AcceptWalkAsync(session, walk)) return;
         session.WorldState.PreviousPosition = session.Position;
         session.Position = walk.Pos;

@@ -24,6 +24,12 @@ public sealed partial class BuffService
         public Dictionary<long, int>? ImmunityCharges;
         /// <summary>Expiries queued and not yet finished, by buff GUID, with the time each was queued.</summary>
         public Dictionary<long, long>? Expiring;
+        /// <summary>Time a stale-control reconciliation was queued for this player (0 when idle).</summary>
+        public long ControlReconcileMs;
+        /// <summary>A control-state change was recomputed in memory without its 31048 broadcast succeeding yet.</summary>
+        public bool ControlSyncPending;
+        /// <summary>Monotonic stamp of the latest 31048 control broadcast queued for this player.</summary>
+        public long ControlSyncStamp;
         /// <summary>A unit's loop when its state was made: the <c>_buffedUnits</c> set it is in.</summary>
         public int Shard;
 

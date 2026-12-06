@@ -957,6 +957,7 @@ public sealed partial class CombatService : IShardTicker
             if (!p.Dead || p.ReviveDeathSource == null)
                 p.ReviveDeathSource = RewardSourceId.ProcessRun + "/" + Guid.NewGuid().ToString("N");
             p.Dead = true;
+            p.ClearCarry();
             await ClearSkillsAsync(p);
             await _buffs.ClearOnDeathAsync(p);
             _log.LogInformation("{Name} died", p.Role?.Name);

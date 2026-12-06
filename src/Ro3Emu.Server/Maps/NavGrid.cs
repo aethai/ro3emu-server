@@ -183,7 +183,10 @@ public sealed class NavGrid
     /// Whether the straight 2D segment from a to b crosses only walkable cells (sampled every half metre, heights
     /// followed cell by cell like the client's direct-walk check).
     /// </summary>
-    public bool CanWalk(float ax, float ay, float az, float bx, float bz)
+    public bool CanWalk(float ax, float ay, float az, float bx, float bz) =>
+        CanWalk(ax, ay, az, bx, bz, out _);
+
+    public bool CanWalk(float ax, float ay, float az, float bx, float bz, out float endY)
     {
         float dx = bx - ax, dz = bz - az;
         int steps = Math.Max(1, (int)MathF.Ceiling(MathF.Sqrt(dx * dx + dz * dz) / 0.5f));
@@ -191,9 +194,10 @@ public sealed class NavGrid
         for (int i = 1; i <= steps; i++)
         {
             float t = (float)i / steps, x = ax + dx * t, z = az + dz * t;
-            if (WalkHeight(x, z, y) is not { } h || MathF.Abs(h - y) > WalkHeightTolerance) return false;
+            if (WalkHeight(x, z, y) is not { } h || MathF.Abs(h - y) > WalkHeightTolerance) { endY = y; return false; }
             y = h;
         }
+        endY = y;
         return true;
     }
 
@@ -210,11 +214,11 @@ public sealed class NavGrid
         float maxLeg = float.MaxValue, int maxNodes = 60000)
     {
         int sx = (int)MathF.Floor(ax), sz = (int)MathF.Floor(az), gx = (int)MathF.Floor(bx), gz = (int)MathF.Floor(bz);
-        if (!Inside(sx, sz) || !Inside(gx, gz) || WalkHeight(bx, bz, ay) is not { } by) return null;
-        if (Within(ax, az, bx, bz, maxLeg) && CanWalk(ax, ay, az, bx, bz)) return [(bx, by, bz)];
+        if (!Inside(sx, sz) || !Inside(gx, gz) || WalkHeight(bx, bz, ay) is null) return null;
+        if (Within(ax, az, bx, bz, maxLeg) && CanWalk(ax, ay, az, bx, bz, out float reachedY)) return [(bx, reachedY, bz)];
         int start = sz * Width + sx, goal = gz * Width + gx;
         var scratch = Interlocked.Exchange(ref _scratch, null) ?? new SearchScratch();
-        try { return Search(scratch, ax, ay, az, bx, by, bz, sx, sz, gx, gz, start, goal, maxLeg, maxNodes); }
+        try { return Search(scratch, ax, ay, az, bx, bz, sx, sz, gx, gz, start, goal, maxLeg, maxNodes); }
         finally
         {
             // A search that expanded many cells keeps large tables: let them go instead of holding them per map.
@@ -239,7 +243,7 @@ public sealed class NavGrid
     private const int ScratchKeepCells = 8192;
     private SearchScratch? _scratch;
 
-    private List<(float X, float Y, float Z)>? Search(SearchScratch scratch, float ax, float ay, float az, float bx, float by,
+    private List<(float X, float Y, float Z)>? Search(SearchScratch scratch, float ax, float ay, float az, float bx,
         float bz, int sx, int sz, int gx, int gz, int start, int goal, float maxLeg, int maxNodes)
     {
         var (parent, cost, height, closed, open) = (scratch.Parent, scratch.Cost, scratch.Height, scratch.Closed, scratch.Open);
@@ -262,7 +266,7 @@ public sealed class NavGrid
         while (open.TryDequeue(out int cell, out _))
         {
             if (!closed.Add(cell)) continue;
-            if (cell == goal) return Pull(ax, ay, az, (bx, by, bz), cell, parent, height, maxLeg);
+            if (cell == goal) return Pull(ax, ay, az, (bx, height[cell], bz), cell, parent, height, maxLeg);
             if (closed.Count > maxNodes) return null;
             int cx = cell % Width, cz = cell / Width;
             float g = cost[cell], y = height[cell];

@@ -312,7 +312,11 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
         set
         {
             _sceneLoading = value;
-            if (value) WorldState.SelfPending = true;
+            if (value)
+            {
+                WorldState.SelfPending = true;
+                Carry = null;
+            }
         }
     }
 
@@ -339,6 +343,15 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
         WorldState.PreviousPosition = start.Clone();
         Position = end.Clone();
         Carry = new SkillCarry(start.Clone(), end.Clone(), nowMs, nowMs + Math.Max(1, moveMs));
+    }
+
+    internal void ClearCarry() => Carry = null;
+
+    /// <summary>Drops <see cref="Carry"/> when a relocation supersedes its landing, while keeping late-walk protection
+    /// for a walk-check snap that merely reaffirms the skill's landing point.</summary>
+    internal void ClearCarryIfSuperseded(Romsg.Vec3 destination, float tolerance)
+    {
+        if (Carry is { } carry && !carry.AtEnd(destination, tolerance)) Carry = null;
     }
 
     /// <summary>The game message budgets of this connection (GameMessageHandler.WithinRate).</summary>

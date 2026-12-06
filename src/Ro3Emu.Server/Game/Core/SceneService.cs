@@ -183,6 +183,7 @@ public sealed partial class SceneService(
                 s.RuntimeKind = destination.Kind;
                 s.LineNumber = destination.LineNumber;
                 s.Position = new Vec3 { X = arrival.X, Y = arrival.Y, Z = arrival.Z };
+                s.ClearCarry();
                 s.WorldState.PreviousPosition = s.Position;
                 s.Face = arrival.Face;
                 s.WorldState.LastWalkUtc = clock.GetUtcNow().UtcDateTime; // the walk before the switch is over (GameSession.WalkReportLag)
@@ -609,6 +610,7 @@ public sealed partial class SceneService(
             TransType = MovesOnSurface(s.SceneEntry) ? MovementTransitionType.MoveTransResetPos : MovementTransitionType.MoveTransForceTeleport,
             MovementInfo = new MovementInfo { Pos = pos, Face = at.Face, ServerTime = clock.GetUtcNow().ToUnixTimeMilliseconds() },
         });
+        s.ClearCarryIfSuperseded(pos, StandStill);
         s.WorldState.PreviousPosition = s.Position;
         s.Position = pos;
         s.Face = at.Face;
