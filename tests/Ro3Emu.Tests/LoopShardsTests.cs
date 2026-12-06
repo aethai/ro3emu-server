@@ -427,6 +427,37 @@ public sealed class LoopShardsTests
         Assert.DoesNotContain(origins, o => o.Contains("aura", StringComparison.Ordinal));
     }
 
+    [ClientDataFact]
+    public async Task WithTheLoopSplitALinesRespawnRunsOnTheLoopOfItsMap()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var monsters = server.Service<MonsterService>();
+        var world = server.Service<World>();
+        var shards = server.Service<LoopShards>();
+        var line = RuntimeMapKey.Public(10640); // Shipwreck Labyrinth Floor 1: one pool group
+        MonsterUnit dead = null!;
+        int alive = 0;
+        int Kin() => world.UnitsIn(line.WorldScene).OfType<MonsterUnit>().Count(m => m.Group == dead.Group && !m.Dead);
+        await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(line.WorldScene), async () =>
+        {
+            await monsters.EnsureSpawnedAsync(line);
+            dead = world.UnitsIn(line.WorldScene).OfType<MonsterUnit>().First(m => m.Group.Pool);
+            alive = Kin();
+            await monsters.KillAsync(dead);
+        }));
+        await server.OnLoopAsync(() => shards.Reset());
+        // The corpse deadline, then the replacement's, each stepped by the line's own loop.
+        for (int step = 1; step <= 2; step++)
+        {
+            var at = server.Loop.Now + TimeSpan.FromMinutes(step * 10);
+            await server.OnLoopAsync(() => monsters.Tick(new GameTime(at, TimeSpan.Zero)));
+            await server.UntilAsync(() => !world.UnitsIn(line.WorldScene).Contains(dead), "the corpse removed");
+        }
+        await server.UntilAsync(() => Kin() == alive, "the replacement");
+        var origins = JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.StartsWith("map-local", StringComparison.Ordinal) || o.Contains("monster deadline", StringComparison.Ordinal));
+    }
+
     /// <summary>A town on another loop than <paramref name="scene"/>'s.</summary>
     private static long OtherLoopsMap(LoopShards shards, long scene)
     {

@@ -10,7 +10,7 @@ namespace Ro3Emu.Server.Game;
 /// Placement, refresh-time units, and terminal Idle ordering are inferred from the client;
 /// the concrete source/config/client contracts are cited there. All mutable state runs on GameLoop.
 /// </summary>
-public sealed partial class GatheringService : IGameTicker, Messaging.INpcInteractionHandler
+public sealed partial class GatheringService : IShardTicker, Messaging.INpcInteractionHandler
 {
     int Messaging.INpcInteractionHandler.Order => 300;
     Task<bool> Messaging.INpcInteractionHandler.TryInteractAsync(GameSession session, NpcInteractionReq request) =>
@@ -21,11 +21,11 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
     public const uint MiniGame = 33516;
     private const long UidBase = 1L << 42;
     private const float InteractionSlack = 1.5f;
-    private readonly Dictionary<long, GatheringUnit> _nodes = [];
-    private readonly Dictionary<GameSession, PendingGather> _pending = [];
-    private readonly HashSet<long> _settlingNodes = [];
-    private readonly Dictionary<(RuntimeMapKey Runtime, int Group, int Refresh), GatherGroup> _groups = [];
-    private readonly Dictionary<RuntimeMapKey, GatherRuntime> _runtimes = [];
+    // A player's gather in progress lives on the session (stage E1.2); a line's nodes, groups and deadlines on its
+    // GatherRuntime, kept by the loop of the line's map (stage E1.3).
+    private static readonly SessionSlot<PendingGather> PendingSlot = new();
+    private readonly SessionMap<PendingGather> _pending = new(PendingSlot);
+    private readonly ShardLocal<Dictionary<RuntimeMapKey, GatherRuntime>> _runtimes;
     private readonly Random _random = new();
     private readonly World _world;
     private readonly WorldData _worldData;
@@ -49,6 +49,7 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
         this._character = character;
         this._functions = functions;
         this._log = log;
+        _runtimes = new(loop, () => []);
         // A solo-world bot (Game/Bots) spawns no gathering nodes; the map's first real player does.
         scene.Loaded.Subscribe(s => s.InstanceId == 0 && !s.IsBot ? EnsureSpawnedAsync(s.RuntimeMap) : Task.CompletedTask);
         scene.Leaving.Subscribe(s => InterruptAsync(s));
@@ -56,8 +57,13 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
         lines.Retiring.Subscribe(RetireRuntimeAsync, order: PublicLineManager.RetireOrderGathering);
     }
 
-    private sealed class GatherRuntime
+    private sealed class GatherRuntime(RuntimeMapKey key)
     {
+        public RuntimeMapKey Key { get; } = key;
+        public readonly Dictionary<long, GatheringUnit> Nodes = [];
+        /// <summary>Nodes whose settlement is in flight (reserved before any yield).</summary>
+        public readonly HashSet<long> SettlingNodes = [];
+        public readonly Dictionary<(int Group, int Refresh), GatherGroup> Groups = [];
         public bool Retired;
         public int Pending;
         public readonly List<(TimeSpan Due, Func<Task> Work, GameSession? Session)> Deadlines = [];
@@ -91,17 +97,23 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
         public bool Committed { get; set; }
     }
 
-    public bool OwnsNode(long uid) => _nodes.ContainsKey(uid);
+    private Dictionary<RuntimeMapKey, GatherRuntime> RuntimesOf(RuntimeMapKey runtime) => _runtimes.ForMap(runtime.WorldScene);
+
+    private GatherRuntime? RuntimeOf(RuntimeMapKey runtime) => RuntimesOf(runtime).GetValueOrDefault(runtime);
+
+    /// <summary>Whether <paramref name="uid"/> is in this service's range of node uids.</summary>
+    private static bool IsNodeUid(long uid) => uid >= UidBase && uid < 2 * UidBase;
 
     /// <summary>Spawn RefreshInfo target population at nav-valid authored points; never turn these into MonsterUnits.</summary>
     public Task EnsureSpawnedAsync(long scene) => EnsureSpawnedAsync(RuntimeMapKey.Public(scene));
 
     public async Task EnsureSpawnedAsync(RuntimeMapKey runtime)
     {
-        if (runtime.Kind != RuntimeMapKind.PublicLine || _worldData.Map(runtime.SceneEntry) is not { } map
-            || _runtimes.ContainsKey(runtime)) return;
-        var owner = new GatherRuntime();
-        _runtimes[runtime] = owner;
+        if (runtime.Kind != RuntimeMapKind.PublicLine || _worldData.Map(runtime.SceneEntry) is not { } map) return;
+        var runtimes = RuntimesOf(runtime);
+        if (runtimes.ContainsKey(runtime)) return;
+        var owner = new GatherRuntime(runtime);
+        runtimes[runtime] = owner;
         owner.Pending++;
         try
         {
@@ -111,7 +123,7 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
                 var points = sourceGroup.OrderBy(p => p.Id).Where(p => ValidPoint(map, p)).ToArray();
                 if (points.Length == 0) continue;
                 var group = new GatherGroup(runtime, owner, points);
-                _groups[(runtime, sourceGroup.Key.GroupId, sourceGroup.Key.RefreshId)] = group;
+                owner.Groups[(sourceGroup.Key.GroupId, sourceGroup.Key.RefreshId)] = group;
                 await FillAsync(group, group.Target);
             }
         }
@@ -123,7 +135,7 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
         if (--owner.Pending == 0 && owner.Retired) owner.Quiesced.TrySetResult();
     }
 
-    public bool HasPendingWork(RuntimeMapKey runtime) => _runtimes.TryGetValue(runtime, out var owner)
+    public bool HasPendingWork(RuntimeMapKey runtime) => RuntimeOf(runtime) is { } owner
         && (owner.Pending > 0 || owner.Deadlines.Count > 0);
 
     private void Schedule(GatherRuntime owner, TimeSpan delay, Func<Task> work, GameSession? session = null)
@@ -131,17 +143,27 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
         if (!owner.Retired) owner.Deadlines.Add((_loop.Now + delay, work, session));
     }
 
-    public void Tick(GameTime time)
+    public TimeSpan Interval => TimeSpan.Zero;
+
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
+
+    /// <summary>Each loop runs the due deadlines of its own lines, on the line's map.</summary>
+    public void Tick(GameTime time, ShardView shard)
     {
-        foreach (var owner in _runtimes.Values.ToArray())
+        // Copied only when a deadline is due: a deadline's work may open or retire a line.
+        List<GatherRuntime>? ready = null;
+        foreach (var owner in _runtimes[shard.Shard].Values)
+            if (!owner.Retired && owner.Deadlines.Count > 0 && owner.Deadlines.Exists(d => d.Due <= time.Now)) (ready ??= []).Add(owner);
+        if (ready == null) return;
+        foreach (var owner in ready)
         {
-            if (owner.Retired || owner.Deadlines.Count == 0) continue;
+            if (owner.Retired) continue;
             var due = owner.Deadlines.Where(d => d.Due <= time.Now).ToArray();
             owner.Deadlines.RemoveAll(d => d.Due <= time.Now);
             foreach (var deadline in due)
             {
                 owner.Pending++;
-                _loop.TrackRuntimeDetached("gathering deadline", () => RunDeadlineAsync(owner, deadline.Work));
+                _loop.TrackRuntimeDetached(owner.Key.WorldScene, "gathering deadline", () => RunDeadlineAsync(owner, deadline.Work));
             }
         }
     }
@@ -155,19 +177,19 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
 
     public async Task RetireRuntimeAsync(RuntimeMapKey runtime)
     {
-        if (!_runtimes.Remove(runtime, out var owner)) return;
+        if (!RuntimesOf(runtime).Remove(runtime, out var owner)) return;
         owner.Retired = true;
         owner.Deadlines.Clear();
         if (owner.Pending > 0) await owner.Quiesced.Task;
-        foreach (var pending in _pending.Where(p => p.Value.Node.RuntimeMap == runtime).Select(p => p.Key).ToArray())
-            _pending.Remove(pending);
-        foreach (var node in _nodes.Values.Where(n => n.RuntimeMap == runtime).ToArray())
+        // A gather left pending on the retired line (its player gone without a leave) is dropped by its session's
+        // next request (DropStalePending); a line retires empty, so none normally remains.
+        foreach (var node in owner.Nodes.Values.ToArray())
         {
-            _nodes.Remove(node.Uid);
-            _settlingNodes.Remove(node.Uid);
+            owner.Nodes.Remove(node.Uid);
+            owner.SettlingNodes.Remove(node.Uid);
             await _world.RemoveUnitAsync(node);
         }
-        foreach (var key in _groups.Keys.Where(k => k.Runtime == runtime).ToArray()) _groups.Remove(key);
+        owner.Groups.Clear();
     }
 
     private static bool ValidPoint(MapWorld map, GatheringSpawnPoint p)
@@ -206,9 +228,9 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
                 BornTimeMs = _loop.NowMs,
             };
             group.Occupied.Add(point.Id);
-            _nodes[node.Uid] = node;
+            group.Owner.Nodes[node.Uid] = node;
             await _world.AddUnitAsync(node);
-            if (group.Owner.Retired && _nodes.Remove(node.Uid)) await _world.RemoveUnitAsync(node);
+            if (group.Owner.Retired && group.Owner.Nodes.Remove(node.Uid)) await _world.RemoveUnitAsync(node);
         }
         _log.LogInformation("Gathering group {Group}/{Refresh} on {Scene}: {Count}/{Target} authored points live",
             group.Points[0].GroupId, group.Points[0].RefreshId, group.Runtime, group.Occupied.Count, group.Target);
@@ -255,16 +277,18 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
     /// <summary>32700 must echo req; player position/time/target fields never authorize an actor (spec §3.1).</summary>
     public async Task<bool> TryInteractAsync(GameSession session, NpcInteractionReq req)
     {
-        if (!_nodes.TryGetValue(req.NpcUid, out var node)) return false;
+        // A node of the player's own line: one elsewhere is answered as a node that is gone (the map's own loop keeps it).
+        if (!IsNodeUid(req.NpcUid) || RuntimeOf(session.RuntimeMap) is not { } here || !here.Nodes.TryGetValue(req.NpcUid, out var node)) return false;
+        DropStalePending(session);
         long now = _loop.NowMs;
         int interactionError = session.Role == null ? ErrorCodes.NpcMissing : InteractionCondition(session, node);
         int code = session.Role == null ? ErrorCodes.NpcMissing
             : session.SceneLoading || session.SceneEntry != node.SceneEntry || session.WorldScene != node.WorldScene
-              || !_runtimes.TryGetValue(node.RuntimeMap, out var owner) || owner.Retired
+              || here.Retired || node.RuntimeMap != here.Key
               || req.SceneConfigId != session.SceneEntry ? ErrorCodes.SwitchingScenes
             : session.Dead || req.InteractionId != node.InteractionId ? ErrorCodes.NpcParameter
             : !session.VisibleUnits.Contains(node) || !Near(session, node) ? ErrorCodes.NpcTooFar
-            : node.Depleted || _settlingNodes.Contains(node.Uid) ? ErrorCodes.Cooldown
+            : node.Depleted || here.SettlingNodes.Contains(node.Uid) ? ErrorCodes.Cooldown
             : _pending.ContainsKey(session) ? ErrorCodes.Cooldown
             : node.PersonalLimit > 0 && PersonalCount(session, node) >= node.PersonalLimit ? ErrorCodes.Cooldown
             : node.Cooldowns.GetValueOrDefault(session.Role.Id) >= now / 1000 ? ErrorCodes.Cooldown
@@ -296,7 +320,7 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
         // (inferred) The wire has no retry token. This server-admitted cast owns one source;
         // a refreshed actor, even on the same authored point, is a new generation.
         string source = $"gather/{RewardSourceId.ProcessRun}/{node.GenerationId}/{Guid.NewGuid():N}";
-        _pending[session] = new PendingGather(node, session.Position.Clone(), now, end, gameId, source);
+        _pending.AddOrUpdate(session, new PendingGather(node, session.Position.Clone(), now, end, gameId, source));
         await session.SendGameAsync(StateChange, new InteractChangeNtf
         {
             Uid = session.Role!.Id,
@@ -307,9 +331,9 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
             },
         });
         if (gameId == 0)
-            Schedule(_runtimes[node.RuntimeMap], TimeSpan.FromMilliseconds(duration), () => CompleteAsync(session, node.Uid), session);
+            Schedule(here, TimeSpan.FromMilliseconds(duration), () => CompleteAsync(session, node.Uid), session);
         else
-            Schedule(_runtimes[node.RuntimeMap], TimeSpan.FromMilliseconds(duration + 5000), () => ExpireMiniGameAsync(session, node.Uid), session);
+            Schedule(here, TimeSpan.FromMilliseconds(duration + 5000), () => ExpireMiniGameAsync(session, node.Uid), session);
         return true;
     }
 
@@ -349,7 +373,7 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
         if (!_pending.TryGetValue(session, out var pending) || pending.Node.Uid != nodeUid || pending.GameId != 0) return;
         if (_loop.NowMs < pending.EndMs)
         {
-            if (_runtimes.TryGetValue(pending.Node.RuntimeMap, out var owner))
+            if (RuntimeOf(pending.Node.RuntimeMap) is { } owner)
                 Schedule(owner, TimeSpan.FromMilliseconds(pending.EndMs - _loop.NowMs),
                     () => CompleteAsync(session, nodeUid), session);
             return;
@@ -390,12 +414,12 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
         if (!_pending.TryGetValue(session, out var current) || !ReferenceEquals(current, pending))
             return ErrorCodes.Cooldown;
         var node = pending.Node;
-        if (!_runtimes.TryGetValue(node.RuntimeMap, out var owner) || owner.Retired) return ErrorCodes.NpcMissing;
+        if (RuntimeOf(node.RuntimeMap) is not { Retired: false } owner) return ErrorCodes.NpcMissing;
         if (pending.ExtraAwards is { } fixedExtra && fixedExtra != extraAwards) return ErrorCodes.NpcParameter;
         owner.Deadlines.RemoveAll(d => d.Session == session);
         // Reward sends can yield on CharacterService.Lock. Reserve the node before any yield so two
         // characters cannot both consume a shared-limit-one actor in the same game-loop turn.
-        if (!_settlingNodes.Add(node.Uid))
+        if (!owner.SettlingNodes.Add(node.Uid))
         {
             await SendIdleAsync(session, interrupted: true);
             return ErrorCodes.Cooldown;
@@ -500,7 +524,7 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
         {
             try
             {
-                if (!retainReservation) _settlingNodes.Remove(node.Uid);
+                if (!retainReservation) owner.SettlingNodes.Remove(node.Uid);
                 else
                 {
                     if (session.Owner is { } roleOwner) roleOwner.State = Ownership.RoleOwnerState.RecoveryRequired;
@@ -525,7 +549,7 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
         // Source reconciliation needs only a read and this resource's runtime; it must still run.
         try
         {
-            _loop.ScheduleRuntime(delay, async () =>
+            _loop.ScheduleRuntime(owner.Key.WorldScene, delay, async () =>
         {
             if (owner.Retired || !owner.Deadlines.Remove(deadline)) return;
             owner.Pending++;
@@ -559,7 +583,7 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
             }
         }
         if (_pending.TryGetValue(session, out var current) && ReferenceEquals(current, pending)) _pending.Remove(session);
-        _settlingNodes.Remove(node.Uid);
+        owner.SettlingNodes.Remove(node.Uid);
         if (node.Depleted) await DepleteAsync(node);
     }
 
@@ -568,8 +592,8 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
         var node = pending.Node;
         if (session.Role == null || session.SceneLoading || session.Dead || session.SceneEntry != node.SceneEntry
             || session.WorldScene != node.WorldScene || session.Combat.LastCombatMs >= pending.StartedMs
-            || !_runtimes.TryGetValue(node.RuntimeMap, out var owner) || owner.Retired
-            || !_nodes.ContainsKey(node.Uid) || node.Depleted || !Near(session, node)
+            || RuntimeOf(node.RuntimeMap) is not { Retired: false } owner
+            || !owner.Nodes.ContainsKey(node.Uid) || node.Depleted || !Near(session, node)
             || Moved(session.Position, pending.StartPosition)) return ErrorCodes.NpcMissing;
         if (node.PersonalLimit > 0 && PersonalCount(session, node) >= node.PersonalLimit
             || node.Cooldowns.GetValueOrDefault(session.Role.Id) >= _loop.NowSec)
@@ -580,9 +604,8 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
 
     private async Task DepleteAsync(GatheringUnit node)
     {
-        if (!_nodes.Remove(node.Uid)) return;
-        var key = (node.RuntimeMap, node.Source.GroupId, node.Source.RefreshId);
-        if (!_groups.TryGetValue(key, out var group)) { await _world.RemoveUnitAsync(node); return; }
+        if (RuntimeOf(node.RuntimeMap) is not { } owner || !owner.Nodes.Remove(node.Uid)) return;
+        if (!owner.Groups.TryGetValue((node.Source.GroupId, node.Source.RefreshId), out var group)) { await _world.RemoveUnitAsync(node); return; }
         group.Occupied.Remove(node.Source.Id);
         Schedule(group.Owner, TimeSpan.FromSeconds(group.RefreshSeconds), async () =>
         {
@@ -612,8 +635,18 @@ public sealed partial class GatheringService : IGameTicker, Messaging.INpcIntera
     public async Task InterruptAsync(GameSession session, bool notify = true)
     {
         if (!_pending.Remove(session, out var pending)) return;
-        if (_runtimes.TryGetValue(pending.Node.RuntimeMap, out var owner)) owner.Deadlines.RemoveAll(d => d.Session == session);
+        // A removed node's line may be retired and unplaced: its deadline finds no pending and ends.
+        if (!pending.Node.Removed) RuntimeOf(pending.Node.RuntimeMap)?.Deadlines.RemoveAll(d => d.Session == session);
         if (notify && session.Role != null) await SendIdleAsync(session, interrupted: true);
+    }
+
+    /// <summary>A gather whose node or line went away under it (no leave seen) holds nothing: dropped before a new interaction.</summary>
+    private void DropStalePending(GameSession session)
+    {
+        // A gather on another map is stale too (the session cannot finish it there), and its line is not looked up.
+        if (_pending.TryGetValue(session, out var pending) && (pending.Node.Removed || pending.Node.RuntimeMap != session.RuntimeMap
+            || RuntimeOf(pending.Node.RuntimeMap) is null or { Retired: true }))
+            _pending.Remove(session);
     }
 
     private static Task SendIdleAsync(GameSession session, bool interrupted) => session.Role == null ? Task.CompletedTask

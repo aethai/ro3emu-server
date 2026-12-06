@@ -133,6 +133,16 @@ public sealed class LoopShards
         Count(ShardOf(worldScene), kind);
     }
 
+    /// <summary>The loop of a runtime map, counting the access as a touch of that map (a loop's state of the map). No
+    /// map (0) is the world's and is not placed.</summary>
+    public int OwnerOfMap(long worldScene, string kind)
+    {
+        if (!Enabled || worldScene == 0) return World;
+        int owner = ShardOf(worldScene);
+        Count(owner, kind);
+        return owner;
+    }
+
     /// <summary>Work touched what the world loop owns (a shared entity's reservation or write, the realm).</summary>
     public void TouchWorld(string kind)
     {
@@ -192,7 +202,8 @@ public sealed class LoopShards
             string? ns = owner.Namespace;
             if (ns == null || !ns.StartsWith("Ro3Emu", StringComparison.Ordinal)) continue;
             if (owner == typeof(LoopShards) || owner == typeof(GameSession) || owner == typeof(GameLoop) || owner == typeof(Maps.WorldUnit)
-                || owner.IsGenericType && (owner.GetGenericTypeDefinition() == typeof(Maps.UnitMap<>) || owner.GetGenericTypeDefinition() == typeof(SessionMap<>)))
+                || owner.IsGenericType && (owner.GetGenericTypeDefinition() == typeof(Maps.UnitMap<>) || owner.GetGenericTypeDefinition() == typeof(SessionMap<>)
+                    || owner.GetGenericTypeDefinition() == typeof(ShardLocal<>)))
                 continue;
             string label = GameLoop.Friendly(type, method.Name == "MoveNext" && type != owner ? "" : method.Name);
             if (names.Count == 0 || names[^1] != label) names.Add(label);

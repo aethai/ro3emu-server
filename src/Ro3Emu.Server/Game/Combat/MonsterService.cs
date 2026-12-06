@@ -10,7 +10,7 @@ namespace Ro3Emu.Server.Game;
 /// skill, spawning the scene-editor groups when a map is first entered, the AI (roam, chase, attack, leash) on the map
 /// tick, death, corpse removal and respawn. Combat math and hits go through CombatService.
 /// </summary>
-public sealed partial class MonsterService : IMonsterBrain, IGameTicker
+public sealed partial class MonsterService : IMonsterBrain, IShardTicker
 {
     private readonly World _world;
     private readonly WorldData _worldData;
@@ -37,9 +37,13 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
         this._loop = loop;
         this._log = log;
         _tickNowMs = loop.NowMs;
+        _spawns = new(loop, () => []);
         world.UnitRemoved.Add(unit =>
         {
-            if (unit is MonsterUnit monster && _spawns.TryGetValue(monster.RuntimeMap, out var owner))
+            // Only a public line's monsters have a spawn state: a private map's removal (its room perhaps closed and
+            // unplaced) must not look up, or place, its map.
+            if (unit is MonsterUnit { RuntimeMap.Kind: RuntimeMapKind.PublicLine } monster
+                && SpawnsOf(monster.RuntimeMap).TryGetValue(monster.RuntimeMap, out var owner))
                 owner.Units.Remove(monster);
             return unit is MonsterUnit { BossSkills: not null } boss ? EndBossSkillsTask(boss, interrupt: false) ?? Task.CompletedTask : Task.CompletedTask;
         });
@@ -78,7 +82,11 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
         public readonly TaskCompletionSource Quiesced = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private readonly Dictionary<RuntimeMapKey, SpawnState> _spawns = [];
+    /// <summary>The spawn state of each public line, kept by the loop of the line's map (stage E1.3): the loop steps its
+    /// own lines' deadlines, and an access from another loop is counted.</summary>
+    private readonly ShardLocal<Dictionary<RuntimeMapKey, SpawnState>> _spawns;
+
+    private Dictionary<RuntimeMapKey, SpawnState> SpawnsOf(RuntimeMapKey runtime) => _spawns.ForMap(runtime.WorldScene);
     private readonly Random _random = new();
     private long _serial;
 
@@ -234,7 +242,8 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
     public async Task EnsureSpawnedAsync(RuntimeMapKey runtime)
     {
         if (runtime.Kind != RuntimeMapKind.PublicLine || _worldData.Map(runtime.SceneEntry) is not { } map) return;
-        if (!_spawns.TryGetValue(runtime, out var state)) _spawns[runtime] = state = new SpawnState();
+        var spawns = SpawnsOf(runtime);
+        if (!spawns.TryGetValue(runtime, out var state)) spawns[runtime] = state = new SpawnState();
         if (state.InitialSpawned || state.Retired) return;
         state.InitialSpawned = true;
         state.Pending++;
@@ -307,7 +316,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
     }
 
     /// <summary>In-flight work and owned corpse/respawn deadlines delay empty-line retirement.</summary>
-    public bool HasPendingWork(RuntimeMapKey runtime) => _spawns.TryGetValue(runtime, out var state)
+    public bool HasPendingWork(RuntimeMapKey runtime) => SpawnsOf(runtime).TryGetValue(runtime, out var state)
         && (state.Pending > 0 || state.Deadlines.Count > 0);
 
     private void Schedule(SpawnState state, TimeSpan delay, Func<Task> work) =>
@@ -317,13 +326,21 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
     // MonsterService.Tick(GameTime) stamps it once per loop tick for the dormant path of the map ticks.
     private long _tickNowMs;
 
+    public TimeSpan Interval => TimeSpan.Zero;
+
     public void Tick(GameTime time)
     {
         _tickNowMs = NowMs;
+        _loop.TickShards(this, time);
+    }
+
+    /// <summary>Each loop runs the due deadlines of its own lines.</summary>
+    public void Tick(GameTime time, ShardView shard)
+    {
         // The capture of each state lives in RunDue: a lambda over the loop variable here allocated a closure for
         // every spawn state on every tick, due or not.
         List<(RuntimeMapKey, SpawnState)>? ready = null;
-        foreach (var (map, state) in _spawns)
+        foreach (var (map, state) in _spawns[shard.Shard])
             if (!state.Retired && state.Deadlines.Count > 0 && state.Deadlines.Exists(d => d.Due <= time.Now)) (ready ??= []).Add((map, state));
         if (ready != null) foreach (var (map, state) in ready) RunDue(map, state, time.Now);
     }
@@ -352,7 +369,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
     /// <summary>Retire all owned actors and invalidate corpse/respawn callbacks before releasing the runtime.</summary>
     public async Task RetireRuntimeAsync(RuntimeMapKey runtime)
     {
-        if (!_spawns.Remove(runtime, out var state)) return;
+        if (!SpawnsOf(runtime).Remove(runtime, out var state)) return;
         state.Retired = true;
         state.Deadlines.Clear();
         foreach (var unit in state.Units.ToArray())
@@ -385,7 +402,8 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
         SpawnState? state = null;
         if (runtime.Kind == RuntimeMapKind.PublicLine)
         {
-            if (!_spawns.TryGetValue(runtime, out state)) _spawns[runtime] = state = new SpawnState();
+            var spawns = SpawnsOf(runtime);
+            if (!spawns.TryGetValue(runtime, out state)) spawns[runtime] = state = new SpawnState();
             if (state.Retired) return null;
             state.Pending++;
         }
@@ -473,7 +491,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
             return;
         }
         if (monster.RuntimeMap.Kind == RuntimeMapKind.PublicLine
-            && (!_spawns.TryGetValue(monster.RuntimeMap, out var state) || state.Retired)) return;
+            && (!SpawnsOf(monster.RuntimeMap).TryGetValue(monster.RuntimeMap, out var state) || state.Retired)) return;
         if (monster.Dead || monster.Hp <= 0) return; // lethal HP is authoritative before the awaited death broadcast finishes
         long now = NowMs;
         StopWhenRooted(monster, now);
@@ -1066,7 +1084,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
             _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(m.Template.BodyRemainMs + 200), () => _world.RemoveUnitAsync(m));
             return;
         }
-        if (!_spawns.TryGetValue(m.RuntimeMap, out var state) || state.Retired) return;
+        if (!SpawnsOf(m.RuntimeMap).TryGetValue(m.RuntimeMap, out var state) || state.Retired) return;
         Schedule(state, TimeSpan.FromMilliseconds(m.Template.BodyRemainMs + 200), async () =>
         {
             if (state.Retired) return;

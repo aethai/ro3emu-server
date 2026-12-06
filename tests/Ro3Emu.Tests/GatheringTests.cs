@@ -99,6 +99,29 @@ public sealed class GatheringTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task WithTheLoopSplitAGatherRunsOnTheLoopOfItsMap()
+    {
+        await _server.DisposeAsync();
+        _server = await TestServer.StartClientAsync(o =>
+        {
+            o.Ro1AggressiveMonsters = false;
+            o.Loops.MapLoops = 2;
+        }, _clock);
+        await using var alice = await InWorld("Alice");
+        var node = await EnterMinerField(alice, "alice");
+        await LearnMiner(alice);
+        var shards = _server.Service<LoopShards>();
+        await _server.OnLoopAsync(() => shards.Reset());
+        await Cast(alice, node);
+        // The request, its deadline ("gathering deadline") and the settlement read the line's nodes and the player on the
+        // map's loop. Only the settlement's reservation of world keys crosses to the world (stage E1.5).
+        var origins = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin")
+            .EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.StartsWith("map-local", StringComparison.Ordinal)
+            || o.Contains("gather", StringComparison.Ordinal) && !o.StartsWith("reserve-world ", StringComparison.Ordinal));
+    }
+
+    [ClientDataFact]
     public async Task SuspendedGatherRetainsQuotaAndNodeUntilCommitAndDoesNotReserveAnotherRole()
     {
         await using var alice = await InWorld("Alice");
