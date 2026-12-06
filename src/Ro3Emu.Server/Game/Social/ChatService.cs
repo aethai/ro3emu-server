@@ -302,16 +302,17 @@ public sealed partial class ChatService
     private static (string Group, long Runtime) HistoryKey(string group, GameSession session) =>
         (group, MapChannel(group) ? session.WorldScene : 0);
 
-    public Task RetireLineAsync(Maps.RuntimeMapKey map)
+    /// <summary>A map's channel and its history go with the map (a retired line, a closed private room: a dungeon's map
+    /// chat stayed for good before).</summary>
+    public void ForgetMap(long worldScene)
     {
         lock (_sync)
         {
-            foreach (var key in _recent.Keys.Where(k => k.Runtime == map.WorldScene).ToArray()) _recent.Remove(key);
-            foreach (string group in new[] { $"4_{map.WorldScene}", $"@TGS#_4_{map.WorldScene}" })
+            foreach (var key in _recent.Keys.Where(k => k.Runtime == worldScene).ToArray()) _recent.Remove(key);
+            foreach (string group in new[] { $"4_{worldScene}", $"@TGS#_4_{worldScene}" })
                 if (_groups.Remove(group, out var members))
                     foreach (var member in members) member.Social.ChatGroups.Remove(group);
         }
-        return Task.CompletedTask;
     }
 
     private void Remember(TextChatMessage message, GameSession? sender = null)

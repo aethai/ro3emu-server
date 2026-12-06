@@ -7,14 +7,18 @@ namespace Ro3Emu.Server.Game;
 public sealed partial class WorldCoreService
 {
     public const uint SceneVariables = 30600, SceneEvent = 30601;
-    private readonly Dictionary<long, Dictionary<int, CommonPublicVar>> _sceneVariables = [];
+    /// <summary>Each scene's variables, kept by the loop of the scene's map (stage E1.3).</summary>
+    private readonly ShardLocal<Dictionary<long, Dictionary<int, CommonPublicVar>>> _sceneVariables;
+
+    private Dictionary<long, Dictionary<int, CommonPublicVar>> VariablesOn(long worldScene) => _sceneVariables.ForMap(worldScene);
 
     /// <summary>LC_SceneVariableManager consumes inner var_id and isDelete; never rely on an empty All packet to clear.</summary>
     public async Task SetSceneVariableAsync(long worldScene, CommonPublicVar value)
     {
         if (value.VarId <= 0 || value.Vd64.Any(v => !double.IsFinite(v)) || value.ListVec3.Any(v => !Finite(v)))
             throw new ArgumentException("A scene variable needs a positive id and finite values.");
-        if (!_sceneVariables.TryGetValue(worldScene, out var vars)) _sceneVariables[worldScene] = vars = [];
+        var scenes = VariablesOn(worldScene);
+        if (!scenes.TryGetValue(worldScene, out var vars)) scenes[worldScene] = vars = [];
         if (value.IsDelete) vars.Remove(value.VarId); else vars[value.VarId] = value.Clone();
         var packet = new SceneEventNotify { SceneId = worldScene }; packet.Vars[value.VarId] = value.Clone();
         foreach (var player in _world.PlayersIn(worldScene)) await player.SendGameAsync(SceneEvent, packet);
@@ -22,7 +26,8 @@ public sealed partial class WorldCoreService
 
     private Task SceneVariablesAsync(GameSession s)
     {
-        if (!_sceneVariables.TryGetValue(s.WorldScene, out var values) || values.Count == 0) return Task.CompletedTask;
+        if (s.WorldScene == 0 || !VariablesOn(s.WorldScene).TryGetValue(s.WorldScene, out var values) || values.Count == 0)
+            return Task.CompletedTask;
         var packet = new SceneBaseInfoNotify { SceneId = s.WorldScene, ChangeType = (PublicVarChangeType)2 };
         foreach (var (id, value) in values) packet.Vars[id] = value.Clone();
         return s.SendGameAsync(SceneVariables, packet);
@@ -110,7 +115,6 @@ public sealed partial class WorldCoreService
     {
         _admissions.Remove(s);
         _lines.Release(s);
-        if (s.InstanceId != 0 && _world.PlayersIn(s.WorldScene).Count == 0) _sceneVariables.Remove(s.WorldScene);
         // A failed load's recovery (SceneService.RequireReconnect) outlives the disconnect it forces: the relogin reads it.
         s.WorldState = new WorldSessionState { SceneRecoveryRequired = s.WorldState.SceneRecoveryRequired };
     }

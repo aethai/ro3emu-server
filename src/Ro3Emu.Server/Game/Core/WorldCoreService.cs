@@ -115,6 +115,7 @@ public sealed partial class WorldCoreService : IGameTicker
         this._world = world; this._worldData = worldData; this._data = data; this._roles = roles; this._sessions = sessions;
         this._scene = scene; this._character = character; this._combat = combat; this._buffs = buffs; this._teams = teams; this._clock = clock;
         this._loop = loop;
+        _sceneVariables = new(loop, () => []);
         this._lines = lines;
         this._dungeons = dungeons;
         this._daily = daily;
@@ -142,8 +143,11 @@ public sealed partial class WorldCoreService : IGameTicker
         _lines.HasPendingWork.Subscribe(monsters.HasPendingWork);
         _lines.HasPendingWork.Subscribe(_combat.HasPendingMapWork);
         _lines.Retiring.Subscribe(monsters.RetireRuntimeAsync);
-        _lines.Retiring.Subscribe(chat.RetireLineAsync);
-        _lines.Retiring.Subscribe(key => { _sceneVariables.Remove(key.WorldScene); return Task.CompletedTask; });
+        // A map's chat and scene variables go when the map closes (a retired line, a closed private room), never earlier:
+        // a lookup by the map after it closed would place it on a loop again, and a room another member is still
+        // loading into keeps its variables.
+        _world.MapRemoved.Subscribe(chat.ForgetMap);
+        _world.MapRemoved.Subscribe(scene => { foreach (var scenes in _sceneVariables.All) scenes.Remove(scene); });
     }
 
     private long Now => _clock.GetUtcNow().ToUnixTimeMilliseconds();
@@ -277,7 +281,6 @@ public sealed partial class WorldCoreService : IGameTicker
     public async Task LeavingAsync(GameSession s)
     {
         _admissions.Remove(s);
-        if (s.InstanceId != 0 && _world.PlayersIn(s.WorldScene).Count <= 1) _sceneVariables.Remove(s.WorldScene);
         var state = s.WorldState;
         state.ResurrectionCastId = 0;
         if (state.Hatred.Count > 0)

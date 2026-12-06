@@ -108,6 +108,10 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
         return map;
     }
 
+    /// <summary>The simulation of a map if it exists: a read that must not create (and put on the tick) a map that
+    /// closed or never opened.</summary>
+    public MapInstance? TryMap(long worldScene) => _maps.GetValueOrDefault(worldScene);
+
     /// <summary>Every server unit on every map.</summary>
     public IEnumerable<WorldUnit> AllUnits() => _maps.Values.SelectMany(m => m.Units);
 
