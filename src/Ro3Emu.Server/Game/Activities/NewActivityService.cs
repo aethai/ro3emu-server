@@ -628,7 +628,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
 
     private async Task ReconcileAsync(GameSession session, DeadlineLease? scheduled)
     {
-        if (!_loop.IsOnLoop) { await _loop.InvokeAsync(() => ReconcileAsync(session, scheduled)); return; }
+        if (!_loop.IsOnLoop) { await _loop.InvokeAsync(() => _loop.OnSessionAsync(session, () => ReconcileAsync(session, scheduled))); return; }
         if (!session.Activities.ActivitiesReady || session.Role == null || session.Activities.NewActivities == null) return;
         var lease = scheduled ?? _deadlines.Capture(session);
         var ownerScope = _loop.Owners != null

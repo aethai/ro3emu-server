@@ -366,6 +366,7 @@ public sealed partial class OwnerRegistry
         internal long Operation => operation;
         internal long QueuedAt;
         internal string? BlockedBy;
+        internal bool Touched;
         public void Dispose() => registry.Reservations.Abandon(operation);
     }
     internal AdmissionRetry Retries() { AssertLoop(); return new(this, ++_operation); }
@@ -374,7 +375,9 @@ public sealed partial class OwnerRegistry
     internal LegacyOwnerScope? TryEnter(string origin, ReservationKey[] keys, AdmissionRetry? retry)
     {
         AssertLoop();
-        TouchShards(keys);
+        // A retried admission counts its keys once, where it starts (stage E1): a wakeup may run after the role moved.
+        if (retry is not { Touched: true }) TouchShards(keys);
+        if (retry != null) retry.Touched = true;
         var permit = _loop.CurrentWork ?? throw new InvalidOperationException("Owner scope needs an admitted operation.");
         var request = Current;
         if (request?.RuntimeOnly == true) request.AssertRequest();
