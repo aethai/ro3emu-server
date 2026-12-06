@@ -158,7 +158,7 @@ public sealed partial class SiegeService
         // online role: O(N^2) during a login storm.
         bool realm = token != _siegePublishedState;
         _siegePublishedState = token;
-        await RoleFanout.EachAsync(_sessions.All().Where(s => s.Role != null && s.Instances.TerritoryWars != null), async s =>
+        await RoleFanout.EachOnSessionAsync(_sessions.All().Where(s => s.Role != null && s.Instances.TerritoryWars != null), async s =>
         {
             long guild = s.Guild?.GuildId ?? 0;
             var last = _siegePublishedGuild.GetValue(s, static _ => new(long.MinValue));

@@ -776,6 +776,31 @@ public sealed class LoopShardsTests
     }
 
     [Fact]
+    public async Task ASessionOnlyFanOutReachesEachRoleOnItsOwnLoop()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o => o.Loops.MapLoops = 2, TestServer.CreateFakeClock());
+        await using var alice = await server.InWorldAsync("Alice");
+        var shards = server.Service<LoopShards>();
+        var a = server.Session(alice);
+        int map = await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(a)));
+        Assert.NotEqual(LoopShards.World, map);
+        await server.OnLoopAsync(() => shards.Reset());
+
+        // A realm pass on the world's loop: the session-only step runs on Alice's map loop, the plain one where it began.
+        int fannedOn = -1, plainOn = -1;
+        await server.OnLoopAsync(() => shards.RunAsync(LoopShards.World, async () =>
+        {
+            await RoleFanout.EachOnSessionAsync([a], s => { fannedOn = shards.Current; return s.SendGameAsync(MsgId.SelfInfoEndFrameNotify, new Romsg.SelfInfoEndFrameNotify()); });
+            await RoleFanout.EachAsync([a], _ => { plainOn = shards.Current; return Task.CompletedTask; });
+            Assert.Equal(LoopShards.World, shards.Current);
+        }));
+        Assert.Equal(map, fannedOn);
+        Assert.Equal(LoopShards.World, plainOn);
+        var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.StartsWith("send W->M", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task OffByDefaultOnARunningServer()
     {
         await using var server = await TestServer.StartSyntheticAsync();
