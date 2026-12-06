@@ -174,6 +174,18 @@ public sealed class LoopShardsTests
         public Task UnitMoveAsync(GameSession viewer, Romsg.MovementChangeNtf movement) => Task.CompletedTask;
     }
 
+    /// <summary>Records the loop each enter is sent from, per viewer's map.</summary>
+    private sealed class LoopSink(Func<int> current) : IAoiSink
+    {
+        public List<(long Scene, int Loop)> Enters { get; } = [];
+        public Task EnterAsync(GameSession viewer, GameSession subject) { Enters.Add((viewer.WorldScene, current())); return Task.CompletedTask; }
+        public Task MoveAsync(GameSession viewer, GameSession subject, Romsg.WalkReq walk) => Task.CompletedTask;
+        public Task TurnAsync(GameSession viewer, GameSession subject, float face) => Task.CompletedTask;
+        public Task LeaveAsync(GameSession viewer, GameSession subject) => Task.CompletedTask;
+        public Task UnitsChangedAsync(GameSession viewer, IReadOnlyList<WorldUnit> entered, IReadOnlyList<long> left) => Task.CompletedTask;
+        public Task UnitMoveAsync(GameSession viewer, Romsg.MovementChangeNtf movement) => Task.CompletedTask;
+    }
+
     private sealed class ProbeUnit : WorldUnit
     {
         public override Romsg.EntityBase Entity() => new();
@@ -477,6 +489,63 @@ public sealed class LoopShardsTests
         }
         var origins = JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
         Assert.DoesNotContain(origins, o => o.StartsWith("map-local", StringComparison.Ordinal) || o.Contains("MVP", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task EachLoopRebalancesThePlayersOfItsOwnMaps()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, 2);
+        var sink = new LoopSink(() => shards.Current);
+        var world = new World(sink, loop, NullLogger<World>.Instance);
+        int nextId = 1;
+        GameSession Player(long scene, float x, int limit = World.MaxViewLimit)
+        {
+            var channel = new Ro3Emu.Server.Net.PhonestChannel(
+                new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Stream,
+                    System.Net.Sockets.ProtocolType.Tcp), NullLogger.Instance);
+            int id = nextId++;
+            return new GameSession(channel, null!)
+            {
+                Role = new Ro3Emu.Server.Accounts.Role(id, "a" + id, 1, "role" + id, 1, 1000, 1, 1, 0, 0, scene, x, 0, 100, 0),
+                SceneEntry = scene,
+                Position = new Romsg.Vec3 { X = x, Z = 100 },
+                ViewLimit = limit,
+            };
+        }
+        // On each of two maps a viewer with a cap of one shows the farther player; a nearer one came after it was full.
+        var viewers = new List<GameSession>();
+        var all = new List<GameSession>();
+        loop.ShardSessions = () => all;
+        await loop.StartAsync(default);
+        await loop.InvokeAsync(async () =>
+        {
+            foreach (long scene in new long[] { 10100, 10200 })
+            {
+                var far = Player(scene, 130);
+                await world.JoinAsync(far);
+                var low = Player(scene, 100, limit: 1);
+                await world.JoinAsync(low);
+                var near = Player(scene, 101);
+                await world.JoinAsync(near);
+                Assert.Equal([far], low.Visible);
+                viewers.Add(low);
+                all.AddRange([far, low, near]);
+            }
+            Assert.NotEqual(shards.ShardOf(10100), shards.ShardOf(10200));
+            shards.Reset();
+            sink.Enters.Clear();
+            // A second of ticks: every viewer's slot comes once, and each loop swaps on its own map. The loop's own timer
+            // cannot step in between: the sink completes at once, so this invocation never yields.
+            var ticker = world.AoiRebalancer;
+            for (int tick = 1; tick <= 20; tick++) ticker.Tick(new GameTime(TimeSpan.FromMilliseconds(50 * tick), default));
+        });
+        foreach (var low in viewers) Assert.Equal(101, Assert.Single(low.Visible).Position.X);
+        // Each swap was sent from the loop of its viewer's map (the one rebalancer ran on the world loop before).
+        Assert.Equal(2, sink.Enters.Count);
+        Assert.All(sink.Enters, e => Assert.Equal(shards.ShardOf(e.Scene), e.Loop));
+        Assert.Equal(0, Snapshot(shards).GetProperty("violations").GetInt64());
+        await loop.StopAsync(default);
     }
 
     [Fact]

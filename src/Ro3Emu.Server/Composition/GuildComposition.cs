@@ -88,7 +88,7 @@ internal static class GuildComposition
         league.MatchCommitted.Subscribe(questTasks.OnGuildLeagueFought); // 103015
         guild.MembershipChanged.Subscribe(guildVoice.OnMembershipChanged);
         guild.GuildIdChanged.Subscribe(
-            s => loop.Post(() => world.ReshowPlayerAsync(s)),
+            s => loop.PostOn(s, () => world.ReshowPlayerAsync(s)),
             name: "GuildComposition.ReshowPlayerOnGuildIdChanged");
         guild.RightsChanged.Subscribe(guildVoice.OnRightsChanged);
     }
