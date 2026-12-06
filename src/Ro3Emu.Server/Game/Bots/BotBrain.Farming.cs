@@ -115,7 +115,7 @@ internal sealed partial class BotBrain
     private MonsterUnit? PickTarget(GameSession bot, BotMind mind)
     {
         Here.Near.Clear();
-        services.Aoi.Map(bot.WorldScene).CollectNear(bot.Position.X, bot.Position.Z, FarmRadius, Here.Near);
+        services.Aoi.TryMap(bot.WorldScene)?.CollectNear(bot.Position.X, bot.Position.Z, FarmRadius, Here.Near);
         MonsterUnit? hunting = null, fresh = null, damaged = null;
         float hunt = float.MaxValue, full = float.MaxValue, hurt = float.MaxValue;
         foreach (var unit in Here.Near)

@@ -202,7 +202,7 @@ public sealed partial class BuffService
     private async Task GiveAuraAsync(object target, HaloInstance halo, int durationMs)
     {
         if (durationMs <= 0) return;
-        if (StacksEveryTick(halo) && target is WorldUnit slowed && _world.TryMap(slowed.WorldScene)?.Contains(slowed) == true)
+        if (StacksEveryTick(halo) && target is WorldUnit slowed && _world.Holds(slowed))
         {
             foreach (int id in halo.Rule.Applied) await AddSupportAsync(slowed, id, durationMs, halo.CarrierId);
             if (UnitPiles(slowed, KingsGraceSlowGroup) >= KingsGraceStacks)
@@ -221,7 +221,7 @@ public sealed partial class BuffService
                     || p.Buffs.Any(b => b.ConfigId == id && b.ExpireMs > halo.RefreshBefore)) continue;
                 await AddAsync(p, id, durationMs, halo.CarrierId);
             }
-            else if (target is WorldUnit unit && _world.TryMap(unit.WorldScene)?.Contains(unit) == true)
+            else if (target is WorldUnit unit && _world.Holds(unit))
             {
                 if (TryUnitBuffs(unit, out var list) && list.Any(b => b.ConfigId == id && b.ExpireMs > halo.RefreshBefore)) continue;
                 await AddSupportAsync(unit, id, durationMs, halo.CarrierId);

@@ -35,6 +35,9 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
     /// <summary>A map stays awake this long after its last real player left or after a player started entering it, so a
     /// quick way back (a portal, a line switch) finds its bots busy, never asleep (inferred, our own rule).</summary>
     private static readonly TimeSpan WakeHold = TimeSpan.FromSeconds(30);
+    /// <summary>Ticks between two sweeps of the expired awake holds: a retired line or a closed room is never asked
+    /// again, so its entry would stay for good.</summary>
+    private const int PrunePhases = 1024;
 
     /// <summary>A bot on a farming field (Ro3Emu:SoloWorld:Fields) fights there instead of idling.</summary>
     private bool Farms(GameSession bot) => fields.Contains(bot.SceneEntry) && bot.InstanceId == 0;
@@ -84,6 +87,7 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
     {
         var pass = _passes[shard.Shard];
         pass.AwakeThisTick.Clear();
+        if (_turn % PrunePhases == 0) PruneAwake(pass);
         if (director.Stopping) return;
         if (_turn % FightPhases == 0) FightPass(pass, shard.Shard, time.Now);
         long slot = SessionPhases.SlotOf(time.Now), started = Stopwatch.GetTimestamp();
@@ -101,6 +105,12 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
             pass.Resume = i + 1;
             break;
         }
+    }
+
+    private void PruneAwake(Pass pass)
+    {
+        foreach (var (scene, until) in pass.AwakeUntil)
+            if (until <= _now) pass.AwakeUntil.Remove(scene);
     }
 
     private void Decide(GameSession bot, BotMind mind, TimeSpan now)

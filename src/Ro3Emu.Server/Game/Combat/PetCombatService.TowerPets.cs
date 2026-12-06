@@ -282,7 +282,7 @@ public sealed partial class PetCombatService
             return !target.Dead && target.Hp > 0 && target.InstanceId == pet.InstanceId
                 && MonsterService.Distance(pet.X, pet.Z, target.X, target.Z) <= range + 2f ? [target] : [];
         float face = MonsterService.Angle(pet.X, pet.Z, target.X, target.Z);
-        return [.. _world.Map(pet.WorldScene).Near(pet.X, pet.Z, reach + 1).OfType<MonsterUnit>()
+        return [.. _world.UnitsNear(pet.WorldScene, pet.X, pet.Z, reach + 1).OfType<MonsterUnit>()
             .Where(m => !m.Dead && m.Hp > 0 && m.InstanceId == pet.InstanceId && (rectangle
                 ? SkillAreaContains(row, pet.Pos, target.Pos, face, m.Pos)
                 : MonsterService.Distance(pet.X, pet.Z, m.X, m.Z) <= reach + 0.5f))
