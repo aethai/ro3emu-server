@@ -30,7 +30,9 @@ public sealed class WorldEffectsService
     private readonly GameLoop _loop;
     private readonly Dictionary<long, Dictionary<uint, ForceFieldInfo>> _fields = [];
     private readonly Dictionary<long, long> _latency = [];
-    private readonly Dictionary<MonsterUnit, UnitEffects> _units = [];
+    private static readonly UnitSlot<UnitEffects> EffectsSlot = new();
+    /// <summary>Each monster's effects, on the monster (cleared when it leaves its map: nothing reads them after).</summary>
+    private readonly UnitMap<UnitEffects> _units = new(EffectsSlot);
 
     public WorldEffectsService(World world, GameData data, SceneService scene, MonsterService monsters,
         GmCommands gm, GameLoop loop, ILogger<WorldEffectsService> log)

@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Maps;
@@ -82,7 +81,8 @@ public sealed partial class ResonancePassives
         public int Stacks { get; set; } = 1;
     }
 
-    private readonly ConditionalWeakTable<MonsterUnit, List<Bubble>> _bubbles = [];
+    private static readonly UnitSlot<List<Bubble>> BubbleSlot = new();
+    private readonly UnitMap<List<Bubble>> _bubbles = new(BubbleSlot);
 
     /// <summary>
     /// Melody Cannon: "Enhance [Cannon] into [Melody Cannon]" (its mode rows, ArmCannonS1BD*). "After a successful HIT,
@@ -96,7 +96,7 @@ public sealed partial class ResonancePassives
         int sources = BuffConfig.Get(_data, MelodyBubble)?.MaxMultiSourceCount is [var cap, ..] && cap > 0 ? (int)cap : int.MaxValue;
         foreach (var monster in struck.Where(m => m.Hp > 0))
         {
-            var bubbles = _bubbles.GetOrCreateValue(monster);
+            var bubbles = _bubbles.GetOrCreateValue(monster, static () => []);
             if (bubbles.Count >= sources || bubbles.Any(b => b.Caster == s)) continue;
             var bubble = new Bubble(s, row, _loop.NowMs + ms);
             bubbles.Add(bubble);

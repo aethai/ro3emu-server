@@ -293,15 +293,11 @@ public sealed partial class CombatService : IShardTicker
         internal int Users;
     }
     private readonly Dictionary<long, InstanceDeathGate> _instanceDeathGates = [];
-    private sealed class LethalFinalization { internal int Started; }
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<MonsterUnit, LethalFinalization>
-        _finalizedLethalPublications = [];
 
     internal async Task FinalizeLethalPublicationAsync(MonsterUnit monster)
     {
         if (!monster.Dead) return;
-        var state = _finalizedLethalPublications.GetValue(monster, _ => new LethalFinalization());
-        if (Interlocked.Exchange(ref state.Started, 1) != 0) return;
+        if (Interlocked.Exchange(ref monster.LethalPublicationStarted, 1) != 0) return;
         await AfterLethalPublication.InvokeAsync(monster);
     }
 

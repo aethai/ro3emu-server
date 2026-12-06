@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Ro3Emu.Server;
 using Ro3Emu.Server.Diagnostics;
 using Ro3Emu.Server.Game;
+using Ro3Emu.Server.Maps;
 
 namespace Ro3Emu.Tests;
 
@@ -161,6 +162,51 @@ public sealed class LoopShardsTests
         all = [all[0]];
         everyTick.Tick(new GameTime(TimeSpan.FromSeconds(1), default));
         Assert.Equal(["0@0:4", "1@1:1,3", "2@2:2", "0@0:", "1@1:1", "2@2:"], everyTick.Steps);
+    }
+
+    private sealed class ProbeUnit : WorldUnit
+    {
+        public override Romsg.EntityBase Entity() => new();
+    }
+
+    private static readonly UnitSlot<List<int>> FirstSlot = new();
+    private static readonly UnitSlot<string> SecondSlot = new();
+
+    [Fact]
+    public void AUnitSlotHoldsItsOwnUnitsStateAndAMapOfItHasTheTableCalls()
+    {
+        var a = new ProbeUnit { Uid = 1, SceneEntry = 10100 };
+        var b = new ProbeUnit { Uid = 2, SceneEntry = 10100 };
+        Assert.NotEqual(FirstSlot.Index, SecondSlot.Index);
+        Assert.Null(a.GetSlot(FirstSlot));
+        a.SetSlot(SecondSlot, null); // clearing an unset slot allocates nothing
+        var map = new UnitMap<List<int>>(FirstSlot);
+        map.GetOrCreateValue(a, static () => []).Add(7);
+        Assert.Equal([7], map[a]);
+        Assert.False(map.ContainsKey(b));
+        Assert.False(map.TryGetValue(b, out _));
+        a.SetSlot(SecondSlot, "x");
+        Assert.True(map.Remove(a));
+        Assert.False(map.Remove(a));
+        Assert.Equal("x", a.GetSlot(SecondSlot));
+        map.AddOrUpdate(b, [1]);
+        Assert.Equal([1], map[b]);
+        Assert.Throws<KeyNotFoundException>(() => map[a]);
+    }
+
+    [Fact]
+    public async Task AUnitSlotCountsATouchOfItsUnitsMap()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, 2);
+        var unit = new ProbeUnit { Uid = 1, SceneEntry = 10100, Shards = shards };
+        int own = shards.ShardOf(unit.WorldScene);
+        await shards.RunAsync(own, () => { unit.SetSlot(SecondSlot, "x"); return Task.CompletedTask; });
+        Assert.Equal(0, Snapshot(shards).GetProperty("violations").GetInt64());
+        Assert.Equal("x", unit.GetSlot(SecondSlot)); // from the world loop
+        var snapshot = Snapshot(shards);
+        Assert.Equal(2, snapshot.GetProperty("touches").GetInt64());
+        Assert.Equal("unit-slot W->M off-loop", Assert.Single(snapshot.GetProperty("byOrigin").EnumerateObject()).Name);
     }
 
     [Fact]

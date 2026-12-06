@@ -82,7 +82,10 @@ public sealed class RewardService
         /// <summary>The bag items the committed kill created (auto-decomposed ones are gone).</summary>
         internal List<InvItem> Granted = [];
     }
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<MonsterUnit, KillOutcome> _outcomes = [];
+    private static readonly UnitSlot<KillOutcome> OutcomeSlot = new();
+    /// <summary>A kill's resolved outcome, on the monster: it lives as long as the monster object (a retry reads it after
+    /// the corpse left its map).</summary>
+    private readonly UnitMap<KillOutcome> _outcomes = new(OutcomeSlot);
     internal Func<GameSession, MonsterUnit, (List<(int Entry, int Count)> Items, long BaseExp, long JobExp)>? ResolveKillForTest { get; set; }
     /// <summary>Tests: the kill's drops and EXP pool (before each recipient's own level gap, field rate and catch-up).</summary>
     internal Func<GameSession, MonsterUnit, (List<(int Entry, int Count)> Items, long Pool)>? KillPoolForTest { get; set; }
@@ -142,7 +145,7 @@ public sealed class RewardService
                     Monster = monster
                 };
                 if (fieldAutoBattle) outcome.Note = ExplorationNotes?.Choose(player);
-                _outcomes.Add(monster, outcome);
+                _outcomes.AddOrUpdate(monster, outcome);
             }
             // Stage C3: a kill that cannot be deferred writes the role's field journal before any of it is staged.
             // An Exploration Note spends a daily restriction (life_restrict): such a kill is always written on its own.
