@@ -369,6 +369,37 @@ public sealed class LoopShardsTests
         Assert.Equal(0, (await http.GetFromJsonAsync<JsonElement>("/ro3emu/metrics/shards")).GetProperty("touches").GetInt64());
     }
 
+    [ClientDataFact]
+    public async Task WithTheLoopSplitStatusEffectsTickAndEndOnTheLoopOfTheirBearer()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        await using var alice = await server.InWorldAsync("Alice");
+        var s = server.Session(alice);
+        var monsters = server.Service<MonsterService>();
+        var buffs = server.Service<BuffService>();
+        var shards = server.Service<LoopShards>();
+        var monster = await server.OnLoopAsync(async () => (await monsters.SpawnSingleAsync(s.SceneEntry, 5000001,
+            new MapPoint(s.Position.X + 1, s.Position.Y, s.Position.Z, 0), s.InstanceId,
+            customTemplate: monsters.Template(5000001)! with { RoamDistance = 0, Atk = 1, Matk = 1 }))!);
+        await server.OnLoopAsync(async () =>
+        {
+            shards.Reset();
+            // A field curse that ticks on Alice, a stun on the monster: both short.
+            await buffs.AddAsync(s, 5001801, 2500, monster.Uid);
+            await buffs.AddSupportAsync(monster, 901601, 500, s.Role!.Id);
+        });
+        await server.UntilAsync(() => !s.Buffs.Any(b => b.ConfigId == 5001801)
+            && buffs.UnitBuffs(monster).Count == 0 && buffs.PeriodicCountOf(s) == 0, "the buffs ticked and ended");
+        // The ticker's steps, the periodic ticks and the expiries ("periodic buff tick", "buff expiration", "unit buff
+        // expiration") read the session's and the unit's slots on the loop of their map. Only the test's own reads from
+        // the world loop count, under its name.
+        var origins = JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin").EnumerateObject()
+            .Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("buff", StringComparison.OrdinalIgnoreCase));
+        Assert.All(origins.Where(o => o.StartsWith("slot ", StringComparison.Ordinal) || o.StartsWith("unit-slot ", StringComparison.Ordinal)),
+            o => Assert.True(o.Contains(nameof(TestServer), StringComparison.Ordinal) || o.Contains(nameof(LoopShardsTests), StringComparison.Ordinal), o));
+    }
+
     [Fact]
     public async Task OffByDefaultOnARunningServer()
     {

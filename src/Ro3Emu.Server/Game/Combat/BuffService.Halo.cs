@@ -38,23 +38,32 @@ public sealed partial class BuffService
         public int Compare((float D2, object Target) a, (float D2, object Target) b) => a.D2.CompareTo(b.D2);
     }
 
-    private readonly List<HaloInstance> _halos = [];
-    private readonly List<GameSession> _haloPlayers = [];
-    private readonly List<WorldUnit> _haloUnits = [];
-    private readonly List<(float D2, object Target)> _haloCandidates = [];
+    /// <summary>A loop's lists for collecting an aura's targets, reused every tick.</summary>
+    private sealed class HaloScratch
+    {
+        public List<GameSession> Players { get; } = [];
+        public List<WorldUnit> Units { get; } = [];
+        public List<(float D2, object Target)> Candidates { get; } = [];
+    }
+
+    /// <summary>The carried auras by the loop of their carrier when each was registered. A carrier that loads another
+    /// map ends its aura there (<see cref="CarrierBuff"/>), so an entry never outlives its carrier's stay on the loop.</summary>
+    private readonly ShardLocal<List<HaloInstance>> _halos;
+    private readonly ShardLocal<HaloScratch> _haloScratch;
 
     /// <summary>CombatService: may this player's aura treat that player as an enemy (territory/event PvP).</summary>
     internal Func<GameSession, GameSession, bool>? HaloHostilePlayer { get; set; }
     /// <summary>CombatService: may this player's aura reach that monster (same rule as its hits).</summary>
     internal Func<GameSession, MonsterUnit, bool>? HaloEnemyMonster { get; set; }
 
-    internal int HaloCount => _halos.Count;
+    internal int HaloCount => _halos.All.Sum(list => list.Count);
 
     private void TrackHalo(GameSession carrier, ActiveBuff buff)
     {
         if (carrier.Role == null || !Rules.Halos.TryGetValue(buff.ConfigId, out var rule) || rule.Applied.Length == 0) return;
-        foreach (var halo in _halos) if (halo.Guid == buff.Guid && ReferenceEquals(halo.Carrier, carrier)) return;
-        _halos.Add(new HaloInstance
+        var halos = _halos.For(carrier);
+        foreach (var halo in halos) if (halo.Guid == buff.Guid && ReferenceEquals(halo.Carrier, carrier)) return;
+        halos.Add(new HaloInstance
         {
             Carrier = carrier, CarrierId = carrier.Role.Id, Guid = buff.Guid, Rule = rule, NextMs = _loop.NowMs,
         });
@@ -68,11 +77,12 @@ public sealed partial class BuffService
         return null;
     }
 
-    private void TickHalos(long now)
+    private void TickHalos(int shard, long now)
     {
-        for (int i = _halos.Count - 1; i >= 0; i--)
+        var halos = _halos[shard];
+        for (int i = halos.Count - 1; i >= 0; i--)
         {
-            var halo = _halos[i];
+            var halo = halos[i];
             if (halo.Busy || now < halo.NextMs) continue;
             halo.NextMs = now + halo.Rule.TickMs;
             // A sleeping solo-world bot's aura reaches nobody new until its map wakes.
@@ -80,15 +90,15 @@ public sealed partial class BuffService
             var carried = CarrierBuff(halo, now);
             if (carried == null)
             {
-                _halos[i] = _halos[^1];
-                _halos.RemoveAt(_halos.Count - 1);
+                halos[i] = halos[^1];
+                halos.RemoveAt(halos.Count - 1);
                 halo.Desired.Clear();
                 if (halo.Affected.Count == 0) continue;
                 halo.Busy = true;
                 _loop.TrackRuntimeDetached(halo.Carrier, "aura end", () => ReconcileHaloAsync(halo, 0));
                 continue;
             }
-            CollectHaloTargets(halo);
+            CollectHaloTargets(halo, _haloScratch[shard]);
             halo.RefreshBefore = Math.Min(now + 2L * halo.Rule.TickMs, carried.ExpireMs - 1);
             bool changed = !halo.Desired.SetEquals(halo.Affected);
             // A target that lost the buff (dispelled, cleared by death) or whose buff ends within two ticks gets it again.
@@ -104,41 +114,42 @@ public sealed partial class BuffService
     }
 
     /// <summary>The aura's current targets into <c>Desired</c>, nearest first up to the cap.</summary>
-    private void CollectHaloTargets(HaloInstance halo)
+    private void CollectHaloTargets(HaloInstance halo, HaloScratch scratch)
     {
+        var (players, units, candidates) = (scratch.Players, scratch.Units, scratch.Candidates);
         var carrier = halo.Carrier;
         var rule = halo.Rule;
         float x = carrier.Position.X, z = carrier.Position.Z;
         long scene = carrier.WorldScene;
-        _haloCandidates.Clear();
-        _haloPlayers.Clear();
-        _world.CollectPlayers(scene, x, z, rule.Radius, _haloPlayers);
-        foreach (var p in _haloPlayers)
+        candidates.Clear();
+        players.Clear();
+        _world.CollectPlayers(scene, x, z, rule.Radius, players);
+        foreach (var p in players)
         {
             if (p.Role == null || p.Dead || p.SceneLoading) continue;
             if (ReferenceEquals(p, carrier))
             {
-                if (rule.IncludeSelf) _haloCandidates.Add((-1, p)); // the carrier first, inside the cap
+                if (rule.IncludeSelf) candidates.Add((-1, p)); // the carrier first, inside the cap
                 continue;
             }
             if ((HaloHostilePlayer?.Invoke(carrier, p) == true) != rule.Hostile) continue;
             float dx = p.Position.X - x, dz = p.Position.Z - z;
-            _haloCandidates.Add((dx * dx + dz * dz, p));
+            candidates.Add((dx * dx + dz * dz, p));
         }
         if (rule.Hostile)
         {
-            _haloUnits.Clear();
-            _world.Map(scene).CollectNear(x, z, rule.Radius, _haloUnits);
-            foreach (var unit in _haloUnits)
+            units.Clear();
+            _world.Map(scene).CollectNear(x, z, rule.Radius, units);
+            foreach (var unit in units)
             {
                 if (unit is not MonsterUnit m || m.Dead || m.Hp <= 0 || HaloEnemyMonster?.Invoke(carrier, m) == false) continue;
                 float dx = m.X - x, dz = m.Z - z;
-                _haloCandidates.Add((dx * dx + dz * dz, m));
+                candidates.Add((dx * dx + dz * dz, m));
             }
         }
-        if (_haloCandidates.Count > rule.TargetMax) _haloCandidates.Sort(NearestFirst.Instance);
+        if (candidates.Count > rule.TargetMax) candidates.Sort(NearestFirst.Instance);
         halo.Desired.Clear();
-        for (int k = 0; k < _haloCandidates.Count && k < rule.TargetMax; k++) halo.Desired.Add(_haloCandidates[k].Target);
+        for (int k = 0; k < candidates.Count && k < rule.TargetMax; k++) halo.Desired.Add(candidates[k].Target);
     }
 
     /// <summary>Does the target hold a live buff of every one the aura applies, from any carrier (superposition 0).</summary>
@@ -151,7 +162,7 @@ public sealed partial class BuffService
             {
                 foreach (var b in p.Buffs) if (b.ConfigId == id && b.ExpireMs > until) { found = true; break; }
             }
-            else if (target is WorldUnit u && _unitBuffs.TryGetValue(u.Uid, out var list))
+            else if (target is WorldUnit u && TryUnitBuffs(u, out var list))
                 foreach (var b in list) if (b.ConfigId == id && b.ExpireMs > until) { found = true; break; }
             if (!found) return false;
         }
@@ -200,7 +211,7 @@ public sealed partial class BuffService
             }
             else if (target is WorldUnit unit && _world.Map(unit.WorldScene).Contains(unit))
             {
-                if (_unitBuffs.TryGetValue(unit.Uid, out var list) && list.Any(b => b.ConfigId == id && b.ExpireMs > halo.RefreshBefore)) continue;
+                if (TryUnitBuffs(unit, out var list) && list.Any(b => b.ConfigId == id && b.ExpireMs > halo.RefreshBefore)) continue;
                 await AddSupportAsync(unit, id, durationMs, halo.CarrierId);
             }
         }
@@ -215,7 +226,7 @@ public sealed partial class BuffService
             {
                 if (p.Buffs.FirstOrDefault(b => b.ConfigId == id && b.SourceId == halo.CarrierId) is { } buff) await RemoveAsync(p, buff);
             }
-            else if (target is WorldUnit unit && _unitBuffs.TryGetValue(unit.Uid, out var list)
+            else if (target is WorldUnit unit && TryUnitBuffs(unit, out var list)
                      && list.FirstOrDefault(b => b.ConfigId == id && b.SourceId == halo.CarrierId) is { } unitBuff)
                 await RemoveUnitBuffAsync(unit, unitBuff);
         }

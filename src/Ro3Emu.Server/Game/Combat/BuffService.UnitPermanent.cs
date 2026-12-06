@@ -27,33 +27,20 @@ public sealed partial class BuffService
     }
 
     /// <summary>A unit's live buffs (GmShowBuff).</summary>
-    internal IReadOnlyList<ActiveBuff> UnitBuffs(WorldUnit unit) => _unitBuffs.TryGetValue(unit.Uid, out var list) ? list : [];
+    internal IReadOnlyList<ActiveBuff> UnitBuffs(WorldUnit unit) => TryUnitBuffs(unit, out var list) ? list : [];
 
     /// <summary>Remove every live buff of one BuffConfig id from a unit.</summary>
     public async Task RemoveUnitConfigAsync(WorldUnit unit, int configId)
     {
-        if (!_unitBuffs.TryGetValue(unit.Uid, out var list)) return;
+        if (!TryUnitBuffs(unit, out var list)) return;
         foreach (var buff in list.Where(b => b.ConfigId == configId).ToArray()) await RemoveUnitBuffAsync(unit, buff);
     }
 
     /// <summary>Remove one source's buffs of one BuffConfig id from a unit (a multi-source buff such as Melody Bubble).</summary>
     internal async Task RemoveUnitSourceAsync(WorldUnit unit, int configId, long sourceId)
     {
-        if (!_unitBuffs.TryGetValue(unit.Uid, out var list)) return;
+        if (!TryUnitBuffs(unit, out var list)) return;
         foreach (var buff in list.Where(b => b.ConfigId == configId && b.SourceId == sourceId).ToArray()) await RemoveUnitBuffAsync(unit, buff);
     }
 
-    /// <summary>The unit's buff list, created with its owner entry on first use.</summary>
-    private List<ActiveBuff> UnitBuffList(WorldUnit unit)
-    {
-        if (!_unitBuffs.TryGetValue(unit.Uid, out var list)) _unitBuffs[unit.Uid] = list = [];
-        _unitOwners[unit.Uid] = unit;
-        return list;
-    }
-
-    private void ForgetUnit(long uid)
-    {
-        _unitBuffs.Remove(uid);
-        _unitOwners.Remove(uid);
-    }
 }

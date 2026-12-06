@@ -421,7 +421,7 @@ public sealed class BuffRulesTests : IAsyncLifetime
         {
             before = _app!.Services.GetRequiredService<CharacterService>().Stats(p)[2000];
             await Buffs.AddAsync(p, 5001801, 15000, monster.Uid);
-            Assert.Equal(1, Buffs.PeriodicCount);
+            Assert.Equal(1, Buffs.PeriodicCountOf(p));
         });
         var started = DateTime.UtcNow;
         var hit = await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser,
@@ -433,7 +433,7 @@ public sealed class BuffRulesTests : IAsyncLifetime
         await Eventually(() => _app!.Services.GetRequiredService<CharacterService>().Stats(p)[2000] <= before - damage, "the HP loss");
         // Removing the curse ends the ticks.
         await Run(() => Buffs.RemoveAsync(p, p.Buffs.Single(b => b.ConfigId == 5001801)));
-        await Eventually(() => Buffs.PeriodicCount == 0, "the tick entry dropping");
+        await Eventually(() => Buffs.PeriodicCountOf(p) == 0, "the tick entry dropping");
     }
 
     [ClientDataFact]
