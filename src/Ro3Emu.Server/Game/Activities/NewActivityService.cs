@@ -628,34 +628,37 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
 
     private async Task ReconcileAsync(GameSession session, DeadlineLease? scheduled)
     {
-        if (!_loop.IsOnLoop) { await _loop.InvokeAsync(() => ReconcileAsync(session, scheduled)); return; }
+        if (!_loop.IsOnLoop) { await _loop.InvokeAsync(() => _loop.OnSessionAsync(session, () => ReconcileAsync(session, scheduled))); return; }
         if (!session.Activities.ActivitiesReady || session.Role == null || session.Activities.NewActivities == null) return;
         var lease = scheduled ?? _deadlines.Capture(session);
         var ownerScope = _loop.Owners != null
             ? await EnterLocalWithGateAsync(session, "activity reconciliation") : null;
         if (ownerScope == null) await session.ActivityGate.WaitAsync();
-        try
-        {
-            if (!session.Activities.ActivitiesReady || session.Role == null || session.Activities.NewActivities == null
-                || !_deadlines.IsCurrent(session, lease)) return;
-            await SyncServerDayAsync(session);
-            if (!_deadlines.IsCurrent(session, lease)) return;
-            await SettleEveExpiredAsync(session, lease);
-            if (!_deadlines.IsCurrent(session, lease)) return;
-            await RefreshCalendarAndSaveAsync(session);
-            // A held async calendar commit can cross the realm-open day boundary. Refresh the
-            // day marker after that commit and before publishing the resulting projection.
-            await SyncServerDayAsync(session);
-            // A successful pass commit replaces this service schedule; subsequent phases belong to
-            // the same attachment, not to the superseded schedule generation.
-            var attachment = lease with { ScheduleGeneration = 0, Key = null };
-            await ReconcilePassAsync(session);
-            if (!_deadlines.IsCurrent(session, attachment)) return;
-            await ReconcileMonthCardAsync(session);
-            if (!_deadlines.IsCurrent(session, attachment)) return;
-            await SyncAsync(session);
-        }
+        // Admitted after a wait (queued while the role loaded): the reconciliation runs on the loop that owns it now.
+        try { await _loop.OnSessionAsync(session, () => ReconcileAdmittedAsync(session, lease)); }
         finally { session.ActivityGate.Release(); ownerScope?.Dispose(); }
+    }
+
+    private async Task ReconcileAdmittedAsync(GameSession session, DeadlineLease lease)
+    {
+        if (!session.Activities.ActivitiesReady || session.Role == null || session.Activities.NewActivities == null
+            || !_deadlines.IsCurrent(session, lease)) return;
+        await SyncServerDayAsync(session);
+        if (!_deadlines.IsCurrent(session, lease)) return;
+        await SettleEveExpiredAsync(session, lease);
+        if (!_deadlines.IsCurrent(session, lease)) return;
+        await RefreshCalendarAndSaveAsync(session);
+        // A held async calendar commit can cross the realm-open day boundary. Refresh the
+        // day marker after that commit and before publishing the resulting projection.
+        await SyncServerDayAsync(session);
+        // A successful pass commit replaces this service schedule; subsequent phases belong to
+        // the same attachment, not to the superseded schedule generation.
+        var attachment = lease with { ScheduleGeneration = 0, Key = null };
+        await ReconcilePassAsync(session);
+        if (!_deadlines.IsCurrent(session, attachment)) return;
+        await ReconcileMonthCardAsync(session);
+        if (!_deadlines.IsCurrent(session, attachment)) return;
+        await SyncAsync(session);
     }
 
     private async Task SyncServerDayAsync(GameSession session)
@@ -676,7 +679,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         {
             var role = session.Role;
             int serial = session.AccountEntitySerial;
-            _loop.PostRuntime(() =>
+            _loop.PostRuntimeOn(session, () =>
             {
                 if (ReferenceEquals(session.Role, role) && session.AccountEntitySerial == serial) QueueRefresh(session);
                 return Task.CompletedTask;
@@ -689,7 +692,8 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         lock (_queued) if (!_queued.Add(queuedKey)) return;
         var queuedRole = session.Role;
         var queuedAttachment = session.Attachment;
-        _loop.PostRuntime(async () =>
+        // On the session's loop, whichever loop changed its projection (a world service's commit, the role select).
+        _loop.PostRuntimeOn(session, async () =>
         {
             try { if (_deadlines.IsCurrent(session, lease)) await ReconcileAsync(session); }
             // The role left or attached again while the refresh waited for its admission: the admission refuses it, and
