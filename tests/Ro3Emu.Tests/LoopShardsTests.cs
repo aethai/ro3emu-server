@@ -164,6 +164,16 @@ public sealed class LoopShardsTests
         Assert.Equal(["0@0:4", "1@1:1,3", "2@2:2", "0@0:", "1@1:1", "2@2:"], everyTick.Steps);
     }
 
+    private sealed class NoSink : IAoiSink
+    {
+        public Task EnterAsync(GameSession viewer, GameSession subject) => Task.CompletedTask;
+        public Task MoveAsync(GameSession viewer, GameSession subject, Romsg.WalkReq walk) => Task.CompletedTask;
+        public Task TurnAsync(GameSession viewer, GameSession subject, float face) => Task.CompletedTask;
+        public Task LeaveAsync(GameSession viewer, GameSession subject) => Task.CompletedTask;
+        public Task UnitsChangedAsync(GameSession viewer, IReadOnlyList<WorldUnit> entered, IReadOnlyList<long> left) => Task.CompletedTask;
+        public Task UnitMoveAsync(GameSession viewer, Romsg.MovementChangeNtf movement) => Task.CompletedTask;
+    }
+
     private sealed class ProbeUnit : WorldUnit
     {
         public override Romsg.EntityBase Entity() => new();
@@ -199,7 +209,10 @@ public sealed class LoopShardsTests
     {
         using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
         var shards = Shards(loop, 2);
-        var unit = new ProbeUnit { Uid = 1, SceneEntry = 10100, Shards = shards };
+        var world = new World(new NoSink(), loop, NullLogger<World>.Instance);
+        var unit = new ProbeUnit { Uid = 1, SceneEntry = 10100 };
+        world.Map(unit.WorldScene).Add(unit); // a map hands its units the loop split
+        shards.Reset();
         int own = shards.ShardOf(unit.WorldScene);
         await shards.RunAsync(own, () => { unit.SetSlot(SecondSlot, "x"); return Task.CompletedTask; });
         Assert.Equal(0, Snapshot(shards).GetProperty("violations").GetInt64());

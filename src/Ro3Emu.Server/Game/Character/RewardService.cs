@@ -145,7 +145,7 @@ public sealed class RewardService
                     Monster = monster
                 };
                 if (fieldAutoBattle) outcome.Note = ExplorationNotes?.Choose(player);
-                _outcomes.AddOrUpdate(monster, outcome);
+                _outcomes.Add(monster, outcome);
             }
             // Stage C3: a kill that cannot be deferred writes the role's field journal before any of it is staged.
             // An Exploration Note spends a daily restriction (life_restrict): such a kill is always written on its own.

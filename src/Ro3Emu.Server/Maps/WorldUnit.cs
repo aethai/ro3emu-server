@@ -37,7 +37,8 @@ public abstract class WorldUnit
     /// <summary>The grid cell the unit is filed under (MapInstance).</summary>
     internal (int X, int Z) Cell { get; set; }
 
-    /// <summary>Stage E1 accounting (<see cref="LoopShards"/>), assigned when the unit is added to a map; null while off.</summary>
+    /// <summary>Stage E1 accounting (<see cref="LoopShards"/>), assigned when the unit is added to a map and kept after
+    /// its removal (a kill's state is read after the corpse leaves); null before that or with the split off.</summary>
     internal LoopShards? Shards { get; set; }
 
     /// <summary>The service-owned state on this unit for <paramref name="slot"/>, or null. A slot holds state of the loop

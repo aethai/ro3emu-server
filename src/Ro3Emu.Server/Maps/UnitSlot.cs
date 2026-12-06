@@ -48,6 +48,12 @@ public sealed class UnitMap<T>(UnitSlot<T> slot) where T : class
 
     public void AddOrUpdate(WorldUnit unit, T value) => unit.SetSlot(slot, value);
 
+    public void Add(WorldUnit unit, T value)
+    {
+        if (unit.GetSlot(slot) != null) throw new ArgumentException("The unit already has an entry.", nameof(unit));
+        unit.SetSlot(slot, value);
+    }
+
     public T GetOrCreateValue(WorldUnit unit, Func<T> create)
     {
         if (unit.GetSlot(slot) is { } value) return value;
