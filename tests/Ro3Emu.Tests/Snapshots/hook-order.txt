@@ -354,13 +354,11 @@ PublicLineManager.HasPendingWork (5)
   CombatService.HasPendingMapWork
   GatheringService.HasPendingWork
   StallsService.HasPendingWork
-PublicLineManager.Retiring (6)
+PublicLineManager.Retiring (4)
   GatheringService.RetireRuntimeAsync
   StallsService.RetireLineAsync
   MvpService.RetireLineAsync
   MonsterService.RetireRuntimeAsync
-  ChatService.RetireLineAsync
-  WorldCoreService.<WireWorldHooks> lambda
 RewardService.ExtraKillDrops (3)
   ParagonService.StarCoreDrops
   TitleService.CrestDrops
@@ -386,8 +384,8 @@ SceneService.Leaving (28)
   BuffService.ClearOnSceneAsync
   SkillCastingService.ClearSceneSkillProtocolAsync
   TowerService.AbandonAsync
-  InstanceService.AbandonAsync
   WorldInteractionService.LeaveAsync
+  InstanceService.AbandonAsync
   DungeonService.AbandonAsync
   ScriptedDungeonService.StopSlideAsync
   LifeJobService.CancelAsync
