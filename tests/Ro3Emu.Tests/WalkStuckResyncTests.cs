@@ -20,6 +20,7 @@ public sealed class WalkStuckResyncTests
 {
     private const float FloorY = 4f;
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(8);
+    private static readonly (int X, int Z, float Y)[] UpperFloorLayers = [(50, 50, FloorY + 6f)];
 
     private static GameSession Session(SyntheticHost host, BotClient bot) =>
         host.Service<SessionRegistry>().All().Single(s => s.Account == bot.Account && s.Role != null);
@@ -421,7 +422,7 @@ public sealed class WalkStuckResyncTests
     public async Task StandStillCannotJumpToDisconnectedUpperFloor()
     {
         // Cell (50, 50) has both a lower floor (y = 4) and a disconnected upper extra layer (y = 10).
-        using var data = new NavFixture(FloorY, hole: null, extraLayers: [(50, 50, FloorY + 6f)]);
+        using var data = new NavFixture(FloorY, hole: null, extraLayers: UpperFloorLayers);
         await using var host = await SyntheticHost.StartAsync(o =>
         {
             o.GameDataDir = data.Dir;
@@ -530,6 +531,7 @@ public sealed class WalkStuckResyncTests
     private sealed class NavFixture : IDisposable
     {
         public const int PetrifyBuffId = 902101;
+        private static readonly int[] PetrifyForbidden = [3, 5, 12, 13];
         private readonly string _root = Path.Combine(Path.GetTempPath(), "ro3emu-walk-resync-" + Guid.NewGuid().ToString("N"));
         public string Dir => _root;
 
@@ -540,7 +542,7 @@ public sealed class WalkStuckResyncTests
             CopyTree(SyntheticData.Dir, _root);
             WriteMerged("SpecialStatusConfig", new Dictionary<string, object>
             {
-                ["12"] = new { _iID = 12, _iStaggerType = 12, _kForbidden = new[] { 3, 5, 12, 13 } },
+                ["12"] = new { _iID = 12, _iStaggerType = 12, _kForbidden = PetrifyForbidden },
             });
             WriteMerged("BuffConfig", new Dictionary<string, object>
             {
