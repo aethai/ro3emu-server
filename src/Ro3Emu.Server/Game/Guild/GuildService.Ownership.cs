@@ -89,21 +89,6 @@ public sealed partial class GuildService
     /// actor's role): what <see cref="OnlineChangedAsync"/> and <see cref="SceneGuildIdAsync"/> admit.</summary>
     internal ReservationKey[] OwnGuildKeys(GameSession s) => GuildKeys(s, s.Role?.Id, [], [], false, false);
 
-    /// <summary>
-    /// <see cref="OwnGuildKeys"/> for what every scene load and exit of a role publishes (its online state and scene
-    /// guild id). A role without a guild needs only its own key: every join reserves it too, so the guild catalog's key
-    /// (the world's, taken from a map's loop at every logout) protects nothing more. Its callers admit again when the
-    /// membership changed while they waited.
-    /// </summary>
-    internal ReservationKey[] PublicationKeys(GameSession s) =>
-        s.Role is { } r && store.ForRole(r.Id) == null ? [ReservationKey.Role(r.Id)] : OwnGuildKeys(s);
-
-    /// <summary>A role without a guild whose own key the running operation holds: it has nothing to publish to a guild
-    /// and no join can change that, so it takes no guild scope (<see cref="PublicationKeys"/>).</summary>
-    private bool GuildlessUnderOwnKey(GameSession s) =>
-        s.Role is { } r && store.ForRole(r.Id) == null && ownerRegistry.Current is { RuntimeOnly: false } running
-        && ownerRegistry.Reservations.Covers(running.Operation, [ReservationKey.Role(r.Id)]);
-
     public Task CreateAsync(GameSession s, GuildCreateReq req) => FieldGainsService.WithHoldAsync(s, () => RunGuildAsync(s, [], [], () => CreateCoreAsync(s, req), characterGate: true));
     /// <summary>The operator's guild: free and Normal at once whatever the host's GuildFounding.</summary>
     internal Task CreateInstantAsync(GameSession s, GuildCreateReq req) => RunGuildAsync(s, [], [], () => CreateCoreAsync(s, req, instant: true), characterGate: true);
@@ -126,14 +111,12 @@ public sealed partial class GuildService
     // reservation covers; elsewhere it admits its own guild scope.
     public Task LoginAsync(GameSession s) => ownerRegistry.Current is { RuntimeOnly: false }
         ? LoginCoreAsync(s) : RunGuildAsync(s, [], [], () => LoginCoreAsync(s));
-    public Task OnlineChangedAsync(GameSession s, bool online) =>
-        GuildlessUnderOwnKey(s) ? Task.CompletedTask : RunGuildAsync(s, [], [], () => OnlineChangedCoreAsync(s, online));
+    public Task OnlineChangedAsync(GameSession s, bool online) => GuildPublication.Skips(this, s) ? Task.CompletedTask : RunGuildAsync(s, [], [], () => OnlineChangedCoreAsync(s, online));
     public Task ReconcileAsync() => RunGuildAsync(null, [], [], ReconcileCoreAsync, true);
     public Task RecommendAsync(GameSession s, GuildRecommendListReq req) => RunGuildAsync(s, [], [], () => RecommendCoreAsync(s, req));
     public Task HelperListAsync(GameSession s, GuildCreateHelperListReq req) => RunGuildAsync(s, [], [], () => HelperListCoreAsync(s, req));
     public Task DetailAsync(GameSession s, GuildDetailInfoReq req) => RunGuildAsync(s, [req.GuildId], [], () => DetailCoreAsync(s, req));
-    public Task SceneGuildIdAsync(GameSession s) =>
-        GuildlessUnderOwnKey(s) ? SceneGuildIdCoreAsync(s) : RunGuildAsync(s, [], [], () => SceneGuildIdCoreAsync(s));
+    public Task SceneGuildIdAsync(GameSession s) => GuildPublication.Skips(this, s) ? SceneGuildIdCoreAsync(s) : RunGuildAsync(s, [], [], () => SceneGuildIdCoreAsync(s));
     public Task SyncOnceAsync(GameSession s, SyncGuildDataOnceReq req) => RunGuildAsync(s, [], [], () => SyncOnceCoreAsync(s, req));
     public Task MemberIdsAsync(GameSession s, GuildMemberIDListReq req) => RunGuildAsync(s, [], [], () => MemberIdsCoreAsync(s, req));
     public Task LeagueMgrDataAsync(GameSession s, uint id) => RunGuildAsync(s, [], [], () => LeagueMgrDataCoreAsync(s, id));
