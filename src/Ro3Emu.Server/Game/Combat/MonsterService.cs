@@ -40,7 +40,10 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
         _spawns = new(loop, () => []);
         world.UnitRemoved.Add(unit =>
         {
-            if (unit is MonsterUnit monster && SpawnsOf(monster.RuntimeMap).TryGetValue(monster.RuntimeMap, out var owner))
+            // Only a public line's monsters have a spawn state: a private map's removal (its room perhaps closed and
+            // unplaced) must not look up, or place, its map.
+            if (unit is MonsterUnit { RuntimeMap.Kind: RuntimeMapKind.PublicLine } monster
+                && SpawnsOf(monster.RuntimeMap).TryGetValue(monster.RuntimeMap, out var owner))
                 owner.Units.Remove(monster);
             return unit is MonsterUnit { BossSkills: not null } boss ? EndBossSkillsTask(boss, interrupt: false) ?? Task.CompletedTask : Task.CompletedTask;
         });

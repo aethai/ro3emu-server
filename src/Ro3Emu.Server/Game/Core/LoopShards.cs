@@ -202,7 +202,8 @@ public sealed class LoopShards
             string? ns = owner.Namespace;
             if (ns == null || !ns.StartsWith("Ro3Emu", StringComparison.Ordinal)) continue;
             if (owner == typeof(LoopShards) || owner == typeof(GameSession) || owner == typeof(GameLoop) || owner == typeof(Maps.WorldUnit)
-                || owner.IsGenericType && (owner.GetGenericTypeDefinition() == typeof(Maps.UnitMap<>) || owner.GetGenericTypeDefinition() == typeof(SessionMap<>)))
+                || owner.IsGenericType && (owner.GetGenericTypeDefinition() == typeof(Maps.UnitMap<>) || owner.GetGenericTypeDefinition() == typeof(SessionMap<>)
+                    || owner.GetGenericTypeDefinition() == typeof(ShardLocal<>)))
                 continue;
             string label = GameLoop.Friendly(type, method.Name == "MoveNext" && type != owner ? "" : method.Name);
             if (names.Count == 0 || names[^1] != label) names.Add(label);

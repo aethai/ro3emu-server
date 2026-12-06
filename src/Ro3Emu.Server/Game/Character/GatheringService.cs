@@ -150,9 +150,14 @@ public sealed partial class GatheringService : IShardTicker, Messaging.INpcInter
     /// <summary>Each loop runs the due deadlines of its own lines, on the line's map.</summary>
     public void Tick(GameTime time, ShardView shard)
     {
-        foreach (var owner in _runtimes[shard.Shard].Values.ToArray())
+        // Copied only when a deadline is due: a deadline's work may open or retire a line.
+        List<GatherRuntime>? ready = null;
+        foreach (var owner in _runtimes[shard.Shard].Values)
+            if (!owner.Retired && owner.Deadlines.Count > 0 && owner.Deadlines.Exists(d => d.Due <= time.Now)) (ready ??= []).Add(owner);
+        if (ready == null) return;
+        foreach (var owner in ready)
         {
-            if (owner.Retired || owner.Deadlines.Count == 0) continue;
+            if (owner.Retired) continue;
             var due = owner.Deadlines.Where(d => d.Due <= time.Now).ToArray();
             owner.Deadlines.RemoveAll(d => d.Due <= time.Now);
             foreach (var deadline in due)
@@ -177,7 +182,7 @@ public sealed partial class GatheringService : IShardTicker, Messaging.INpcInter
         owner.Deadlines.Clear();
         if (owner.Pending > 0) await owner.Quiesced.Task;
         // A gather left pending on the retired line (its player gone without a leave) is dropped by its session's
-        // next request (StalePending); a line retires empty, so none normally remains.
+        // next request (DropStalePending); a line retires empty, so none normally remains.
         foreach (var node in owner.Nodes.Values.ToArray())
         {
             owner.Nodes.Remove(node.Uid);
@@ -544,7 +549,7 @@ public sealed partial class GatheringService : IShardTicker, Messaging.INpcInter
         // Source reconciliation needs only a read and this resource's runtime; it must still run.
         try
         {
-            _loop.ScheduleRuntime(delay, async () =>
+            _loop.ScheduleRuntime(owner.Key.WorldScene, delay, async () =>
         {
             if (owner.Retired || !owner.Deadlines.Remove(deadline)) return;
             owner.Pending++;
@@ -578,7 +583,7 @@ public sealed partial class GatheringService : IShardTicker, Messaging.INpcInter
             }
         }
         if (_pending.TryGetValue(session, out var current) && ReferenceEquals(current, pending)) _pending.Remove(session);
-        RuntimeOf(node.RuntimeMap)?.SettlingNodes.Remove(node.Uid);
+        owner.SettlingNodes.Remove(node.Uid);
         if (node.Depleted) await DepleteAsync(node);
     }
 
@@ -630,14 +635,17 @@ public sealed partial class GatheringService : IShardTicker, Messaging.INpcInter
     public async Task InterruptAsync(GameSession session, bool notify = true)
     {
         if (!_pending.Remove(session, out var pending)) return;
-        RuntimeOf(pending.Node.RuntimeMap)?.Deadlines.RemoveAll(d => d.Session == session);
+        // A removed node's line may be retired and unplaced: its deadline finds no pending and ends.
+        if (!pending.Node.Removed) RuntimeOf(pending.Node.RuntimeMap)?.Deadlines.RemoveAll(d => d.Session == session);
         if (notify && session.Role != null) await SendIdleAsync(session, interrupted: true);
     }
 
     /// <summary>A gather whose node or line went away under it (no leave seen) holds nothing: dropped before a new interaction.</summary>
     private void DropStalePending(GameSession session)
     {
-        if (_pending.TryGetValue(session, out var pending) && (pending.Node.Removed || RuntimeOf(pending.Node.RuntimeMap) is null or { Retired: true }))
+        // A gather on another map is stale too (the session cannot finish it there), and its line is not looked up.
+        if (_pending.TryGetValue(session, out var pending) && (pending.Node.Removed || pending.Node.RuntimeMap != session.RuntimeMap
+            || RuntimeOf(pending.Node.RuntimeMap) is null or { Retired: true }))
             _pending.Remove(session);
     }
 
