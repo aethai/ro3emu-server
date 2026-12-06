@@ -535,7 +535,8 @@ public sealed class LoopShardsTests
             Assert.NotEqual(shards.ShardOf(10100), shards.ShardOf(10200));
             shards.Reset();
             sink.Enters.Clear();
-            // A second of ticks: every viewer's slot comes once, and each loop swaps on its own map.
+            // A second of ticks: every viewer's slot comes once, and each loop swaps on its own map. The loop's own timer
+            // cannot step in between: the sink completes at once, so this invocation never yields.
             var ticker = world.AoiRebalancer;
             for (int tick = 1; tick <= 20; tick++) ticker.Tick(new GameTime(TimeSpan.FromMilliseconds(50 * tick), default));
         });

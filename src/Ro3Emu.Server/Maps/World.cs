@@ -635,7 +635,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     public async Task SetViewLimitAsync(GameSession viewer, ulong requested)
     {
         if (requested == 0) return;
-        TouchMap(viewer);
+        TouchIndexed(viewer);
         var hold = await HoldAsync(viewer);
         try
         {
@@ -694,7 +694,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
         var pass = _rebalance[shard.Shard];
         int slot = pass.Slot;
         pass.Slot = (slot + 1) % RebalanceSlots;
-        if (pass.Running != 0) return; // the previous slot is still sending; its viewers wait a second
+        if (Volatile.Read(ref pass.Running) != 0) return; // the previous slot is still sending; its viewers wait a second
         // With the split on, the world loop owns only players between maps (their views are rebuilt on the join).
         if (shard.IsWorld && loop.Shards?.Enabled == true) return;
         SortedDictionary<long, List<GameSession>>? candidates = null;
@@ -708,10 +708,12 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
                     viewers.Add(viewer);
                 }
         if (candidates == null) return;
-        pass.Running = candidates.Count;
+        // Counted inside the work: a pass the loop refuses (stopping) or that fails before it starts never holds the
+        // count, so it cannot stop this loop's rebalancing for good.
         foreach (var (scene, viewers) in candidates)
             loop.TrackRuntimeDetached(scene, "aoi rebalance", async () =>
             {
+                Interlocked.Increment(ref pass.Running);
                 try { await RebalanceSceneAsync(scene, viewers, _ => true); }
                 finally { Interlocked.Decrement(ref pass.Running); }
             });
@@ -818,6 +820,13 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     public void RemoveInstance(long instanceId)
     {
         TryRemoveInstance(instanceId);
+    }
+
+    /// <summary>Stage E1 accounting for work that changes nothing before the player is on a map: a loading player (on the
+    /// world loop) is not a touch, and its map is not placed.</summary>
+    private void TouchIndexed(GameSession session)
+    {
+        if (loop.Shards is { } shards && session.AoiIndexed is { } aoi) shards.TouchMap(aoi.WorldScene, "world");
     }
 
     /// <summary>Stage E1 accounting (LoopShards): work changed the map of this player.</summary>
