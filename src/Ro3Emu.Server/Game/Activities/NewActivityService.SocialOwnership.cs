@@ -39,29 +39,28 @@ public sealed partial class NewActivityService
         var saved = _roles.LoadNewActivities(roleId);
         var loaded = saved == null ? new DBNewActivityInfo() : DBNewActivityInfo.Parser.ParseFrom(saved);
         return loaded.ActivityInfo.TryGetValue(117, out var eve) && eve.CycleStartTime > 0
-            ? [EveKey(eve.CycleStartTime, EveSettlementNear(eve))] : [];
+            && EveSettlementNear(eve) ? [EveKey(eve.CycleStartTime)] : [];
     }
 
-    // The Season Eve global row is written only by its settlement (after the role's cycle ended) and by
-    // Eve adventure requests. Everything else reads it, so it holds the row shared; as an exclusive key on every
-    // activity operation it serialized all logins and activity requests of a cycle (S4: up to 3 s).
+    // The Season Eve global row is read and written only by its settlement (after the role's cycle ended) and by
+    // Eve adventure requests (117); no other activity path reads it, so they take no Eve key (as an exclusive key on
+    // every activity operation it serialized all logins and activity requests of a cycle, S4: up to 3 s; held shared
+    // it put a realm-wide key on every map loop's activity refresh, stage E1.5).
     // Every activity path settles an ended cycle before RefreshCalendar replaces its timestamps, and it reads the
-    // clock for that after admission and after awaits. So the key is exclusive from EveWriteLeadSeconds before the
-    // cycle end: an operation admitted with the shared key cannot reach a due settlement.
+    // clock for that after admission and after awaits. So the key is taken from EveWriteLeadSeconds before the
+    // cycle end: an operation admitted without it cannot reach a due settlement (the settlement checks it holds it).
     internal const long EveWriteLeadSeconds = 300;
     private bool EveSettlementNear(PlayerActivityInfo eve) => eve.CycleEndTime > 0 && Now >= eve.CycleEndTime - EveWriteLeadSeconds;
-    internal static ReservationKey EveKey(long cycle, bool writes) => writes
-        ? ReservationKey.Entity("activity_eve_global", $"117:{cycle}")
-        : ReservationKey.SharedEntity("activity_eve_global", $"117:{cycle}");
+    internal static ReservationKey EveKey(long cycle) => ReservationKey.Entity("activity_eve_global", $"117:{cycle}");
     private bool EveWrites(GameSession session, CommonActivityReq? request, bool? loadedEnded) =>
         request?.ActivityId == 117 || (loadedEnded ?? (session.Activities.NewActivities?.ActivityInfo.TryGetValue(117, out var eve) == true
             && EveSettlementNear(eve) && session.Activities.ActivityRuntime?.EveSettledCycleStart != eve.CycleStartTime));
-    /// <summary>The Eve key an activity operation of this session needs now; null without a saved cycle.</summary>
+    /// <summary>The Eve key an activity operation of this session needs now; null without a saved cycle or when it reads no Eve row.</summary>
     internal ReservationKey? EveKeyFor(GameSession session, CommonActivityReq? request = null, long? loadedCycle = null,
         bool? loadedEnded = null)
     {
         long cycle = loadedCycle ?? (session.Activities.NewActivities?.ActivityInfo.TryGetValue(117, out var eve) == true ? eve.CycleStartTime : 0);
-        return cycle > 0 ? EveKey(cycle, EveWrites(session, request, loadedEnded)) : null;
+        return cycle > 0 && EveWrites(session, request, loadedEnded) ? EveKey(cycle) : null;
     }
 
     internal async Task<LegacyOwnerScope> EnterLocalWithGateAsync(GameSession session, string origin,

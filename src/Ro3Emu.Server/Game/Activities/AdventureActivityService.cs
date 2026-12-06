@@ -71,7 +71,7 @@ public sealed partial class AdventureActivityService
     private static ActivityRuntimeState CloneRuntime(GameSession session) => NewActivityService.CloneRuntime(session);
     private Task SyncAsync(GameSession session) => _activities.SyncAsync(session);
     private void QueueRefresh(GameSession session) => _activities.QueueRefresh(session);
-    private static ReservationKey EveKey(long cycle, bool writes) => NewActivityService.EveKey(cycle, writes);
+    private static ReservationKey EveKey(long cycle) => NewActivityService.EveKey(cycle);
     private Task<LegacyOwnerScope> EnterLocalWithGateAsync(GameSession session, string origin,
         CommonActivityReq? request = null, long? loadedEveCycle = null, bool? loadedEveEnded = null) =>
         _activities.EnterLocalWithGateAsync(session, origin, request, loadedEveCycle, loadedEveEnded);
