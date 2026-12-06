@@ -654,7 +654,7 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
     private void CallIntoBattle(MonsterUnit caller, GameSession target)
     {
         int camp = caller.CampOverride ?? caller.Template.Camp;
-        foreach (var unit in _world.Map(caller.WorldScene).Near(caller.X, caller.Z, caller.Template.BattleCallRange).ToArray())
+        foreach (var unit in _world.UnitsNear(caller.WorldScene, caller.X, caller.Z, caller.Template.BattleCallRange).ToArray())
             if (unit is MonsterUnit ally && !ReferenceEquals(ally, caller) && !ally.Dead && ally.Hp > 0 && ally.Target == null
                 && ally.Template.AnswersBattleCall && ally.InstanceId == caller.InstanceId
                 && (ally.CampOverride ?? ally.Template.Camp) == camp

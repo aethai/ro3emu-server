@@ -100,7 +100,7 @@ public sealed partial class CombatEffectsService
         var row = action.Row;
         if (AimTextArea(s, action, center) is not { } aim) return null;
         if (NeedsItsTarget(aim, row)) return [];
-        var hit = _world.Map(s.WorldScene).Units.OfType<MonsterUnit>().Where(m => m != aim.Monster && m.Hp > 0 && CanHitMonster(s, m)
+        var hit = _world.UnitsIn(s.WorldScene).OfType<MonsterUnit>().Where(m => m != aim.Monster && m.Hp > 0 && CanHitMonster(s, m)
             && Relation(row, false, race: m.Template.Race) && InsideTextArea(aim, action.Origin, m.Pos));
         var others = aim.Area.Shuffled ? hit.OrderBy(_ => Rolls.Proc(10000)) : hit.OrderBy(m => Distance(aim.Around, m.Pos)).ThenBy(m => m.Uid);
         return [.. (aim.Monster != null ? others.Prepend(aim.Monster) : others).Take(Math.Max(1, aim.Area.Count))];
@@ -139,7 +139,7 @@ public sealed partial class CombatEffectsService
         {
             if (s.Dead || s.Role?.Id != action.OwnerId || s.WorldScene != action.WorldScene || target.Hp <= 0) return Task.CompletedTask;
             var row = explosion.Row;
-            var around = _world.Map(s.WorldScene).Units.OfType<MonsterUnit>()
+            var around = _world.UnitsIn(s.WorldScene).OfType<MonsterUnit>()
                 .Where(m => m.Hp > 0 && CanHitMonster(s, m) && Distance(target.Pos, m.Pos) <= explosion.Range.FirstOrDefault(300) / 100 + .1)
                 .OrderBy(m => m == target ? 0 : 1).ThenBy(m => Distance(target.Pos, m.Pos)).Take((int)Math.Max(1, explosion.TargetMax)).ToList();
             return BlastAsync();

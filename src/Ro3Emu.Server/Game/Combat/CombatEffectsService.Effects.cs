@@ -164,12 +164,11 @@ public sealed partial class CombatEffectsService
             ? (height <= 0 || MathF.Abs(m.Y - center.Y) <= height) && Distance(center, m.Pos) <= radius + 0.1f
             : dash is { } strip ? strip.Contains(action.Origin, action.Request.Face, m.Pos)
             : area.Contains(action.Origin, center, action.Request.Face, m.Pos);
-        var map = _world.Map(s.WorldScene);
         // Only the units near the area are tested (a field map holds ~1500 and every area hit tested them all); the
         // bound holds every shape InShape accepts, so the result is the same set in the same order.
         IEnumerable<WorldUnit> candidates = dash is { } bounded
-            ? map.Near(action.Origin.X, action.Origin.Z, bounded.Bound + MapInstance.CellSize)
-            : map.Near(center.X, center.Z, (radiusOverride ?? AreaBound(row)) + MapInstance.CellSize);
+            ? _world.UnitsNear(s.WorldScene, action.Origin.X, action.Origin.Z, bounded.Bound + MapInstance.CellSize)
+            : _world.UnitsNear(s.WorldScene, center.X, center.Z, (radiusOverride ?? AreaBound(row)) + MapInstance.CellSize);
         if (max <= 0) return []; // Take(max) read no candidate
         var hits = new AreaHits(race => Relation(row, false, race: race));
         foreach (var unit in candidates)
@@ -657,7 +656,7 @@ public sealed partial class CombatEffectsService
     /// <summary>Living monsters this caster may hit within a radius of a point, nearest first.</summary>
     internal List<MonsterUnit> MonstersNear(GameSession s, Vec3 center, float radius) =>
     [
-        .. _world.Map(s.WorldScene).Units.OfType<MonsterUnit>()
+        .. _world.UnitsIn(s.WorldScene).OfType<MonsterUnit>()
             .Where(m => m.Hp > 0 && CanHitMonster(s, m) && Distance(center, m.Pos) <= radius + 0.1f)
             .OrderBy(m => Distance(center, m.Pos)).ThenBy(m => m.Uid),
     ];
@@ -1079,7 +1078,7 @@ public sealed partial class CombatEffectsService
             if (Now < unit.NextTickMs) return;
             unit.NextTickMs = Now + unit.IntervalMs;
             if (unit.ProtectionDistanceType != 0 || unit.WavesLeft == 0) return;
-            if (unit.Trap && !_world.Map(unit.WorldScene).Near(unit.X, unit.Z, 1.5f).OfType<MonsterUnit>().Any(m => !m.Dead && Distance(m.Pos, unit.Pos) <= 1.5f)) return;
+            if (unit.Trap && !_world.UnitsNear(unit.WorldScene, unit.X, unit.Z, 1.5f).OfType<MonsterUnit>().Any(m => !m.Dead && Distance(m.Pos, unit.Pos) <= 1.5f)) return;
             if (unit.WavesLeft > 0) unit.WavesLeft--;
             await ApplyEffectsAsync(owner, unit.Cast, unit.Pos, unit);
             if (unit.Trap || unit.TouchesLeft == 0) await RemoveSkillObjectAsync(unit);
@@ -1113,7 +1112,7 @@ public sealed partial class CombatEffectsService
     {
         int distanceType = skill is { } row ? (int)GameData.Int(row, "_iDistanceType") : 1;
         if (skill is { } incoming && new SkillConfig(incoming).DmgType == 2) return false;
-        var field = _world.Map(target.WorldScene).Units.OfType<SkillObject>().FirstOrDefault(u => !u.Removing && u.ExpiresMs > Now
+        var field = _world.UnitsIn(target.WorldScene).OfType<SkillObject>().FirstOrDefault(u => !u.Removing && u.ExpiresMs > Now
             && u.ProtectionDistanceType == distanceType && u.Charges > 0 && Distance(u.Pos, target.Position) <= u.Radius
             && _world.PlayersIn(target.WorldScene).Where(p => !p.Dead && Distance(u.Pos, p.Position) <= u.Radius).OrderBy(p => Distance(u.Pos, p.Position))
                 .Take((int)Math.Max(1, new SkillConfig(u.Cast.Row).LogicData.FirstOrDefault(1))).Contains(target));

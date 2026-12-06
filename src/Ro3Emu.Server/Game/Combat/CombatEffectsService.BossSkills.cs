@@ -29,7 +29,7 @@ public sealed partial class CombatEffectsService
     }
 
     private bool BossCastCurrent(MonsterUnit boss, long serial) =>
-        !boss.Dead && boss.Hp > 0 && _world.Map(boss.WorldScene).Contains(boss) && !_buffs.UnitForbidden(boss, ForbiddenState.CastSkill)
+        !boss.Dead && boss.Hp > 0 && _world.Holds(boss) && !_buffs.UnitForbidden(boss, ForbiddenState.CastSkill)
             && boss.BossSkills is { } rt && rt.CastSerial == serial;
 
     /// <summary>
@@ -148,7 +148,7 @@ public sealed partial class CombatEffectsService
                 if (p.Role != null && !p.Dead && !p.SceneLoading && p.WorldScene == boss.WorldScene && !Airborne(p)
                     && InBossArea(skill, origin, center, face, p.Position.X, p.Position.Z, index)) victims.Add(p);
             if (boss.InstanceId != 0)
-                foreach (var unit in _world.Map(boss.WorldScene).Near(center.X, center.Z, reach + 0.5f))
+                foreach (var unit in _world.UnitsNear(boss.WorldScene, center.X, center.Z, reach + 0.5f))
                     if (unit is TowerPetUnit tp && !tp.Dead && tp.Hp > 0 && InBossArea(skill, origin, center, face, tp.X, tp.Z, index)) pets.Add(tp);
                     else if (unit is CompanionUnit c && !c.Dead && c.Hp > 0 && InBossArea(skill, origin, center, face, c.X, c.Z, index)) companions.Add(c);
             victims.Sort((a, b) => MonsterService.Distance(center.X, center.Z, a.Position.X, a.Position.Z)

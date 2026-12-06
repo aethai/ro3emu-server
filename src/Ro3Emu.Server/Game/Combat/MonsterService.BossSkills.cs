@@ -239,7 +239,7 @@ public sealed partial class MonsterService
     {
         MonsterUnit? best = null;
         float bestDistance = 40f;
-        foreach (var unit in _world.Map(s.WorldScene).Units)
+        foreach (var unit in _world.UnitsIn(s.WorldScene))
             if (unit is MonsterUnit m && !m.Dead && (anyMonster || m.Template.Skills != null) && Distance(m, s) is var d && d < bestDistance)
             {
                 best = m;

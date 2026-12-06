@@ -80,9 +80,8 @@ public sealed partial class CombatEffectsService
                 var stats = _character.Stats(s);
                 return new(sourceId, stats[AttributeId.Atk], stats[AttributeId.Matk], s.Progress.Level, 1, s);
             }
-        var units = _world.Map(worldScene).Units;
-        for (int i = 0; i < units.Count; i++)
-            if (units[i] is MonsterUnit m && m.Uid == sourceId)
+        foreach (var unit in _world.UnitsIn(worldScene))
+            if (unit is MonsterUnit m && m.Uid == sourceId)
                 return new(m.Uid, m.Template.Atk, m.Template.Matk, m.Template.Level, m.Template.Element, null);
         return null;
     }

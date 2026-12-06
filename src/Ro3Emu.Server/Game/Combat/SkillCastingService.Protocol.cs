@@ -539,7 +539,7 @@ public sealed partial class SkillCastingService
     public async Task BossCooldownSnapshotAsync(GameSession viewer, BossAllSkillShowCdReq request)
     {
         var response = new BossAllSkillShowCdRes { BossUId = request.BossUId };
-        var boss = _world.Map(viewer.WorldScene).Units.OfType<MonsterUnit>()
+        var boss = _world.UnitsIn(viewer.WorldScene).OfType<MonsterUnit>()
             .FirstOrDefault(m => m.Uid == request.BossUId && !m.Dead && m.Viewers.Contains(viewer));
         if (viewer.Role == null || boss == null || _data.Row("NPCConfig", boss.Template.NpcId) is not { } npc
             || GameData.Int(npc, "_iImportantSkill") != 1) response.Result = ErrorCodes.SkillTargetInvalid;

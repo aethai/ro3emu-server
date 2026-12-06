@@ -218,7 +218,7 @@ public sealed partial class FactionWorldService
         {
             foreach (var (id, actor) in _worldActivities.ToArray())
             {
-                if (!actor.Dead || _world.Map(actor.WorldScene).Contains(actor)
+                if (!actor.Dead || _world.Holds(actor)
                     || _data.Row("GVGLandActivityConfig", id) is not { } row) continue;
                 long respawn = Math.Max(1, GameData.Int(row, "_iRespawnCD") / 1000);
                 long ordinal = _worldActivityOrdinals.GetValueOrDefault(id);

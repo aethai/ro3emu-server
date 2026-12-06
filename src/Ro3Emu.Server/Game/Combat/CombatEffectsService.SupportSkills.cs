@@ -112,7 +112,7 @@ public sealed partial class CombatEffectsService
     {
         if (new SkillConfig(action.Row) is not { DescData: [_, var radius, var count, ..] }) return;
         var center = action.Request.TargetPos ?? s.Position;
-        foreach (var unit in _world.Map(s.WorldScene).Units.OfType<SkillObject>()
+        foreach (var unit in _world.UnitsIn(s.WorldScene).OfType<SkillObject>()
                      .Where(u => !u.Removing && Distance(u.Pos, center) <= ParseDesc(radius)).Take((int)ParseDesc(count)).ToArray())
             await RemoveSkillObjectAsync(unit);
     }
