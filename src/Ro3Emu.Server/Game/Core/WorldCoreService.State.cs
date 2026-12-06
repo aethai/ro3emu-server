@@ -12,9 +12,6 @@ public sealed partial class WorldCoreService
 
     private Dictionary<long, Dictionary<int, CommonPublicVar>> VariablesOn(long worldScene) => _sceneVariables.ForMap(worldScene);
 
-    /// <summary>The scene's variables go (an emptied room, a retired line, a closed map).</summary>
-    private void ForgetVariables(long worldScene) => VariablesOn(worldScene).Remove(worldScene);
-
     /// <summary>LC_SceneVariableManager consumes inner var_id and isDelete; never rely on an empty All packet to clear.</summary>
     public async Task SetSceneVariableAsync(long worldScene, CommonPublicVar value)
     {
@@ -118,7 +115,6 @@ public sealed partial class WorldCoreService
     {
         _admissions.Remove(s);
         _lines.Release(s);
-        if (s.InstanceId != 0 && _world.PlayersIn(s.WorldScene).Count == 0) ForgetVariables(s.WorldScene);
         // A failed load's recovery (SceneService.RequireReconnect) outlives the disconnect it forces: the relogin reads it.
         s.WorldState = new WorldSessionState { SceneRecoveryRequired = s.WorldState.SceneRecoveryRequired };
     }

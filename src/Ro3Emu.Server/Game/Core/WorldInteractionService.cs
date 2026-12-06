@@ -43,7 +43,9 @@ public sealed partial class WorldInteractionService
         this._worldData = worldData;
         scene.ValidateInteraction = ValidateInteraction;
         scene.ApplyInteraction = ApplyInteractionAsync;
-        scene.Leaving.Subscribe(LeaveAsync);
+        // Before the room is abandoned: the last member's leave can close (and unplace) its map, and the seat is freed on
+        // the map's loop.
+        scene.Leaving.Subscribe(LeaveAsync, order: SceneService.LeaveOrderInteraction);
         // MiniMap_ServerCellWidget refuses line changes while interacting (client lines 350-377).
         scene.LineSwitchChecks.Subscribe(s => _active.ContainsKey(s) ? ErrorCodes.NpcParameter : 0);
         world.PlayerEntered.Add(PlayerEnteredAsync);

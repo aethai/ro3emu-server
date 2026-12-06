@@ -302,12 +302,6 @@ public sealed partial class ChatService
     private static (string Group, long Runtime) HistoryKey(string group, GameSession session) =>
         (group, MapChannel(group) ? session.WorldScene : 0);
 
-    public Task RetireLineAsync(Maps.RuntimeMapKey map)
-    {
-        ForgetMap(map.WorldScene);
-        return Task.CompletedTask;
-    }
-
     /// <summary>A map's channel and its history go with the map (a retired line, a closed private room: a dungeon's map
     /// chat stayed for good before).</summary>
     public void ForgetMap(long worldScene)

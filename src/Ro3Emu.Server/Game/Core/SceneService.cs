@@ -37,6 +37,7 @@ public sealed partial class SceneService(
 
     public const int LeaveOrderCombat = -200;
     public const int LeaveOrderTowerPets = -100;
+    public const int LeaveOrderInteraction = -75;
     public const int LeaveOrderInstance = -50;
 
     /// <summary>Dungeon owners clean up on every exit and start combat only after the loaded-scene handshake.</summary>

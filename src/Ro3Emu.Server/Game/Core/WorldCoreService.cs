@@ -143,10 +143,10 @@ public sealed partial class WorldCoreService : IGameTicker
         _lines.HasPendingWork.Subscribe(monsters.HasPendingWork);
         _lines.HasPendingWork.Subscribe(_combat.HasPendingMapWork);
         _lines.Retiring.Subscribe(monsters.RetireRuntimeAsync);
-        _lines.Retiring.Subscribe(chat.RetireLineAsync);
+        // A map's chat and scene variables go when the map closes (a retired line, a closed private room), never earlier:
+        // a lookup by the map after it closed would place it on a loop again, and a room another member is still
+        // loading into keeps its variables.
         _world.MapRemoved.Subscribe(chat.ForgetMap);
-        _lines.Retiring.Subscribe(key => { ForgetVariables(key.WorldScene); return Task.CompletedTask; });
-        // A private room's map closes without a retire: its variables go with it (an emptied room clears them already).
         _world.MapRemoved.Subscribe(scene => { foreach (var scenes in _sceneVariables.All) scenes.Remove(scene); });
     }
 
@@ -281,7 +281,6 @@ public sealed partial class WorldCoreService : IGameTicker
     public async Task LeavingAsync(GameSession s)
     {
         _admissions.Remove(s);
-        if (s.InstanceId != 0 && _world.PlayersIn(s.WorldScene).Count <= 1) ForgetVariables(s.WorldScene);
         var state = s.WorldState;
         state.ResurrectionCastId = 0;
         if (state.Hatred.Count > 0)
