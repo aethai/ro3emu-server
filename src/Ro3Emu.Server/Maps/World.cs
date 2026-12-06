@@ -59,6 +59,8 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     internal LoopShards? Shards => loop.Shards;
     internal long NowMs => loop.NowMs;
     internal void TrackDetached(string name, Func<Task> work) => loop.TrackRuntimeDetached(name, work);
+    /// <summary>Awaited work on the loop of a map (GameLoop.OnMapAsync).</summary>
+    internal Task OnMapAsync(long worldScene, Func<Task> work) => loop.OnMapAsync(worldScene, work);
     /// <summary>Map units are the client's world coordinates (spawn 156,192 on a ~300-unit field).</summary>
     public const float ViewRadius = 60f;
     private const float LeaveRadius = ViewRadius + 8f;

@@ -130,14 +130,20 @@ public sealed class PublicLineManager(GameData data, World world)
             lock (_gate) candidates = [.. _lines.Values.Where(l => l.Map.Id > 1 && !l.Closing && Load(l) == 0)];
             foreach (var line in candidates)
             {
-                lock (_gate)
+                // The owners' state of the line (pending work, spawns, nodes, stalls) is read and retired on the loop of
+                // the line's map (stage E1.3); only the map's removal is the world's.
+                bool closing = false;
+                await world.OnMapAsync(line.Map.WorldScene, () =>
                 {
-                    if (Load(line) != 0 || HasPendingWork.Handlers.Any(p => p(line.Map))) continue;
-                    line.Closing = true;
-                }
+                    lock (_gate)
+                        if (!line.Closing && Load(line) == 0 && !HasPendingWork.Handlers.Any(p => p(line.Map)))
+                            closing = line.Closing = true;
+                    return Task.CompletedTask;
+                });
+                if (!closing) continue;
                 try
                 {
-                    await Retiring.InvokeAsync(line.Map);
+                    await world.OnMapAsync(line.Map.WorldScene, () => Retiring.InvokeAsync(line.Map));
                     if (!world.TryRemoveInstance(line.Map.WorldScene))
                     {
                         lock (_gate) line.Closing = false;
