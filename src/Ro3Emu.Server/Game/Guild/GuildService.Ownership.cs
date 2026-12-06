@@ -111,12 +111,12 @@ public sealed partial class GuildService
     // reservation covers; elsewhere it admits its own guild scope.
     public Task LoginAsync(GameSession s) => ownerRegistry.Current is { RuntimeOnly: false }
         ? LoginCoreAsync(s) : RunGuildAsync(s, [], [], () => LoginCoreAsync(s));
-    public Task OnlineChangedAsync(GameSession s, bool online) => RunGuildAsync(s, [], [], () => OnlineChangedCoreAsync(s, online));
+    public Task OnlineChangedAsync(GameSession s, bool online) => GuildPublication.Skips(this, s) ? Task.CompletedTask : RunGuildAsync(s, [], [], () => OnlineChangedCoreAsync(s, online));
     public Task ReconcileAsync() => RunGuildAsync(null, [], [], ReconcileCoreAsync, true);
     public Task RecommendAsync(GameSession s, GuildRecommendListReq req) => RunGuildAsync(s, [], [], () => RecommendCoreAsync(s, req));
     public Task HelperListAsync(GameSession s, GuildCreateHelperListReq req) => RunGuildAsync(s, [], [], () => HelperListCoreAsync(s, req));
     public Task DetailAsync(GameSession s, GuildDetailInfoReq req) => RunGuildAsync(s, [req.GuildId], [], () => DetailCoreAsync(s, req));
-    public Task SceneGuildIdAsync(GameSession s) => RunGuildAsync(s, [], [], () => SceneGuildIdCoreAsync(s));
+    public Task SceneGuildIdAsync(GameSession s) => GuildPublication.Skips(this, s) ? SceneGuildIdCoreAsync(s) : RunGuildAsync(s, [], [], () => SceneGuildIdCoreAsync(s));
     public Task SyncOnceAsync(GameSession s, SyncGuildDataOnceReq req) => RunGuildAsync(s, [], [], () => SyncOnceCoreAsync(s, req));
     public Task MemberIdsAsync(GameSession s, GuildMemberIDListReq req) => RunGuildAsync(s, [], [], () => MemberIdsCoreAsync(s, req));
     public Task LeagueMgrDataAsync(GameSession s, uint id) => RunGuildAsync(s, [], [], () => LeagueMgrDataCoreAsync(s, id));
