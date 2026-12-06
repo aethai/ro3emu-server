@@ -132,8 +132,15 @@ public sealed partial class MvpService : IShardTicker
         public readonly Dictionary<MonsterUnit, (long RoleId, long Damage, long PreviousFirst, bool NewStat)> UnpublishedLethalHits = [];
         public readonly Dictionary<MonsterUnit, UnknownKill> UnknownKills = [];
         public readonly List<State> Pass = [];
+        /// <summary>Time since the loop's last one-second check (kept per loop: each loop runs its own).</summary>
+        public TimeSpan SinceCheck;
 
-        public IEnumerable<State> States => Field.Concat(Lines.Values.SelectMany(v => v.Values));
+        /// <summary>The loop's states, field MVPs first, without an iterator per call.</summary>
+        public void CopyStatesTo(List<State> into)
+        {
+            into.AddRange(Field);
+            if (Lines.Count > 0) foreach (var line in Lines.Values) into.AddRange(line.Values);
+        }
     }
 
     private readonly ShardLocal<LoopMvps> _loops;
@@ -144,7 +151,6 @@ public sealed partial class MvpService : IShardTicker
     internal Func<string, Task>? AfterSettlementCommitForTest { get; set; }
     internal Func<string, Task>? BeforeRetainedPublicationForTest { get; set; }
 
-    private TimeSpan _sinceCheck;
     private readonly RoleObligations<MvpObligationRow> _awardObligations;
 
     public MvpService(GameData data, AccountStore accounts, MonsterService monsters, WorldData worldData, CharacterService character,
@@ -352,15 +358,9 @@ public sealed partial class MvpService : IShardTicker
 
     public TimeSpan Interval => TimeSpan.Zero;
 
-    // Set once per tick of the loop, not per map loop: every loop's one-second check falls on the same tick.
-    private bool _checkDue;
-
     public void Tick(GameTime time)
     {
         States(); // the field MVPs are filed on the loops of their maps when first loaded
-        _sinceCheck += time.Delta;
-        _checkDue = _sinceCheck >= TimeSpan.FromSeconds(1);
-        if (_checkDue) _sinceCheck = TimeSpan.Zero;
         _loop.TickShards(this, time);
     }
 
@@ -369,16 +369,22 @@ public sealed partial class MvpService : IShardTicker
     public void Tick(GameTime time, ShardView shard)
     {
         var mvps = _loops[shard.Shard];
+        mvps.SinceCheck += time.Delta;
+        bool check = mvps.SinceCheck >= TimeSpan.FromSeconds(1);
+        if (check) mvps.SinceCheck = TimeSpan.Zero;
         var pass = mvps.Pass;
         pass.Clear();
-        pass.AddRange(mvps.States);
-        RunDeadlines(pass, time.Now);
-        if (_checkDue)
+        mvps.CopyStatesTo(pass);
+        try
         {
-            ResumeSettlingKills(mvps);
-            CheckStates(pass, _loop.NowMs);
+            RunDeadlines(pass, time.Now);
+            if (check)
+            {
+                ResumeSettlingKills(mvps);
+                CheckStates(pass, _loop.NowMs);
+            }
         }
-        pass.Clear();
+        finally { pass.Clear(); }
     }
 
     private void RunDeadlines(List<State> states, TimeSpan now)
@@ -426,7 +432,7 @@ public sealed partial class MvpService : IShardTicker
                 if (!st.Noticed && now >= respawn - NoticeBeforeMs)
                 {
                     st.Noticed = true;
-                    foreach (var p in _sessions.All().Where(p => p.Role != null && p.WorldScene == st.Runtime.WorldScene))
+                    foreach (var p in _world.PlayersIn(st.Runtime.WorldScene).Where(p => p.Role != null))
                         _loop.PostOwned(p, () => p.SendGameAsync(PreNotice, new MVPP2SNotice { CfgId = st.Def.CfgId, SceneId = st.Def.MapId }), "MVP notice");
                 }
                 // The event source may be durable while reward settlement has restored an unpublished
@@ -515,11 +521,20 @@ public sealed partial class MvpService : IShardTicker
     /// </summary>
     private void OnHealed(GameSession healer, GameSession recipient, long actual)
     {
-        if (actual <= 0 || healer.Role is not { } role || recipient.Role == null || recipient.WorldScene != healer.WorldScene) return;
-        foreach (var st in LoopOf(healer.WorldScene).States)
+        // Field MVPs live on public lines only: a heal anywhere else looks nothing up.
+        if (actual <= 0 || healer.Role is not { } role || recipient.Role == null || recipient.WorldScene != healer.WorldScene
+            || healer.RuntimeMap.Kind != RuntimeMapKind.PublicLine) return;
+        var mvps = LoopOf(healer.WorldScene);
+        foreach (var st in mvps.Field) Credit(st);
+        if (mvps.Lines.TryGetValue(healer.RuntimeMap, out var line))
+            foreach (var st in line.Values) Credit(st);
+
+        void Credit(State st)
+        {
             if (!st.Retired && st.Unit is { Dead: false, Hp: > 0 } boss && boss.WorldScene == healer.WorldScene
                 && boss.ThreatTable.ContainsKey(recipient) && !Settling(boss))
                 StatOf(st, role.Id).Cure += actual;
+        }
     }
 
     private void RollbackUnpublishedLethal(MonsterUnit m)
@@ -684,7 +699,7 @@ public sealed partial class MvpService : IShardTicker
             }
             if (!prepared.DeadNoticeSent)
             {
-                await RoleFanout.EachAsync(_sessions.All().Where(p => p.Role != null && p.WorldScene == st.Runtime.WorldScene),
+                await RoleFanout.EachAsync(_world.PlayersIn(st.Runtime.WorldScene).Where(p => p.Role != null),
                     p => p.SendGameAsync(DeadNotify, new MVPDeadNotify { CfgId = st.Def.CfgId }));
                 prepared.DeadNoticeSent = true;
             }
@@ -990,8 +1005,12 @@ public sealed partial class MvpService : IShardTicker
     private State? Owner(MonsterUnit m)
     {
         if (!m.SpecialsOwnedByMvp) return null;
-        foreach (var st in LoopOf(m.WorldScene).States)
+        var mvps = LoopOf(m.WorldScene);
+        foreach (var st in mvps.Field)
             if (!st.Retired && st.Unit == m) return st;
+        if (mvps.Lines.TryGetValue(m.RuntimeMap, out var line))
+            foreach (var st in line.Values)
+                if (!st.Retired && st.Unit == m) return st;
         return null;
     }
 
@@ -1026,7 +1045,7 @@ public sealed partial class MvpService : IShardTicker
     {
         var ntf = new SystemBoardCastMsgNtf { Source = MsgSource.System, ChatId = chatId };
         for (int i = 0; i < args.Length; i++) ntf.ParamList[i + 1] = new ChatParameter { Params = { args[i] }, Type = ChatParamType.ChatParamString };
-        await RoleFanout.EachAsync(_sessions.All().Where(p => p.Role != null && p.WorldScene == runtime.WorldScene),
+        await RoleFanout.EachAsync(_world.PlayersIn(runtime.WorldScene).Where(p => p.Role != null),
             p => p.SendGameAsync(SystemBroadcast, ntf));
     }
 
