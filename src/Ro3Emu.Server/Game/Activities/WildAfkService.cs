@@ -85,6 +85,7 @@ public sealed partial class WildAfkService : IShardTicker
         this._daily = daily;
         this._world = world;
         this._loop = loop;
+        _mvpTargets = new(loop, () => new());
         scene.Leaving.Subscribe(s => SuspendAsync(s));
         scene.Loaded.Subscribe(s => ReconcileAsync(s));
         combat.PlayerDied.Subscribe(s => SuspendAsync(s));
@@ -146,22 +147,29 @@ public sealed partial class WildAfkService : IShardTicker
     // collected once per map per tick instead: a target taken within the same 50 ms tick counts from the next one.
     internal bool MvpAggro(GameSession s) => MvpTargets(s.WorldScene).Contains(s);
 
-    // Cleared when the tick moves on, so a set never keeps a session (or a map nobody visits) past its tick.
-    private readonly Dictionary<long, HashSet<GameSession>> _mvpTargets = [];
-    private readonly HashSet<GameSession> _noMvpTargets = [];
-    private long _mvpTargetsTick = -1;
-
-    private HashSet<GameSession> MvpTargets(long scene)
+    // Cleared when the tick moves on, so a set never keeps a session (or a map nobody visits) past its tick. Kept by the
+    // loop of each map (stage E1.3): a loop walks only its own maps' units.
+    private sealed class MvpTargetCache
     {
+        public readonly Dictionary<long, IReadOnlySet<GameSession>> Scenes = [];
+        public long Tick = -1;
+    }
+
+    private readonly ShardLocal<MvpTargetCache> _mvpTargets;
+    private static readonly IReadOnlySet<GameSession> NoMvpTargets = System.Collections.Frozen.FrozenSet<GameSession>.Empty;
+
+    private IReadOnlySet<GameSession> MvpTargets(long scene)
+    {
+        var cache = _mvpTargets.ForMap(scene);
         long tick = _loop.TickSerial;
-        if (tick != _mvpTargetsTick) { _mvpTargets.Clear(); _mvpTargetsTick = tick; }
-        if (_mvpTargets.TryGetValue(scene, out var known)) return known;
+        if (tick != cache.Tick) { cache.Scenes.Clear(); cache.Tick = tick; }
+        if (cache.Scenes.TryGetValue(scene, out var known)) return known;
         HashSet<GameSession>? targets = null;
         foreach (var unit in _world.UnitsIn(scene))
             if (unit is MonsterUnit { Dead: false, Returning: false, Target: GameSession target } m && m.WorldScene == scene
                 && IsMvp(m.Template.NpcId))
                 (targets ??= []).Add(target);
-        return _mvpTargets[scene] = targets ?? _noMvpTargets;
+        return cache.Scenes[scene] = targets ?? NoMvpTargets;
     }
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> _mvpNpcs = new();

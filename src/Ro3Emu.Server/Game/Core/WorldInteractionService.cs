@@ -23,17 +23,21 @@ public sealed partial class WorldInteractionService
         public static Anchor Of(WorldNpc npc) => new(npc.Uid, npc.SceneEntry, npc.NpcId);
     }
 
-    private sealed record Active(Anchor Npc, int InteractionId, int StatusId, int StatusType, int SeatIndex, bool Scripted = false, long Token = 0);
+    /// <param name="WorldScene">The map the seat is on: its seat is freed there even after the player moved on.</param>
+    private sealed record Active(Anchor Npc, int InteractionId, int StatusId, int StatusType, int SeatIndex, bool Scripted = false, long Token = 0,
+        long WorldScene = 0);
     private long _seatToken;
     private static readonly SessionSlot<Active> ActiveSlot = new(clearOnRoleReset: false);
     private readonly SessionMap<Active> _active = new(ActiveSlot);
-    private readonly Dictionary<(long Scene, long Npc, int Seat), GameSession> _seats = [];
+    /// <summary>Who sits where, by the loop of the seat's map (stage E1.3).</summary>
+    private readonly ShardLocal<Dictionary<(long Scene, long Npc, int Seat), GameSession>> _seats;
     private readonly GameData _data;
     private readonly World _world;
     private readonly WorldData _worldData;
 
-    public WorldInteractionService(GameData data, World world, WorldData worldData, SceneService scene)
+    public WorldInteractionService(GameData data, World world, WorldData worldData, SceneService scene, GameLoop loop)
     {
+        _seats = new(loop, () => []);
         this._data = data;
         this._world = world;
         this._worldData = worldData;
@@ -56,10 +60,16 @@ public sealed partial class WorldInteractionService
         return dx * dx + dz * dz <= 36;
     }
     // A scripted ride's actor lives as long as the dungeon room: leaving the scene ends the state (SceneService.Leaving).
-    private bool StillHere(GameSession s, Active a) => InWorld(s) && a.Npc.SceneEntry == s.SceneEntry
+    private bool StillHere(GameSession s, Active a) => InWorld(s) && a.Npc.SceneEntry == s.SceneEntry && a.WorldScene == s.WorldScene
         && (a.Scripted || _worldData.Npc(a.Npc.Uid) is { } npc && npc.NpcId == a.Npc.NpcId);
-    private bool SeatFree(GameSession s, long npcUid, int seat) =>
-        !_seats.TryGetValue((s.WorldScene, npcUid, seat), out var owner) || owner == s;
+    private bool SeatFree(GameSession s, long worldScene, long npcUid, int seat) =>
+        !SeatsOf(worldScene).TryGetValue((worldScene, npcUid, seat), out var owner) || owner == s;
+
+    private Dictionary<(long Scene, long Npc, int Seat), GameSession> SeatsOf(long worldScene) => _seats.ForMap(worldScene);
+
+    private void Sit(GameSession s, Active state) => SeatsOf(state.WorldScene)[(state.WorldScene, state.Npc.Uid, state.SeatIndex)] = s;
+
+    private void Stand(Active state) => SeatsOf(state.WorldScene).Remove((state.WorldScene, state.Npc.Uid, state.SeatIndex));
 
     /// <summary>Called before 32700 success is echoed. Unknown predicates are closed, not assumed true.</summary>
     public int ValidateInteraction(GameSession s, WorldNpc npc, NpcInteractionReq req)
@@ -83,7 +93,7 @@ public sealed partial class WorldInteractionService
         int seat = Id(interaction, "_iStatusLocation") - 1;
         int[] configuredSeats = Numbers(vehicle, "_kSeats");
         return seat >= 0 && seat < configuredSeats.Length && _data.Row("VehicleSeatConfig", configuredSeats[seat]) != null
-            && SeatFree(s, npc.Uid, seat) ? 0 : ErrorCodes.NpcParameter;
+            && SeatFree(s, s.WorldScene, npc.Uid, seat) ? 0 : ErrorCodes.NpcParameter;
     }
 
     // (inferred) Only the directly evidenced status/seat predicates are evaluated here. GVG permission,
@@ -104,7 +114,7 @@ public sealed partial class WorldInteractionService
         bool yes = type switch
         {
             12001 => _active.TryGetValue(s, out var state) && state.StatusType == arg,
-            12002 or 12003 => SeatFree(s, npc.Uid, seat >= 0 ? seat : arg),
+            12002 or 12003 => SeatFree(s, s.WorldScene, npc.Uid, seat >= 0 ? seat : arg),
             _ => false,
         };
         bool inverse = row.TryGetProperty("m_bInverse", out var inv) && inv.ValueKind == JsonValueKind.True;
@@ -122,10 +132,12 @@ public sealed partial class WorldInteractionService
         int statusId = Id(interaction, "_iStatusID");
         if (statusId == 0 || _data.Row("GameplayStatusConfig", statusId) is not { } status) return;
         int type = Id(status, "_iStatusType"), seat = type == 3 ? Id(interaction, "_iStatusLocation") - 1 : -1;
-        _active[s] = new Active(Anchor.Of(npc), req.InteractionId, statusId, type, seat);
-        if (seat >= 0) _seats[(s.WorldScene, npc.Uid, seat)] = s;
-        await NotifyAsync(s, _active[s], false);
-        if (seat >= 0) await Send3CAsync(s, _active[s]);
+        var active = new Active(Anchor.Of(npc), req.InteractionId, statusId, type, seat, WorldScene: s.WorldScene);
+        _active[s] = active;
+        if (seat >= 0) Sit(s, active);
+        await NotifyAsync(s, active, false);
+        // A leave during the notice ended the state: no seat to show.
+        if (seat >= 0 && _active.TryGetValue(s, out var now) && ReferenceEquals(now, active)) await Send3CAsync(s, active);
     }
 
     private static InteractInfo Info(Active state) => new()
@@ -146,7 +158,7 @@ public sealed partial class WorldInteractionService
     private async Task ExitAsync(GameSession s, bool interrupt)
     {
         if (!_active.Remove(s, out var state)) return;
-        if (state.SeatIndex >= 0) _seats.Remove((s.WorldScene, state.Npc.Uid, state.SeatIndex));
+        if (state.SeatIndex >= 0) Stand(state);
         if (s.Role == null || s.SceneLoading) return;
         var message = new InteractChangeNtf
         {
@@ -162,8 +174,7 @@ public sealed partial class WorldInteractionService
     /// <summary>Disconnect and account-mode cleanup when SceneService.Leaving is not invoked.</summary>
     public Task DisconnectAsync(GameSession s)
     {
-        if (_active.Remove(s, out var state) && state.SeatIndex >= 0)
-            _seats.Remove((s.WorldScene, state.Npc.Uid, state.SeatIndex));
+        if (_active.Remove(s, out var state) && state.SeatIndex >= 0) Stand(state);
         return Task.CompletedTask;
     }
     private async Task PlayerEnteredAsync(GameSession viewer, GameSession subject)
@@ -215,21 +226,23 @@ public sealed partial class WorldInteractionService
     public async Task ChangeSeatAsync(GameSession s, ChangeVehicleSeatReq req)
     {
         int code = ErrorCodes.NpcParameter;
+        Active? moved = null;
         if (_active.TryGetValue(s, out var state) && state.StatusType == 3 && StillHere(s, state))
         {
             int[] configured = VehicleSeats(state);
             if (req.SeatIdx >= 0 && req.SeatIdx < configured.Length && req.SeatIdx != state.SeatIndex
                 && _data.Row("VehicleSeatConfig", configured[req.SeatIdx]) != null
-                && SeatFree(s, state.Npc.Uid, req.SeatIdx))
+                && SeatFree(s, state.WorldScene, state.Npc.Uid, req.SeatIdx))
             {
-                _seats.Remove((s.WorldScene, state.Npc.Uid, state.SeatIndex));
-                _seats[(s.WorldScene, state.Npc.Uid, req.SeatIdx)] = s;
-                _active[s] = state with { SeatIndex = req.SeatIdx };
+                Stand(state);
+                moved = state with { SeatIndex = req.SeatIdx };
+                _active[s] = moved;
+                Sit(s, moved);
                 code = 0;
             }
         }
         await s.SendGameAsync(SeatChange, new ChangeVehicleSeatRes { SeatIdx = req.SeatIdx, Result = code });
-        if (code == 0) await Send3CAsync(s, _active[s]);
+        if (moved != null && _active.TryGetValue(s, out var now) && ReferenceEquals(now, moved)) await Send3CAsync(s, moved);
     }
 
     /// <summary>31074: vehicle facing is only accepted from the occupied driver seat.</summary>
@@ -256,11 +269,12 @@ public sealed partial class WorldInteractionService
         if (!InWorld(s) || _active.ContainsKey(s) || !IsRide(interactionId)
             || NPCInteractConfig.Get(_data, interactionId) is not { } interaction) return 0;
         int statusId = (int)interaction.StatusId, seat = (int)interaction.StatusLocation - 1;
-        var state = new Active(new Anchor(actorUid, s.SceneEntry, npcId), interactionId, statusId, 3, seat, Scripted: true, Token: ++_seatToken);
+        var state = new Active(new Anchor(actorUid, s.SceneEntry, npcId), interactionId, statusId, 3, seat, Scripted: true, Token: ++_seatToken,
+            WorldScene: s.WorldScene);
         int[] seats = VehicleSeats(state);
-        if (seat < 0 || seat >= seats.Length || _data.Row("VehicleSeatConfig", seats[seat]) == null || !SeatFree(s, actorUid, seat)) return 0;
+        if (seat < 0 || seat >= seats.Length || _data.Row("VehicleSeatConfig", seats[seat]) == null || !SeatFree(s, s.WorldScene, actorUid, seat)) return 0;
         _active[s] = state;
-        _seats[(s.WorldScene, actorUid, seat)] = s;
+        Sit(s, state);
         // The carry first, so LC_GamePlayStatusMgr.EnterVehicle finds the passenger component (as VehicleSeats.BoardAsync).
         await SceneActorCarryAsync(s, state, seated: true);
         await NotifyAsync(s, state, false);
@@ -278,7 +292,7 @@ public sealed partial class WorldInteractionService
         if (!InWorld(s) || _active.ContainsKey(s) || NPCInteractConfig.Get(_data, interactionId) is not { StatusId: > 0 } interaction
             || GameplayStatusConfig.Get(_data, interaction.StatusId) is not { StatusType: CannonStatusType }) return 0;
         var state = new Active(new Anchor(cannonUid, s.SceneEntry, npcId), interactionId, (int)interaction.StatusId, CannonStatusType, -1,
-            Scripted: true, Token: ++_seatToken);
+            Scripted: true, Token: ++_seatToken, WorldScene: s.WorldScene);
         _active[s] = state;
         await NotifyAsync(s, state, false);
         return state.Token;

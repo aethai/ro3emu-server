@@ -81,6 +81,9 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     public List<Func<GameSession, GameSession, Task>> PlayerEntered { get; } = [];
     /// <summary>Presentation owners release per-unit state after any removal path, including instance cleanup.</summary>
     public List<Func<WorldUnit, Task>> UnitRemoved { get; } = [];
+    /// <summary>A runtime map left the world (a closed instance, a retired line), before its loop placement is dropped:
+    /// state a service keeps per map on the map's loop goes now, without placing the map again.</summary>
+    public SyncHook<long> MapRemoved { get; } = new("World.MapRemoved");
 
     private async Task AfterUnitEnteredAsync(GameSession viewer, WorldUnit unit)
     {
@@ -780,10 +783,15 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
             _maps.Remove(instanceId);
             loop.Remove(map);
         }
-        loop.Shards?.Unplace(instanceId);
-        _scenes.Remove(instanceId);
-        _grids.Remove(instanceId);
-        ForgetDispatch(instanceId);
+        try { MapRemoved.Invoke(instanceId); }
+        finally
+        {
+            // A failing listener must not leave the map half removed (its ticker is gone already).
+            loop.Shards?.Unplace(instanceId);
+            _scenes.Remove(instanceId);
+            _grids.Remove(instanceId);
+            ForgetDispatch(instanceId);
+        }
         return true;
     }
 

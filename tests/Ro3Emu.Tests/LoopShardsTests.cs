@@ -479,6 +479,44 @@ public sealed class LoopShardsTests
         Assert.DoesNotContain(origins, o => o.StartsWith("map-local", StringComparison.Ordinal) || o.Contains("MVP", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task AClosedMapTakesItsSceneEffectsWithIt()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o => o.Loops.MapLoops = 2);
+        var effects = server.Service<WorldEffectsService>();
+        var world = server.Service<World>();
+        const long room = 9_000_001; // a private room's map, empty
+        var field = new Romsg.ForceFieldInfo
+        {
+            Uuid = 17,
+            CustomField = new Romsg.CustomForceField
+            {
+                FieldType = Romsg.ForceFieldType.Direction, ForceDir = 90, ForceSpeed = 3,
+                ForceRangeInfo = new Romsg.ShapeRange
+                {
+                    Type = Romsg.RangeType.Circle, CircleRange = new Romsg.CircleShape { Center = new Romsg.Vec3(), Radius = 5 },
+                },
+            },
+        };
+        var shards = server.Service<LoopShards>();
+        var life = TimeSpan.FromMilliseconds(200);
+        bool expired = false;
+        await server.OnLoopAsync(async () =>
+        {
+            Assert.True(await effects.PutForceFieldAsync(room, field, life));
+            Assert.False(await effects.PutForceFieldAsync(room, field, life)); // the id is taken on that map
+            Assert.True(world.TryRemoveInstance(room));
+            Assert.False(shards.Placed(room));
+            Assert.True(await effects.PutForceFieldAsync(room, field, life)); // gone with the map (it stayed before)
+            Assert.True(world.TryRemoveInstance(room));
+            // A mark queued after both expiries, with a longer delay: it runs once they have.
+            server.Loop.ScheduleRuntime(life * 2, () => { expired = true; return Task.CompletedTask; });
+        });
+        // Both fields' expiries fire after their map closed: neither places it again.
+        await server.UntilAsync(() => expired, "the expiries ran");
+        Assert.False(await server.OnLoopAsync(() => Task.FromResult(shards.Placed(room))));
+    }
+
     /// <summary>A town on another loop than <paramref name="scene"/>'s.</summary>
     private static long OtherLoopsMap(LoopShards shards, long scene)
     {
