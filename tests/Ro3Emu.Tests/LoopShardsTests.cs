@@ -796,6 +796,7 @@ public sealed class LoopShardsTests
         }));
         Assert.Equal(map, fannedOn);
         Assert.Equal(LoopShards.World, plainOn);
+        Assert.True(Snapshot(shards).GetProperty("touches").GetInt64() > 0); // the message was counted
         var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
         Assert.DoesNotContain(origins, o => o.StartsWith("send W->M", StringComparison.Ordinal));
     }
