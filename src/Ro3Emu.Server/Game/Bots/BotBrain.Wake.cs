@@ -27,7 +27,7 @@ internal sealed partial class BotBrain
             var claimed = new HashSet<MonsterUnit>();
             foreach (var bot in director.Online.ToArray())
             {
-                if (!OnMap(bot, worldScene) || bot.GetOrCreateSlot(Mind) is not { State: BotMind.Phase.Asleep } mind) continue;
+                if (!OnMap(bot, worldScene) || bot.GetSlot(Mind) is not { State: BotMind.Phase.Asleep } mind) continue;
                 mind.Anchor ??= bot.Position.Clone();
                 var plan = new BotMind { Anchor = mind.Anchor, NextBreak = mind.NextBreak };
                 if (!bot.Dead && Stage(bot, plan, claimed) is { } move) plans.Add((move, plan));

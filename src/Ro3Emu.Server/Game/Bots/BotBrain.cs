@@ -77,7 +77,8 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
     /// <summary>
     /// One loop's turn over the bots it owns. Each bot decides in its own phase of <see cref="Phases"/> ticks, kept on its
     /// mind (<see cref="SessionPhases"/>), so a bot moving to another loop neither skips nor doubles a turn. A pass over
-    /// the loop's budget stops; the bots it did not reach are still due and go first on the next tick.
+    /// the loop's budget stops where it got to; the next tick starts there, so the bots it did not reach are still due
+    /// and go first (under a lasting overload no bot is left out for good).
     /// </summary>
     public void Tick(GameTime time, ShardView shard)
     {
@@ -87,14 +88,18 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
         if (_turn % FightPhases == 0) FightPass(pass, shard.Shard, time.Now);
         long slot = SessionPhases.SlotOf(time.Now), started = Stopwatch.GetTimestamp();
         var sessions = shard.Sessions;
-        for (int i = 0; i < sessions.Count; i++)
+        int count = sessions.Count, start = count == 0 ? 0 : pass.Resume % count;
+        for (int step = 0; step < count; step++)
         {
             // A bot without a mind is still logging in (Joined gives it one).
+            int i = (start + step) % count;
             var bot = sessions[i];
             if (!bot.IsBot || bot.Role is not { } role || bot.SceneLoading || bot.GetSlot(Mind) is not { } mind) continue;
             if (!SessionPhases.Due(role.Id, Phases, slot, ref mind.DecidedSlot)) continue;
             Decide(bot, mind, time.Now);
-            if (Stopwatch.GetElapsedTime(started).TotalMilliseconds > TickBudgetMs) break;
+            if (Stopwatch.GetElapsedTime(started).TotalMilliseconds <= TickBudgetMs) continue;
+            pass.Resume = i + 1;
+            break;
         }
     }
 
@@ -269,10 +274,13 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
     private static bool Same(Vec3 a, Vec3 b) => MathF.Abs(a.X - b.X) < 0.01f && MathF.Abs(a.Z - b.Z) < 0.01f;
 
     /// <summary>
-    /// What one loop keeps for its bots: its fighters, scratch lists, and the awake state of the maps it runs. Loop-owned.
+    /// What one loop keeps for its bots: where a budget cut stopped, its fighters, scratch lists, and the awake state of the
+    /// maps it runs. Loop-owned.
     /// </summary>
     private sealed class Pass
     {
+        /// <summary>Where the next tick's walk over the loop's sessions starts: after the last bot a budget cut reached.</summary>
+        internal int Resume;
         internal readonly HashSet<GameSession> Fighters = [];
         internal readonly List<GameSession> FightList = [];
         internal readonly List<WorldUnit> Near = [];
