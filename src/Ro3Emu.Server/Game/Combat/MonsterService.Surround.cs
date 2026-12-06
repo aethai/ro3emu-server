@@ -82,15 +82,16 @@ public sealed partial class MonsterService
 
     private int ClaimSlot(MonsterUnit m, SurroundRing ring)
     {
-        var table = _surround.ForMap(m.WorldScene);
-        if (table.Rings.TryGetValue(m, out var held) && held == ring) return table.Slots[ring][m];
-        Release(table, m);
+        int shard = _loop.Shards?.OwnerOfMap(m.WorldScene, "map-local") ?? LoopShards.World;
+        var table = _surround[shard];
+        if (m.SurroundShard == shard && table.Rings.TryGetValue(m, out var held) && held == ring) return table.Slots[ring][m];
+        ReleaseSurroundSlot(m);
         if (!table.Slots.TryGetValue(ring, out var taken)) table.Slots[ring] = taken = [];
         var at = ring.Target.Position;
         int slot = NearestSlot(ring.Slots, MathF.Atan2(m.Z - at.Z, m.X - at.X), taken);
         taken[m] = slot;
         table.Rings[m] = ring;
-        m.HoldsSurroundSlot = true;
+        m.SurroundShard = shard;
         return slot;
     }
 
@@ -111,12 +112,12 @@ public sealed partial class MonsterService
 
     private void ReleaseSurroundSlot(MonsterUnit m)
     {
-        if (m.HoldsSurroundSlot) Release(_surround.ForMap(m.WorldScene), m);
+        if (m.SurroundShard >= 0) Release(_surround[m.SurroundShard], m);
     }
 
     private static void Release(SurroundTable table, MonsterUnit m)
     {
-        m.HoldsSurroundSlot = false;
+        m.SurroundShard = -1;
         if (!table.Rings.Remove(m, out var ring)) return;
         if (table.Slots.TryGetValue(ring, out var taken) && taken.Remove(m) && taken.Count == 0)
             table.Slots.Remove(ring);

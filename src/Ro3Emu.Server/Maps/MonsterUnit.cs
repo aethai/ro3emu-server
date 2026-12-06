@@ -64,9 +64,9 @@ public class MonsterUnit : WorldUnit
     public Dictionary<Game.GameSession, ThreatRecord> ThreatTable { get; } = [];
     /// <summary>The sessions whose auto-attack (GameSession.Attack) targets it, kept by that property's setter.</summary>
     internal HashSet<Game.GameSession> Attackers { get; } = [];
-    /// <summary>It holds a slot around its target (MonsterService.Surround): its release looks up the map's table only
-    /// then, so a monster without one never touches the loop's state.</summary>
-    internal bool HoldsSurroundSlot { get; set; }
+    /// <summary>The loop whose surround table holds its slot (MonsterService.Surround), -1 for none: the release goes to
+    /// that table without looking the map up (a closed room's map must not be placed again).</summary>
+    internal int SurroundShard { get; set; } = -1;
     /// <summary>Its kind's stats; GmSetEntityAttr swaps in a changed copy for this one unit.</summary>
     public required MonsterTemplate Template { get; set; }
     /// <summary>Instance-specific final outgoing damage rate; 10000 leaves field and dungeon monsters unchanged.</summary>

@@ -597,7 +597,9 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
         }
         m.NextChaseMs = 0;
         await _world.ToUnitViewersAsync(m, CombatService.AoiAttrChange, SpeedChange(m, now));
-        if (m.Returning && m.Target == null) WalkTo(m, _world.Map(m.WorldScene), m.Home.X, m.Home.Z, 2f);
+        // After the sends: a monster removed meanwhile (its room perhaps closed) walks nowhere.
+        if (!m.Dead && !m.Removed && m.Returning && m.Target == null && _world.TryMap(m.WorldScene) is { } map)
+            WalkTo(m, map, m.Home.X, m.Home.Z, 2f);
     }
 
     private static AOIAttrChange SpeedChange(MonsterUnit m, long now) => new()

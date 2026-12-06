@@ -200,14 +200,15 @@ internal sealed partial class BotBrain
     private MonsterUnit? FreeMonster(GameSession bot, BotMind mind, HashSet<MonsterUnit> claimed)
     {
         Here.Near.Clear();
-        services.Aoi.Map(bot.WorldScene).CollectNear(mind.Anchor!.X, mind.Anchor.Z, ChaseArea, Here.Near);
+        var anchor = mind.Anchor!;
+        services.Aoi.TryMap(bot.WorldScene)?.CollectNear(anchor.X, anchor.Z, ChaseArea, Here.Near);
         MonsterUnit? best = null;
         float least = float.MaxValue;
         foreach (var unit in Here.Near)
         {
             if (unit is not MonsterUnit m || claimed.Contains(m) || !Huntable(bot, m) || !Alive(bot, m) || !InChaseArea(mind, m)
                 || !services.Combat.CanHitMonster(bot, m)) continue;
-            float d = Distance(m.X, m.Z, mind.Anchor.X, mind.Anchor.Z) + Remoteness(bot, m) + (float)Random.Shared.NextDouble() * 10f;
+            float d = Distance(m.X, m.Z, anchor.X, anchor.Z) + Remoteness(bot, m) + (float)Random.Shared.NextDouble() * 10f;
             if (d < least) (best, least) = (m, d);
         }
         Here.Near.Clear();

@@ -114,7 +114,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     public IEnumerable<WorldUnit> AllUnits() => _maps.Values.SelectMany(m => m.Units);
 
     /// <summary>The server units of one runtime map (empty when it has none); never creates the map.</summary>
-    public IEnumerable<WorldUnit> UnitsIn(long worldScene) => _maps.TryGetValue(worldScene, out var map) ? map.Units : [];
+    public IReadOnlyList<WorldUnit> UnitsIn(long worldScene) => _maps.TryGetValue(worldScene, out var map) ? map.Units : [];
 
     /// <summary>The server units near a point of a runtime map (MapInstance.Near); never creates the map.</summary>
     public IEnumerable<WorldUnit> UnitsNear(long worldScene, float x, float z, float radius) =>
