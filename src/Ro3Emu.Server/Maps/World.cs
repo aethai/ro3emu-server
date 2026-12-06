@@ -800,7 +800,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     }
 
     /// <param name="watchers">The players that showed <paramref name="session"/> and must be told it left.</param>
-    private bool RemoveLocked(GameSession session, out List<GameSession> watchers)
+    private static bool RemoveLocked(GameSession session, out List<GameSession> watchers)
     {
         watchers = [.. session.Observers];
         foreach (var other in watchers) other.Visible.Remove(session);
