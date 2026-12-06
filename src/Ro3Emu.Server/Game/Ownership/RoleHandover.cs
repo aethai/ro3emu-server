@@ -28,6 +28,11 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
     public Task Begin(GameSession session)
     {
         owners.AssertLoop();
+        // Stage E1.4: the handover runs on the loop of the role's map whichever loop asks (a disconnect or a grace expiry
+        // on the world's), and stays there while its cleanup takes the session off the map. The loop is taken before the
+        // role leaves Loading below (a cancelled role select stays the world's).
+        int? shard = loop.Shards?.ShardOf(session);
+        using var onSession = loop.EnterSession(session);
         Beginning?.Invoke(session);
         session.CancelPendingCharacterIntents();
         deadlines.Detach(session);
@@ -41,12 +46,16 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
         owners.HandoverCount++;
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         owner.Detaching = completion.Task;
+        session.HandoverShard = shard;
+        bool started = false;
         // Fresh loop permit: the caller may still own Realm and must release it before awaiting this task.
-        loop.TrackDetached("role handover", async () =>
+        loop.TrackDetachedOn(session, "role handover", async () =>
         {
+            started = true;
             try { await FinishAsync(session, owner, lease); completion.TrySetResult(); }
             catch (Exception e) { completion.TrySetException(e); }
         });
+        if (!started) session.HandoverShard = null; // a stopped loop refused it: FinishAsync will not clear the pin
         return completion.Task;
     }
 
@@ -130,5 +139,6 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
             log.LogError(e, "Role {Role} handover failed; attachment retained for recovery", owner.RoleId);
             throw;
         }
+        finally { session.HandoverShard = null; }
     }
 }

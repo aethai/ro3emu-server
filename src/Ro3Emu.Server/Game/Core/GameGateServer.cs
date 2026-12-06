@@ -208,7 +208,9 @@ public sealed class GameGateServer(
             {
                 // Swapped out by a reconnect (the half-open old socket): the session lives on the newer one.
                 if (!ReferenceEquals(session.Channel, channel)) return;
-                if (reconnects.TryEnterGrace(session)) return;
+                bool graced;
+                using (loop.EnterSession(session)) graced = reconnects.TryEnterGrace(session); // the role's own state
+                if (graced) return;
                 try { await roleSessions.OnDisconnectedAsync(session); }
                 finally { sessions.Unregister(session); }
             });

@@ -626,6 +626,38 @@ public sealed class LoopShardsTests
         Assert.Equal(0, Snapshot(shards).GetProperty("violations").GetInt64());
     }
 
+    [Fact]
+    public async Task ADisconnectedRoleIsHandedOverOnTheLoopOfItsMap()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o =>
+        {
+            o.Loops.MapLoops = 2;
+            o.ReconnectGraceSeconds = 0; // the drop logs the role out at once
+        }, TestServer.CreateFakeClock());
+        var alice = await server.InWorldAsync("Alice");
+        await using var bob = await server.InWorldAsync("Bob");
+        var (a, b) = (server.Session(alice), server.Session(bob));
+        var shards = server.Service<LoopShards>();
+        int map = await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(a)));
+        Assert.NotEqual(LoopShards.World, map);
+        Assert.Equal(map, await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(b))));
+        var phases = new List<(string Phase, int Shard)>();
+        server.Service<Ro3Emu.Server.Game.Ownership.RoleHandover>().PhaseForTest = (phase, s) =>
+        {
+            if (ReferenceEquals(s, a)) phases.Add((phase, shards.Current));
+        };
+        await server.OnLoopAsync(() => shards.Reset());
+
+        await alice.DisposeAsync(); // the connection closes on the world's loop
+        await server.UntilAsync(() => phases.Any(p => p.Phase == "Detached"), "Alice's role handed over");
+
+        // Every step ran on Alice's map loop, after the scene step had taken her off the map too.
+        Assert.All(phases, p => Assert.Equal(map, p.Shard));
+        Assert.Equal(LoopShards.World, await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(a))));
+        // What is left is the guild's: the cleanup admits the guild catalog's key for every role (stage E1.5).
+        Assert.All(Snapshot(shards).GetProperty("byOrigin").EnumerateObject(), o => Assert.StartsWith("reserve-world M->W", o.Name));
+    }
+
     /// <summary>A town on another loop than <paramref name="scene"/>'s.</summary>
     private static long OtherLoopsMap(LoopShards shards, long scene)
     {

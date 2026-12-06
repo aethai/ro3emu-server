@@ -601,6 +601,10 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     /// <summary>The player left the scene (disconnect, logout, role switch, map change).</summary>
     public async Task LeaveAsync(GameSession session, Func<bool>? current = null)
     {
+        // Nothing to leave on a map that is gone (a private room an earlier step closed): holding its gate would bring its
+        // AOI back, and placing it on a loop again. Without an AOI no join to it is in flight either.
+        lock (_sync)
+            if (session.AoiMember == null && session.AoiIndexed == null && !_aoi.ContainsKey(session.WorldScene)) return;
         TouchMap(session);
         var hold = await HoldAsync(session);
         try { if (current?.Invoke() != false) await LeaveCoreAsync(session); }
