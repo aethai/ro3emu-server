@@ -10,8 +10,9 @@ namespace Ro3Emu.Server.Game;
 /// </summary>
 internal static class GuildPublication
 {
+    /// <summary>No role (it left while the publication waited): nothing to publish, no key.</summary>
     internal static ReservationKey[] Keys(GuildService guilds, GameSession s) =>
-        s.Role is { } role && guilds.Own(s) == null ? [ReservationKey.Role(role.Id)] : guilds.OwnGuildKeys(s);
+        s.Role is not { } role ? [] : guilds.Own(s) == null ? [ReservationKey.Role(role.Id)] : guilds.OwnGuildKeys(s);
 
     /// <summary>A role without a guild whose own key the running operation holds: it has nothing to publish to a guild
     /// and no join can change that, so the publication takes no guild scope.</summary>
