@@ -79,11 +79,11 @@ public sealed class LoopShards
     /// <summary>
     /// The loop that would own the session: its map's once the role is attached to a scene. A role still loading
     /// (role select sets the saved scene before the scene entry picks the line) and a scene that broke and waits for a
-    /// reconnect are the world's; a map switch in flight (a handoff) keeps the map's, and a role being handed over keeps
-    /// the loop its handover began on.
+    /// reconnect are the world's; a map switch in flight (a handoff) keeps the map's, a role arriving on a map (a login's
+    /// first scene included) is the loop of that map, and a role being handed over keeps the loop its handover began on.
     /// </summary>
     public int ShardOf(GameSession session) =>
-        !Enabled ? World : session.HandoverShard is { } handover ? handover
+        !Enabled ? World : session.HandoverShard is { } handover ? handover : session.ArrivalShard is { } arrival ? arrival
         : session.Role == null || session.SceneEntry == 0
             || session.Owner?.State == Ownership.RoleOwnerState.Loading
             || session.SceneLoading && session.Handoff == null
@@ -97,6 +97,13 @@ public sealed class LoopShards
     {
         _current.Value = shard;
         await work();
+    }
+
+    /// <summary>Runs <paramref name="work"/> (and everything it awaits) on <paramref name="shard"/>.</summary>
+    public async Task<T> RunAsync<T>(int shard, Func<Task<T>> work)
+    {
+        _current.Value = shard;
+        return await work();
     }
 
     /// <summary>Synchronous work (a map's tick) on <paramref name="shard"/> until the scope is disposed.</summary>

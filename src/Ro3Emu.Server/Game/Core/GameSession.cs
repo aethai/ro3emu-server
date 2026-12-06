@@ -198,6 +198,12 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     /// </summary>
     internal int? HandoverShard { get; set; }
 
+    /// <summary>
+    /// Stage E1.4: the loop of the map the role is arriving on while the scene entry prepares it there (the scene fields,
+    /// the map's monsters, PlayerEntering, 70010), a login's first scene included (the role is still loading then).
+    /// </summary>
+    internal int? ArrivalShard { get; set; }
+
     /// <summary>One outstanding 70010/30005 handoff. Generation fences continuations; the wire has no nonce.</summary>
     public long SceneGeneration { get; set; }
     public SceneHandoff? Handoff { get; set; }

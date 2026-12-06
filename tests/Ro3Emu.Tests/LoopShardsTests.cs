@@ -659,6 +659,37 @@ public sealed class LoopShardsTests
     }
 
     [Fact]
+    public async Task ARoleHandedOverWhileItsFirstSceneIsPreparedStaysTheWorlds()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o => o.Loops.MapLoops = 2, TestServer.CreateFakeClock());
+        var shards = server.Service<LoopShards>();
+        var handover = server.Service<Ro3Emu.Server.Game.Ownership.RoleHandover>();
+        var sessions = server.Service<SessionRegistry>();
+        GameSession? alice = null;
+        int? arrival = null, pinned = null;
+        var phases = new List<int>();
+        handover.PhaseForTest = (_, s) => { if (ReferenceEquals(s, alice)) phases.Add(shards.Current); };
+        // A drop while the login's first scene is prepared on the map's loop: the role select, still loading, unwinds on
+        // the world's loop, so its handover runs there too.
+        server.Service<SceneService>().PlayerEntering.Subscribe(map =>
+        {
+            alice ??= sessions.All().First(s => s.Role?.Name == "Alice");
+            arrival = shards.Current;
+            using (shards.Enter(LoopShards.World)) _ = handover.Begin(alice);
+            pinned = alice.HandoverShard;
+            return Task.CompletedTask;
+        });
+        await Assert.ThrowsAnyAsync<Exception>(() => server.InWorldAsync("Alice"));
+        await server.UntilAsync(() => alice?.Owner == null && alice?.HandoverShard == null, "Alice's role handed over");
+
+        Assert.NotEqual(LoopShards.World, arrival);
+        Assert.Equal(LoopShards.World, pinned);
+        Assert.NotEmpty(phases);
+        Assert.All(phases, shard => Assert.Equal(LoopShards.World, shard));
+        Assert.Null(alice!.ArrivalShard);
+    }
+
+    [Fact]
     public async Task AGuildlessRolePublishesItsSceneLoadWithoutTheGuildCatalogsKey()
     {
         await using var server = await TestServer.StartSyntheticAsync(o => o.Loops.MapLoops = 2, TestServer.CreateFakeClock());
@@ -672,6 +703,30 @@ public sealed class LoopShardsTests
         var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
         // The scene loaded hooks still take their families' world keys (escort, territories: stage E1.5).
         Assert.DoesNotContain(origins, o => o.Contains("scene online publication", StringComparison.Ordinal));
+    }
+
+    [ClientDataFact]
+    public async Task ALoginAndAMapChangePrepareTheArrivalOnTheLoopOfTheDestination()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        var scenes = server.Service<SceneService>();
+        await server.OnLoopAsync(() => shards.Reset());
+        // The role select runs on the world's loop (the role loads there); its first scene's monsters, PlayerEntering
+        // and 70010 are prepared on the loop of that map.
+        await using var alice = await server.InWorldAsync("Alice");
+        var a = server.Session(alice);
+        // A warp from Alice's map's loop to a town of the other loop: the town is prepared on its own loop.
+        long away = await server.OnLoopAsync(() => Task.FromResult(OtherLoopsMap(shards, a.SceneEntry)));
+        await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(a), async () => Assert.True(await scenes.EnterSceneAsync(a, away))));
+        await TestServer.NextAsync(alice, MsgId.SwitchSceneLine, Romsg.SwitchSceneLineResp.Parser, r => r.SceneEntry == away);
+        await alice.SendGameAsync(MsgId.SceneLoaded, new Romsg.SceneLoadedReq { SceneId = away });
+        await server.UntilAsync(() => !a.SceneLoading, "Alice in the town");
+
+        var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("W->M role select", StringComparison.Ordinal));
+        Assert.DoesNotContain(origins, o => o.Contains(" M->M ", StringComparison.Ordinal));
+        Assert.Null(a.ArrivalShard);
     }
 
     /// <summary>A town on another loop than <paramref name="scene"/>'s.</summary>

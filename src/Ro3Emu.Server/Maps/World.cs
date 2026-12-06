@@ -61,6 +61,17 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     internal void TrackDetached(string name, Func<Task> work) => loop.TrackRuntimeDetached(name, work);
     /// <summary>Awaited work on the loop of a map (GameLoop.OnMapAsync).</summary>
     internal Task OnMapAsync(long worldScene, Func<Task> work) => loop.OnMapAsync(worldScene, work);
+
+    /// <summary>A player arriving on a map: <paramref name="work"/> runs on the map's loop with the session pinned to it
+    /// (<see cref="GameSession.ArrivalShard"/>), the first attach of a login included (stage E1.4).</summary>
+    internal async Task<bool> ArriveAsync(GameSession session, long worldScene, Func<Task<bool>> work)
+    {
+        if (loop.Shards is not { Enabled: true } shards || worldScene == 0) return await work();
+        int shard = shards.ShardOf(worldScene);
+        session.ArrivalShard = shard;
+        try { return await shards.RunAsync(shard, work); }
+        finally { session.ArrivalShard = null; }
+    }
     /// <summary>Map units are the client's world coordinates (spawn 156,192 on a ~300-unit field).</summary>
     public const float ViewRadius = 60f;
     private const float LeaveRadius = ViewRadius + 8f;
@@ -422,6 +433,13 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     /// <summary>Replace the deployed actor without spawning before the owner enters the world.</summary>
     public async Task SetPetAsync(GameSession owner, PetFollowerActor? next)
     {
+        // A login's pet: the role has never joined a map, so nothing on one shows it yet (the join does).
+        lock (_sync)
+            if (owner.Owner?.State == Game.Ownership.RoleOwnerState.Loading && owner.AoiMember == null && owner.Profile.PetActor == null)
+            {
+                owner.Profile.PetActor = next;
+                return;
+            }
         TouchMap(owner);
         var hold = await HoldAsync(owner);
         try { await SetPetCoreAsync(owner, next); }
@@ -602,9 +620,11 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     public async Task LeaveAsync(GameSession session, Func<bool>? current = null)
     {
         // Nothing to leave on a map that is gone (a private room an earlier step closed): holding its gate would bring its
-        // AOI back, and placing it on a loop again. Without an AOI no join to it is in flight either.
+        // AOI back, and placing it on a loop again. Without an AOI no join to it is in flight either. A role still loading
+        // (a login's first scene) has never joined its saved map, and its first join comes after this leave.
         lock (_sync)
-            if (session.AoiMember == null && session.AoiIndexed == null && !_aoi.ContainsKey(session.WorldScene)) return;
+            if (session.AoiMember == null && session.AoiIndexed == null
+                && (!_aoi.ContainsKey(session.WorldScene) || session.Owner?.State == Game.Ownership.RoleOwnerState.Loading)) return;
         TouchMap(session);
         var hold = await HoldAsync(session);
         try { if (current?.Invoke() != false) await LeaveCoreAsync(session); }
