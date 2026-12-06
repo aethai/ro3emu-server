@@ -149,7 +149,7 @@ public sealed partial class BuffService
         if (rule.Hostile)
         {
             units.Clear();
-            _world.Map(scene).CollectNear(x, z, rule.Radius, units);
+            _world.TryMap(scene)?.CollectNear(x, z, rule.Radius, units);
             foreach (var unit in units)
             {
                 if (unit is not MonsterUnit m || m.Dead || m.Hp <= 0 || HaloEnemyMonster?.Invoke(carrier, m) == false) continue;
@@ -202,7 +202,7 @@ public sealed partial class BuffService
     private async Task GiveAuraAsync(object target, HaloInstance halo, int durationMs)
     {
         if (durationMs <= 0) return;
-        if (StacksEveryTick(halo) && target is WorldUnit slowed && _world.Map(slowed.WorldScene).Contains(slowed))
+        if (StacksEveryTick(halo) && target is WorldUnit slowed && _world.TryMap(slowed.WorldScene)?.Contains(slowed) == true)
         {
             foreach (int id in halo.Rule.Applied) await AddSupportAsync(slowed, id, durationMs, halo.CarrierId);
             if (UnitPiles(slowed, KingsGraceSlowGroup) >= KingsGraceStacks)
@@ -221,7 +221,7 @@ public sealed partial class BuffService
                     || p.Buffs.Any(b => b.ConfigId == id && b.ExpireMs > halo.RefreshBefore)) continue;
                 await AddAsync(p, id, durationMs, halo.CarrierId);
             }
-            else if (target is WorldUnit unit && _world.Map(unit.WorldScene).Contains(unit))
+            else if (target is WorldUnit unit && _world.TryMap(unit.WorldScene)?.Contains(unit) == true)
             {
                 if (TryUnitBuffs(unit, out var list) && list.Any(b => b.ConfigId == id && b.ExpireMs > halo.RefreshBefore)) continue;
                 await AddSupportAsync(unit, id, durationMs, halo.CarrierId);

@@ -4,20 +4,24 @@ namespace Ro3Emu.Server.Game;
 
 public sealed partial class CombatService
 {
-    private readonly Dictionary<long, int> _pendingSceneWork = [];
+    /// <summary>Scheduled hit/end work in flight per map, kept by the loop of the map (stage E1.3).</summary>
+    private readonly ShardLocal<Dictionary<long, int>> _pendingSceneWork;
 
     /// <summary>Scheduled hit/end work and suspended hit settlement pin their original public line.</summary>
-    public bool HasPendingMapWork(RuntimeMapKey map) => _pendingSceneWork.GetValueOrDefault(map.WorldScene) != 0;
+    public bool HasPendingMapWork(RuntimeMapKey map) => _pendingSceneWork.ForMap(map.WorldScene).GetValueOrDefault(map.WorldScene) != 0;
 
     internal void ScheduleRuntime(long map, TimeSpan delay, Func<Task> callback)
     {
-        _pendingSceneWork[map] = _pendingSceneWork.GetValueOrDefault(map) + 1;
+        // The table is taken once: the count drops on the map's own table even after a private map closed and was
+        // unplaced (a second lookup would place it again).
+        var pending = _pendingSceneWork.ForMap(map);
+        pending[map] = pending.GetValueOrDefault(map) + 1;
         _loop.ScheduleRuntime(map, delay, async () =>
         {
             try { await callback(); }
             finally
             {
-                if (--_pendingSceneWork[map] == 0) _pendingSceneWork.Remove(map);
+                if (--pending[map] == 0) pending.Remove(map);
             }
         });
     }

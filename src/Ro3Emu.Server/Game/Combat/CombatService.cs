@@ -293,7 +293,8 @@ public sealed partial class CombatService : IShardTicker
         internal readonly SemaphoreSlim Semaphore = new(1, 1);
         internal int Users;
     }
-    private readonly Dictionary<long, InstanceDeathGate> _instanceDeathGates = [];
+    /// <summary>A room's lethal admissions in order, per loop of the room's map (stage E1.3).</summary>
+    private readonly ShardLocal<Dictionary<long, InstanceDeathGate>> _instanceDeathGates;
 
     internal async Task FinalizeLethalPublicationAsync(MonsterUnit monster)
     {
@@ -311,10 +312,12 @@ public sealed partial class CombatService : IShardTicker
             && player.WorldScene == worldScene && player.WorldScene == monster.WorldScene
             && _sessions.Contains(player);
         InstanceDeathGate? gate = null;
-        if (monster.InstanceId != 0)
+        // Taken once (as the pending scene work): the gate is released on this table even if the room closed meanwhile.
+        var gates = monster.InstanceId != 0 ? _instanceDeathGates.ForMap(monster.WorldScene) : null;
+        if (gates != null)
         {
-            if (!_instanceDeathGates.TryGetValue(monster.InstanceId, out gate))
-                _instanceDeathGates[monster.InstanceId] = gate = new();
+            if (!gates.TryGetValue(monster.InstanceId, out gate))
+                gates[monster.InstanceId] = gate = new();
             gate.Users++;
             await gate.Semaphore.WaitAsync();
         }
@@ -360,7 +363,7 @@ public sealed partial class CombatService : IShardTicker
             if (gate != null)
             {
                 gate.Semaphore.Release();
-                if (--gate.Users == 0) { _instanceDeathGates.Remove(monster.InstanceId); gate.Semaphore.Dispose(); }
+                if (--gate.Users == 0) { gates!.Remove(monster.InstanceId); gate.Semaphore.Dispose(); }
             }
         }
     }
@@ -521,6 +524,8 @@ public sealed partial class CombatService : IShardTicker
         this._sessions = sessions;
         this._data = data;
         this._loop = loop;
+        _instanceDeathGates = new(loop, () => []);
+        _pendingSceneWork = new(loop, () => []);
         _fightingMonsters = new(loop, () => []);
         this._log = log;
         AfterLethalPublication = new("Combat.AfterLethalPublication", log, isolateErrors: true, isolateCancellation: true);
