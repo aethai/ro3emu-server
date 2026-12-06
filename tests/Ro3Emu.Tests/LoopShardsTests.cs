@@ -517,6 +517,46 @@ public sealed class LoopShardsTests
         Assert.False(await server.OnLoopAsync(() => Task.FromResult(shards.Placed(room))));
     }
 
+    private sealed class SilentSink : IAoiSink
+    {
+        public Task EnterAsync(GameSession a, GameSession b) => Task.CompletedTask;
+        public Task LeaveAsync(GameSession a, GameSession b) => Task.CompletedTask;
+        public Task MoveAsync(GameSession a, GameSession b, Romsg.WalkReq w) => Task.CompletedTask;
+        public Task TurnAsync(GameSession a, GameSession b, float f) => Task.CompletedTask;
+        public Task UnitsChangedAsync(GameSession a, IReadOnlyList<WorldUnit> b, IReadOnlyList<long> c) => Task.CompletedTask;
+        public Task UnitMoveAsync(GameSession a, Romsg.MovementChangeNtf b) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task AnEmptyLineIsRetiredOnTheLoopOfItsMapAndRemovedOnTheWorlds()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, 2);
+        var data = new Ro3Emu.Server.Data.GameData(Options.Create(new ServerOptions { GameDataDir = SyntheticData.Dir }),
+            NullLogger<Ro3Emu.Server.Data.GameData>.Instance);
+        ((IDictionary<string, JsonElement>)data.Table("MapConfig"))["10100"] =
+            JsonSerializer.SerializeToElement(new { _iRoleAlert = 1, _iRoleCntLimit = 2, _iAllowCreateLine = 1 });
+        var lines = new PublicLineManager(data, new World(new SilentSink(), loop, NullLogger<World>.Instance));
+        GameSession a = new(null!, null!), b = new(null!, null!);
+        lines.TryReserve(a, 10100);
+        var extra = lines.TryReserve(b, 10100)!;
+        long scene = extra.Map.WorldScene;
+        int expected = shards.ShardOf(scene);
+        Assert.NotEqual(LoopShards.World, expected);
+        int checkedOn = -1, retiredOn = -1;
+        lines.HasPendingWork.Subscribe(_ => { checkedOn = shards.Current; return false; });
+        lines.Retiring.Subscribe(_ => { retiredOn = shards.Current; return Task.CompletedTask; });
+        lines.Release(b, extra);
+        shards.Reset();
+
+        await lines.RetireEmptyAsync();
+
+        Assert.Equal((expected, expected), (checkedOn, retiredOn));
+        Assert.False(shards.Placed(scene)); // the world removed the map after its owners let it go
+        Assert.Single(lines.Snapshot(10100));
+        Assert.Equal(0, Snapshot(shards).GetProperty("violations").GetInt64());
+    }
+
     /// <summary>A town on another loop than <paramref name="scene"/>'s.</summary>
     private static long OtherLoopsMap(LoopShards shards, long scene)
     {
