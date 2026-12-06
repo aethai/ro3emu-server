@@ -51,6 +51,28 @@ public sealed class SoloWorldBotBrainTests
     }
 
     [Fact]
+    public async Task WithTheLoopSplitTheBotsLiveOnTheLoopOfTheirMap()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o =>
+        {
+            o.Loops.MapLoops = 2;
+            o.SoloWorld.Bots = 4;
+            o.SoloWorld.Towns = [SyntheticData.Town];
+            o.SoloWorld.Fields = []; // a town bot, not a farmer of 10111 (SoloWorldOptions.DefaultFields)
+        });
+        await server.Service<BotDirector>().Started.WaitAsync(TimeSpan.FromSeconds(30));
+        await using var player = await server.InWorldAsync("Visitor"); // wakes the map on its own loop
+        await server.UntilAsync(() => server.Service<BotDirector>().Online.All(b => !BotBrain.IsAsleep(b)), "bots awake");
+        var shards = server.Service<LoopShards>();
+        await server.OnLoopAsync(() => { shards.Reset(); return Task.CompletedTask; });
+        await RunLoopAsync(server, TimeSpan.FromSeconds(2));
+        // Each loop's pass decides for the bots it owns: no bot's state is read from another loop's turn.
+        var origins = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin");
+        Assert.DoesNotContain(origins.EnumerateObject(), o => o.Name.Contains(nameof(BotBrain), StringComparison.Ordinal));
+        Assert.All(server.Service<BotDirector>().Online, b => Assert.False(BotBrain.IsAsleep(b)));
+    }
+
+    [Fact]
     public async Task OnlyAWriteOfASleepingBotTripsTheCounter()
     {
         await using var server = await TestServer.StartSyntheticAsync();

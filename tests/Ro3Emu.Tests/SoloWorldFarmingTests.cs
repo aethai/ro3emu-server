@@ -45,6 +45,34 @@ public sealed class SoloWorldFarmingTests
     }
 
     [Fact]
+    public async Task WithTheLoopSplitAFarmerFightsFromTheLoopOfItsField()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o =>
+        {
+            o.Loops.MapLoops = 2;
+            o.SoloWorld.Bots = 1;
+            o.SoloWorld.Towns = [SyntheticData.Town];
+            o.SoloWorld.Fields = [SyntheticData.Town];
+            o.SoloWorld.FieldShare = 1;
+        });
+        var bot = await FarmerAsync(server);
+        var monsters = server.Service<MonsterService>();
+        var template = monsters.Template(Monster) ?? throw new InvalidOperationException("Missing synthetic monster.");
+        var monster = await server.OnLoopAsync(async () => await monsters.SpawnSingleAsync(bot.SceneEntry, Monster,
+            new MapPoint(bot.Position.X + 0.5f, bot.Position.Y, bot.Position.Z, 0), bot.InstanceId,
+            customTemplate: template with { SpeedCm = 0, RoamDistance = 0, Level = bot.Progress!.Level })) ?? throw new InvalidOperationException("No monster.");
+        var shards = server.Service<LoopShards>();
+        await server.OnLoopAsync(() => { shards.Reset(); return Task.CompletedTask; });
+
+        await using var player = await server.InWorldAsync("Watcher"); // the field wakes
+        await server.UntilAsync(() => bot.Combat.LockTarget == monster.Uid, "the farmer locked the monster (31029)");
+        // The farmer's turns, fight passes and requests run on its field's loop: none reads it from another loop.
+        var origins = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin");
+        Assert.DoesNotContain(origins.EnumerateObject(), o => o.Name.Contains(nameof(BotBrain), StringComparison.Ordinal));
+        Assert.Equal(0, server.Service<AccountStore>().BotWrites);
+    }
+
+    [Fact]
     public async Task ADeadFarmerRevivesOnceItsFieldWakes()
     {
         await using var server = await FarmingAsync();
