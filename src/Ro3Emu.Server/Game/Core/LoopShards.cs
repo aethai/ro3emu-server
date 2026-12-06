@@ -133,6 +133,15 @@ public sealed class LoopShards
         Count(ShardOf(worldScene), kind);
     }
 
+    /// <summary>The loop of a runtime map, counting the access as a touch of that map (a loop's state of the map).</summary>
+    public int OwnerOfMap(long worldScene, string kind)
+    {
+        if (!Enabled) return World;
+        int owner = ShardOf(worldScene);
+        if (worldScene != 0) Count(owner, kind);
+        return owner;
+    }
+
     /// <summary>Work touched what the world loop owns (a shared entity's reservation or write, the realm).</summary>
     public void TouchWorld(string kind)
     {

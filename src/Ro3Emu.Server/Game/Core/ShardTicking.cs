@@ -45,8 +45,9 @@ public sealed class ShardLocal<T>(GameLoop loop, Func<T> create)
     /// <summary>The value of the loop that owns <paramref name="session"/> now.</summary>
     public T For(GameSession session) => this[loop.Shards?.ShardOf(session) ?? LoopShards.World];
 
-    /// <summary>The value of the loop that runs the map <paramref name="worldScene"/>.</summary>
-    public T ForMap(long worldScene) => this[loop.Shards?.ShardOf(worldScene) ?? LoopShards.World];
+    /// <summary>The value of the loop that runs the map <paramref name="worldScene"/>: state of that map, so stage E1 counts
+    /// the access as a touch of the map.</summary>
+    public T ForMap(long worldScene) => this[loop.Shards?.OwnerOfMap(worldScene, "map-local") ?? LoopShards.World];
 
     /// <summary>Every loop's value (the split off: one).</summary>
     public IReadOnlyList<T> All => Items();
