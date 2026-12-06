@@ -99,6 +99,21 @@ public sealed class MountFlightTests : IDisposable
     }
 
     [Fact]
+    public void AServerLandingFarFromAnyGroundEndsOnTheMapsNearestWalkableSpot()
+    {
+        // x 0-4 ground, x 5-79 a lake: a rider at x 70 is beyond the 30 m search, so before this it got no ground back
+        // and stayed in flight without its mount.
+        var map = new MapWorld
+        {
+            SceneEntry = 2, Born = new MapPoint(2, 2, 2, 0), Nav = Grid(80, 10, x => x < 5 ? (true, 2f) : (false, 7f)),
+            Points = new Dictionary<long, MapPoint> { [1] = new(1.5f, 2, 2.5f, 0), [2] = new(4.5f, 2, 8.5f, 0) },
+        };
+        var landed = MountFlight.GroundBelow(map, At(70, 30, 8));
+        Assert.Equal((4.5f, 2f, 8.5f), (landed!.X, landed.Y, landed.Z));
+        Assert.True(map.IsWalkable(landed.X, landed.Y, landed.Z));
+    }
+
+    [Fact]
     public void ASwitchWhoseRowNamesNoDisplacementMovesNobody()
     {
         Assert.Null(MountFlight.Plan(_data, NoMove, takeOff: true, _map, At(3, 2, 3), At(4, 30, 3)));
@@ -113,19 +128,22 @@ public sealed class MountFlightTests : IDisposable
         Assert.Null(MountFlight.Floor(_map, At(40, 30, 3)));
     }
 
-    /// <summary>A one-block nav grid in the client's format (see <see cref="NavGrid"/>), one layer per cell.</summary>
+    /// <summary>A nav grid in the client's format (see <see cref="NavGrid"/>), 30x30-cell blocks, one layer per cell.</summary>
     private NavGrid Grid(int width, int height, Func<int, (bool Walkable, float Height)> cell)
     {
         const int header = 48, block = 30;
-        var bytes = new byte[header + 16 + block * block * 4];
+        int blocksX = (width + block - 1) / block, blocks = blocksX * ((height + block - 1) / block);
+        int cells = header + 16 * blocks;
+        var bytes = new byte[cells + blocks * block * block * 4];
         BitConverter.TryWriteBytes(bytes.AsSpan(20), width);
         BitConverter.TryWriteBytes(bytes.AsSpan(24), height);
         BitConverter.TryWriteBytes(bytes.AsSpan(28), block);
-        BitConverter.TryWriteBytes(bytes.AsSpan(header), header + 16);
+        for (int b = 0; b < blocks; b++) BitConverter.TryWriteBytes(bytes.AsSpan(header + 16 * b), cells + b * block * block * 4);
         for (int x = 0; x < width; x++)
             for (int z = 0; z < height; z++)
             {
-                int at = header + 16 + (z * block + x) * 4;
+                int b = z / block * blocksX + x / block;
+                int at = cells + b * block * block * 4 + (z % block * block + x % block) * 4;
                 var (walkable, h) = cell(x);
                 if (walkable) bytes[at] = 0x80;
                 BitConverter.TryWriteBytes(bytes.AsSpan(at + 2), (short)(h * 100));

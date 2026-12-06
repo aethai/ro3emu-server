@@ -71,9 +71,27 @@ internal static class MountFlight
         if (map == null) return null;
         if (aim != null && Standable(map, aim) is { } aimed) return aimed;
         if (Standable(map, from) is { } below) return below;
-        // Over trees, roofs or water nothing below is walkable: the nearest ground around, else the floor under the rider.
+        // Over trees, roofs or water nothing below is walkable: the nearest ground around, else the map's nearest
+        // walkable spot. A landing that found no ground left the rider flying without a mount (Flying and
+        // eObjectStateFly kept), which the client cannot move or click out of until it reconnects (seen beyond
+        // Prontera's outer walls; inferred: the original server has the client's flight mesh and always lands).
         var near = map.Standable(new MapPoint(from.X, Floor(map, from) ?? from.Y, from.Z, 0), LandingSearch);
-        return new Vec3 { X = near.X, Y = near.Y, Z = near.Z };
+        if (map.IsWalkable(near.X, near.Y, near.Z)) return new Vec3 { X = near.X, Y = near.Y, Z = near.Z };
+        return NearestSpot(map, from) ?? new Vec3 { X = near.X, Y = near.Y, Z = near.Z };
+    }
+
+    /// <summary>The map's walkable spot (MapWorld.RandomSpots: authored and spawn points on reachable ground) nearest to
+    /// <paramref name="from"/> on the ground plane, null when the map has none.</summary>
+    private static Vec3? NearestSpot(MapWorld map, Vec3 from)
+    {
+        MapPoint? best = null;
+        float bestDistance = float.MaxValue;
+        foreach (var spot in map.RandomSpots)
+        {
+            float distance = MonsterService.Distance(from.X, from.Z, spot.X, spot.Z);
+            if (distance < bestDistance) { bestDistance = distance; best = spot; }
+        }
+        return best is { } b ? new Vec3 { X = b.X, Y = b.Y, Z = b.Z } : null;
     }
 
     private static Vec3? Standable(MapWorld map, Vec3 p)
