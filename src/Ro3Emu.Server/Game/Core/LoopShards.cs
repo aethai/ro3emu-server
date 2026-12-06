@@ -133,12 +133,13 @@ public sealed class LoopShards
         Count(ShardOf(worldScene), kind);
     }
 
-    /// <summary>The loop of a runtime map, counting the access as a touch of that map (a loop's state of the map).</summary>
+    /// <summary>The loop of a runtime map, counting the access as a touch of that map (a loop's state of the map). No
+    /// map (0) is the world's and is not placed.</summary>
     public int OwnerOfMap(long worldScene, string kind)
     {
-        if (!Enabled) return World;
+        if (!Enabled || worldScene == 0) return World;
         int owner = ShardOf(worldScene);
-        if (worldScene != 0) Count(owner, kind);
+        Count(owner, kind);
         return owner;
     }
 
