@@ -38,6 +38,7 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
         this._log = log;
         _tickNowMs = loop.NowMs;
         _spawns = new(loop, () => []);
+        _surround = new(loop, () => new());
         world.UnitRemoved.Add(unit =>
         {
             // Only a public line's monsters have a spawn state: a private map's removal (its room perhaps closed and
