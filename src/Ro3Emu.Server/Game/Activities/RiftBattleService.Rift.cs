@@ -262,7 +262,7 @@ public sealed partial class RiftBattleService
         var ntf = new SystemBoardCastMsgNtf { Source = MsgSource.System, ChatId = chatId };
         for (int i = 0; i < args.Length; i++)
             ntf.ParamList[i + 1] = new ChatParameter { Params = { args[i] }, Type = ChatParamType.ChatParamString };
-        await RoleFanout.EachAsync(_sessions.All().Where(p => p.Role != null), p => p.SendGameAsync(SystemBroadcast, ntf));
+        await RoleFanout.EachOnSessionAsync(_sessions.All().Where(p => p.Role != null), p => p.SendGameAsync(SystemBroadcast, ntf));
     }
 
     private string NpcName(int npc) => _data.Row("NPCConfig", npc) is { } row ? _data.TextOf(row, "_kName") : npc.ToString(CultureInfo.InvariantCulture);

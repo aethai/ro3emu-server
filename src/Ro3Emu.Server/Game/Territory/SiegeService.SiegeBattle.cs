@@ -349,7 +349,7 @@ public sealed partial class SiegeService
             var current = state.SiegeRuns[key];
             if (_siegeBattles.TryGetValue(key, out var battle) && !battle.Room.Closed)
             {
-                await RoleFanout.EachAsync(battle.Room.ActiveMembers.Select(m => m.Session), _territory.GuildTechSync);
+                await RoleFanout.EachOnSessionAsync(battle.Room.ActiveMembers.Select(m => m.Session), _territory.GuildTechSync);
                 await RoleFanout.EachAsync(battle.Room.ActiveMembers.Select(m => m.Session), async s =>
                 {
                     if (s.Instances.SiegeBattle == battle && !s.SceneLoading && !SiegeMember(s, battle))
@@ -533,7 +533,7 @@ public sealed partial class SiegeService
     /// a kill or an assist of theirs is counted.
     /// </summary>
     private Task SiegePlayerStatisticsAsync(SiegeRun battle, IEnumerable<long> roles) =>
-        RoleFanout.EachAsync(battle.Room.ActiveMembers.Select(m => m.Session)
+        RoleFanout.EachOnSessionAsync(battle.Room.ActiveMembers.Select(m => m.Session)
             .Where(s => s.Role is { } role && roles.Contains(role.Id) && battle.State.Players.ContainsKey(role.Id)), s =>
             Send(s, DungeonService.PlayerStatistics, new DungeonPlayerStatisticsNtf
             { PlayerId = s.Role!.Id, StatisticsInfo = SiegeRoleStatistics(battle.State.Players[s.Role.Id]) }));

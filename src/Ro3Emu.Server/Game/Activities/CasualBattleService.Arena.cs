@@ -256,7 +256,7 @@ public sealed partial class CasualBattleService
         var ntf = new SystemBoardCastMsgNtf { Source = MsgSource.System, ChatId = chatId };
         for (int i = 0; i < args.Length; i++)
             ntf.ParamList[i + 1] = new ChatParameter { Params = { args[i] }, Type = ChatParamType.ChatParamString };
-        return RoleFanout.EachAsync(Present(m), s => s.SendGameAsync(SystemBroadcast, ntf));
+        return RoleFanout.EachOnSessionAsync(Present(m), s => s.SendGameAsync(SystemBroadcast, ntf));
     }
 
     private static IEnumerable<GameSession> Present(Match m) => m.Players.Values
@@ -345,7 +345,7 @@ public sealed partial class CasualBattleService
         me.Streak++;
         var row = BattleEventPointConfig.All(_data).FirstOrDefault(r => r.Type == TypeStreak && r.GameType.Contains(LeisureForty));
         if (row.Row.ValueKind != JsonValueKind.Object || me.Streak != row.Data.FirstOrDefault()) return Task.CompletedTask;
-        return RoleFanout.EachAsync(Present(m), s => s.SendGameAsync(SystemBroadcast, new SystemBoardCastMsgNtf
+        return RoleFanout.EachOnSessionAsync(Present(m), s => s.SendGameAsync(SystemBroadcast, new SystemBoardCastMsgNtf
         { Source = MsgSource.System, ChatId = (int)row.ChatId, PlayerId = me.Id }));
     }
 
@@ -468,7 +468,7 @@ public sealed partial class CasualBattleService
     {
         long level = GameData.Int(_data.Row("DailyActivityConfig", ActivityId)!.Value, "_iiLv");
         var ntf = new SystemBoardCastMsgNtf { Source = MsgSource.System, ChatId = chatId };
-        return RoleFanout.EachAsync(_sessions.All().Where(s => s.Role != null && s.Progress?.Level >= level
+        return RoleFanout.EachOnSessionAsync(_sessions.All().Where(s => s.Role != null && s.Progress?.Level >= level
             && s.InstanceId == 0 && _functions.IsOpen(s, Function)), s => s.SendGameAsync(SystemBroadcast, ntf));
     }
 }

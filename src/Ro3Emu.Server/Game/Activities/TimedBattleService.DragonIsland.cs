@@ -103,7 +103,7 @@ public sealed partial class TimedBattleService
     private Task BroadcastDragonAsync(Match match)
     {
         var info = DragonInfo(match);
-        return RoleFanout.EachAsync(match.Players.Where(p => match.Loaded.Contains(p) && _active.GetValueOrDefault(p) == match
+        return RoleFanout.EachOnSessionAsync(match.Players.Where(p => match.Loaded.Contains(p) && _active.GetValueOrDefault(p) == match
             && p.InstanceId == match.Room?.Id), p => p.SendGameAsync(DungeonService.BaseInfo, info));
     }
 
