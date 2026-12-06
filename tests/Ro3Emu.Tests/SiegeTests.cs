@@ -183,7 +183,9 @@ public sealed partial class SiegeTests : IAsyncLifetime
         await Enter(gm, 1); await Enter(defense, 2);
 
         var origins = JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
-        Assert.DoesNotContain(origins, o => o.Contains("M->M territory/siege entry", StringComparison.Ordinal));
+        // The realm passes the entry runs (siege publication, GuildTech sync) still fan out from the entrant's loop.
+        Assert.DoesNotContain(origins, o => o.StartsWith("unit-slot M->M territory/siege entry", StringComparison.Ordinal)
+            || o.StartsWith("world M->M territory/siege entry", StringComparison.Ordinal));
         Assert.NotNull(Session(gm).Instances.SiegeBattle?.Crystal);
     }
 

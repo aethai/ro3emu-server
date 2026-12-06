@@ -92,11 +92,13 @@ public sealed partial class SiegeService
             { s.Instances.EventFaction = 0; if (added) { record.Players.Remove(s.Role.Id); await SaveAsync(state); } return true; }
             s.Instances.SiegeBattle = battle;
             // The entry's caller ran on the loop of the map the player left; the castle is the room map's (stage E1).
-            await _loop.OnMapAsync(battle.Room.WorldScene, async () =>
-            {
-                await SiegeAdvanceStageAsync(battle);
-                await SiegeSpawnAsync(battle);
-            });
+            // A closed room has dropped its map: asking for its loop would place it again.
+            if (!battle.Room.Closed)
+                await _loop.OnMapAsync(battle.Room.WorldScene, async () =>
+                {
+                    await SiegeAdvanceStageAsync(battle);
+                    await SiegeSpawnAsync(battle);
+                });
         }
         finally { stagedTerritoryState.Dispose(); _gate.Release(); reservation?.Dispose(); }
         return true;
