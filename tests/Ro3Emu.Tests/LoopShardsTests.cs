@@ -654,8 +654,24 @@ public sealed class LoopShardsTests
         // Every step ran on Alice's map loop, after the scene step had taken her off the map too.
         Assert.All(phases, p => Assert.Equal(map, p.Shard));
         Assert.Equal(LoopShards.World, await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(a))));
-        // What is left is the guild's: the cleanup admits the guild catalog's key for every role (stage E1.5).
-        Assert.All(Snapshot(shards).GetProperty("byOrigin").EnumerateObject(), o => Assert.StartsWith("reserve-world M->W", o.Name));
+        // A role without a guild takes no guild key (the world's) in its cleanup either.
+        Assert.Equal(0, Snapshot(shards).GetProperty("violations").GetInt64());
+    }
+
+    [Fact]
+    public async Task AGuildlessRolePublishesItsSceneLoadWithoutTheGuildCatalogsKey()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o => o.Loops.MapLoops = 2, TestServer.CreateFakeClock());
+        var shards = server.Service<LoopShards>();
+        await server.OnLoopAsync(() => shards.Reset());
+
+        // The login's scene load runs on the map's loop and publishes the online state and the scene guild id there.
+        await using var alice = await server.InWorldAsync("Alice");
+        await server.UntilAsync(() => server.Session(alice).GuildOnlinePublished, "Alice's scene publication");
+
+        var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        // The scene loaded hooks still take their families' world keys (escort, territories: stage E1.5).
+        Assert.DoesNotContain(origins, o => o.Contains("scene online publication", StringComparison.Ordinal));
     }
 
     /// <summary>A town on another loop than <paramref name="scene"/>'s.</summary>
