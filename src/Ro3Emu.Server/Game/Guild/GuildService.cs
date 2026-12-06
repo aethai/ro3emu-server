@@ -1246,14 +1246,14 @@ public sealed partial class GuildService(GameData data, GuildStore store, RoleSt
         // negative number, so the throttle skipped every heartbeat and finished buildings waited for a guild operation.
         if (_lastReconcileMs is { } last && nowMs - last is >= 0 and < ReconcileEveryMs) return Task.CompletedTask;
         _lastReconcileMs = nowMs;
-        // Detached: the maintenance reserves every guild and every member's role at once, so the heartbeat that
-        // triggered it waited for all of them; every 5 s is soon enough for applications, helpers and buildings.
-        loop.TrackRuntimeDetached("guild reconcile", async () =>
+        // Queued: the maintenance reserves every guild and every member's role at once, so the heartbeat that triggered
+        // it waited for all of them; every 5 s is soon enough. It is the world's work, not that of the heartbeat's map.
+        loop.PostRuntimeOnWorld(async () =>
         {
-            _reconciling = true;
+            if (_reconciling || loop.Phase != GameLoopPhase.Accepting) return; _reconciling = true; // one at a time, none at a stop
             try { await ReconcileAsync(); }
             finally { _reconciling = false; }
-        });
+        }, "guild reconcile");
         return Task.CompletedTask;
     }
 

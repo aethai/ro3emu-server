@@ -28,6 +28,10 @@ public sealed partial class GameLoop
     public void ScheduleRuntimeOnWorld(TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "runtime")
         => ScheduleCore(delay, () => RunRuntimeIntentAsync(origin, work), bind: false);
 
+    /// <summary><see cref="PostRuntime"/> for the world's own work (realm-wide maintenance) whichever loop queues it.</summary>
+    public void PostRuntimeOnWorld(Func<Task> work, [CallerMemberName] string origin = "runtime")
+        => PostCore(() => RunRuntimeIntentAsync(origin, work), bind: false, origin);
+
     /// <summary><see cref="ScheduleRuntime(TimeSpan, Func{Task}, string)"/> for one map's work (a cast's later hit).</summary>
     public void ScheduleRuntime(long worldScene, TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "runtime")
         => ScheduleCore(delay, OnMap(worldScene, () => RunRuntimeIntentAsync(origin, work)), bind: false);
