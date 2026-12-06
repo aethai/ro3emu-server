@@ -79,10 +79,12 @@ public sealed class LoopShards
     /// <summary>
     /// The loop that would own the session: its map's once the role is attached to a scene. A role still loading
     /// (role select sets the saved scene before the scene entry picks the line) and a scene that broke and waits for a
-    /// reconnect are the world's; a map switch in flight (a handoff) keeps the map's.
+    /// reconnect are the world's; a map switch in flight (a handoff) keeps the map's, and a role being handed over keeps
+    /// the loop its handover began on.
     /// </summary>
     public int ShardOf(GameSession session) =>
-        !Enabled || session.Role == null || session.SceneEntry == 0
+        !Enabled ? World : session.HandoverShard is { } handover ? handover
+        : session.Role == null || session.SceneEntry == 0
             || session.Owner?.State == Ownership.RoleOwnerState.Loading
             || session.SceneLoading && session.Handoff == null
             ? World : ShardOf(session.WorldScene);

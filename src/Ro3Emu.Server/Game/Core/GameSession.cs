@@ -191,6 +191,13 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
             : Ro3Emu.Server.Maps.RuntimeMapKey.Private(SceneEntry, InstanceId);
     public long WorldScene => RuntimeMap.WorldScene;
 
+    /// <summary>
+    /// Stage E1.4: the loop a role's handover runs on, fixed when the handover begins (<see cref="LoopShards"/>). Its
+    /// cleanup takes the session off its map (the line released, the instance closed), but the session stays with its
+    /// map's loop until the role is detached.
+    /// </summary>
+    internal int? HandoverShard { get; set; }
+
     /// <summary>One outstanding 70010/30005 handoff. Generation fences continuations; the wire has no nonce.</summary>
     public long SceneGeneration { get; set; }
     public SceneHandoff? Handoff { get; set; }
