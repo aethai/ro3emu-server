@@ -172,61 +172,66 @@ public sealed partial class SceneService(
                 if (s.Handoff == handoff && !s.WorldState.SceneRecoveryRequired) RequireReconnect(s, handoff);
                 return false;
             }
-            s.Attack = null;
-            s.Combat.LockTarget = 0;
-            s.SceneEntry = scene;
-            s.InstanceId = instanceId;
-            s.RuntimeKind = destination.Kind;
-            s.LineNumber = destination.LineNumber;
-            s.Position = new Vec3 { X = arrival.X, Y = arrival.Y, Z = arrival.Z };
-            s.WorldState.PreviousPosition = s.Position;
-            s.Face = arrival.Face;
-            s.WorldState.LastWalkUtc = clock.GetUtcNow().UtcDateTime; // the walk before the switch is over (GameSession.WalkReportLag)
-            s.WorldState.Walking = false;
-            s.SceneLoading = true;
-            if (instanceId == 0)
+            // From here the session belongs to its destination: the rest prepares it there, on the destination map's
+            // loop (stage E1.4; a login's first scene included).
+            return await world.ArriveAsync(s, destination.WorldScene, async () =>
             {
-                PublicLineOpened.Invoke(destination);
-                // A solo-world bot (Game/Bots) spawns nothing: a map's monsters come with its first real player, before its
-                // bots wake beside them (PlayerEntering below), so a field nobody visits holds no live units.
-                if (!s.IsBot) await monsters.EnsureSpawnedAsync(destination);
-                if (!CurrentTransfer())
+                s.Attack = null;
+                s.Combat.LockTarget = 0;
+                s.SceneEntry = scene;
+                s.InstanceId = instanceId;
+                s.RuntimeKind = destination.Kind;
+                s.LineNumber = destination.LineNumber;
+                s.Position = new Vec3 { X = arrival.X, Y = arrival.Y, Z = arrival.Z };
+                s.WorldState.PreviousPosition = s.Position;
+                s.Face = arrival.Face;
+                s.WorldState.LastWalkUtc = clock.GetUtcNow().UtcDateTime; // the walk before the switch is over (GameSession.WalkReportLag)
+                s.WorldState.Walking = false;
+                s.SceneLoading = true;
+                if (instanceId == 0)
                 {
-                    if (s.Handoff == handoff && !s.WorldState.SceneRecoveryRequired) RequireReconnect(s, handoff);
-                    return false;
-                }
-                if (!s.IsBot)
-                {
-                    await PlayerEntering.InvokeAsync(destination);
+                    PublicLineOpened.Invoke(destination);
+                    // A solo-world bot (Game/Bots) spawns nothing: a map's monsters come with its first real player, before its
+                    // bots wake beside them (PlayerEntering below), so a field nobody visits holds no live units.
+                    if (!s.IsBot) await monsters.EnsureSpawnedAsync(destination);
                     if (!CurrentTransfer())
                     {
                         if (s.Handoff == handoff && !s.WorldState.SceneRecoveryRequired) RequireReconnect(s, handoff);
                         return false;
                     }
+                    if (!s.IsBot)
+                    {
+                        await PlayerEntering.InvokeAsync(destination);
+                        if (!CurrentTransfer())
+                        {
+                            if (s.Handoff == handoff && !s.WorldState.SceneRecoveryRequired) RequireReconnect(s, handoff);
+                            return false;
+                        }
+                    }
                 }
-            }
-            log.LogInformation("{Name} -> scene {Scene} {Map} at {X:F1} {Y:F1} {Z:F1}", s.Role?.Name, scene, data.MapName(scene), arrival.X, arrival.Y, arrival.Z);
-            var change = new SwitchSceneLineResp
-            {
-                Result = 0,
-                SceneEntry = scene,
-                SceneID = destination.WorldScene,
-                Linenum = destination.LineNumber,
-                Reason = (SwitchSceneReasonType)reason,
-                ESource = source,
-            };
-            // Kept for a reconnect: a transport lost during the awaits above takes this 70010 nowhere (#812). A reconnect
-            // that already gave the client this map as its sceneId has it switching by itself, so it is not sent twice.
-            handoff.Switch = change;
-            handoff.Prepared.TrySetResult();
-            if (handoff.AnnouncedScene != scene || scene == handoff.SourceScene)
-                await s.SendGameAsync(MsgId.SwitchSceneLine, change);
-            if (!CurrentTransfer())
-            {
-                RequireReconnect(s, handoff);
-                return false;
-            }
-            return true;
+                log.LogInformation("{Name} -> scene {Scene} {Map} at {X:F1} {Y:F1} {Z:F1}", s.Role?.Name, scene, data.MapName(scene), arrival.X, arrival.Y, arrival.Z);
+                var change = new SwitchSceneLineResp
+                {
+                    Result = 0,
+                    SceneEntry = scene,
+                    SceneID = destination.WorldScene,
+                    Linenum = destination.LineNumber,
+                    Reason = (SwitchSceneReasonType)reason,
+                    ESource = source,
+                };
+                // Kept for a reconnect: a transport lost during the awaits above takes this 70010 nowhere (#812). A reconnect
+                // that already gave the client this map as its sceneId has it switching by itself, so it is not sent twice.
+                handoff.Switch = change;
+                handoff.Prepared.TrySetResult();
+                if (handoff.AnnouncedScene != scene || scene == handoff.SourceScene)
+                    await s.SendGameAsync(MsgId.SwitchSceneLine, change);
+                if (!CurrentTransfer())
+                {
+                    RequireReconnect(s, handoff);
+                    return false;
+                }
+                return true;
+            });
         }
         catch
         {

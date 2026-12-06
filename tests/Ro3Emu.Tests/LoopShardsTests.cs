@@ -674,6 +674,29 @@ public sealed class LoopShardsTests
         Assert.DoesNotContain(origins, o => o.Contains("scene online publication", StringComparison.Ordinal));
     }
 
+    [ClientDataFact]
+    public async Task ALoginAndAMapChangePrepareTheArrivalOnTheLoopOfTheDestination()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        var scenes = server.Service<SceneService>();
+        await server.OnLoopAsync(() => shards.Reset());
+        // The role select runs on the world's loop (the role loads there); its first scene's monsters, PlayerEntering
+        // and 70010 are prepared on the loop of that map.
+        await using var alice = await server.InWorldAsync("Alice");
+        var a = server.Session(alice);
+        // A warp from Alice's map's loop to a town of the other loop: the town is prepared on its own loop.
+        long away = await server.OnLoopAsync(() => Task.FromResult(OtherLoopsMap(shards, a.SceneEntry)));
+        await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(a), async () => Assert.True(await scenes.EnterSceneAsync(a, away))));
+        await TestServer.NextAsync(alice, MsgId.SwitchSceneLine, Romsg.SwitchSceneLineResp.Parser, r => r.SceneEntry == away);
+        await alice.SendGameAsync(MsgId.SceneLoaded, new Romsg.SceneLoadedReq { SceneId = away });
+        await server.UntilAsync(() => !a.SceneLoading, "Alice in the town");
+
+        var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("W->M role select", StringComparison.Ordinal));
+        Assert.DoesNotContain(origins, o => o.Contains(" M->M ", StringComparison.Ordinal));
+    }
+
     /// <summary>A town on another loop than <paramref name="scene"/>'s.</summary>
     private static long OtherLoopsMap(LoopShards shards, long scene)
     {
