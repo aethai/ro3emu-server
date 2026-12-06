@@ -20,6 +20,14 @@ internal sealed class SceneAoi(long worldScene)
     // minute of garbage at 500 players).
     public readonly List<(GameSession Viewer, GameSession Subject, World.Change Kind)> MoveWork = [];
     public readonly List<GameSession> MoveEdges = [], MoveMovers = [];
+
+    /// <summary>After a walk: the lists keep their capacity but no session (a quiet map would hold its last walkers).</summary>
+    public void ForgetMoveWork()
+    {
+        MoveWork.Clear();
+        MoveEdges.Clear();
+        MoveMovers.Clear();
+    }
 }
 
 public sealed partial class World
@@ -96,6 +104,6 @@ public sealed partial class World
     /// instance id is never reused). Its players are gone already (TryRemoveInstance).</summary>
     private void ForgetAoiLocked(long scene)
     {
-        if (_aoi.TryGetValue(scene, out var aoi) && aoi.Gate.CurrentCount == 1) _aoi.Remove(scene);
+        if (_aoi.TryGetValue(scene, out var aoi) && aoi.Members.Count == 0 && aoi.Gate.CurrentCount == 1) _aoi.Remove(scene);
     }
 }

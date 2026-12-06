@@ -474,7 +474,11 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
         var entered = new List<WorldUnit>();
         var hold = await HoldAsync(session);
         try { await MoveCoreAsync(hold.Dispatch, session, walk, forceTeleport, movement, entered); }
-        finally { hold.Release(); }
+        finally
+        {
+            hold.Dispatch.ForgetMoveWork();
+            hold.Release();
+        }
         await AfterUnitsEnteredAsync(session, entered);
     }
 

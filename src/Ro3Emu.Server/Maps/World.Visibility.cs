@@ -82,7 +82,7 @@ public sealed partial class World
                 if (_aoi.TryGetValue(worldScene, out var aoi) && aoi.Members.Exists(member => member.ReceivesMessages)) return placed;
                 foreach (var (session, at, dir) in moves)
                 {
-                    if (session.WorldScene != worldScene || session.Observers.Count != 0 || session.AoiIndexed == null) continue;
+                    if (session.WorldScene != worldScene || session.Observers.Count != 0 || session.AoiIndexed?.WorldScene != worldScene) continue;
                     session.Position = new Vec3 { X = at.X, Y = at.Y, Z = at.Z };
                     session.Face = at.Face;
                     var state = session.WorldState;
