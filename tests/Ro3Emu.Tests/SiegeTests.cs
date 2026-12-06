@@ -18,6 +18,7 @@ public sealed partial class SiegeTests : IAsyncLifetime
 {
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), "ro3emu-siege-" + Guid.NewGuid().ToString("N"));
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(12);
+    private int _mapLoops;
     private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("Central European Standard Time");
     private sealed class Clock(long start) : TimeProvider
     {
@@ -63,7 +64,7 @@ public sealed partial class SiegeTests : IAsyncLifetime
         {
             o.DataDir = _dataDir; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
             o.HttpPort = web; o.MicroGatePort = micro; o.GameGatePort = game; o.PlayBook = 101; o.SeasonStart = "2026-05-19";
-            o.GmAccounts = ["siegegm"];
+            o.GmAccounts = ["siegegm"]; o.Loops.MapLoops = _mapLoops;
         }, _clock);
         SureHitRolls.Install(_app); // lethal hits are prepared; a FLEE miss would only be noise
         await _app.StartAsync(); _http = $"http://127.0.0.1:{web}";
@@ -161,6 +162,31 @@ public sealed partial class SiegeTests : IAsyncLifetime
         Assert.Equal(gd, panel.SiegeBaseInfo.BattleInfos[1001].DefenseGuildInfo.Guid);
         await Enter(gm, 1); await Enter(defense, 2);
         Assert.True(Service<TerritoryWarsService>().Hostile(Session(gm), Session(defense)));
+    }
+
+    [ClientDataFact]
+    public async Task TheCastleOfAnEnteredSiegeIsBuiltOnTheLoopOfTheSiegesMap()
+    {
+        _mapLoops = 2;
+        await _app.StopAsync(); await _app.DisposeAsync(); await StartAsync();
+        var shards = Service<LoopShards>();
+        await using var gm = await Bot("SiegeGm");
+        await using var defense = await Bot("SiegeLoopDef");
+        long ga = await Guild(gm, "SgLoopA"), gd = await Guild(defense, "SgLoopD");
+        await gm.JoinChatAsync("4_1");
+        _clock.Set(_siege.Start + 25);
+        await gm.SendChatAsync("4_1", 2, $"!siege seed 1001 {ga} {gd}", channelIndex: 4);
+        await Next(gm, GmCommands.BroadcastNotify, BroadCastNotify.Parser);
+        await OnLoop(() => { shards.Reset(); return Task.CompletedTask; });
+        // The entry request runs on the loop of the town the player leaves; the crystal, the castle objects and their
+        // born buffs belong to the siege room's map.
+        await Enter(gm, 1); await Enter(defense, 2);
+
+        var origins = JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        // The realm passes the entry runs (siege publication, GuildTech sync) still fan out from the entrant's loop.
+        Assert.DoesNotContain(origins, o => o.StartsWith("unit-slot M->M territory/siege entry", StringComparison.Ordinal)
+            || o.StartsWith("world M->M territory/siege entry", StringComparison.Ordinal));
+        Assert.NotNull(Session(gm).Instances.SiegeBattle?.Crystal);
     }
 
     [ClientDataFact]

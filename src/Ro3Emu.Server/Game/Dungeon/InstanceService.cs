@@ -144,6 +144,8 @@ public sealed partial class InstanceService
 
         public long Id { get; }
         public long SceneEntry { get; }
+        /// <summary>The room's runtime map (its loop under the loop split, <see cref="LoopShards"/>).</summary>
+        public long WorldScene => RuntimeMapKey.Private(SceneEntry, Id).WorldScene;
         /// <summary>Participants and their latest entry's world return point; one member per session.</summary>
         public IReadOnlyList<Member> Members { get { lock (Gate) return [.. Participants]; } }
         public bool Closed { get { lock (Gate) return _closed; } }
