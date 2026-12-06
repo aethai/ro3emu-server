@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Romsg;
 using Ro3Emu.Server.Data;
@@ -40,7 +39,8 @@ public sealed partial class ResonancePassives
 
     private static readonly SessionSlot<State> StateSlot = new();
     /// <summary>Phantom Thrust's marks on a monster: the casters and until when (the mark's 10000 ms).</summary>
-    private readonly ConditionalWeakTable<MonsterUnit, List<(GameSession Caster, long UntilMs)>> _marks = [];
+    private static readonly UnitSlot<List<(GameSession Caster, long UntilMs)>> MarkSlot = new();
+    private readonly UnitMap<List<(GameSession Caster, long UntilMs)>> _marks = new(MarkSlot);
 
     public ResonancePassives(GameData data, CombatService combat, BuffService buffs, GameLoop loop, CharacterService character,
         SessionRegistry sessions)
@@ -153,7 +153,7 @@ public sealed partial class ResonancePassives
         foreach (var monster in processed)
         {
             if (monster.Hp <= 0) { killed = true; continue; }
-            var marks = _marks.GetOrCreateValue(monster);
+            var marks = _marks.GetOrCreateValue(monster, static () => []);
             marks.RemoveAll(m => m.Caster == s || m.UntilMs < _loop.NowMs);
             marks.Add((s, until));
         }

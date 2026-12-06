@@ -83,6 +83,10 @@ public class MonsterUnit : WorldUnit
     internal bool DeathDurable { get; set; }
     internal long StagedLethalDamage { get; set; }
     internal bool KillObserversStarted { get; set; }
+    /// <summary>1 once the observers after the lethal hit's publication started (CombatService.FinalizeLethalPublicationAsync).</summary>
+    internal int LethalPublicationStarted;
+    /// <summary>The roles whose hits count for its kill's quest credit (TaskObjectives), until the kill takes them.</summary>
+    internal HashSet<long>? TaskParticipants { get; set; }
 
     /// <summary>Temporary strongest movement slow (basis points), with an absolute server-millisecond expiry.</summary>
     public int SlowMovementBp { get; set; }

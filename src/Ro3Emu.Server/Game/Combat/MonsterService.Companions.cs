@@ -18,7 +18,9 @@ public sealed partial class MonsterService
     private const int CompanionFirstSwingMs = 300, CompanionChaseMs = 400;
     private const float CompanionReachSlack = 0.5f, CompanionApproachShare = 0.8f;
 
-    private readonly Dictionary<MonsterUnit, CompanionUnit> _companionTargets = [];
+    private static readonly UnitSlot<CompanionUnit> CompanionTargetSlot = new();
+    /// <summary>The companion a monster answers, on the monster. A removed companion is dropped at the monster's next tick.</summary>
+    private readonly UnitMap<CompanionUnit> _companionTargets = new(CompanionTargetSlot);
 
     /// <summary>Set by CombatService: a monster's normal attack on a companion (the brain decides when).</summary>
     internal Func<MonsterUnit, CompanionUnit, Task>? AttackCompanion { get; set; }
@@ -26,19 +28,15 @@ public sealed partial class MonsterService
     /// <summary>A companion's hit: the monster may answer it (see the type's summary).</summary>
     internal void Engage(MonsterUnit m, CompanionUnit companion)
     {
-        if (m.Dead || m.Hp <= 0 || companion.Dead || companion.Hp <= 0 || m.WorldScene != companion.WorldScene) return;
-        if (_companionTargets.TryGetValue(m, out var held) && !held.Dead) return;
+        if (m.Dead || m.Hp <= 0 || companion.Dead || companion.Hp <= 0 || companion.Removed || m.WorldScene != companion.WorldScene) return;
+        if (_companionTargets.TryGetValue(m, out var held) && !held.Dead && !held.Removed) return;
         if (m.Target == null) m.NextSwingMs = NowMs + CompanionFirstSwingMs;
         _companionTargets[m] = companion;
     }
 
     private Task ForgetCompanionTargets(WorldUnit unit)
     {
-        if (_companionTargets.Count == 0) return Task.CompletedTask;
         if (unit is MonsterUnit monster) _companionTargets.Remove(monster);
-        else if (unit is CompanionUnit companion)
-            foreach (var m in _companionTargets.Where(p => ReferenceEquals(p.Value, companion)).Select(p => p.Key).ToArray())
-                _companionTargets.Remove(m);
         return Task.CompletedTask;
     }
 
@@ -46,7 +44,7 @@ public sealed partial class MonsterService
     private bool FightsCompanion(MonsterUnit m, MapInstance map, long now)
     {
         if (!_companionTargets.TryGetValue(m, out var target)) return false;
-        if (target.Dead || target.Hp <= 0 || target.WorldScene != m.WorldScene
+        if (target.Dead || target.Removed || target.Hp <= 0 || target.WorldScene != m.WorldScene
             || OutOfLeash(m, target.X, target.Z))
         {
             _companionTargets.Remove(m);

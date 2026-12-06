@@ -102,7 +102,7 @@ public sealed partial class PetCombatService
 
     private async Task MonsterAttackCompanionAsync(MonsterUnit monster, CompanionUnit companion)
     {
-        if (companion.Dead || companion.Hp <= 0 || monster.Dead || monster.Hp <= 0) return;
+        if (companion.Dead || companion.Hp <= 0 || companion.Removed || monster.Dead || monster.Hp <= 0) return;
         long castId = NextSessionId();
         await _world.ToUnitViewersAsync(monster, UseInSkill, new UseInSkillInfo
         {

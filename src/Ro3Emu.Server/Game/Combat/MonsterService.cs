@@ -512,7 +512,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
             Fight(monster, map, now);
             return;
         }
-        if (_companionTargets.Count > 0 && FightsCompanion(monster, map, now)) return; // MonsterService.Companions
+        if (FightsCompanion(monster, map, now)) return; // MonsterService.Companions
         if (monster.Viewers.Count > 0 && !monster.Returning && LooksAround(monster) && AttacksOnSight(monster))
         {
             var near = NearestTarget(monster);
@@ -546,7 +546,7 @@ public sealed partial class MonsterService : IMonsterBrain, IGameTicker
     public bool Dormant(MonsterUnit monster) => monster.Dead || monster.Hp <= 0
         || !monster.Moving && monster.Target == null && monster.PetTarget == null && monster.March == null
             && !monster.Returning && monster.SlowMovementExpireMs == 0
-            && (_companionTargets.Count == 0 || !_companionTargets.ContainsKey(monster));
+            && !_companionTargets.ContainsKey(monster);
 
     /// <summary>Ticks between two looks of an aggressive monster for a player in sight (inferred: the client gives no AI
     /// think rate). The look reads every player that shows the monster, so on a crowded line it was the map tick's main

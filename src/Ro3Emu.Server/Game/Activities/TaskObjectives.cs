@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Google.Protobuf;
 using Romsg;
@@ -168,7 +167,6 @@ public sealed partial class TaskService
     // stand-in, [106010,5], an event counter (TaskService.GuildEvents). Other quests with it stay without a producer.
     internal const int TBarroomActTime = 106010;
 
-    private readonly ConditionalWeakTable<MonsterUnit, HashSet<long>> _participants = [];
     private static readonly PostedMark RefreshPosted = new();
 
     /// <summary>Re-reads the role's quest targets once the queued work runs; several marks before it make one refresh.
@@ -430,7 +428,7 @@ public sealed partial class TaskService
         if (settlement.TaskParticipantIds == null)
         {
             // The killer and every credited role, by role rather than a scan of every session.
-            var credited = _participants.TryGetValue(monster, out var ids) ? ids : [];
+            IEnumerable<long> credited = monster.TaskParticipants ?? [];
             settlement.TaskParticipantIds = [.. credited.Append(killer.Role?.Id ?? 0).Select(_sessions.ByRole)
                 .Where(s => s is { Role: not null, Tasks: not null } && s.WorldScene == monster.WorldScene)
                 .Select(s => s!.Role!.Id).Distinct().Order()];
@@ -534,8 +532,8 @@ public sealed partial class TaskService
 
     private async Task OnKillAsync(GameSession killer, MonsterUnit monster)
     {
-        _participants.TryGetValue(monster, out var credited);
-        _participants.Remove(monster);
+        var credited = monster.TaskParticipants;
+        monster.TaskParticipants = null;
         if (monster.RewardSettlement?.TaskObligationsStaged == true)
         {
             // Like ProgressAsync, only a role whose counts moved settles: the others' task books are unchanged.

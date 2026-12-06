@@ -9,6 +9,8 @@ namespace Ro3Emu.Server.Maps;
 /// </summary>
 public abstract class WorldUnit
 {
+    private object?[] _slots = [];
+
     public long Uid { get; init; }
     public long SceneEntry { get; set; }
     public long InstanceId { get; init; }
@@ -34,6 +36,32 @@ public abstract class WorldUnit
 
     /// <summary>The grid cell the unit is filed under (MapInstance).</summary>
     internal (int X, int Z) Cell { get; set; }
+
+    /// <summary>Stage E1 accounting (<see cref="LoopShards"/>), assigned when the unit is added to a map and kept after
+    /// its removal (a kill's state is read after the corpse leaves); null before that or with the split off.</summary>
+    internal LoopShards? Shards { get; set; }
+
+    /// <summary>The service-owned state on this unit for <paramref name="slot"/>, or null. A slot holds state of the loop
+    /// that owns the unit's map (stage E1 counts each access).</summary>
+    public T? GetSlot<T>(UnitSlot<T> slot) where T : class
+    {
+        Shards?.TouchMap(WorldScene, "unit-slot");
+        var slots = _slots;
+        return (uint)slot.Index < (uint)slots.Length ? (T?)slots[slot.Index] : null;
+    }
+
+    /// <summary>Attaches or clears service-owned state on this unit for <paramref name="slot"/>.</summary>
+    public void SetSlot<T>(UnitSlot<T> slot, T? value) where T : class
+    {
+        Shards?.TouchMap(WorldScene, "unit-slot");
+        int index = slot.Index;
+        if (index >= _slots.Length)
+        {
+            if (value == null) return;
+            Array.Resize(ref _slots, Math.Max(index + 1, _slots.Length == 0 ? 4 : _slots.Length * 2));
+        }
+        _slots[index] = value;
+    }
 
     /// <summary>Players that currently show this unit (managed by World).</summary>
     public HashSet<GameSession> Viewers { get; } = [];
@@ -94,6 +122,7 @@ public sealed class MapInstance(long sceneEntry, World world) : IGameTicker
     internal void Add(WorldUnit unit)
     {
         unit.Clock = world.Clock;
+        unit.Shards = world.Shards;
         _resting = false;
         _units.Add(unit);
         _members.Add(unit);

@@ -23,7 +23,8 @@ public sealed partial class TowerService
 {
     internal readonly record struct Suppression(int Buff, long Dealt, long Taken);
 
-    private readonly ConditionalWeakTable<MonsterUnit, StrongBox<Suppression>> _suppressed = [];
+    private static readonly UnitSlot<StrongBox<Suppression>> SuppressedSlot = new();
+    private readonly UnitMap<StrongBox<Suppression>> _suppressed = new(SuppressedSlot);
 
     private void RegisterSuppression()
     {
