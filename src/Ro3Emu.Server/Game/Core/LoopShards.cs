@@ -19,6 +19,8 @@ namespace Ro3Emu.Server.Game;
 /// <item>A map's tick runs on its map's shard.</item>
 /// <item>A client request runs on its session's shard; posts and timers it starts carry that shard
 /// (<see cref="GameLoop.Post"/>, <see cref="GameLoop.Schedule"/>), awaits carry it as an async local.</item>
+/// <item>Work that holds the Realm key may touch any loop's state: after the split Realm stops every map loop while it
+/// runs (E-design §3), so its touches are counted apart (underRealm), not as violations.</item>
 /// </list>
 /// </summary>
 public sealed class LoopShards
@@ -33,7 +35,7 @@ public sealed class LoopShards
     private readonly int[] _mapsPerShard;
     private readonly Dictionary<string, long> _byOrigin = [];
     private readonly Dictionary<string, long> _bySite = [];
-    private long _touches, _violations;
+    private long _touches, _violations, _underRealm;
 
     public LoopShards(GameLoop loop, IOptions<ServerOptions> options)
     {
@@ -174,6 +176,7 @@ public sealed class LoopShards
         int current = Current;
         Interlocked.Increment(ref _touches);
         if (owner == current) return;
+        if (_loop.CurrentWork?.Ownership is { RealmAdmittedAt: not 0 }) { Interlocked.Increment(ref _underRealm); return; }
         long n = Interlocked.Increment(ref _violations);
         string origin = $"{kind} {Label(current)}->{Label(owner)} {Origin()}";
         string? site = n % StackSampleEvery == 1 ? $"{kind} {Site()}" : null;
@@ -230,7 +233,7 @@ public sealed class LoopShards
             return new
             {
                 enabled = Enabled, mapLoops = MapLoops, touches = Interlocked.Read(ref _touches),
-                violations = Interlocked.Read(ref _violations),
+                violations = Interlocked.Read(ref _violations), underRealm = Interlocked.Read(ref _underRealm),
                 mapsPerShard = _mapsPerShard.Skip(1).ToArray(), sampleEvery = StackSampleEvery,
                 byOrigin = _byOrigin.OrderByDescending(x => x.Value).Take(top).ToDictionary(x => x.Key, x => x.Value),
                 bySite = _bySite.OrderByDescending(x => x.Value).Take(top).ToDictionary(x => x.Key, x => x.Value),
@@ -243,6 +246,7 @@ public sealed class LoopShards
         {
             Interlocked.Exchange(ref _touches, 0);
             Interlocked.Exchange(ref _violations, 0);
+            Interlocked.Exchange(ref _underRealm, 0);
             _byOrigin.Clear();
             _bySite.Clear();
         }

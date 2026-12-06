@@ -776,6 +776,35 @@ public sealed class LoopShardsTests
     }
 
     [Fact]
+    public async Task WorkUnderTheRealmKeyTouchesAnyLoopWithoutAViolation()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o => o.Loops.MapLoops = 2, TestServer.CreateFakeClock());
+        await using var alice = await server.InWorldAsync("Alice");
+        var shards = server.Service<LoopShards>();
+        var a = server.Session(alice);
+        Assert.NotEqual(LoopShards.World, await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(a))));
+        await server.OnLoopAsync(() => shards.Reset());
+
+        // The same message to Alice from the world's loop: a legacy timer holds Realm (every map loop stops for it after
+        // the split), a runtime post does not.
+        var legacy = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runtime = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await server.OnLoopAsync(() =>
+        {
+            server.Loop.PostLegacy(async () => { await a.SendGameAsync(MsgId.SelfInfoEndFrameNotify, new Romsg.SelfInfoEndFrameNotify()); legacy.SetResult(); }, "realm probe");
+            server.Loop.PostRuntime(async () => { await a.SendGameAsync(MsgId.SelfInfoEndFrameNotify, new Romsg.SelfInfoEndFrameNotify()); runtime.SetResult(); }, "runtime probe");
+            return Task.CompletedTask;
+        });
+        await Task.WhenAll(legacy.Task, runtime.Task).WaitAsync(TimeSpan.FromSeconds(10));
+
+        var snapshot = Snapshot(shards);
+        Assert.Equal(1, snapshot.GetProperty("underRealm").GetInt64());
+        var origins = snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.Contains(origins, o => o.Contains("send W->M runtime/runtime probe", StringComparison.Ordinal));
+        Assert.DoesNotContain(origins, o => o.Contains("realm probe", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task OffByDefaultOnARunningServer()
     {
         await using var server = await TestServer.StartSyntheticAsync();
