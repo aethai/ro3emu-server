@@ -429,6 +429,13 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     /// <summary>Most other players this client shows: its 30005 / 30007 viewMaxCount, clamped to 1..149.</summary>
     public int ViewLimit { get; set; } = Maps.World.MaxViewLimit;
 
+    /// <summary>The map whose players list holds this one (World.JoinAsync), guarded by World's lock.</summary>
+    internal Maps.SceneAoi? AoiMember { get; set; }
+
+    /// <summary>The map whose AOI grid holds this one, and the cell, guarded by World's lock.</summary>
+    internal Maps.SceneAoi? AoiIndexed { get; set; }
+    internal (int X, int Z) AoiCell { get; set; }
+
     /// <summary>Server units (monsters...) this client currently shows.</summary>
     public HashSet<Maps.WorldUnit> VisibleUnits { get; } = [];
 
