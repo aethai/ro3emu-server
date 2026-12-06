@@ -342,7 +342,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     private async Task JoinCoreAsync(GameSession session, List<WorldUnit> entered)
     {
         List<(GameSession Viewer, GameSession Subject)> enters = [];
-        if (!_rebalancing) { _rebalancing = true; loop.Add(new Rebalancer(this)); }
+        if (!_rebalancing) { _rebalancing = true; loop.Add(AoiRebalancer); }
         lock (_sync)
         {
             RemoveLocked(session, out _);
@@ -372,6 +372,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     /// </summary>
     public async Task ReplayViewAsync(GameSession session, Func<bool>? current = null)
     {
+        TouchMap(session);
         var units = new List<WorldUnit>();
         var hold = await HoldAsync(session);
         try { if (current?.Invoke() != false) await ReplayViewCoreAsync(session, units); }
@@ -634,6 +635,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     public async Task SetViewLimitAsync(GameSession viewer, ulong requested)
     {
         if (requested == 0) return;
+        TouchMap(viewer);
         var hold = await HoldAsync(viewer);
         try
         {
@@ -662,23 +664,57 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     internal const int RebalanceSwapsPerPass = 10;
     /// <summary>Each viewer is revisited once a second; the viewers are spread over the 20 ticks of that second.</summary>
     private const int RebalanceSlots = 20;
-    private bool _rebalancing, _rebalanceRunning;
-    private int _rebalanceSlot;
+    private bool _rebalancing;
+    private Rebalancer? _rebalancer;
 
-    private sealed class Rebalancer(World world) : IGameTicker
+    /// <summary>The rebalancing ticker (registered with the first join).</summary>
+    internal IShardTicker AoiRebalancer => _rebalancer ??= new Rebalancer(this);
+
+    /// <summary>One loop's rebalancing (stage E1.3): its slot in the second and the maps it is still sending for.</summary>
+    private sealed class RebalancePass
     {
-        public void Tick(GameTime time)
-        {
-            int slot = world._rebalanceSlot;
-            world._rebalanceSlot = (slot + 1) % RebalanceSlots;
-            if (world._rebalanceRunning) return; // the previous slot is still sending; its viewers wait a second
-            world._rebalanceRunning = true;
-            world.TrackDetached("aoi rebalance", async () =>
+        public int Slot, Running;
+    }
+
+    private readonly ShardLocal<RebalancePass> _rebalance = new(loop, () => new());
+
+    /// <summary>Each loop rebalances the players it owns, on their maps: a crowded map on one loop no longer holds the
+    /// rebalancing of every other map.</summary>
+    private sealed class Rebalancer(World world) : IShardTicker
+    {
+        public TimeSpan Interval => TimeSpan.Zero;
+        public void Tick(GameTime time) => world.TickShards(this, time);
+        public void Tick(GameTime time, ShardView shard) => world.RebalanceShard(shard);
+    }
+
+    private void TickShards(IShardTicker ticker, GameTime time) => loop.TickShards(ticker, time);
+
+    private void RebalanceShard(ShardView shard)
+    {
+        var pass = _rebalance[shard.Shard];
+        int slot = pass.Slot;
+        pass.Slot = (slot + 1) % RebalanceSlots;
+        if (pass.Running != 0) return; // the previous slot is still sending; its viewers wait a second
+        // With the split on, the world loop owns only players between maps (their views are rebuilt on the join).
+        if (shard.IsWorld && loop.Shards?.Enabled == true) return;
+        SortedDictionary<long, List<GameSession>>? candidates = null;
+        lock (_sync)
+            foreach (var viewer in shard.Players)
+                if ((int)((ulong)Key(viewer) % RebalanceSlots) == slot && !viewer.SceneLoading
+                    && viewer.AoiIndexed is { } aoi && aoi.WorldScene == viewer.WorldScene && Overfull(viewer, _ => true))
+                {
+                    candidates ??= [];
+                    if (!candidates.TryGetValue(aoi.WorldScene, out var viewers)) candidates[aoi.WorldScene] = viewers = [];
+                    viewers.Add(viewer);
+                }
+        if (candidates == null) return;
+        pass.Running = candidates.Count;
+        foreach (var (scene, viewers) in candidates)
+            loop.TrackRuntimeDetached(scene, "aoi rebalance", async () =>
             {
-                try { await world.RebalanceAsync(s => (int)((ulong)Key(s) % RebalanceSlots) == slot); }
-                finally { world._rebalanceRunning = false; }
+                try { await RebalanceSceneAsync(scene, viewers, _ => true); }
+                finally { Interlocked.Decrement(ref pass.Running); }
             });
-        }
     }
 
     /// <summary>
@@ -710,6 +746,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     /// <summary>One map's pass, under that map's dispatch only.</summary>
     private async Task<int> RebalanceSceneAsync(long scene, List<GameSession> viewers, Func<GameSession, bool> include)
     {
+        loop.Shards?.TouchMap(scene, "world");
         var hold = await HoldSceneAsync(scene);
         try
         {

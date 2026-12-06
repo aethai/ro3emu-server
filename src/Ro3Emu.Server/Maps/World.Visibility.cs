@@ -14,6 +14,7 @@ public sealed partial class World
 
     internal async Task RefreshVisibilityAsync(GameSession changed)
     {
+        TouchMap(changed);
         var hold = await HoldAsync(changed);
         try
         {
@@ -41,6 +42,7 @@ public sealed partial class World
     /// reloads fields that only travel in <see cref="Romsg.EntityBase"/> (such as <c>guildId</c>).</summary>
     internal async Task ReshowPlayerAsync(GameSession subject)
     {
+        TouchMap(subject);
         var hold = await HoldAsync(subject);
         try
         {
@@ -74,6 +76,7 @@ public sealed partial class World
     {
         var placed = new HashSet<GameSession>();
         if (moves.Count == 0) return placed;
+        loop.Shards?.TouchMap(worldScene, "world");
         var hold = await HoldSceneAsync(worldScene);
         try
         {
