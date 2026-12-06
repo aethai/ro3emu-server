@@ -383,12 +383,32 @@ public sealed partial class BuffService : IShardTicker
             if (buff.Changes.Count > 0) _character.Refresh(p);
             return;
         }
-        if (Visible(buff)) await ToPlayerAndViewersAsync(p, BuffRemove, new BuffRemoveNotify { UnitId = p.Role.Id, BuffGuids = { buff.Guid } });
-        if (Visible(buff)) await ToPlayerAndViewersAsync(p, AoiAttrChange, new AOIAttrChange
+        bool refreshedControl = false;
+        try
         {
-            EntityUuid = (ulong)p.Role.Id, BuffInfo = new AoIBuffInfo { RemoveBuffs = { buff.Guid } },
-        });
-        if (buff.StateOrdinal != 0) await RefreshControlAsync(p);
+            if (Visible(buff)) await ToPlayerAndViewersAsync(p, BuffRemove, new BuffRemoveNotify { UnitId = p.Role.Id, BuffGuids = { buff.Guid } });
+            if (Visible(buff)) await ToPlayerAndViewersAsync(p, AoiAttrChange, new AOIAttrChange
+            {
+                EntityUuid = (ulong)p.Role.Id, BuffInfo = new AoIBuffInfo { RemoveBuffs = { buff.Guid } },
+            });
+            if (buff.StateOrdinal != 0)
+            {
+                refreshedControl = true;
+                await RefreshControlAsync(p);
+            }
+        }
+        finally
+        {
+            // Keep in-memory control bits consistent even if a broadcast fails before RefreshControlAsync completes,
+            // and mark publication pending so the next tick pushes the cleared 31048 mask to the client.
+            if (buff.StateOrdinal != 0 && !refreshedControl)
+            {
+                RecomputeControl(p);
+                var target = TargetOf(p);
+                target.ControlSyncStamp++;
+                target.ControlSyncPending = true;
+            }
+        }
         if (buff.IsGuardianOwned && buff.ConfigId / 100 == BlindGroup) await PublishBlindAsync(p);
         if (buff.Changes.Count > 0 || buff.ShieldRemaining > 0) await _character.RefreshBuffStatsAsync(p);
         foreach (var handler in Changed.Handlers) await handler(p);
@@ -483,7 +503,11 @@ public sealed partial class BuffService : IShardTicker
         return true;
     }
 
-    public Task ClearOnDeathAsync(GameSession p) => ClearWhereAsync(p, "_iDeadClear");
+    public async Task ClearOnDeathAsync(GameSession p)
+    {
+        await ClearWhereAsync(p, "_iDeadClear");
+        await RefreshControlAsync(p);
+    }
     public async Task ClearOnSceneAsync(GameSession p)
     {
         // A scene change must not turn a pending lethal-hit decision into free survival.
@@ -556,18 +580,42 @@ public sealed partial class BuffService : IShardTicker
         return Task.CompletedTask;
     }
 
-    public bool HasForbidden(GameSession p, int ordinal) => p.Combat.ForbiddenOrdinals.Contains(ordinal)
+    public bool HasForbidden(GameSession p, int ordinal) =>
+        HasBuffForbidden(p, ordinal, _loop.NowMs)
         || (p.Combat.ImmuneDeathOffer != null && ordinal == ForbiddenState.Damage)
         || (p.Combat.ImmuneRecoveryUntilMs > _loop.NowMs
             && ordinal is ForbiddenState.Walk or ForbiddenState.CastSkill or ForbiddenState.NormalAttack or ForbiddenState.Damage);
 
+    /// <summary>Checks the cached <see cref="SessionCombatState.ForbiddenOrdinals"/> against live buff expiry so an
+    /// expired control buff awaiting its async removal (or stale bits) never keeps walks or skills blocked past its end.</summary>
+    private bool HasBuffForbidden(GameSession p, int ordinal, long now)
+    {
+        if (!p.Combat.ForbiddenOrdinals.Contains(ordinal)) return false;
+        bool hasLive = false, hasExpired = false;
+        foreach (var buff in p.Buffs)
+        {
+            if (buff.StateOrdinal is not (> 0 and < 33)) continue;
+            if (buff.ExpireMs > now) hasLive = true;
+            else hasExpired = true;
+        }
+        if (!hasExpired) return hasLive || p.Combat.ForbiddenBits == 0;
+        if (!hasLive) return false;
+        foreach (var buff in p.Buffs)
+            if (buff.StateOrdinal is > 0 and < 33 && buff.ExpireMs > now
+                && SpecialStatusConfig.Get(_data, buff.StateOrdinal)?.Forbidden.Contains(ordinal) == true)
+                return true;
+        return false;
+    }
+
     private async Task RefreshControlAsync(GameSession p)
     {
         if (p.Role == null) return;
+        var target = _playerTargets.GetValueOrDefault(p);
+        bool pending = target?.ControlSyncPending == true;
         ulong oldStatus = (ulong)p.StatusBits, oldForbidden = p.Combat.ForbiddenBits, oldStagger = p.Combat.StaggerBits;
         RecomputeControl(p);
-        if ((ulong)p.StatusBits == oldStatus && p.Combat.ForbiddenBits == oldForbidden && p.Combat.StaggerBits == oldStagger) return;
-        await ToPlayerAndViewersAsync(p, AoiAttrChange, new AOIAttrChange
+        if (!pending && (ulong)p.StatusBits == oldStatus && p.Combat.ForbiddenBits == oldForbidden && p.Combat.StaggerBits == oldStagger) return;
+        await PublishControlAsync(p, new AOIAttrChange
         {
             EntityUuid = (ulong)p.Role.Id,
             StateInfo = new AoiObjStateInfo { Data = Mask((ulong)p.StatusBits) },
@@ -575,6 +623,38 @@ public sealed partial class BuffService : IShardTicker
             StaggerInfo = new AoiObjStaggerInfo { StaggerMask = p.Combat.StaggerBits },
         });
         if (ControlChanged is { } changed) await changed(p);
+    }
+
+    /// <summary>Sends 31048 control state directly or via <see cref="Ownership.OwnerNotices"/>, clearing
+    /// <see cref="TargetBuffs.ControlSyncPending"/> only once the player and all captured viewers receive it.</summary>
+    private async Task PublishControlAsync(GameSession p, AOIAttrChange change)
+    {
+        var target = TargetOf(p);
+        long stamp = ++target.ControlSyncStamp;
+        target.ControlSyncPending = true;
+        if (p.Owners?.Current?.Notices is { } notices)
+        {
+            var viewers = _world.Viewers(p).Where(v => v != p).ToArray();
+            bool own = !p.HoldsOwn(AoiAttrChange);
+            if (!own && viewers.Length == 0)
+            {
+                if (target.ControlSyncStamp == stamp) target.ControlSyncPending = false;
+                return;
+            }
+            var prepared = new PreparedMessage(AoiAttrChange, change);
+            prepared.Serialize();
+            int remaining = (own ? 1 : 0) + viewers.Length;
+            void AddRecipient(GameSession recipient) => notices.Add(recipient, async () =>
+            {
+                await recipient.SendPreparedAsync(prepared);
+                if (--remaining == 0 && target.ControlSyncStamp == stamp) target.ControlSyncPending = false;
+            });
+            if (own) AddRecipient(p);
+            foreach (var viewer in viewers) AddRecipient(viewer);
+            return;
+        }
+        await ToPlayerAndViewersAsync(p, AoiAttrChange, change);
+        if (target.ControlSyncStamp == stamp) target.ControlSyncPending = false;
     }
 
     private void RecomputeControl(GameSession p)
@@ -684,6 +764,7 @@ public sealed partial class BuffService : IShardTicker
             if (AnyExpired(s.Buffs, now))
                 foreach (var b in s.Buffs.Where(b => b.ExpireMs <= now).ToList())
                     ExpireOnce(target ??= TargetOf(s), b, "buff expiration", () => RemoveAsync(s, b), owner: s);
+            ReconcileStaleControl(s, target, now);
             // A sleeping solo-world bot's energy waits for its map to wake (TickEnergy then catches up in one step).
             if (!Bots.BotBrain.Sleeps(s)) TickEnergy(s, now);
             TickImmuneDeath(s, now);
@@ -696,6 +777,44 @@ public sealed partial class BuffService : IShardTicker
     {
         foreach (var b in buffs) if (b.ExpireMs <= now) return true;
         return false;
+    }
+
+    /// <summary>Clears stale control bits or an elapsed Lock-skill hold if no live or expiring control buff backs them,
+    /// pushing a fresh 31048 state mask to the player and viewers (inferred safety net).</summary>
+    private void ReconcileStaleControl(GameSession s, TargetBuffs? target, long now)
+    {
+        if (s.Role == null || s.SceneLoading) return;
+        bool syncPending = target?.ControlSyncPending == true;
+        bool staleCastLock = s.Combat.CastWalkLockUntilMs > 0 && s.Combat.CastWalkLockUntilMs <= now;
+        if (!syncPending && !staleCastLock && s.Combat.ForbiddenBits == 0 && s.Combat.StaggerBits == 0 && s.Combat.BuffStatusBits == 0)
+            return;
+        if (!syncPending && !staleCastLock)
+        {
+            if (s.Combat.ImmuneDeathOffer != null || s.Combat.ImmuneRecoveryUntilMs > now || s.Combat.CastWalkLockUntilMs > now) return;
+            foreach (var b in s.Buffs) if (b.StateOrdinal is > 0 and < 33) return;
+        }
+        target ??= TargetOf(s);
+        if (target.ControlReconcileMs != 0 && now - target.ControlReconcileMs < ExpiryRetryMs) return;
+        long staleLockUntil = staleCastLock ? s.Combat.CastWalkLockUntilMs : 0;
+        target.ControlReconcileMs = now;
+        try
+        {
+            _loop.PostRuntimeFor(s, async () =>
+            {
+                try
+                {
+                    if (staleLockUntil != 0 && s.Combat.CastWalkLockUntilMs == staleLockUntil)
+                        s.Combat.CastWalkLockUntilMs = 0;
+                    await RefreshControlAsync(s);
+                }
+                finally { target.ControlReconcileMs = 0; }
+            }, "stale control reconcile");
+        }
+        catch
+        {
+            target.ControlReconcileMs = 0;
+            throw;
+        }
     }
 
     /// <summary>One queued removal per expired buff: a removal waits for its reservation, and queuing one every tick

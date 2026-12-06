@@ -87,4 +87,53 @@ public sealed class SkillCarryTests
         Assert.Equal(1, host.Service<CheatMonitor>().LoggedCount(bot.Account!, CheatMonitor.Walk));
         Assert.True(Corrected(host, bot));
     }
+
+    [Fact]
+    public async Task TeleportAndExpiryClearCarry()
+    {
+        await using var host = await SyntheticHost.StartAsync(o => o.WalkCheck = "enforce");
+        await using var bot = await host.InWorldAsync("Cleared");
+        var start = await PositionAsync(host, bot);
+        var end = new Vec3 { X = start.X + 6, Y = start.Y, Z = start.Z };
+        await host.Service<GameLoop>().InvokeAsync(async () =>
+        {
+            var s = Session(host, bot);
+            s.CarryBySkill(start, end, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 5_000);
+            Assert.NotNull(s.Carry);
+            await host.Service<SceneService>().TeleportInMapAsync(s, new MapPoint(start.X, start.Y, start.Z, s.Face));
+            Assert.Null(s.Carry);
+        });
+
+        await host.Service<GameLoop>().InvokeAsync(() =>
+        {
+            Session(host, bot).CarryBySkill(start, end, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - SkillCarry.LateWalkMs - 200, 100);
+            return Task.CompletedTask;
+        });
+        await bot.WalkAsync(end.X + 1, end.Y, end.Z, stop: true);
+        await PositionAsync(host, bot);
+        var remaining = await host.Service<GameLoop>().InvokeAsync(() => Task.FromResult(Session(host, bot).Carry));
+        Assert.Null(remaining);
+    }
+
+    [Fact]
+    public async Task WalkCheckCorrectionAtLandingPreservesLateWalkProtection()
+    {
+        await using var host = await SyntheticHost.StartAsync(o => o.WalkCheck = "enforce");
+        await using var bot = await host.InWorldAsync("SnapKeep");
+        var start = await PositionAsync(host, bot);
+        var end = new Vec3 { X = start.X + 3, Y = start.Y, Z = start.Z };
+        await host.Service<GameLoop>().InvokeAsync(() =>
+        {
+            // Started 200 ms ago with a 100 ms move: past EndMs, still inside LateWalkMs.
+            Session(host, bot).CarryBySkill(start, end, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 200, 100);
+            return Task.CompletedTask;
+        });
+
+        // A refused walk snaps back to the dash landing; Carry stays active so a delayed stop from start is still dropped.
+        await bot.WalkAsync(end.X + 200, end.Y, end.Z, stop: true);
+        Assert.Equal(end.X, (await PositionAsync(host, bot)).X, 2);
+
+        await bot.WalkAsync(start.X, start.Y, start.Z, stop: true);
+        Assert.Equal(end.X, (await PositionAsync(host, bot)).X, 2);
+    }
 }

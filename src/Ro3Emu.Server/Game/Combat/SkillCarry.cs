@@ -29,6 +29,12 @@ internal sealed record SkillCarry(Vec3 Start, Vec3 End, long StartMs, long EndMs
     internal bool Predates(Vec3 pos, long nowMs) =>
         nowMs < EndMs || nowMs < EndMs + LateWalkMs && Distance2(pos, Start) < Distance2(pos, End);
 
+    /// <summary>Whether the move and its late-walk grace window have both passed.</summary>
+    internal bool Expired(long nowMs) => nowMs >= EndMs + LateWalkMs;
+
+    /// <summary>Whether <paramref name="pos"/> is at this move's landing (within <paramref name="tolerance"/> m).</summary>
+    internal bool AtEnd(Vec3 pos, float tolerance) => Distance2(pos, End) <= tolerance * tolerance;
+
     private static float Distance2(Vec3 a, Vec3 b)
     {
         float dx = a.X - b.X, dy = a.Y - b.Y, dz = a.Z - b.Z;
