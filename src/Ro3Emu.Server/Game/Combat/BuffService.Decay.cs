@@ -10,27 +10,28 @@ namespace Ro3Emu.Server.Game;
 /// </summary>
 public sealed partial class BuffService
 {
-    private readonly Dictionary<(long Target, int Rule), BuffRuleTables.DecayTrack> _decay = [];
-    private long _nextDecaySweepMs;
     private BuffRuleTables? _rules;
     private BuffRuleTables Rules => _rules ??= BuffRuleTables.For(_data);
 
-    /// <summary>
-    /// A hostile control landing on <paramref name="targetUid"/> in <paramref name="sceneEntry"/>: false when the target
-    /// is immune, else the duration it lasts (BuffRuleTables.Land). A buff under two rows of the map's type (in no
-    /// shipped data) takes the shorter result.
-    /// </summary>
+    /// <summary>Whether a buff falls under a SpecialStatusDecay row at all (most do not: no decay state is made for them).</summary>
+    private bool Decays(int configId) => Rules.DecaysByBuff.ContainsKey(configId);
+
     /// <summary>Whether <see cref="ApplyDecay"/> would refuse this buff now, without recording an application.</summary>
-    internal bool DecayRefuses(long targetUid, long sceneEntry, int configId)
+    private bool DecayRefuses(TargetBuffs? target, long sceneEntry, int configId)
     {
-        if (!Rules.DecaysByBuff.TryGetValue(configId, out var rows)) return false;
+        if (target?.Decay is not { } decay || !Rules.DecaysByBuff.TryGetValue(configId, out var rows)) return false;
         int type = Rules.DecayTypeOf(sceneEntry);
         long now = _loop.NowMs;
-        return rows.Any(rule => rule.DecayType == type && _decay.TryGetValue((targetUid, rule.Id), out var track)
+        return rows.Any(rule => rule.DecayType == type && decay.TryGetValue(rule.Id, out var track)
             && BuffRuleTables.WouldRefuse(rule, track, now));
     }
 
-    internal bool ApplyDecay(long targetUid, long sceneEntry, int configId, ref int durationMs)
+    /// <summary>
+    /// A hostile control landing on <paramref name="target"/> in <paramref name="sceneEntry"/>: false when the target
+    /// is immune, else the duration it lasts (BuffRuleTables.Land). A buff under two rows of the map's type (in no
+    /// shipped data) takes the shorter result.
+    /// </summary>
+    private bool ApplyDecay(TargetBuffs target, long sceneEntry, int configId, ref int durationMs)
     {
         if (!Rules.DecaysByBuff.TryGetValue(configId, out var rows)) return true;
         int type = Rules.DecayTypeOf(sceneEntry);
@@ -39,7 +40,8 @@ public sealed partial class BuffService
         foreach (var rule in rows)
         {
             if (rule.DecayType != type) continue;
-            if (!_decay.TryGetValue((targetUid, rule.Id), out var track)) _decay[(targetUid, rule.Id)] = track = new();
+            var decay = target.Decay ??= [];
+            if (!decay.TryGetValue(rule.Id, out var track)) decay[rule.Id] = track = new();
             if (!BuffRuleTables.Land(rule, track, now, out double decayed)) return false;
             factor = Math.Min(factor, decayed);
         }
@@ -48,11 +50,11 @@ public sealed partial class BuffService
     }
 
     /// <summary>Drop finished histories every 10 s (a quiet window has passed and no immunity runs).</summary>
-    private void SweepDecay(long now)
+    private static void SweepDecay(TargetBuffs target, long now)
     {
-        if (now < _nextDecaySweepMs || _decay.Count == 0) return;
-        _nextDecaySweepMs = now + 10_000;
-        foreach (var (key, track) in _decay)
-            if (now >= track.ImmuneUntilMs && now - track.LastMs > 60_000) _decay.Remove(key);
+        if (target.Decay is not { Count: > 0 } decay || now < target.NextDecaySweepMs) return;
+        target.NextDecaySweepMs = now + 10_000;
+        foreach (var (key, track) in decay)
+            if (now >= track.ImmuneUntilMs && now - track.LastMs > 60_000) decay.Remove(key);
     }
 }

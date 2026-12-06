@@ -39,9 +39,12 @@ public sealed class UnitMap<T>(UnitSlot<T> slot) where T : class
 
     public bool ContainsKey(WorldUnit unit) => unit.GetSlot(slot) != null;
 
-    public bool Remove(WorldUnit unit)
+    public bool Remove(WorldUnit unit) => Remove(unit, out _);
+
+    public bool Remove(WorldUnit unit, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T value)
     {
-        if (unit.GetSlot(slot) == null) return false;
+        value = unit.GetSlot(slot);
+        if (value == null) return false;
         unit.SetSlot(slot, null);
         return true;
     }

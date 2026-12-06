@@ -30,7 +30,7 @@ public sealed partial class BuffService
 
     internal async Task BreakHitControlsAsync(WorldUnit unit)
     {
-        if (!_unitBuffs.TryGetValue(unit.Uid, out var active)) return;
+        if (!TryUnitBuffs(unit, out var active)) return;
         foreach (var buff in active.Where(BreaksOnDamage).ToArray())
         {
             await RemoveUnitBuffAsync(unit, buff);

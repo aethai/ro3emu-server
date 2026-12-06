@@ -23,7 +23,7 @@ public sealed partial class BuffService
     public long ShieldAmount(GameSession player) => LiveShield(player.Buffs);
 
     /// <summary>The currently unspent shield owned by timed unit buffs.</summary>
-    public long ShieldAmount(WorldUnit unit) => _unitBuffs.TryGetValue(unit.Uid, out var buffs) ? LiveShield(buffs) : 0;
+    public long ShieldAmount(WorldUnit unit) => TryUnitBuffs(unit, out var buffs) ? LiveShield(buffs) : 0;
 
     /// <summary>Active raw attribute contributions; the combat owner passes these through StatCalculator.</summary>
     /// <summary>The attribute changes of a guardian's live buffs on the unit. (inferred scope) Only these alter a monster's
@@ -43,7 +43,7 @@ public sealed partial class BuffService
         && (type == NegativeBuffType || type is 0 or 1 && buff.Changes.All(c => c.Value < 0));
 
     internal IEnumerable<(long Id, double Value)> UnitCombatAttributes(WorldUnit unit) =>
-        _unitBuffs.TryGetValue(unit.Uid, out var buffs)
+        TryUnitBuffs(unit, out var buffs)
             ? buffs.Where(b => CountsInUnitStats(unit, b))
                 .SelectMany(b => b.Changes.Select(change => (change.Attr, change.Value))).ToArray()
             : [];
@@ -62,24 +62,24 @@ public sealed partial class BuffService
         return StatCalculator.Compute(raw, _data);
     }
 
-    internal bool HasUnitCombatBuffs(WorldUnit unit) => _unitBuffs.TryGetValue(unit.Uid, out var buffs) && buffs.Any(b => CountsInUnitStats(unit, b));
+    internal bool HasUnitCombatBuffs(WorldUnit unit) => TryUnitBuffs(unit, out var buffs) && buffs.Any(b => CountsInUnitStats(unit, b));
 
     public IEnumerable<(long Id, double Value)> UnitAttributes(WorldUnit unit) =>
-        _unitBuffs.TryGetValue(unit.Uid, out var buffs)
+        TryUnitBuffs(unit, out var buffs)
             ? buffs.Where(b => b.ExpireMs > _loop.NowMs)
                 .SelectMany(b => b.Changes.Select(change => (change.Attr, change.Value))).ToArray()
             : [];
 
     /// <summary>Actual remaining time after hostile-buff decay; movement effects must not outlive their buff.</summary>
     internal int UnitBuffRemainingMs(WorldUnit unit, int configId, long sourceId) =>
-        _unitBuffs.TryGetValue(unit.Uid, out var buffs)
+        TryUnitBuffs(unit, out var buffs)
             ? (int)Math.Clamp(buffs.Where(b => b.ConfigId == configId && b.SourceId == sourceId)
                 .Select(b => b.ExpireMs - _loop.NowMs).DefaultIfEmpty(0).Max(), 0, int.MaxValue) : 0;
 
     /// <summary>Add live buff icons and shield property 2003 to a unit's initial 31037 snapshot.</summary>
     public void PopulateEntity(WorldUnit unit, EntityBase entity)
     {
-        if (!_unitBuffs.TryGetValue(unit.Uid, out var buffs)) return;
+        if (!TryUnitBuffs(unit, out var buffs)) return;
         ulong status = UnitStatus(unit), forbidden = UnitForbiddenMask(unit);
         if (status != 0)
         {
@@ -139,7 +139,7 @@ public sealed partial class BuffService
     public async Task<long> AbsorbAsync(WorldUnit target, long damage)
     {
         if (damage <= 0) return 0;
-        if (!_unitBuffs.TryGetValue(target.Uid, out var buffs)) return damage;
+        if (!TryUnitBuffs(target, out var buffs)) return damage;
         foreach (var expired in buffs.Where(b => b.ShieldRemaining > 0 && b.ExpireMs <= _loop.NowMs).ToArray())
             await RemoveUnitBuffAsync(target, expired);
         // (inferred) Older buffs absorb first, matching the player path.
@@ -166,14 +166,13 @@ public sealed partial class BuffService
     /// <summary>Clear all buff lifetimes on a dead unit; removal from World also clears state.</summary>
     public async Task ClearUnitAsync(WorldUnit unit)
     {
-        if (!_unitBuffs.TryGetValue(unit.Uid, out var buffs)) return;
+        if (!TryUnitBuffs(unit, out var buffs)) return;
         foreach (var buff in buffs.ToArray()) await RemoveUnitBuffAsync(unit, buff);
     }
 
     private async Task RemoveUnitBuffAsync(WorldUnit unit, ActiveBuff buff)
     {
-        if (!_unitBuffs.TryGetValue(unit.Uid, out var buffs) || !buffs.Remove(buff)) return;
-        if (buffs.Count == 0) ForgetUnit(unit.Uid);
+        if (!TryUnitBuffs(unit, out var buffs) || !buffs.Remove(buff)) return;
         await _world.ToUnitViewersAsync(unit, BuffRemove,
             new BuffRemoveNotify { UnitId = unit.Uid, BuffGuids = { buff.Guid } });
         var changed = new AOIAttrChange

@@ -369,6 +369,72 @@ public sealed class LoopShardsTests
         Assert.Equal(0, (await http.GetFromJsonAsync<JsonElement>("/ro3emu/metrics/shards")).GetProperty("touches").GetInt64());
     }
 
+    [ClientDataFact]
+    public async Task WithTheLoopSplitStatusEffectsTickAndEndOnTheLoopOfTheirBearer()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        await using var alice = await server.InWorldAsync("Alice");
+        var s = server.Session(alice);
+        var monsters = server.Service<MonsterService>();
+        var buffs = server.Service<BuffService>();
+        var shards = server.Service<LoopShards>();
+        var monster = await server.OnLoopAsync(async () => (await monsters.SpawnSingleAsync(s.SceneEntry, 5000001,
+            new MapPoint(s.Position.X + 1, s.Position.Y, s.Position.Z, 0), s.InstanceId,
+            customTemplate: monsters.Template(5000001)! with { RoamDistance = 0, Atk = 1, Matk = 1 }))!);
+        await server.OnLoopAsync(async () =>
+        {
+            shards.Reset();
+            // A field curse that ticks on Alice, a stun on the monster: both short.
+            await buffs.AddAsync(s, 5001801, 2500, monster.Uid);
+            await buffs.AddSupportAsync(monster, 901601, 500, s.Role!.Id);
+        });
+        await server.UntilAsync(() => !s.Buffs.Any(b => b.ConfigId == 5001801)
+            && buffs.UnitBuffs(monster).Count == 0 && buffs.PeriodicCountOf(s) == 0, "the buffs ticked and ended");
+        // The ticker's steps, the periodic ticks and the expiries ("periodic buff tick", "buff expiration", "unit buff
+        // expiration") read the session's and the unit's slots on the loop of their map. Only the test's own reads from
+        // the world loop count, under its name.
+        var origins = JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin").EnumerateObject()
+            .Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("buff", StringComparison.OrdinalIgnoreCase));
+        Assert.All(origins.Where(o => o.StartsWith("slot ", StringComparison.Ordinal) || o.StartsWith("unit-slot ", StringComparison.Ordinal)),
+            o => Assert.True(o.Contains(nameof(TestServer), StringComparison.Ordinal) || o.Contains(nameof(LoopShardsTests), StringComparison.Ordinal), o));
+    }
+
+    [ClientDataFact]
+    public async Task WithTheLoopSplitAnAuraStaysOnItsMapAndStartsAgainWhereItsCarrierLoads()
+    {
+        const int HolyLight = 2328101, HolyLightBuff = 2328301; // the carrier keeps it across maps (_iSceneClear 0)
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        await using var alice = await server.InWorldAsync("Alice");
+        await using var bob = await server.InWorldAsync("Bob");
+        var (a, b) = (server.Session(alice), server.Session(bob));
+        var buffs = server.Service<BuffService>();
+        var scenes = server.Service<SceneService>();
+        var shards = server.Service<LoopShards>();
+        await server.OnLoopAsync(() => scenes.TeleportInMapAsync(b, new MapPoint(a.Position.X + 2, a.Position.Y, a.Position.Z, 0)));
+        await server.OnLoopAsync(() => buffs.AddAsync(a, HolyLight, 60_000, a.Role!.Id));
+        await server.UntilAsync(() => b.Buffs.Any(x => x.ConfigId == HolyLightBuff), "the aura on Bob");
+        // Alice goes to a map of the other loop: Bob, left behind, loses the aura on his map's loop, and Alice's aura
+        // carries starts again once her new scene is loaded.
+        long start = a.SceneEntry, away = await server.OnLoopAsync(() => Task.FromResult(OtherLoopsMap(shards, start)));
+        await server.OnLoopAsync(() => shards.Reset());
+        await server.OnLoopAsync(async () => Assert.True(await scenes.EnterSceneAsync(a, away)));
+        await TestServer.NextAsync(alice, MsgId.SwitchSceneLine, Romsg.SwitchSceneLineResp.Parser, r => r.SceneEntry == away);
+        await alice.SendGameAsync(MsgId.SceneLoaded, new Romsg.SceneLoadedReq { SceneId = away });
+        await server.UntilAsync(() => !b.Buffs.Any(x => x.ConfigId == HolyLightBuff), "Bob losing the aura");
+        await server.UntilAsync(() => a.Buffs.Any(x => x.ConfigId == HolyLight) && buffs.HaloCount == 1, "Alice's aura registered on her new map");
+        var origins = JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("aura", StringComparison.Ordinal));
+    }
+
+    /// <summary>A town on another loop than <paramref name="scene"/>'s.</summary>
+    private static long OtherLoopsMap(LoopShards shards, long scene)
+    {
+        foreach (long candidate in (long[])[10100, 10200, 10300, 10400, 10500, 10600, 10700])
+            if (candidate != scene && shards.ShardOf(candidate) != shards.ShardOf(scene)) return candidate;
+        throw new InvalidOperationException("No town on another loop.");
+    }
+
     [Fact]
     public async Task OffByDefaultOnARunningServer()
     {

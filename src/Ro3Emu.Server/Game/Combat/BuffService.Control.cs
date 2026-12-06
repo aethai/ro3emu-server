@@ -43,17 +43,17 @@ public sealed partial class BuffService
     /// (10220300858). It used to end only a running poison; a new one still landed.</summary>
     private const int DetoxifyGroup = 15011;
     private const long PraefatioSkill = 1430200;
-    private readonly Dictionary<ulong, int> _immunityCharges = [];
 
     /// <summary>One Praefatio charge for an effect it refused; the last ends it.</summary>
     private async Task SpendImmunityChargeAsync(GameSession player)
     {
         if (player.Buffs.FirstOrDefault(b => b.ExpireMs > _loop.NowMs && b.ConfigId / 100 == PraefatioGroup) is not { } buff) return;
-        int left = _immunityCharges.TryGetValue((ulong)buff.Guid, out int held) ? held
+        var held = TargetOf(player).ImmunityCharges ??= [];
+        int left = held.TryGetValue(buff.Guid, out int kept) ? kept
             : Data.Config.SkillConfig.Get(_data, PraefatioSkill + Math.Max(1, buff.ConfigId % 100)) is { DescData: [_, _, var count, ..] }
                 && int.TryParse(count, out int charges) ? charges : 1;
-        if (--left > 0) { _immunityCharges[(ulong)buff.Guid] = left; return; }
-        _immunityCharges.Remove((ulong)buff.Guid);
+        if (--left > 0) { held[buff.Guid] = left; return; }
+        held.Remove(buff.Guid);
         await RemoveAsync(player, buff);
     }
 
@@ -70,7 +70,7 @@ public sealed partial class BuffService
             && _data.Row("BuffConfig", b.ConfigId) is { } row && GameData.Int(row, "_iBuffID") == ControlChargeGroup);
         // A control that diminishing returns refuses anyway costs no charge.
         if (charge == null || sourceId != player.Role!.Id
-            && DecayRefuses(player.Role.Id, player.SceneEntry, (int)GameData.Int(incoming, "_iID"))) return false;
+            && DecayRefuses(_playerTargets.GetValueOrDefault(player), player.SceneEntry, (int)GameData.Int(incoming, "_iID"))) return false;
         // (inferred) Spend one charge per incoming control application; ordinary immunity spends none.
         if (charge.PileCount <= 1) await RemoveAsync(player, charge);
         else await AddCoreAsync(player, charge.ConfigId, (int)Math.Clamp(charge.ExpireMs - _loop.NowMs, 1, int.MaxValue),
@@ -110,7 +110,7 @@ public sealed partial class BuffService
 
     internal bool ResistsDisplacement(GameSession player) => HoldsDisplacementImmunity(player.Buffs);
 
-    internal bool ResistsDisplacement(WorldUnit unit) => _unitBuffs.TryGetValue(unit.Uid, out var buffs) && HoldsDisplacementImmunity(buffs);
+    internal bool ResistsDisplacement(WorldUnit unit) => TryUnitBuffs(unit, out var buffs) && HoldsDisplacementImmunity(buffs);
 
     /// <summary>A unit holding a control immunity (category 20: the MVPs' born buffs 900801/900901, 9032) resists a control
     /// (tag 37) from any source: Element Control's "When a Boss target resists your [Frozen], [Petrify], or [Stun]" says
@@ -136,27 +136,27 @@ public sealed partial class BuffService
             await RemoveAsync(player, buff);
     }
 
-    internal bool UnitForbidden(WorldUnit unit, int ordinal) => _unitBuffs.TryGetValue(unit.Uid, out var buffs)
+    internal bool UnitForbidden(WorldUnit unit, int ordinal) => TryUnitBuffs(unit, out var buffs)
         && buffs.Any(b => b.ExpireMs > _loop.NowMs && b.StateOrdinal > 0
             && _data.Row("SpecialStatusConfig", b.StateOrdinal) is { } state
             && GuardianPetRules.Numbers(state, "_kForbidden").Contains(ordinal));
 
     /// <summary>Does the unit carry a live negative buff (BuffConfig._iType 2: Stun, Immobilize, Poison ...).</summary>
-    internal bool UnitHasDebuff(WorldUnit unit) => _unitBuffs.TryGetValue(unit.Uid, out var buffs)
+    internal bool UnitHasDebuff(WorldUnit unit) => TryUnitBuffs(unit, out var buffs)
         && buffs.Any(b => b.ExpireMs > _loop.NowMs && BuffConfig.Get(_data, b.ConfigId)?.Type == NegativeBuffType);
 
-    internal bool UnitHasGroup(WorldUnit unit, int group) => _unitBuffs.TryGetValue(unit.Uid, out var buffs)
+    internal bool UnitHasGroup(WorldUnit unit, int group) => TryUnitBuffs(unit, out var buffs)
         && buffs.Any(b => b.ExpireMs > _loop.NowMs && _data.Row("BuffConfig", b.ConfigId) is { } row
             && GameData.Int(row, "_iBuffID") == group);
 
-    internal ulong UnitStatus(WorldUnit unit) => !_unitBuffs.TryGetValue(unit.Uid, out var buffs) ? 0
+    internal ulong UnitStatus(WorldUnit unit) => !TryUnitBuffs(unit, out var buffs) ? 0
         : buffs.Where(b => b.ExpireMs > _loop.NowMs && b.StateOrdinal is > 0 and < 33)
             .Aggregate(0UL, (mask, b) => mask | 1UL << (b.StateOrdinal - 1));
 
     /// <summary>The same _iStaggerType bits a player's control sends (LC_UnitSpecialStatus): the client plays a monster's stun or freeze pose from them.</summary>
     internal ulong UnitStaggerMask(WorldUnit unit)
     {
-        if (!_unitBuffs.TryGetValue(unit.Uid, out var buffs)) return 0;
+        if (!TryUnitBuffs(unit, out var buffs)) return 0;
         ulong mask = 0;
         foreach (var buff in buffs)
             if (buff.ExpireMs > _loop.NowMs && buff.StateOrdinal is > 0 and < 33 && SpecialStatusConfig.Get(_data, buff.StateOrdinal) is { StaggerType: > 0 and < 64 } state)
