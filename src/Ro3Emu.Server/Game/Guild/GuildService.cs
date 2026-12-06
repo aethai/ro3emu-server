@@ -1250,7 +1250,7 @@ public sealed partial class GuildService(GameData data, GuildStore store, RoleSt
         // it waited for all of them; every 5 s is soon enough. It is the world's work, not that of the heartbeat's map.
         loop.PostRuntimeOnWorld(async () =>
         {
-            _reconciling = true;
+            if (_reconciling || loop.Phase != GameLoopPhase.Accepting) return; _reconciling = true; // one at a time, none at a stop
             try { await ReconcileAsync(); }
             finally { _reconciling = false; }
         }, "guild reconcile");

@@ -688,11 +688,15 @@ public sealed class LoopShardsTests
         await using var server = await TestServer.StartSyntheticAsync(o => o.Loops.MapLoops = 2, TestServer.CreateFakeClock());
         await using var alice = await server.InWorldAsync("Alice");
         var shards = server.Service<LoopShards>();
-        Assert.NotEqual(LoopShards.World, await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(server.Session(alice)))));
+        int map = await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(server.Session(alice))));
+        Assert.NotEqual(LoopShards.World, map);
         await server.OnLoopAsync(() => shards.Reset());
 
-        await alice.HeartbeatAsync(); // runs on Alice's map loop and starts the maintenance (every guild, the catalog)
-        await server.OnLoopAsync(() => Task.CompletedTask); // the maintenance queued before this ran
+        // A heartbeat's step on Alice's map loop starts the maintenance (every guild, the catalog, the market); the
+        // first heartbeat of a host always does.
+        var guilds = server.Service<GuildService>();
+        await server.OnLoopAsync(() => shards.RunAsync(map, guilds.ReconcileOnHeartbeatAsync));
+        await server.OnLoopAsync(() => Task.CompletedTask); // the maintenance was queued before this
 
         var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
         Assert.DoesNotContain(origins, o => o.Contains("guild reconcile", StringComparison.Ordinal));

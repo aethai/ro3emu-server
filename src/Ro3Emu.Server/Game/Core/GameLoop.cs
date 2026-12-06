@@ -222,10 +222,10 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     public void Post(Func<Task> work) => PostCore(work, bind: true);
 
     /// <summary><see cref="ScheduleCore"/>'s <paramref name="bind"/> for queued work.</summary>
-    private void PostCore(Func<Task> work, bool bind)
+    private void PostCore(Func<Task> work, bool bind, string name = "post")
     {
         if (bind && Shards != null) work = Shards.Bind(work);
-        if (!TryAdmit("post", cleanup: false, out var permit))
+        if (!TryAdmit(name, cleanup: false, out var permit))
             throw new InvalidOperationException("Game loop ordinary work admission is closed or full.");
         permit.Work = work;
         EnqueueAdmitted(_ => _ = RunGuarded(work, permit), null, permit);
