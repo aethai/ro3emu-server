@@ -730,7 +730,15 @@ public sealed partial class SkillCastingService
         // Spear Throw, Arrow Smash on the wolf) casts another row, and a cooldown sent under that row's mode never showed
         // (issue #62): it goes under the asked row's mode. Without one, a mode row's _iCdModeGroup (0: mode 0's) decides.
         int cdModeGroup = (int)new SkillConfig(row).CdModeGroup;
-        Set(group, mode, cd, cdModeGroup < 0, askedMode ?? (cdModeGroup >= 0 ? cdModeGroup : mode));
+        int shown = askedMode ?? (cdModeGroup >= 0 ? cdModeGroup : mode);
+        Set(group, mode, cd, cdModeGroup < 0, shown);
+        // The modes of a group that name the same _iCdModeGroup share the time (Arrow Storm 1332005 mode 0 and 1332015
+        // mode 1, both 1). Told under mode 0 only, the Ranger's auto battle asked for Arrow Storm again 4.5 s into its
+        // 20 s and was refused ten times in a row, standing idle meanwhile: every sharing mode is told (inferred: which key its AI reads is not known).
+        if (cdModeGroup >= 0 && cd > 0)
+            foreach (int other in SharedCdModes(group, cdModeGroup))
+                if (other != shown && notice.Infos.FirstOrDefault(i => i.SkillId == group && i.SkillMode == shown) is { } told)
+                    notice.Infos.Add(new SkillCdInfo { SkillId = group, SkillMode = other, CdStartTimestampMs = told.CdStartTimestampMs, CdEndTimestampMs = told.CdEndTimestampMs });
         var shared = Numbers(row, "_iPubCD");
         var groups = Numbers(row, "_iPubCDGroup");
         // Parallel arrays, e.g. BackSlide [15104,15330,15329] / [1000,15000,0] (inferred server application).
@@ -741,6 +749,17 @@ public sealed partial class SkillCastingService
             if (sibling > 0) Set(sibling, 0, ReducedCooldown((long)shared[i], stats[AttributeId.PerPubCd]), true, 0);
         }
         if (notice.Infos.Count > 0) await s.SendGameAsync(SkillCdUpdate, notice);
+    }
+
+    private Dictionary<(int Group, int CdModeGroup), int[]>? _sharedCdModes;
+
+    /// <summary>The modes (_iMode) of a skill group whose rows name this _iCdModeGroup.</summary>
+    private int[] SharedCdModes(int group, int cdModeGroup)
+    {
+        _sharedCdModes ??= _data.Table("SkillConfig").Values.Select(r => new SkillConfig(r)).Where(r => r.CdModeGroup >= 0)
+            .GroupBy(r => ((int)r.SkillId, (int)r.CdModeGroup))
+            .ToDictionary(g => g.Key, g => g.Select(r => (int)r.Mode).Distinct().Order().ToArray());
+        return _sharedCdModes.GetValueOrDefault((group, cdModeGroup), []);
     }
 
     /// <summary>AttributeConfig 205 "Skill Cooldown" and 206 "Global CD": the text says they reduce it, and 15998100 is a blessing with 205 +3000.
