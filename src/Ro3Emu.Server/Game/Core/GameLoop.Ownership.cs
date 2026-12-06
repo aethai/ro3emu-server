@@ -97,8 +97,14 @@ public sealed partial class GameLoop
     private Func<Task> OnSession(GameSession session, Func<Task> work) =>
         Shards is { } shards ? () => shards.RunAsync(shards.ShardOf(session), work) : work;
 
-    private Func<Task> OnMap(long worldScene, Func<Task> work) =>
-        Shards is { } shards && worldScene != 0 ? () => shards.RunAsync(shards.ShardOf(worldScene), work) : work;
+    /// <summary>Map work runs on the loop the map has when the work is queued: a timer that fires after its map closed
+    /// (and was unplaced) must not place it again.</summary>
+    private Func<Task> OnMap(long worldScene, Func<Task> work)
+    {
+        if (Shards is not { } shards || worldScene == 0) return work;
+        int shard = shards.ShardOf(worldScene);
+        return () => shards.RunAsync(shard, work);
+    }
 
     private Task RunRuntimeIntentAsync(string origin, Func<Task> work) => Owners is { } owners
         ? owners.RunRuntimeAsync("runtime/" + origin, work) : work();

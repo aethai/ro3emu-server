@@ -151,14 +151,14 @@ public sealed partial class WildAfkService : IShardTicker
     // loop of each map (stage E1.3): a loop walks only its own maps' units.
     private sealed class MvpTargetCache
     {
-        public readonly Dictionary<long, HashSet<GameSession>> Scenes = [];
+        public readonly Dictionary<long, IReadOnlySet<GameSession>> Scenes = [];
         public long Tick = -1;
     }
 
     private readonly ShardLocal<MvpTargetCache> _mvpTargets;
-    private readonly HashSet<GameSession> _noMvpTargets = [];
+    private static readonly IReadOnlySet<GameSession> NoMvpTargets = System.Collections.Frozen.FrozenSet<GameSession>.Empty;
 
-    private HashSet<GameSession> MvpTargets(long scene)
+    private IReadOnlySet<GameSession> MvpTargets(long scene)
     {
         var cache = _mvpTargets.ForMap(scene);
         long tick = _loop.TickSerial;
@@ -169,7 +169,7 @@ public sealed partial class WildAfkService : IShardTicker
             if (unit is MonsterUnit { Dead: false, Returning: false, Target: GameSession target } m && m.WorldScene == scene
                 && IsMvp(m.Template.NpcId))
                 (targets ??= []).Add(target);
-        return cache.Scenes[scene] = targets ?? _noMvpTargets;
+        return cache.Scenes[scene] = targets ?? NoMvpTargets;
     }
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> _mvpNpcs = new();

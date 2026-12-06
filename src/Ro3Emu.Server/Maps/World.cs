@@ -783,11 +783,15 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
             _maps.Remove(instanceId);
             loop.Remove(map);
         }
-        MapRemoved.Invoke(instanceId);
-        loop.Shards?.Unplace(instanceId);
-        _scenes.Remove(instanceId);
-        _grids.Remove(instanceId);
-        ForgetDispatch(instanceId);
+        try { MapRemoved.Invoke(instanceId); }
+        finally
+        {
+            // A failing listener must not leave the map half removed (its ticker is gone already).
+            loop.Shards?.Unplace(instanceId);
+            _scenes.Remove(instanceId);
+            _grids.Remove(instanceId);
+            ForgetDispatch(instanceId);
+        }
         return true;
     }
 

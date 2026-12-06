@@ -498,14 +498,23 @@ public sealed class LoopShardsTests
                 },
             },
         };
-        var life = TimeSpan.FromMinutes(1);
+        var shards = server.Service<LoopShards>();
+        var life = TimeSpan.FromMilliseconds(200);
+        bool expired = false;
         await server.OnLoopAsync(async () =>
         {
             Assert.True(await effects.PutForceFieldAsync(room, field, life));
             Assert.False(await effects.PutForceFieldAsync(room, field, life)); // the id is taken on that map
             Assert.True(world.TryRemoveInstance(room));
+            Assert.False(shards.Placed(room));
             Assert.True(await effects.PutForceFieldAsync(room, field, life)); // gone with the map (it stayed before)
+            Assert.True(world.TryRemoveInstance(room));
+            // A mark queued after both expiries, with a longer delay: it runs once they have.
+            server.Loop.ScheduleRuntime(life * 2, () => { expired = true; return Task.CompletedTask; });
         });
+        // Both fields' expiries fire after their map closed: neither places it again.
+        await server.UntilAsync(() => expired, "the expiries ran");
+        Assert.False(await server.OnLoopAsync(() => Task.FromResult(shards.Placed(room))));
     }
 
     /// <summary>A town on another loop than <paramref name="scene"/>'s.</summary>

@@ -72,7 +72,7 @@ public sealed class WorldEffectsService
     public async Task<bool> SetMovementLatencyAsync(long worldScene, long milliseconds)
     {
         if (milliseconds is < 0 or > 2000) return false;
-        SceneOf(worldScene).Latency = milliseconds;
+        SceneOf(_scenes.ForMap(worldScene), worldScene).Latency = milliseconds;
         var packet = new MovementConfigSyncNtf();
         packet.Params["movement_latency_ms"] = milliseconds;
         foreach (var player in _world.PlayersIn(worldScene)) await player.SendGameAsync(MovementConfig, packet);
@@ -89,12 +89,15 @@ public sealed class WorldEffectsService
             || !Finite(custom.ForceSpeed) || custom.ForceSpeed <= 0 || custom.ForceSpeed > 100
             || custom.ForceRangeInfo is not { } range || !ValidRange(range)
             || lifetime <= TimeSpan.Zero || lifetime > TimeSpan.FromMinutes(5)) return false;
-        var fields = SceneOf(worldScene).Fields;
+        // The scene's table is taken once: the expiry removes the field there even after the map closed, without looking
+        // the map up (and placing it) again.
+        var scenes = _scenes.ForMap(worldScene);
+        var fields = SceneOf(scenes, worldScene).Fields;
         if (fields.ContainsKey(field.Uuid)) return false;
         var copy = field.Clone();
         fields.Add(copy.Uuid, copy);
+        _loop.ScheduleRuntime(worldScene, lifetime, () => RemoveForceFieldAsync(scenes, worldScene, copy.Uuid, copy));
         await BroadcastSceneAsync(worldScene, ForceFields, new ForceFieldNotify { ForceFields = { copy } });
-        _loop.ScheduleRuntime(worldScene, lifetime, () => RemoveForceFieldAsync(worldScene, copy.Uuid, copy));
         return true;
     }
 
@@ -108,11 +111,10 @@ public sealed class WorldEffectsService
         _ => false,
     };
 
-    public Task<bool> RemoveForceFieldAsync(long worldScene, uint id) => RemoveForceFieldAsync(worldScene, id, null);
+    public Task<bool> RemoveForceFieldAsync(long worldScene, uint id) => RemoveForceFieldAsync(_scenes.ForMap(worldScene), worldScene, id, null);
 
-    private async Task<bool> RemoveForceFieldAsync(long worldScene, uint id, ForceFieldInfo? expected)
+    private async Task<bool> RemoveForceFieldAsync(Dictionary<long, SceneEffects> scenes, long worldScene, uint id, ForceFieldInfo? expected)
     {
-        var scenes = _scenes.ForMap(worldScene);
         if (!scenes.TryGetValue(worldScene, out var scene) || !scene.Fields.TryGetValue(id, out var current)
             || expected != null && !ReferenceEquals(expected, current)) return false;
         scene.Fields.Remove(id);
@@ -228,9 +230,8 @@ public sealed class WorldEffectsService
     private UnitEffects Effects(MonsterUnit unit) => _units.TryGetValue(unit, out var state) ? state : _units[unit] = new();
     private Task RemovedAsync(WorldUnit unit) { if (unit is MonsterUnit monster) _units.Remove(monster); return Task.CompletedTask; }
 
-    private SceneEffects SceneOf(long worldScene)
+    private static SceneEffects SceneOf(Dictionary<long, SceneEffects> scenes, long worldScene)
     {
-        var scenes = _scenes.ForMap(worldScene);
         if (!scenes.TryGetValue(worldScene, out var scene)) scenes[worldScene] = scene = new();
         return scene;
     }

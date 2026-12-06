@@ -65,6 +65,9 @@ public sealed class LoopShards
         }
     }
 
+    /// <summary>Whether the map has a loop now (diagnostics and tests; never places it).</summary>
+    internal bool Placed(long worldScene) => _placement.ContainsKey(worldScene);
+
     /// <summary>The world dropped a runtime map (a closed instance, a retired line).</summary>
     public void Unplace(long worldScene)
     {
