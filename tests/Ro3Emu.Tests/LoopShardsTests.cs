@@ -729,6 +729,24 @@ public sealed class LoopShardsTests
         Assert.Null(a.ArrivalShard);
     }
 
+    [ClientDataFact]
+    public async Task RoleWorkQueuedWhileTheRoleLoadsRunsOnItsMapsLoopOnceAdmitted()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        await server.OnLoopAsync(() => shards.Reset());
+        // The role select (the world's loop) queues the role's activity refresh and its quest refreshes; they wait for
+        // the role's key, which the select holds until the role is attached to its map, and then run on that map's loop.
+        await using var alice = await server.InWorldAsync("Alice");
+        var a = server.Session(alice);
+        await server.UntilAsync(() => a.Activities.ActivitiesReady, "Alice's activities");
+        for (int i = 0; i < 5; i++) await server.OnLoopAsync(() => Task.CompletedTask);
+
+        var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("W->M activity reconciliation", StringComparison.Ordinal)
+            || o.Contains("W->M runtime/QueueRefresh", StringComparison.Ordinal) || o.Contains("W->M timer/", StringComparison.Ordinal));
+    }
+
     /// <summary>A town on another loop than <paramref name="scene"/>'s.</summary>
     private static long OtherLoopsMap(LoopShards shards, long scene)
     {

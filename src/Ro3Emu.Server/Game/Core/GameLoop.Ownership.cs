@@ -179,7 +179,9 @@ public sealed partial class GameLoop
                 if (!Current()) return;
                 if (owner != null) scope.Context.Pin(owner);
                 started = true;
-                await work();
+                // Queued while the role loaded (on the world's loop), admitted once it is attached: the work is the
+                // role's and continues on the loop that owns it now (stage E1.4).
+                await OnSessionAsync(session, work);
             }
             finally
             {
