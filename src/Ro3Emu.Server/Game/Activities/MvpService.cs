@@ -24,7 +24,7 @@ namespace Ro3Emu.Server.Game;
 /// taken / healing minus deaths (formula inferred, §4.3), team scores decayed by members out of reward counts. Boss
 /// skills the client data settles (summons, ground fields, Frenzy, born and out-of-combat buffs): MvpService.Skills.cs.
 /// </summary>
-public sealed partial class MvpService : IGameTicker
+public sealed partial class MvpService : IShardTicker
 {
     public const uint PreNotice = 43008, BriefInfo = 43009, AwardNum = 43011, ReportRank = 43012, DeadNotify = 43013, ResultNtf = 43014;
     private const uint SystemBroadcast = 1022;
@@ -94,7 +94,6 @@ public sealed partial class MvpService : IGameTicker
     /// <summary>(inferred) Chance in percent that an MVP kill drops a Lord's Mane (ServerOptions.LordsManePercent).</summary>
     internal int LordsManePercent { get; set; } = 10;
     private Dictionary<int, State>? _states;
-    private readonly Dictionary<RuntimeMapKey, Dictionary<int, State>> _lineStates = [];
     private readonly Dictionary<int, long> _lastDeath = [];
     private sealed class PreparedKill
     {
@@ -106,8 +105,6 @@ public sealed partial class MvpService : IGameTicker
         public bool DeliveryAttempted;
         public bool DeadNoticeSent;
     }
-    private readonly Dictionary<MonsterUnit, PreparedKill> _preparedKills = [];
-    private readonly Dictionary<MonsterUnit, (long RoleId, long Damage, long PreviousFirst, bool NewStat)> _unpublishedLethalHits = [];
     private sealed class UnknownKill
     {
         public required State State;
@@ -121,7 +118,28 @@ public sealed partial class MvpService : IGameTicker
         public required long BeforeHp;
         public bool Resolving;
     }
-    private readonly Dictionary<MonsterUnit, UnknownKill> _unknownKills = [];
+
+    /// <summary>
+    /// One loop's MVPs (stage E1.3 of the loop split): the field MVPs of line 1 on its maps, the states of its open lines,
+    /// and the kills of their bosses still settling. The loop steps only these; the catalog of line 1 (<c>_states</c>,
+    /// 43009/43012) and the cooldowns (<c>_lastDeath</c>) stay shared.
+    /// </summary>
+    private sealed class LoopMvps
+    {
+        public readonly List<State> Field = [];
+        public readonly Dictionary<RuntimeMapKey, Dictionary<int, State>> Lines = [];
+        public readonly Dictionary<MonsterUnit, PreparedKill> PreparedKills = [];
+        public readonly Dictionary<MonsterUnit, (long RoleId, long Damage, long PreviousFirst, bool NewStat)> UnpublishedLethalHits = [];
+        public readonly Dictionary<MonsterUnit, UnknownKill> UnknownKills = [];
+        public readonly List<State> Pass = [];
+
+        public IEnumerable<State> States => Field.Concat(Lines.Values.SelectMany(v => v.Values));
+    }
+
+    private readonly ShardLocal<LoopMvps> _loops;
+
+    /// <summary>The MVPs of the loop that runs <paramref name="worldScene"/> (an access from another loop is counted).</summary>
+    private LoopMvps LoopOf(long worldScene) => _loops.ForMap(worldScene);
     internal Func<string, Task>? BeforeSettlementProbeForTest { get; set; }
     internal Func<string, Task>? AfterSettlementCommitForTest { get; set; }
     internal Func<string, Task>? BeforeRetainedPublicationForTest { get; set; }
@@ -151,6 +169,7 @@ public sealed partial class MvpService : IGameTicker
         this._log = log;
         this._world = world;
         this._loop = loop;
+        _loops = new(loop, () => new LoopMvps());
         this._combat = combat;
         // No tick retry (as before the shared component): an undelivered award waits for the next kill's delivery
         // pass or the next login, and a refused delivery stops that pass.
@@ -181,7 +200,8 @@ public sealed partial class MvpService : IGameTicker
         {
             var st = original;
             if (s.RuntimeMap.Kind == RuntimeMapKind.PublicLine && s.LineNumber > 1 && s.SceneEntry == st.Def.MapId
-                && _lineStates.TryGetValue(s.RuntimeMap, out var line) && line.TryGetValue(st.Def.CfgId, out var local)) st = local;
+                && LoopOf(s.RuntimeMap.WorldScene).Lines.TryGetValue(s.RuntimeMap, out var line)
+                && line.TryGetValue(st.Def.CfgId, out var local)) st = local;
             rsp.Infos.Add(new MVPBriefInfo { CfgId = st.Def.CfgId, State = st.Phase, StateTime = st.StateTimeMs, Level = st.Def.Level });
         }
         return s.SendGameAsync(BriefInfo, rsp);
@@ -212,7 +232,8 @@ public sealed partial class MvpService : IGameTicker
         if (States().TryGetValue((int)req.CfgId, out var st))
         {
             if (s.RuntimeMap.Kind == RuntimeMapKind.PublicLine && s.LineNumber > 1 && s.SceneEntry == st.Def.MapId
-                && _lineStates.TryGetValue(s.RuntimeMap, out var line) && line.TryGetValue(st.Def.CfgId, out var local)) st = local;
+                && LoopOf(s.RuntimeMap.WorldScene).Lines.TryGetValue(s.RuntimeMap, out var line)
+                && line.TryGetValue(st.Def.CfgId, out var local)) st = local;
             rsp.VersionList.Add(st.DeadMs.AsEnumerable().Reverse());
             long version = req.ReportVersion != 0 ? req.ReportVersion : st.DeadMs.LastOrDefault();
             if (st.Reports.TryGetValue((version, req.Tp), out var info)) rsp.Info = info;
@@ -229,7 +250,7 @@ public sealed partial class MvpService : IGameTicker
         if (args.Length >= 3 && int.TryParse(args[2], out var line) && line > 1)
         {
             var candidate = states.GetValueOrDefault(int.TryParse(args[1], out var selected) ? selected : 0);
-            if (candidate != null && _lineStates.TryGetValue(RuntimeMapKey.Public(candidate.Def.MapId, line), out var local)) states = local;
+            if (candidate != null && LineStates(RuntimeMapKey.Public(candidate.Def.MapId, line)) is { } local) states = local;
         }
         if (args.Length >= 2 && int.TryParse(args[1], out int cfg) && states.TryGetValue(cfg, out var st))
         {
@@ -251,7 +272,7 @@ public sealed partial class MvpService : IGameTicker
                     return $"MVP {cfg} {NpcName(st.Def.NpcId)} respawns on {st.Def.MapId} {_data.MapName(st.Def.MapId)}.";
                 case "weaken":
                     if (st.Unit is not { Dead: false } w) return $"MVP {cfg} is not alive.";
-                    if (w.Hp <= 0 || st.Phase != MVP_STATE.Born || _preparedKills.ContainsKey(w) || _unknownKills.ContainsKey(w))
+                    if (w.Hp <= 0 || st.Phase != MVP_STATE.Born || Settling(w))
                         return $"MVP {cfg} is settling its death.";
                     w.Hp = 1;
                     return $"MVP {cfg} has 1 HP.";
@@ -268,7 +289,9 @@ public sealed partial class MvpService : IGameTicker
     /// <summary>One boss cycle for each MVP configured on this active public line (inferred).</summary>
     public void ActivateLine(RuntimeMapKey runtime)
     {
-        if (runtime.Kind != RuntimeMapKind.PublicLine || runtime.Id == 1 || _lineStates.ContainsKey(runtime)) return;
+        if (runtime.Kind != RuntimeMapKind.PublicLine || runtime.Id == 1) return;
+        var lines = LoopOf(runtime.WorldScene).Lines;
+        if (lines.ContainsKey(runtime)) return;
         var states = new Dictionary<int, State>();
         long now = _loop.NowMs;
         foreach (var basis in States().Values.Where(s => s.Def.MapId == runtime.SceneEntry))
@@ -282,22 +305,23 @@ public sealed partial class MvpService : IGameTicker
                 StateTimeMs = death > 0 && now < death + basis.Def.RefreshMs ? death : now,
             };
         }
-        _lineStates[runtime] = states;
+        lines[runtime] = states;
     }
 
-    public bool HasPendingWork(RuntimeMapKey runtime) => _lineStates.TryGetValue(runtime, out var states)
+    public bool HasPendingWork(RuntimeMapKey runtime) => LoopOf(runtime.WorldScene).Lines.TryGetValue(runtime, out var states)
         && states.Values.Any(s => s.Pending > 0 || s.Deadlines.Count > 0);
 
     /// <summary>Fence MVP callbacks; MonsterService removes the owned boss/minions immediately afterwards.</summary>
     public async Task RetireLineAsync(RuntimeMapKey runtime)
     {
-        if (!_lineStates.Remove(runtime, out var states)) return;
-        foreach (var key in _preparedKills.Where(kv => states.ContainsValue(kv.Value.State)).Select(kv => kv.Key).ToArray())
-            _preparedKills.Remove(key);
-        foreach (var key in _unknownKills.Where(kv => states.ContainsValue(kv.Value.State)).Select(kv => kv.Key).ToArray())
-            _unknownKills.Remove(key);
-        foreach (var key in _unpublishedLethalHits.Where(kv => states.Values.Any(s => s.Unit == kv.Key)).Select(kv => kv.Key).ToArray())
-            _unpublishedLethalHits.Remove(key);
+        var mvps = LoopOf(runtime.WorldScene);
+        if (!mvps.Lines.Remove(runtime, out var states)) return;
+        foreach (var key in mvps.PreparedKills.Where(kv => states.ContainsValue(kv.Value.State)).Select(kv => kv.Key).ToArray())
+            mvps.PreparedKills.Remove(key);
+        foreach (var key in mvps.UnknownKills.Where(kv => states.ContainsValue(kv.Value.State)).Select(kv => kv.Key).ToArray())
+            mvps.UnknownKills.Remove(key);
+        foreach (var key in mvps.UnpublishedLethalHits.Where(kv => states.Values.Any(s => s.Unit == kv.Key)).Select(kv => kv.Key).ToArray())
+            mvps.UnpublishedLethalHits.Remove(key);
         foreach (var st in states.Values) { st.Retired = true; st.Deadlines.Clear(); }
         await Task.WhenAll(states.Values.Where(s => s.Pending > 0).Select(s => s.Quiesced.Task));
         foreach (var st in states.Values)
@@ -326,38 +350,76 @@ public sealed partial class MvpService : IGameTicker
         finally { EndPending(st); }
     }
 
+    public TimeSpan Interval => TimeSpan.Zero;
+
+    // Set once per tick of the loop, not per map loop: every loop's one-second check falls on the same tick.
+    private bool _checkDue;
+
     public void Tick(GameTime time)
     {
-        foreach (var st in States().Values.Concat(_lineStates.Values.SelectMany(v => v.Values)).ToArray())
+        States(); // the field MVPs are filed on the loops of their maps when first loaded
+        _sinceCheck += time.Delta;
+        _checkDue = _sinceCheck >= TimeSpan.FromSeconds(1);
+        if (_checkDue) _sinceCheck = TimeSpan.Zero;
+        _loop.TickShards(this, time);
+    }
+
+    /// <summary>Each loop steps the MVPs of its own maps: their deadlines on every tick; once a second the kills left
+    /// settling, the spawns, boss skills, notices and respawns.</summary>
+    public void Tick(GameTime time, ShardView shard)
+    {
+        var mvps = _loops[shard.Shard];
+        var pass = mvps.Pass;
+        pass.Clear();
+        pass.AddRange(mvps.States);
+        RunDeadlines(pass, time.Now);
+        if (_checkDue)
+        {
+            ResumeSettlingKills(mvps);
+            CheckStates(pass, _loop.NowMs);
+        }
+        pass.Clear();
+    }
+
+    private void RunDeadlines(List<State> states, TimeSpan now)
+    {
+        foreach (var st in states)
         {
             if (st.Retired || st.Deadlines.Count == 0) continue;
-            var due = st.Deadlines.Where(d => d.Due <= time.Now).ToArray();
-            st.Deadlines.RemoveAll(d => d.Due <= time.Now);
+            var due = st.Deadlines.Where(d => d.Due <= now).ToArray();
+            st.Deadlines.RemoveAll(d => d.Due <= now);
             foreach (var deadline in due)
             {
                 st.Pending++;
                 _loop.TrackRuntimeDetached(st.Runtime.WorldScene, "MVP deadline", () => RunDeadlineAsync(st, deadline.Work));
             }
         }
-        _sinceCheck += time.Delta;
-        if (_sinceCheck < TimeSpan.FromSeconds(1)) return;
-        _sinceCheck = TimeSpan.Zero;
-        long now = _loop.NowMs;
-        foreach (var (monster, prepared) in _preparedKills.ToArray())
-            if (monster.Dead && !prepared.State.Retired && !prepared.Finalizing)
-                _loop.TrackRuntimeDetached(monster.WorldScene, "MVP finalize committed death", () => FinalizePreparedAsync(monster));
-        foreach (var (monster, unknown) in _unknownKills.ToArray())
-            if (!unknown.Resolving && !unknown.State.Retired)
-            {
-                unknown.Resolving = true;
-                _loop.TrackRuntimeDetached(monster.WorldScene, "MVP resolve uncertain death", () => ResolveUnknownDeathAsync(monster, unknown));
-            }
-        foreach (var st in States().Values.Concat(_lineStates.Values.SelectMany(v => v.Values)))
+    }
+
+    /// <summary>A kill whose publication stopped half way: a committed one is finished, an uncertain one resolved.</summary>
+    private void ResumeSettlingKills(LoopMvps mvps)
+    {
+        if (mvps.PreparedKills.Count > 0)
+            foreach (var (monster, prepared) in mvps.PreparedKills.ToArray())
+                if (monster.Dead && !prepared.State.Retired && !prepared.Finalizing)
+                    _loop.TrackRuntimeDetached(monster.WorldScene, "MVP finalize committed death", () => FinalizePreparedAsync(monster));
+        if (mvps.UnknownKills.Count > 0)
+            foreach (var (monster, unknown) in mvps.UnknownKills.ToArray())
+                if (!unknown.Resolving && !unknown.State.Retired)
+                {
+                    unknown.Resolving = true;
+                    _loop.TrackRuntimeDetached(monster.WorldScene, "MVP resolve uncertain death", () => ResolveUnknownDeathAsync(monster, unknown));
+                }
+    }
+
+    private void CheckStates(List<State> states, long now)
+    {
+        foreach (var st in states)
         {
             if (st.Retired) continue;
             if (st.Phase == MVP_STATE.Born && st.Unit == null && !st.Spawning) _loop.TrackRuntimeDetached(st.Runtime.WorldScene, "MVP spawn", () => SpawnAsync(st));
             else if (st.Phase == MVP_STATE.Born && st.Unit is { Dead: false, Hp: > 0 } boss
-                && !_preparedKills.ContainsKey(boss) && !_unknownKills.ContainsKey(boss)) TickBossSkills(st, boss, now);
+                && !Settling(boss)) TickBossSkills(st, boss, now);
             else if (st.Phase == MVP_STATE.Reborn)
             {
                 long respawn = st.StateTimeMs + st.Def.RefreshMs;
@@ -426,8 +488,7 @@ public sealed partial class MvpService : IGameTicker
     {
         // A committed MVP source may await the separate ordinary-kill reward barrier.
         // A retry of that same actor must not count another event hit or reroll its outcome.
-        if (_preparedKills.ContainsKey(m) || _unknownKills.ContainsKey(m)
-            || Owner(m) is not { } st || s.Role is not { } role) return;
+        if (Owner(m) is not { } st || Settling(m) || s.Role is not { } role) return;
         bool newStat = !st.Stats.ContainsKey(role.Id);
         long previousFirst = st.FirstPlayer;
         var stat = StatOf(st, role.Id);
@@ -436,7 +497,7 @@ public sealed partial class MvpService : IGameTicker
         if (st.FirstPlayer == 0 || _sessions.ByRole(st.FirstPlayer) is not { } owner
             || owner.WorldScene != st.Runtime.WorldScene)
             st.FirstPlayer = role.Id;
-        if (m.Hp == 0) _unpublishedLethalHits[m] = (role.Id, damage, previousFirst, newStat);
+        if (m.Hp == 0) LoopOf(m.WorldScene).UnpublishedLethalHits[m] = (role.Id, damage, previousFirst, newStat);
     }
 
     private void OnTaken(MonsterUnit m, GameSession p, long damage, bool lethal)
@@ -455,15 +516,15 @@ public sealed partial class MvpService : IGameTicker
     private void OnHealed(GameSession healer, GameSession recipient, long actual)
     {
         if (actual <= 0 || healer.Role is not { } role || recipient.Role == null || recipient.WorldScene != healer.WorldScene) return;
-        foreach (var st in LiveStates())
-            if (st.Unit is { Dead: false, Hp: > 0 } boss && boss.WorldScene == healer.WorldScene && boss.ThreatTable.ContainsKey(recipient)
-                && !_preparedKills.ContainsKey(boss) && !_unknownKills.ContainsKey(boss))
+        foreach (var st in LoopOf(healer.WorldScene).States)
+            if (!st.Retired && st.Unit is { Dead: false, Hp: > 0 } boss && boss.WorldScene == healer.WorldScene
+                && boss.ThreatTable.ContainsKey(recipient) && !Settling(boss))
                 StatOf(st, role.Id).Cure += actual;
     }
 
     private void RollbackUnpublishedLethal(MonsterUnit m)
     {
-        if (!_unpublishedLethalHits.Remove(m, out var hit) || Owner(m) is not { } st
+        if (!m.SpecialsOwnedByMvp || !LoopOf(m.WorldScene).UnpublishedLethalHits.Remove(m, out var hit) || Owner(m) is not { } st
             || !st.Stats.TryGetValue(hit.RoleId, out var stat)) return;
         stat.Attack -= hit.Damage;
         st.FirstPlayer = hit.PreviousFirst;
@@ -480,8 +541,9 @@ public sealed partial class MvpService : IGameTicker
         var killerAttachment = killer.Attachment;
         long killerSceneGeneration = killer.SceneGeneration, killerWorldScene = killer.WorldScene;
         if (Owner(m) is not { } st) return;
-        if (_preparedKills.ContainsKey(m)) return;
-        if (_unknownKills.ContainsKey(m)) throw new EventSettlementOutcomeUnknownException(
+        var mvps = LoopOf(m.WorldScene);
+        if (mvps.PreparedKills.ContainsKey(m)) return;
+        if (mvps.UnknownKills.ContainsKey(m)) throw new EventSettlementOutcomeUnknownException(
             "MVP settlement source is awaiting resolution.", new InvalidOperationException("Frozen source is unresolved."));
         long now = _loop.NowMs;
         string parentSource = $"mvp/kill/{st.Def.CfgId}/{st.Runtime.LineNumber}/{m.Uid}/{now}";
@@ -491,8 +553,8 @@ public sealed partial class MvpService : IGameTicker
         {
             var obligations = await SettleAsync(st, killerRole?.Id ?? 0, now, parentSource);
             if (AfterSettlementCommitForTest is { } afterCommit) await afterCommit(parentSource);
-            _preparedKills.Add(m, new PreparedKill { State = st, Obligations = obligations, KillerName = killerName });
-            _unpublishedLethalHits.Remove(m);
+            mvps.PreparedKills.Add(m, new PreparedKill { State = st, Obligations = obligations, KillerName = killerName });
+            mvps.UnpublishedLethalHits.Remove(m);
         }
         catch (Exception failure)
         {
@@ -503,7 +565,7 @@ public sealed partial class MvpService : IGameTicker
             try { committed = await ProbeSettlementAsync(parentSource); }
             catch (Exception probeFailure)
             {
-                _unknownKills[m] = new UnknownKill
+                mvps.UnknownKills[m] = new UnknownKill
                 {
                     State = st, Source = parentSource, Killer = killer, KillerRole = killerRole,
                     KillerAttachment = killerAttachment, KillerSceneGeneration = killerSceneGeneration,
@@ -535,9 +597,10 @@ public sealed partial class MvpService : IGameTicker
             if (st.DeadMs.Count > 20) st.DeadMs.RemoveAt(0);
         }
         _lastDeath[st.Def.CfgId] = Math.Max(_lastDeath.GetValueOrDefault(st.Def.CfgId), committed.DeathMs);
-        if (!_preparedKills.ContainsKey(m))
-            _preparedKills[m] = new PreparedKill { State = st, Obligations = committed.Obligations, KillerName = killerName };
-        _unpublishedLethalHits.Remove(m);
+        var mvps = LoopOf(m.WorldScene);
+        if (!mvps.PreparedKills.ContainsKey(m))
+            mvps.PreparedKills[m] = new PreparedKill { State = st, Obligations = committed.Obligations, KillerName = killerName };
+        mvps.UnpublishedLethalHits.Remove(m);
     }
 
     private async Task<MvpSettlementSnapshot?> ProbeSettlementAsync(string source)
@@ -549,6 +612,7 @@ public sealed partial class MvpService : IGameTicker
     private async Task ResolveUnknownDeathAsync(MonsterUnit m, UnknownKill unknown)
     {
         var st = unknown.State;
+        var unknownKills = LoopOf(m.WorldScene).UnknownKills;
         st.Pending++;
         try
         {
@@ -563,11 +627,11 @@ public sealed partial class MvpService : IGameTicker
                 ? await owners.EnterAsync("mvp/resolve-uncertain", [.. keys]) : null)
             {
                 var committed = await ProbeSettlementAsync(unknown.Source);
-                if (!_unknownKills.TryGetValue(m, out var current) || !ReferenceEquals(current, unknown) || st.Retired) return;
+                if (!unknownKills.TryGetValue(m, out var current) || !ReferenceEquals(current, unknown) || st.Retired) return;
                 if (committed == null)
                 {
                     _combat.RestoreUnpublishedLethalHit(m, unknown.BeforeHp);
-                    _unknownKills.Remove(m);
+                    unknownKills.Remove(m);
                     return;
                 }
                 AdoptCommittedSettlement(m, st, committed, unknown.KillerName);
@@ -577,11 +641,11 @@ public sealed partial class MvpService : IGameTicker
             if (BeforeRetainedPublicationForTest is { } beforePublication) await beforePublication(unknown.Source);
             await _combat.PublishRetainedLethalHitAsync(unknown.Killer, unknown.KillerRole,
                 unknown.KillerAttachment, unknown.KillerSceneGeneration, unknown.KillerWorldScene, m);
-            _unknownKills.Remove(m);
+            unknownKills.Remove(m);
         }
         catch (Exception error)
         {
-            if (m.Dead) _unknownKills.Remove(m);
+            if (m.Dead) unknownKills.Remove(m);
             _log.LogError(error, "MVP frozen source {Source} recovery remains pending", unknown.Source);
         }
         finally { unknown.Resolving = false; EndPending(st); }
@@ -591,7 +655,9 @@ public sealed partial class MvpService : IGameTicker
 
     private async Task FinalizePreparedAsync(MonsterUnit m)
     {
-        if (!_preparedKills.TryGetValue(m, out var prepared))
+        if (!m.SpecialsOwnedByMvp) return; // every monster's death comes here; only an MVP boss has a settlement
+        var preparedKills = LoopOf(m.WorldScene).PreparedKills;
+        if (!preparedKills.TryGetValue(m, out var prepared))
         {
             if (Owner(m) != null) throw new InvalidOperationException("MVP death was published without a frozen settlement.");
             return;
@@ -623,7 +689,7 @@ public sealed partial class MvpService : IGameTicker
                 prepared.DeadNoticeSent = true;
             }
             _log.LogInformation("MVP {Cfg} killed by {Name}; {Count} participant(s)", st.Def.CfgId, prepared.KillerName, st.Stats.Count);
-            _preparedKills.Remove(m);
+            preparedKills.Remove(m);
         }
         finally { prepared.Finalizing = false; EndPending(st); }
     }
@@ -919,10 +985,31 @@ public sealed partial class MvpService : IGameTicker
 
     // ---- helpers ----
 
-    private State? Owner(MonsterUnit m) => LiveStates().FirstOrDefault(st => st.Unit == m);
+    /// <summary>The live MVP whose boss <paramref name="m"/> is, looked up on its map's loop (only an MVP boss: every
+    /// monster's hits come here).</summary>
+    private State? Owner(MonsterUnit m)
+    {
+        if (!m.SpecialsOwnedByMvp) return null;
+        foreach (var st in LoopOf(m.WorldScene).States)
+            if (!st.Retired && st.Unit == m) return st;
+        return null;
+    }
 
-    private IEnumerable<State> LiveStates() => (_states?.Values ?? Enumerable.Empty<State>())
-        .Concat(_lineStates.Values.SelectMany(v => v.Values)).Where(st => !st.Retired);
+    /// <summary>The boss's kill is frozen for publication or waits for its settlement's outcome.</summary>
+    private bool Settling(MonsterUnit boss)
+    {
+        if (!boss.SpecialsOwnedByMvp) return false;
+        var mvps = LoopOf(boss.WorldScene);
+        return mvps.PreparedKills.ContainsKey(boss) || mvps.UnknownKills.ContainsKey(boss);
+    }
+
+    /// <summary>A line's MVP states, found without placing its map (a GM may name a line that is not open).</summary>
+    private Dictionary<int, State>? LineStates(RuntimeMapKey runtime)
+    {
+        foreach (var mvps in _loops.All)
+            if (mvps.Lines.TryGetValue(runtime, out var states)) return states;
+        return null;
+    }
 
     private Stat StatOf(State st, long role)
     {
@@ -967,6 +1054,9 @@ public sealed partial class MvpService : IGameTicker
             _lastDeath[row.Config] = row.Death;
         foreach (var st in states.Values.Where(s => s.Phase == MVP_STATE.Reborn))
             _lastDeath[st.Def.CfgId] = Math.Max(_lastDeath.GetValueOrDefault(st.Def.CfgId), st.StateTimeMs);
+        // Each field MVP is stepped by the loop of its map (placed here, not counted: a catalog load, not a map access).
+        // Line 1 never retires (PublicLineManager.RetireEmptyAsync), so its map is never unplaced and keeps that loop.
+        foreach (var st in states.Values) _loops[_loop.Shards?.ShardOf(st.Runtime.WorldScene) ?? LoopShards.World].Field.Add(st);
         _states = states;
         _log.LogInformation("MVP: {Count} field MVPs", states.Count);
         return states;

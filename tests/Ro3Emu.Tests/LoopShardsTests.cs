@@ -458,6 +458,27 @@ public sealed class LoopShardsTests
         Assert.DoesNotContain(origins, o => o.StartsWith("map-local", StringComparison.Ordinal) || o.Contains("monster deadline", StringComparison.Ordinal));
     }
 
+    [ClientDataFact]
+    public async Task WithTheLoopSplitAFieldMvpIsSteppedByTheLoopOfItsMap()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var mvps = server.Service<MvpService>();
+        var shards = server.Service<LoopShards>();
+        var world = server.Service<World>();
+        await server.OnLoopAsync(() => shards.Reset());
+        // The loop's own ticks spawn the field MVPs (born on a fresh realm) within a second, each on its map's loop.
+        await server.UntilAsync(() => world.AllUnits().OfType<MonsterUnit>().Any(m => m.SpecialsOwnedByMvp), "a field MVP spawned");
+        // A few more one-second checks with the boss alive (its skills, its notices).
+        var at = server.Loop.Now;
+        for (int step = 1; step <= 3; step++)
+        {
+            var now = at + TimeSpan.FromSeconds(step);
+            await server.OnLoopAsync(() => mvps.Tick(new GameTime(now, TimeSpan.FromSeconds(1))));
+        }
+        var origins = JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.StartsWith("map-local", StringComparison.Ordinal) || o.Contains("MVP", StringComparison.Ordinal));
+    }
+
     /// <summary>A town on another loop than <paramref name="scene"/>'s.</summary>
     private static long OtherLoopsMap(LoopShards shards, long scene)
     {
