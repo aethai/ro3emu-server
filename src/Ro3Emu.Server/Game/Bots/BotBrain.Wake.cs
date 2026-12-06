@@ -231,11 +231,15 @@ internal sealed partial class BotBrain
     private static float Heading(float x, float z, float tx, float tz, float otherwise) =>
         MathF.Abs(tx - x) + MathF.Abs(tz - z) < 0.01f ? otherwise : MathF.Atan2(tx - x, tz - z) * 180f / MathF.PI;
 
-    /// <summary>A bot that logs in on a map a player is on starts at once, where it is (the player sees it arrive).</summary>
+    /// <summary>
+    /// A bot done logging in (BotDirector put it online) gets its mind: from now on the ticks decide for it. On a map a
+    /// player is on it starts at once, where it is (the player sees it arrive).
+    /// </summary>
     internal void Joined(GameSession bot)
     {
-        if (bot.Role == null || !Awake(bot.WorldScene)) return;
+        if (bot.Role == null) return;
         var mind = bot.GetOrCreateSlot(Mind);
+        if (!Awake(bot.WorldScene)) return;
         mind.Anchor ??= bot.Position.Clone();
         if (mind.State == BotMind.Phase.Asleep) Rouse(bot, mind, _now);
     }

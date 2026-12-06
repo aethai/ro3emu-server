@@ -86,10 +86,12 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
         if (director.Stopping) return;
         if (_turn % FightPhases == 0) FightPass(pass, shard.Shard, time.Now);
         long slot = SessionPhases.SlotOf(time.Now), started = Stopwatch.GetTimestamp();
-        foreach (var bot in shard.Sessions)
+        var sessions = shard.Sessions;
+        for (int i = 0; i < sessions.Count; i++)
         {
-            if (!bot.IsBot || bot.Role is not { } role || bot.SceneLoading) continue;
-            var mind = bot.GetOrCreateSlot(Mind);
+            // A bot without a mind is still logging in (Joined gives it one).
+            var bot = sessions[i];
+            if (!bot.IsBot || bot.Role is not { } role || bot.SceneLoading || bot.GetSlot(Mind) is not { } mind) continue;
             if (!SessionPhases.Due(role.Id, Phases, slot, ref mind.DecidedSlot)) continue;
             Decide(bot, mind, time.Now);
             if (Stopwatch.GetElapsedTime(started).TotalMilliseconds > TickBudgetMs) break;

@@ -172,8 +172,9 @@ internal sealed partial class BotBrain
         foreach (var bot in fighters)
         {
             // A bot that moved to another loop's map fights on there: its next Engage enrolls it with that loop.
-            if (bot.Role == null || bot.Dead || bot.GetSlot(Mind) is not { State: BotMind.Phase.Fighting, Target: { } target } mind
-                || !Alive(bot, target) || (loop.Shards?.ShardOf(bot) ?? LoopShards.World) != shard || !Awake(bot.WorldScene))
+            if (bot.Role == null || (loop.Shards?.ShardOf(bot) ?? LoopShards.World) != shard || bot.Dead
+                || bot.GetSlot(Mind) is not { State: BotMind.Phase.Fighting, Target: { } target } mind
+                || !Alive(bot, target) || !Awake(bot.WorldScene))
             {
                 pass.Fighters.Remove(bot);
                 continue;
@@ -269,18 +270,18 @@ internal sealed partial class BotBrain
         _passes.For(bot).Fighters.Remove(bot);
         bot.LineupRun = null; // a Lineup step scheduled before the sleep must not cast after a quick wake
         if (bot.Attack == null && bot.SkillCast == null) return;
-        try { loop.Post(() => services.Combat.InterruptAsync(bot)); }
+        try { loop.PostOn(bot, () => services.Combat.InterruptAsync(bot)); }
         catch (InvalidOperationException) { } // the loop took no more work: a stop
     }
 
     /// <summary>
-    /// A client request through the same handler as a socket's, from a loop post outside any role scope. A request that
-    /// reaches the loop after its bot fell asleep is dropped: a sleeping bot does nothing.
+    /// A client request through the same handler as a socket's, from a post on the bot's loop outside any role scope. A
+    /// request that reaches the loop after its bot fell asleep is dropped: a sleeping bot does nothing.
     /// </summary>
     private void Send(GameSession bot, uint id, IMessage request)
     {
         byte[] body = request.ToByteArray();
-        try { loop.Post(() => bot.Role == null || IsAsleep(bot) ? Task.CompletedTask : messages.HandleAsync(bot, id, body)); }
+        try { loop.PostOn(bot, () => bot.Role == null || IsAsleep(bot) ? Task.CompletedTask : messages.HandleAsync(bot, id, body)); }
         catch (InvalidOperationException) { } // the loop took no more work: a stop
     }
 
