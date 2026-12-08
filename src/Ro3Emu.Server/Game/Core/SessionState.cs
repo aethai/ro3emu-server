@@ -5,6 +5,9 @@ public sealed class SessionCombatState
 {
     /// <summary>The 31029 lock target.</summary>
     public long LockTarget { get; set; }
+    /// <summary>Skills the scene lends the player for where it stands (SkillWheel.dungeonSkills; SiegeService: the rampart
+    /// jumps). LC_System_Skill copies at most two of them into the free SkillWheelMount1/2 joystick slots.</summary>
+    public int[] DungeonSkills { get; set; } = [];
     public List<SkillObject> SkillObjects { get; } = [];
     public Dictionary<(int Group, int Mode), long> SkillModeCds { get; } = [];
     public CombatService.ProtocolState SkillProtocol { get; set; } = new();

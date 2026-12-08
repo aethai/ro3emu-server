@@ -59,6 +59,8 @@ public sealed partial class TerritoryWarsService
         internal CommandBoard Command { get; } = new();
         public bool Spawning { get; set; }
         internal Dictionary<long, Dictionary<long, long>> Hits { get; } = [];
+        /// <summary>Role id → when a ladder last lifted it (SiegeService.SiegeJumps.cs).</summary>
+        internal Dictionary<long, long> ClimbMs { get; } = [];
     }
 
     internal sealed class SiegeBagUnit : WorldUnit
