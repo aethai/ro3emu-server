@@ -16,6 +16,11 @@ public sealed partial class FactionWorldService
     private readonly Dictionary<long, WorldPickupUnit> _worldPickups = [];
     private readonly Dictionary<int, MonsterUnit> _worldActivities = [];
     private readonly Dictionary<int, long> _worldActivityOrdinals = [];
+    /// <summary>The respawn time each waiting land activity's timer is armed for.</summary>
+    private readonly Dictionary<int, long> _worldActivityArmed = [];
+    internal IReadOnlyDictionary<int, long> ArmedWorldActivities => _worldActivityArmed;
+    /// <summary>Respawn timers armed for land activities (tests: one per respawn time).</summary>
+    internal long WorldActivityArms { get; private set; }
     private long _nextWorldPickupUid;
     private long _worldGeneration;
 
@@ -75,25 +80,55 @@ public sealed partial class FactionWorldService
     private bool WorldScene(GameSession s) => s.Role != null && !s.SceneLoading && s.InstanceId == 0 && s.LineNumber == 1
         && IsWorldTerritory(s.SceneEntry);
 
-    /// <summary>The territory gate's keys, for a scene load whose hooks write territory state: a world
-    /// territory scene, or the loaded instance of the role's territory or siege battle (participant loaded flag).</summary>
+    /// <summary>The territory gate's keys, for a scene load whose hooks write territory state: a world territory
+    /// scene that still needs its first spawn or a land activity armed, or the loaded instance of the role's territory
+    /// or siege battle (participant loaded flag). Later loads of a spawned world map take no world keys (E1.5, Q165).</summary>
     internal Ownership.ReservationKey[] SceneKeys(GameSession s) =>
-        WorldScene(s) || s.Instances.TerritoryBattle is { } battle && s.InstanceId == battle.Room.Id
+        WorldScene(s) && NeedsWorldLoad(s.SceneEntry) || s.Instances.TerritoryBattle is { } battle && s.InstanceId == battle.Room.Id
             || s.Instances.SiegeBattle is { } siege && s.InstanceId == siege.Room.Id ? MutationKeys(s) : [];
 
-    public async Task WorldLoadedAsync(GameSession s)
+    /// <summary>Whether a load of this world map has anything to do: the map's first spawn, or a land activity that is
+    /// neither alive nor armed for its current respawn time. Read without the gate; a load that admitted without the
+    /// keys and then finds work queues it under them.</summary>
+    private bool NeedsWorldLoad(long sceneId) => !_worldMapsLoaded.Contains(sceneId)
+        || WorldLandRows(sceneId).Any(row =>
+        {
+            int id = (int)Id(row);
+            if (_worldActivities.ContainsKey(id)) return false;
+            long due = state.WorldActivityRespawns.GetValueOrDefault(id);
+            return due <= _clock.Now || _worldActivityArmed.GetValueOrDefault(id) != due;
+        });
+
+    public Task WorldLoadedAsync(GameSession s)
     {
-        if (!WorldScene(s)) return;
-        using var reservation = await EnterGateAsync("territory/world loaded", s);
+        if (!WorldScene(s) || !NeedsWorldLoad(s.SceneEntry)) return Task.CompletedTask;
+        // The keys were not taken at admission (nothing to do then): the map's load runs on the world's loop.
+        if (_loop.Owners is { Current: { RuntimeOnly: false } } owners && !owners.CurrentCovers(MutationKeys(s)))
+        {
+            QueueWorldMapLoad(s.SceneEntry);
+            return Task.CompletedTask;
+        }
+        return LoadWorldMapAsync(s.SceneEntry, s);
+    }
+
+    /// <summary>A world map's spawns and armed activities, loaded on the world's loop: it needs no session, so a
+    /// player who leaves before it runs does not drop it.</summary>
+    private void QueueWorldMapLoad(long sceneId) =>
+        _loop.PostRuntimeOnWorld(() => NeedsWorldLoad(sceneId) ? LoadWorldMapAsync(sceneId, null) : Task.CompletedTask,
+            "territory/world loaded");
+
+    private async Task LoadWorldMapAsync(long sceneId, GameSession? actor)
+    {
+        using var reservation = await EnterGateAsync("territory/world loaded", actor);
         using var stagedTerritoryState = StageState();
         try
         {
             await _worldGate.WaitAsync();
             try
             {
-                if (_worldMapsLoaded.Add(s.SceneEntry))
+                if (_worldMapsLoaded.Add(sceneId))
                 {
-                    if (_maps.Map(s.SceneEntry) is { } map)
+                    if (_maps.Map(sceneId) is { } map)
                         foreach (var group in map.SpawnGroups.Where(g => g.Pool && g.Limits.Any(l => SupplyAmount(l.NpcId) > 0)))
                         {
                             // The group minima are its configured finite initial population (inferred selection).
@@ -107,11 +142,11 @@ public sealed partial class FactionWorldService
                                 {
                                     var point = points[cursor++];
                                     var at = map.Grounded(new MapPoint(point.X, point.Y, point.Z, point.Face));
-                                    string slot = $"{s.SceneEntry}:{group.Id}:{limitIndex}:{i}";
+                                    string slot = $"{sceneId}:{group.Id}:{limitIndex}:{i}";
                                     var occurrence = state.WorldPickupOccurrences.GetValueOrDefault(slot);
                                     var unit = new WorldPickupUnit
                                     {
-                                        Uid = WorldPickupUidBase | ++_nextWorldPickupUid, SceneEntry = s.SceneEntry,
+                                        Uid = WorldPickupUidBase | ++_nextWorldPickupUid, SceneEntry = sceneId,
                                         X = at.X, Y = at.Y, Z = at.Z, Face = at.Face,
                                         NpcId = npcId, Amount = SupplyAmount(npcId), InteractionId = 7000004,
                                         Slot = slot, Ordinal = occurrence?.Ordinal ?? 0,
@@ -120,17 +155,17 @@ public sealed partial class FactionWorldService
                                     if (occurrence?.NextEligible > _clock.Now)
                                     {
                                         long generation = _worldGeneration;
-                                        _loop.ScheduleRuntime(TimeSpan.FromSeconds(occurrence.NextEligible - _clock.Now),
+                                        _loop.ScheduleRuntimeOnWorld(TimeSpan.FromSeconds(occurrence.NextEligible - _clock.Now),
                                             () => RespawnWorldPickupAsync(unit, generation));
                                     }
                                     else await AddWorldPickupAsync(unit);
                                 }
                             }
                         }
-                    foreach (var drop in state.WorldDrops.Values.Where(d => d.Scene == s.SceneEntry))
+                    foreach (var drop in state.WorldDrops.Values.Where(d => d.Scene == sceneId))
                         await AddWorldDropActorAsync(drop);
                 }
-                foreach (var row in WorldLandRows(s.SceneEntry)) await SpawnWorldActivityAsync(row);
+                foreach (var row in WorldLandRows(sceneId)) await SpawnWorldActivityAsync(row);
             }
             finally { _worldGate.Release(); }
         }
@@ -144,17 +179,16 @@ public sealed partial class FactionWorldService
         try
         {
             _worldGeneration++;
-            foreach (var unit in _worldPickups.Values.ToArray()) await _world.RemoveUnitAsync(unit);
-            foreach (var actor in _worldActivities.Values.ToArray()) await _world.RemoveUnitAsync(actor);
+            foreach (var unit in _worldPickups.Values.ToArray()) await _loop.OnMapAsync(unit.WorldScene, () => _world.RemoveUnitAsync(unit));
+            foreach (var actor in _worldActivities.Values.ToArray()) await _loop.OnMapAsync(actor.WorldScene, () => _world.RemoveUnitAsync(actor));
             _worldPickups.Clear(); _worldActivities.Clear(); _worldActivityOrdinals.Clear(); _worldMapsLoaded.Clear();
+            _worldActivityArmed.Clear();
         }
         finally { _worldGate.Release(); }
         // Recreate the active maps against the new epoch after ReconcileSeasonAsync releases its gate.
-        var present = _sessions.All().Where(s => !s.SceneLoading && s.InstanceId == 0 && s.LineNumber == 1
-            && IsWorldTerritory(s.SceneEntry)).ToArray();
-        foreach (var peer in present)
-            _loop.PostOwned(peer, MutationKeys(peer),
-                () => WorldLoadedAsync(peer), "territory/world reset");
+        foreach (long scene in _sessions.All().Where(s => !s.SceneLoading && s.InstanceId == 0 && s.LineNumber == 1
+            && IsWorldTerritory(s.SceneEntry)).Select(s => s.SceneEntry).Distinct().ToArray())
+            QueueWorldMapLoad(scene);
     }
 
     private IEnumerable<JsonElement> WorldLandRows(long sceneId) => _data.Table("GVGLandActivityConfig").Values
@@ -167,8 +201,7 @@ public sealed partial class FactionWorldService
         long due = state.WorldActivityRespawns.GetValueOrDefault(id);
         if (due > _clock.Now)
         {
-            long generation = _worldGeneration;
-            _loop.ScheduleRuntime(TimeSpan.FromSeconds(due - _clock.Now), () => RespawnWorldActivityAsync(id, generation));
+            ArmWorldActivity(id, due);
             return;
         }
         long sceneId = GameData.Int(row, "_iMapResourceID"), pointId = GameData.Int(row, "_iPointID");
@@ -181,14 +214,32 @@ public sealed partial class FactionWorldService
             long alias = (sceneId, pointId) switch { (30311, 100001) => 1000001, (30336, 100001) => 10001, _ => 0 };
             if (alias == 0 || !map.Points.TryGetValue(alias, out point)) return;
         }
-        if (await _monsters.SpawnSingleAsync(sceneId, (int)GameData.Int(row, "_iNPCid"), point) is { } actor)
+        MonsterUnit? actor = null;
+        await _loop.OnMapAsync(Maps.RuntimeMapKey.Public(sceneId).WorldScene,
+            async () => actor = await _monsters.SpawnSingleAsync(sceneId, (int)GameData.Int(row, "_iNPCid"), point));
+        if (actor != null)
         {
+            _worldActivityArmed.Remove(id);
             _worldActivities[id] = actor;
             _worldActivityOrdinals[id] = state.WorldActivityOccurrences.GetValueOrDefault(id);
         }
     }
 
-    private async Task RespawnWorldActivityAsync(int id, long generation)
+    /// <summary>
+    /// Arms a land activity's respawn for <paramref name="due"/> (the persisted WorldActivityRespawns value) on the world's
+    /// loop, which owns the territory gate the respawn takes (E1.5); the spawn itself runs on the map's loop. Armed once
+    /// per respawn time: every load of the map during the wait armed another timer before.
+    /// </summary>
+    private void ArmWorldActivity(int id, long due)
+    {
+        if (_worldActivityArmed.TryGetValue(id, out long armed) && armed == due) return;
+        _worldActivityArmed[id] = due;
+        WorldActivityArms++;
+        long generation = _worldGeneration;
+        _loop.ScheduleRuntimeOnWorld(TimeSpan.FromSeconds(Math.Max(0, due - _clock.Now)), () => RespawnWorldActivityAsync(id, generation, due));
+    }
+
+    private async Task RespawnWorldActivityAsync(int id, long generation, long due)
     {
         using var reservation = await EnterGateAsync("territory/world activity respawn");
         using var stagedTerritoryState = StageState();
@@ -197,7 +248,10 @@ public sealed partial class FactionWorldService
             await _worldGate.WaitAsync();
             try
             {
-                if (generation == _worldGeneration && _data.Row("GVGLandActivityConfig", id) is { } row
+                if (generation != _worldGeneration) return;
+                // The timer is spent: a fire before the wall clock reaches due (monotonic vs wall time) arms again.
+                if (_worldActivityArmed.GetValueOrDefault(id) == due) _worldActivityArmed.Remove(id);
+                if (_data.Row("GVGLandActivityConfig", id) is { } row
                     && _worldMapsLoaded.Contains(GameData.Int(row, "_iMapResourceID")))
                     await SpawnWorldActivityAsync(row);
             }
@@ -225,9 +279,7 @@ public sealed partial class FactionWorldService
                 if (state.WorldActivityOccurrences.GetValueOrDefault(id) != ordinal)
                 {
                     _worldActivities.Remove(id); _worldActivityOrdinals.Remove(id);
-                    long wait = Math.Max(0, state.WorldActivityRespawns.GetValueOrDefault(id) - _clock.Now);
-                    long knownGeneration = _worldGeneration;
-                    _loop.ScheduleRuntime(TimeSpan.FromSeconds(wait), () => RespawnWorldActivityAsync(id, knownGeneration));
+                    ArmWorldActivity(id, state.WorldActivityRespawns.GetValueOrDefault(id));
                     continue;
                 }
                 var next = Copy(state);
@@ -236,8 +288,7 @@ public sealed partial class FactionWorldService
                 await SaveAsync(next);
                 PublishCommitted(next);
                 _worldActivities.Remove(id); _worldActivityOrdinals.Remove(id);
-                long generation = _worldGeneration;
-                _loop.ScheduleRuntime(TimeSpan.FromSeconds(respawn), () => RespawnWorldActivityAsync(id, generation));
+                ArmWorldActivity(id, next.WorldActivityRespawns[id]);
             }
         }
         finally { _worldGate.Release(); }
@@ -260,7 +311,7 @@ public sealed partial class FactionWorldService
     private async Task AddWorldPickupAsync(WorldPickupUnit unit)
     {
         _worldPickups[unit.Uid] = unit;
-        await _world.AddUnitAsync(unit);
+        await _loop.OnMapAsync(unit.WorldScene, () => _world.AddUnitAsync(unit));
     }
 
     private Task AddWorldDropActorAsync(WorldDrop drop) => AddWorldPickupAsync(new WorldPickupUnit
@@ -377,7 +428,7 @@ public sealed partial class FactionWorldService
                         if (staticClaimCommitted)
                         {
                             long generation = _worldGeneration;
-                            _loop.ScheduleRuntime(TimeSpan.FromSeconds(Math.Max(0, committed!.NextEligible - _clock.Now)),
+                            _loop.ScheduleRuntimeOnWorld(TimeSpan.FromSeconds(Math.Max(0, committed!.NextEligible - _clock.Now)),
                                 () => RespawnWorldPickupAsync(unit, generation));
                         }
                     }
@@ -389,7 +440,7 @@ public sealed partial class FactionWorldService
                 if (unit.Slot.Length > 0 && unit.RespawnSeconds > 0)
                 {
                     long generation = _worldGeneration;
-                    _loop.ScheduleRuntime(TimeSpan.FromSeconds(unit.RespawnSeconds), () => RespawnWorldPickupAsync(unit, generation));
+                    _loop.ScheduleRuntimeOnWorld(TimeSpan.FromSeconds(unit.RespawnSeconds), () => RespawnWorldPickupAsync(unit, generation));
                 }
                 await _character.ItemsChangedAsync(s, false);
                 if (unit.DropId == 0) foreach (var handler in CrystalCollected.Handlers) handler(s);
@@ -414,7 +465,7 @@ public sealed partial class FactionWorldService
                 var occurrence = state.WorldPickupOccurrences.GetValueOrDefault(old.Slot);
                 if (occurrence?.NextEligible > _clock.Now)
                 {
-                    _loop.ScheduleRuntime(TimeSpan.FromSeconds(occurrence.NextEligible - _clock.Now),
+                    _loop.ScheduleRuntimeOnWorld(TimeSpan.FromSeconds(occurrence.NextEligible - _clock.Now),
                         () => RespawnWorldPickupAsync(old, generation));
                     return;
                 }
@@ -588,8 +639,7 @@ public sealed partial class FactionWorldService
                 else await SaveAsync(next);
                 PublishCommitted(next);
                 _worldActivities.Remove(pair.Key); _worldActivityOrdinals.Remove(pair.Key);
-                long generation = _worldGeneration;
-                _loop.ScheduleRuntime(TimeSpan.FromSeconds(respawn), () => RespawnWorldActivityAsync(pair.Key, generation));
+                ArmWorldActivity(pair.Key, next.WorldActivityRespawns[pair.Key]);
             }
             finally { _worldGate.Release(); }
         }
@@ -605,9 +655,7 @@ public sealed partial class FactionWorldService
         if (durable == null || durable.WorldActivityOccurrences.GetValueOrDefault(id) <= occurrence) return;
         PublishCommitted(durable);
         _worldActivities.Remove(id); _worldActivityOrdinals.Remove(id);
-        long generation = _worldGeneration;
-        long wait = Math.Max(0, durable.WorldActivityRespawns.GetValueOrDefault(id) - _clock.Now);
-        _loop.ScheduleRuntime(TimeSpan.FromSeconds(wait), () => RespawnWorldActivityAsync(id, generation));
+        ArmWorldActivity(id, durable.WorldActivityRespawns.GetValueOrDefault(id));
     }
 
     /// <summary>TerritoryWorldDropItemCarryLimit/MaterialNPC and supply dialogue select currency 133 and the donor NPC.</summary>

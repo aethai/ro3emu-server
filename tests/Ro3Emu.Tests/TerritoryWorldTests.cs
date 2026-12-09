@@ -155,6 +155,47 @@ public sealed partial class TerritoryWorldTests : IAsyncLifetime
         });
     }
 
+    private async Task Teleport(BotClient bot, long mapId)
+    {
+        await bot.SendGameAsync(SceneService.SceneTeleport, new SceneTeleportReq { TargetMapId = mapId });
+        Assert.Equal(0, (await Next(bot, SceneService.SceneTeleport, SceneTeleportRsp.Parser)).Result);
+        Assert.Equal(mapId, (await Next(bot, MsgId.SwitchSceneLine, SwitchSceneLineResp.Parser, x => x.SceneEntry == mapId)).SceneEntry);
+        await bot.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = mapId });
+        Assert.Equal(0, (await Next(bot, MsgId.SceneLoaded, SceneLoadedResp.Parser, x => x.SceneId == mapId)).Result);
+        await AwaitSceneReady(bot);
+    }
+
+    /// <summary>
+    /// A killed land activity's respawn is armed once, for the respawn time the state persists: loads of its map during
+    /// the wait arm no other timer and take no territory keys (stage E1.5, Q165/Q166).
+    /// </summary>
+    [ClientDataFact]
+    public async Task AKilledLandActivityIsArmedOnceForItsPersistedRespawn()
+    {
+        _clock.Freeze();
+        await using var bot = await InWorld("WorldArmer");
+        await Teleport(bot, 30311);
+        var world = Service<FactionWorldService>();
+        // The first load spawns the land activity before the player joins the map's AOI.
+        var boss = (await Units()).OfType<MonsterUnit>().FirstOrDefault(u => u.SceneEntry == 30311 && u.Entity().EntityTemplateID == 4907011);
+        Assert.NotNull(boss);
+        await OnLoop(() => Service<GameLoop>().Owners!.RunRuntimeAsync("test/land kill", () =>
+        {
+            boss!.Hp = 0; boss.Dead = true;
+            return world.WorldKilledAsync(Session(bot), boss);
+        }));
+        var (id, due) = Assert.Single(world.ArmedWorldActivities);
+        Assert.Equal(DurableWars().WorldActivityRespawns[id], due);
+        Assert.Equal(1, world.WorldActivityArms);
+
+        await Teleport(bot, 30336);
+        await Teleport(bot, 30311);
+        await Teleport(bot, 30336);
+        await Teleport(bot, 30311);
+        Assert.Equal(1, world.WorldActivityArms);
+        Assert.Equal(due, world.ArmedWorldActivities[id]);
+    }
+
     [ClientDataFact]
     public async Task WorldPickupIsFiniteCappedAndDeathDropCanBeRecovered()
     {

@@ -52,20 +52,25 @@ public sealed partial class SceneService(
     /// here when it registers).</summary>
     public OrderedHook<Func<GameSession, Ownership.ReservationKey[]>> LoadedKeys { get; } = new("Scene.LoadedKeys");
 
-    /// <summary>The loaded hooks and unowned after-loaded hooks reserve the role's own keys plus what the hooks
-    /// declare, not Realm. SceneHookScopeAuditTests guards that nothing else is needed.</summary>
+    /// <summary>The loaded hooks reserve the role's own keys plus what the hooks declare, not Realm. The scope audits
+    /// (LoginScopeAuditTests, OwnerRegistry's no-expansion check) guard that nothing else is needed.</summary>
     private Ownership.ReservationKey[] HookKeys(GameSession s) =>
-        [.. s.Role is { } role ? new[] { Ownership.ReservationKey.Role(role.Id), Ownership.ReservationKey.Lifecycle(role.Id) } : [],
-            .. LoadedKeys.Handlers.SelectMany(keys => keys(s))];
+        [.. RoleKeys(s), .. LoadedKeys.Handlers.SelectMany(keys => keys(s))];
+
+    /// <summary>The unowned after-loaded hooks (effect replay, revive info) touch only the role: they do not take the
+    /// loaded hooks' declared world keys again (stage E1.5, Q165).</summary>
+    private static Ownership.ReservationKey[] RoleKeys(GameSession s) =>
+        s.Role is { } role ? [Ownership.ReservationKey.Role(role.Id), Ownership.ReservationKey.Lifecycle(role.Id)] : [];
 
     /// <summary>Declared keys follow session and shared state (escort membership, guild, season), which may change
     /// while the hooks wait: re-admit until the admitted reservation still covers them.</summary>
-    private async Task<Ownership.LegacyOwnerScope> EnterHooksAsync(Ownership.OwnerRegistry owners, string origin, GameSession s)
+    private static async Task<Ownership.LegacyOwnerScope> EnterHooksAsync(Ownership.OwnerRegistry owners, string origin,
+        GameSession s, Func<GameSession, Ownership.ReservationKey[]> keys)
     {
         while (true)
         {
-            var scope = await owners.EnterAsync(origin, HookKeys(s));
-            if (owners.Reservations.Covers(scope.Context.Operation, HookKeys(s))) return scope;
+            var scope = await owners.EnterAsync(origin, keys(s));
+            if (owners.Reservations.Covers(scope.Context.Operation, keys(s))) return scope;
             scope.Dispose();
         }
     }
@@ -315,7 +320,7 @@ public sealed partial class SceneService(
             // Revive/death completion above must remain free to resolve or be superseded. Loaded hooks below include
             // persistent world/activity updates: they run under the role's keys plus the keys the hooks declare (HookKeys).
             using (var ownerScope = s.Owners is { } owners
-                ? await EnterHooksAsync(owners, "scene loaded hooks", s) : null)
+                ? await EnterHooksAsync(owners, "scene loaded hooks", s, HookKeys) : null)
             {
                 if (!CurrentScene() || s.SceneLoading) return true;
                 // Must follow the client's 30005: the ShowBattleUI listener lives in the freshly loaded scene logic.
@@ -353,7 +358,7 @@ public sealed partial class SceneService(
             foreach (var handler in AfterLoaded.Handlers)
             {
                 using var hookScope = !_ownedAfterLoaded.Contains(handler) && s.Owners is { } hookOwners
-                    ? await EnterHooksAsync(hookOwners, "scene after-loaded hook", s) : null;
+                    ? await EnterHooksAsync(hookOwners, "scene after-loaded hook", s, RoleKeys) : null;
                 if (!CurrentScene() || s.SceneLoading) return true;
                 await handler(s);
                 if (!CurrentScene() || s.SceneLoading) return true;

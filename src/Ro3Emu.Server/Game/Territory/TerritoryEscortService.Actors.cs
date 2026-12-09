@@ -163,18 +163,32 @@ public sealed partial class TerritoryEscortService
         return a != null && b != null && a.Id != b.Id;
     }
 
-    /// <summary>The escort actors' keys, for a scene load that refreshes them.</summary>
-    private Ownership.ReservationKey[] SceneKeys(GameSession session) =>
-        session.Role != null && session.Instances.TerritoryEscort != null && EscortLine(session) ? MutationKeys(null, false) : [];
-
+    /// <summary>
+    /// A scene load sends the carts at once and refreshes the escort actors on the world's loop (stage E1.5, Q165): the
+    /// refresh only copies the ledger and moves units on every map, so the load reserves no escort keys. A cart placed
+    /// by the refresh reaches the client in a later 31037 like any unit added after the join.
+    /// </summary>
     private async Task SceneLoadedAsync(GameSession session)
     {
         _leavingEscort.TryRemove(session, out _);
         if (session.Role == null || session.Instances.TerritoryEscort == null || !EscortLine(session)) return;
-        await RefreshCartActorsAsync();
-        await RefreshCargoActorsAsync();
+        if (ActorsMayChange()) _loop.PostRuntimeOnWorld(RefreshActorsAsync, "escort/scene loaded refresh");
         await SendCartsAsync(session);
     }
+
+    /// <summary>Whether a refresh can place, move or remove an escort actor: some cart or cargo exists or is shown.</summary>
+    private bool ActorsMayChange() => ledger.Carts.Count > 0 || ledger.Cargo.Count > 0
+        || !_liveCarts.IsEmpty || !_liveCargo.IsEmpty || !_pendingDestroyed.IsEmpty;
+
+    private async Task RefreshActorsAsync()
+    {
+        await RefreshCartActorsAsync();
+        await RefreshCargoActorsAsync();
+    }
+
+    /// <summary>A unit's map state changes on its map's loop (E1.3): the refresh runs on the world's.</summary>
+    private Task AddUnitAsync(WorldUnit unit) => _loop.OnMapAsync(unit.WorldScene, () => _world.AddUnitAsync(unit));
+    private Task RemoveUnitAsync(WorldUnit unit) => _loop.OnMapAsync(unit.WorldScene, () => _world.RemoveUnitAsync(unit));
 
     private Task SceneLeavingAsync(GameSession session)
     {
@@ -236,7 +250,7 @@ public sealed partial class TerritoryEscortService
                 {
                     if (live.Unit.Dead && ids.Contains(uid) && !_pendingDestroyed.ContainsKey(uid))
                         DeferCartRespawn(live.Unit);
-                    await _world.RemoveUnitAsync(live.Unit);
+                    await RemoveUnitAsync(live.Unit);
                     if (_pendingDestroyed.TryRemove(uid, out var destroyed))
                         finalized.Add((destroyed, live.Unit.SceneEntry));
                 }
@@ -263,22 +277,22 @@ public sealed partial class TerritoryEscortService
                 {
                     var actor = MakeCart(cart, owner);
                     _liveCarts[uid] = (actor, cart.Guild, cart.Owner);
-                    await _world.AddUnitAsync(actor);
+                    await AddUnitAsync(actor);
                     continue;
                 }
                 var unit = live.Unit;
                 if (unit.SceneEntry != owner.SceneEntry)
                 {
-                    await _world.RemoveUnitAsync(unit);
+                    await RemoveUnitAsync(unit);
                     unit.SceneEntry = owner.SceneEntry;
                     unit.X = owner.Position.X - 3; unit.Y = owner.Position.Y; unit.Z = owner.Position.Z;
-                    await _world.AddUnitAsync(unit);
+                    await AddUnitAsync(unit);
                 }
                 else if (!Near(unit.Pos, owner.Position, 3.5f))
                 {
                     unit.X = owner.Position.X - 3; unit.Y = owner.Position.Y; unit.Z = owner.Position.Z;
                     unit.Face = owner.Face;
-                    await _world.MoveUnitAsync(unit, new MovementChangeNtf
+                    await _loop.OnMapAsync(unit.WorldScene, () => _world.MoveUnitAsync(unit, new MovementChangeNtf
                     {
                         Uid = unit.Uid,
                         TransType = MovementTransitionType.MoveTransNormal,
@@ -287,7 +301,7 @@ public sealed partial class TerritoryEscortService
                             Pos = unit.Pos, ServerTime = _loop.NowMs,
                             Face = unit.Face, MoveType = MovementType.MoveTypeNone
                         }
-                    });
+                    }));
                 }
             }
         }
@@ -295,7 +309,7 @@ public sealed partial class TerritoryEscortService
         foreach (var (cart, scene) in finalized)
         {
             await BroadcastCartDestroyedAsync(cart, scene);
-            await RoleFanout.EachAsync(_sessions.All().Where(s => s.SceneEntry == scene && EscortLine(s) && s.Instances.TerritoryEscort != null), SendScoreAsync);
+            await RoleFanout.EachOnSessionAsync(_sessions.All().Where(s => s.SceneEntry == scene && EscortLine(s) && s.Instances.TerritoryEscort != null), SendScoreAsync);
         }
         if (finalized.Count > 0) await RefreshCargoActorsAsync();
     }
@@ -319,7 +333,7 @@ public sealed partial class TerritoryEscortService
         {
             var ids = wanted.Select(x => CargoUidBase | x.Id).ToHashSet();
             foreach (var (uid, unit) in _liveCargo.ToArray().Where(x => !ids.Contains(x.Key)))
-                if (_liveCargo.TryRemove(uid, out _)) await _world.RemoveUnitAsync(unit);
+                if (_liveCargo.TryRemove(uid, out _)) await RemoveUnitAsync(unit);
             foreach (var cargo in wanted)
             {
                 long uid = CargoUidBase | cargo.Id;
@@ -330,7 +344,7 @@ public sealed partial class TerritoryEscortService
                     X = cargo.X, Y = cargo.Y, Z = cargo.Z
                 };
                 _liveCargo[uid] = unit;
-                await _world.AddUnitAsync(unit);
+                await AddUnitAsync(unit);
             }
         }
         finally { _actorGate.Release(); }
@@ -363,7 +377,7 @@ public sealed partial class TerritoryEscortService
 
     private async Task BroadcastCartDestroyedAsync(CartState cart, long scene)
     {
-        await RoleFanout.EachAsync(_sessions.All().Where(s => s.SceneEntry == scene && EscortLine(s) && !s.SceneLoading),
+        await RoleFanout.EachOnSessionAsync(_sessions.All().Where(s => s.SceneEntry == scene && EscortLine(s) && !s.SceneLoading),
             peer => peer.SendGameAsync(CartNtf, new TerritoryWarsEscortCartNtf
             { CartInfo = CartWire(cart), Reason = (TerritoryWarEscortCartChangeReason)3 }));
     }

@@ -36,6 +36,7 @@ public sealed class TerritoryEscortTests : IAsyncLifetime
         public void Set(long t) => Interlocked.Exchange(ref _seconds, t);
     }
     private readonly Clock _clock = new();
+    private int _mapLoops;
     private WebApplication _app = null!;
     private string _http = "";
     private T Service<T>() where T : notnull => _app.Services.GetRequiredService<T>();
@@ -75,7 +76,7 @@ public sealed class TerritoryEscortTests : IAsyncLifetime
         {
             o.DataDir = _dataDir; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
             o.HttpPort = web; o.MicroGatePort = micro; o.GameGatePort = game;
-            o.PlayBook = 101; o.SeasonStart = "2026-05-19";
+            o.PlayBook = 101; o.SeasonStart = "2026-05-19"; o.Loops.MapLoops = _mapLoops;
         }, _clock);
         await _app.StartAsync();
         _http = $"http://127.0.0.1:{web}";
@@ -210,6 +211,46 @@ public sealed class TerritoryEscortTests : IAsyncLifetime
         await buyer.SendGameAsync(TerritoryEscortService.GuildPlay, new TerritoryWarsEscortGuildPlayInfoReq());
         Assert.Equal(40, (await Next(buyer, TerritoryEscortService.GuildPlay, TerritoryWarsEscortGuildPlayInfoRes.Parser)).PlayInfo.TransportNum);
         Assert.Equal(0, escort.GetGuildGoods(buyId));
+    }
+
+    /// <summary>
+    /// A scene load reserves no escort keys (stage E1.5, Q165): the cart's actor follows its owner to the new map from
+    /// the world's loop, and the load's own hooks touch no world state from the map's loop.
+    /// </summary>
+    [ClientDataFact]
+    public async Task ACartFollowsItsOwnerWithoutTheSceneLoadReservingEscortKeys()
+    {
+        _mapLoops = 2;
+        await _app.StopAsync(); await _app.DisposeAsync(); await StartAsync();
+        await using var owner = await InWorld("EscortLoad");
+        long guild = await Guild(owner, "LoadCo");
+        var escort = Service<TerritoryEscortService>();
+        await escort.CreditGuildGoodsAsync(guild, 40, "test:escort:load:initial-stock");
+        _clock.Set(1779190300); // configured escort playing window.
+        await escort.ReconcileAsync();
+        // The first load of a territory world map spawns its supplies under the territory keys; later loads take none.
+        await Warp(owner, 30312, 273.29f, 392.25f);
+        await Warp(owner, 30303, 294.86f, 258.95f);
+        await owner.SendGameAsync(TerritoryEscortService.Cart, new TerritoryWarsEscortCartReq { CartType = 0, PointId = 3001 });
+        var cart = await Next(owner, TerritoryEscortService.Cart, TerritoryWarsEscortCartRes.Parser);
+        Assert.Equal(0, cart.Result);
+        long uid = (1L << 43) | cart.CartId; // TerritoryEscortService.CartUidBase
+        // The cart's own 31037 on the first map, so the wait below sees only the one after the warp.
+        await Next(owner, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser, view => view.Bases.Any(u => u.Uuid == (ulong)uid));
+
+        var shards = Service<LoopShards>();
+        await OnLoop(() => { shards.Reset(); return Task.CompletedTask; });
+        await Warp(owner, 30312, 273.29f, 392.25f);
+        // The owner sees the cart arrive on the new map in a 31037 after the load.
+        await Next(owner, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser, view => view.Bases.Any(u => u.Uuid == (ulong)uid));
+        long scene = 0;
+        await OnLoop(() => { scene = Service<World>().AllUnits().FirstOrDefault(u => u.Uid == uid)?.SceneEntry ?? 0; return Task.CompletedTask; });
+        Assert.Equal(30312, scene);
+        var origins = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin")
+            .EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("scene loaded hooks", StringComparison.Ordinal)
+            || o.Contains("scene after-loaded hook", StringComparison.Ordinal) || o.Contains("escort/", StringComparison.Ordinal)
+            || o.Contains("territory/", StringComparison.Ordinal));
     }
 
     [ClientDataFact]
