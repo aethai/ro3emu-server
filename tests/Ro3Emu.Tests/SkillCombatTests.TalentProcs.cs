@@ -51,9 +51,31 @@ public sealed partial class SkillCombatTests
         var accepted = await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser);
         Assert.Equal(0, accepted.Result);
         var cd = await Next(alice, CombatService.SkillCdUpdate, SkillCdNotify.Parser, x => x.Infos.Any(i => i.SkillId == 11110 && i.CdEndTimestampMs > 0));
-        Assert.Equal(0, cd.Infos.Single(i => i.SkillId == 11110 && i.CdEndTimestampMs > 0).SkillMode);
+        // Mode 0 is told, and so are the other modes naming the same _iCdModeGroup, with the same end.
+        var told = cd.Infos.Where(i => i.SkillId == 11110 && i.CdEndTimestampMs > 0).ToArray();
+        Assert.Contains(told, i => i.SkillMode == 0);
+        Assert.Single(told.Select(i => i.CdEndTimestampMs).Distinct());
         var hit = await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, x => x.SessionId == accepted.SessionId);
         Assert.NotEqual(1111001, hit.SkillId); // the talent's mode row was cast
+    }
+
+    // Arrow Storm 1332005 (mode 0) and 1332015 (mode 1) both name _iCdModeGroup 1; its 20 s is told
+    // under both, or the auto battle asked again 4.5 s in and stood idle through ten refusals.
+    [ClientDataFact]
+    public async Task ArrowStormsCooldownIsToldUnderEveryModeSharingIt()
+    {
+        await using var alice = await InWorld("Alice");
+        await Gm("alice", "!lvl 99"); await Gm("alice", "!job 3400"); await Gm("alice", "!skillsmax");
+        var monster = await Target("alice", stationary: true);
+        // GmCastSkill skips the bow and arrow condition (86000498), which is not what this test is about.
+        await Loop.InvokeAsync(() => { monster.Hp = 1_000_000; Session("alice").GmCastSkill = 1332005; return Task.CompletedTask; });
+
+        await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = 1332005, TargetId = monster.Uid, TargetPos = monster.Pos });
+        Assert.Equal(0, (await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
+        var cd = await Next(alice, CombatService.SkillCdUpdate, SkillCdNotify.Parser, x => x.Infos.Any(i => i.SkillId == 13320 && i.CdEndTimestampMs > 0));
+        var told = cd.Infos.Where(i => i.SkillId == 13320).ToArray();
+        Assert.Equal([0, 1], told.Select(i => i.SkillMode).Order());
+        Assert.Single(told.Select(i => i.CdEndTimestampMs).Distinct());
     }
 
     // The same for a mode row with its own cooldown (_iCdModeGroup -1): the wolf's Mount Buff 1331001 turns Arrow Smash
