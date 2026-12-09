@@ -176,6 +176,13 @@ public readonly partial record struct PublicParams(IReadOnlyDictionary<string, J
     /// <summary>Lineup power added while a camp is active (UI_Sys_PetPanelModel.CalculateTotalPower).</summary>
     [ConfigConstant("PetCampFightingCapacity")] public partial long? PetCampFightingCapacity { get; }
     [ConfigConstant("PetCampLimitNum")] public partial long? PetCampLimitNum { get; }
+    /// <summary>[[quality, per-10000]]: a deployed / assisting pet's lineup-stat scale by PetBaseConfig._iQuality.</summary>
+    [ConfigConstant("PetAssistAttrAdditionScale")] public partial long[][]? PetAssistAttrAdditionScale { get; }
+    /// <summary>Attribute ids an assisting pet does not give to its owner.</summary>
+    [ConfigConstant("PetAssistAttrNotAddition")] public partial long[]? PetAssistAttrNotAddition { get; }
+    [ConfigConstant("PetFightAttrAdditionScale")] public partial long[][]? PetFightAttrAdditionScale { get; }
+    /// <summary>Attribute ids a deployed pet does not give to its owner.</summary>
+    [ConfigConstant("PetFightAttrNotAddition")] public partial long[]? PetFightAttrNotAddition { get; }
     [ConfigConstant("PetFightFieldNum")] public partial long? PetFightFieldNum { get; }
     [ConfigConstant("PetIncubationAccelerate")] public partial long? PetIncubationAccelerate { get; }
     [ConfigConstant("PetIncubationAccelerateItemId")] public partial long? PetIncubationAccelerateItemId { get; }

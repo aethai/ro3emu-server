@@ -8,7 +8,7 @@ Client exports and decompiled files stay outside Git.
 
 | Source | Established fact | Remaining inference |
 |---|---|---|
-| `Config/CFG/Lua_CFG_PetStarConfig`, `Logic/Pet/LC_PetHelper.GetPetAllSkill` | Star/stage select `_iProtectSkill` and `_iPassiveMain`; the latter is presented as Reactive. `_kFightSkill` contains separate static attributes. | Runtime registration and trigger order of reactive effects. |
+| `Config/CFG/Lua_CFG_PetStarConfig`, `Logic/Pet/LC_PetHelper.GetPetAllSkill` | Star/stage select `_iProtectSkill` and `_iPassiveMain`; the latter is presented as Reactive. `_kFightSkill` holds attribute pairs that no client code reads (the lineup overview uses `_iBaseAttr`, see [pet.md](../systems/pet.md)). | Runtime registration and trigger order of reactive effects. |
 | `MG_SkillGrowth.proto`, `Logic/Asset/Systems/LC_System_Skill._onJoystickSkillListChange` | `SkillWheelPet` is slot 11. The reader copies `skillWheel.whellSkills`; the separate `petSkill` field is not copied into that map. | No unsupported claim of original-server parity. |
 | `Logic/Asset/LC_DAL_SkillDevelop._refreshEquipSkillList` | Both skill wheels flow from the synchronized skill data to the joystick list. 5025 uses the increment wrapper on the wire. | Publication timing relative to other updates. |
 | `UI/Pet/Controllers/UI_Sys_Pet_LineUp_List_CellWidgetCtrl._initSkillWidget` | Lineup index 1 selects Protect; other ordinary lineup indexes select Reactive. | Effect execution order. |
