@@ -5,15 +5,20 @@ namespace Ro3Emu.Server.Game;
 
 public sealed partial class GameLoop
 {
-    /// <summary>Unconverted multi-owner timer families take the explicit conservative realm scope.</summary>
+    /// <summary>
+    /// Unconverted multi-owner timer families take the explicit conservative realm scope. Only the world's loop may
+    /// hold Realm after the split (E-design §3), so legacy work runs there whichever loop queues it (stage E1.5, Q167).
+    /// </summary>
     public void PostLegacy(Func<Task> work, [CallerMemberName] string origin = "legacy")
-        => Post(() => RunLegacyAsync(origin, work));
+        => PostCore(() => RunLegacyAsync(origin, work), bind: false, origin);
 
     public void ScheduleLegacy(TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "legacy")
-        => Schedule(delay, () => RunLegacyAsync(origin, work));
+        => ScheduleCore(delay, () => RunLegacyAsync(origin, work), bind: false);
 
     public void TrackLegacyDetached(string name, Func<Task> work)
-        => TrackDetached(name, () => RunLegacyAsync(name, work));
+        => TrackDetached(name, Shards is { } shards
+            ? () => shards.RunAsync(LoopShards.World, () => RunLegacyAsync(name, work))
+            : () => RunLegacyAsync(name, work));
 
     public void ScheduleRuntime(TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "runtime")
         => Schedule(delay, () => RunRuntimeIntentAsync(origin, work));
