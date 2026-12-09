@@ -297,7 +297,6 @@ public sealed partial class TerritoryEscortService : IGameTicker, ICombatRule, I
         this._world = world;
         this._maps = maps;
         scene.Loaded.Subscribe(SceneLoadedAsync);
-        scene.LoadedKeys.Subscribe(SceneKeys);
         scene.Leaving.Subscribe(SceneLeavingAsync);
         combat.Killed.Subscribe(CartKilledAsync);
         combat.MonsterDamageApplied.Subscribe(CartDamagedAsync);

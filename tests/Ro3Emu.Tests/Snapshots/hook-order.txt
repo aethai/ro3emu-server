@@ -438,9 +438,8 @@ SceneService.Loaded (27)
   CardEffects.RefreshAsync
   GatheringService.<.ctor> lambda
   StallsService.<.ctor> lambda
-SceneService.LoadedKeys (2)
+SceneService.LoadedKeys (1)
   TerritoryWarsService.SceneKeys
-  TerritoryEscortService.SceneKeys
 SceneService.PlayerEntering (0)
 SceneService.PublicLineOpened (2)
   MvpService.ActivateLine
