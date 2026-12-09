@@ -175,6 +175,14 @@ public sealed partial class RoleSessionService(
         // old-role cleanup owns the target or Realm reservation.
         await session.PredecessorFence;
         if (session.Role != null) await handover.Begin(session);
+        // A role switch arrives on the old role's map loop; like a login, the new role loads on the world's (stage E1.4).
+        if (session.Shards is { } shards && shards.Current != LoopShards.World)
+            await shards.RunAsync(LoopShards.World, () => SelectAfterHandoverAsync(session, req));
+        else await SelectAfterHandoverAsync(session, req);
+    }
+
+    private async Task SelectAfterHandoverAsync(GameSession session, AccountLoginSelectRoleReq req)
+    {
         if (!SelectionAvailable(session)) return;
         // Read the whole role at one SQLite snapshot on a reader worker, after the old role's handover and
         // before the Realm scope. The loads below are served from it instead of synchronous SQL on the loop; every
