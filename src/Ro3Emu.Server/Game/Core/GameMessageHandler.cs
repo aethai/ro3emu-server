@@ -1,3 +1,5 @@
+using Ro3Emu.Server.Game.Ownership;
+
 namespace Ro3Emu.Server.Game;
 
 /// <summary>
@@ -40,9 +42,19 @@ public sealed partial class GameMessageHandler(MsgCatalog catalog, IEnumerable<M
         {
             Messaging.AdmissionMode.Economic => owners.RunEconomicRequestAsync(session, Work),
             Messaging.AdmissionMode.Runtime => owners.RunRuntimeAsync(admission.Origin, Work),
-            _ => owners.RunSessionAsync(admission.Origin, admission.Keys, session, Work, admission.RealmLabel),
+            _ => OnRealmsLoop(session, admission.Keys,
+                () => owners.RunSessionAsync(admission.Origin, admission.Keys, session, Work, admission.RealmLabel)),
         };
     }
+
+    /// <summary>
+    /// A route admitted under Realm runs on the world's loop: only that loop may hold Realm after the split (E-design
+    /// §3, stage E1.5, Q167). Every other route stays on its session's loop.
+    /// </summary>
+    private static Task OnRealmsLoop(GameSession session, ReservationKey[] keys, Func<Task> work) =>
+        session.Shards is { } shards && shards.Current != LoopShards.World && keys.Any(k => k.Kind == ReservationKind.Realm)
+            ? shards.RunAsync(LoopShards.World, work)
+            : work();
 
     /// <summary>
     /// A message sent before the stage it is declared for: the client's own code never sends it then (see the

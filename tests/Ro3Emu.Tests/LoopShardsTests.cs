@@ -829,6 +829,59 @@ public sealed class LoopShardsTests
     }
 
     [Fact]
+    public async Task LegacyWorkQueuedOnAMapLoopRunsUnderTheRealmOnTheWorlds()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o => o.Loops.MapLoops = 2, TestServer.CreateFakeClock());
+        await using var alice = await server.InWorldAsync("Alice");
+        var shards = server.Service<LoopShards>();
+        int map = await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(server.Session(alice))));
+        Assert.NotEqual(LoopShards.World, map);
+        await server.OnLoopAsync(() => shards.Reset());
+
+        // A map's work queues each legacy helper; each runs on the world's loop, the only one that may hold Realm.
+        var ran = new[] { NewDone(), NewDone(), NewDone() };
+        Task Probe(TaskCompletionSource done)
+        {
+            Assert.Equal(LoopShards.World, shards.Current);
+            shards.TouchWorld("legacy probe");
+            done.SetResult();
+            return Task.CompletedTask;
+        }
+        await server.OnLoopAsync(() => shards.RunAsync(map, () =>
+        {
+            server.Loop.PostLegacy(() => Probe(ran[0]), "post probe");
+            server.Loop.ScheduleLegacy(TimeSpan.Zero, () => Probe(ran[1]), "schedule probe");
+            server.Loop.TrackLegacyDetached("detached probe", () => Probe(ran[2]));
+            Assert.Equal(map, shards.Current); // the detached start does not leak the world's loop to its caller
+            return Task.CompletedTask;
+        }));
+        await server.AdvanceAsync(TimeSpan.FromSeconds(1));
+        await Task.WhenAll(ran.Select(r => r.Task)).WaitAsync(TimeSpan.FromSeconds(10));
+
+        var snapshot = Snapshot(shards);
+        Assert.DoesNotContain(snapshot.GetProperty("byOrigin").EnumerateObject(), o => o.Name.Contains("probe", StringComparison.Ordinal));
+        static TaskCompletionSource NewDone() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    [ClientDataFact]
+    public async Task ARealmRouteRunsOnTheWorldsLoop()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        await using var alice = await server.InWorldAsync("Alice");
+        Assert.NotEqual(LoopShards.World, await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(server.Session(alice)))));
+        await server.OnLoopAsync(() => shards.Reset());
+        // 1009 is in the client's table without a route, so it is still admitted under Realm (dispatcher-admission.txt):
+        // it arrives on Alice's map loop and runs on the world's. The activity list after it marks it handled.
+        await alice.SendGameBytesAsync(1009, []);
+        await alice.SendGameAsync(NewActivityService.GetList, new Romsg.GetActivityListReq());
+        await TestServer.NextAsync(alice, NewActivityService.GetList, Romsg.GetActivityListResp.Parser);
+
+        var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.StartsWith("reserve-world M->W", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task WorkUnderTheRealmKeyTouchesAnyLoopWithoutAViolation()
     {
         await using var server = await TestServer.StartSyntheticAsync(o => o.Loops.MapLoops = 2, TestServer.CreateFakeClock());
