@@ -722,6 +722,22 @@ public sealed class LoopShardsTests
     }
 
     [ClientDataFact]
+    public async Task ALogoutRepliesOnTheWorldsLoopAfterTheHandover()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        await using var alice = await server.InWorldAsync("Alice");
+        Assert.NotEqual(LoopShards.World, await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(server.Session(alice)))));
+        await server.OnLoopAsync(() => shards.Reset());
+        // The logout arrives on the role's map loop; the handover hands the session to the world's loop, which replies.
+        await alice.SendGameAsync(MsgId.Logout, new Romsg.LogoutReq());
+        await TestServer.NextAsync(alice, MsgId.Logout, Romsg.LogoutResp.Parser);
+
+        var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.StartsWith("send ", StringComparison.Ordinal));
+    }
+
+    [ClientDataFact]
     public async Task AScenesFirstVisitPopulatesItsStallsOnTheWorldsLoop()
     {
         await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);

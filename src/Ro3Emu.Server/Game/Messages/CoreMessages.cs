@@ -50,7 +50,9 @@ public sealed class CoreMessages(
         routes.Map(MsgId.Logout, "handover", RouteAdmission.Runtime, async session =>
         {
             await handover.Begin(session);
-            await session.SendGameAsync(MsgId.Logout, new LogoutResp());
+            // The handover moved the session to the world's loop; its reply is sent there (stage E1.4, Q169).
+            Task Reply() => session.SendGameAsync(MsgId.Logout, new LogoutResp());
+            await (session.Shards is { } shards ? shards.RunAsync(shards.ShardOf(session), Reply) : Reply());
         }, runtimeOrigin: OwnedContinuation);
         routes.Map(MsgId.PreSwitchRole, "handler", RouteAdmission.Runtime,
             session => session.SendGameAsync(MsgId.PreSwitchRole, new PreSwitchRoleResp { Result = 0 }),
