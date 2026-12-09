@@ -41,7 +41,8 @@ public sealed partial class StallsService
     private readonly Dictionary<long, long> _lastShare = [];
     // Visited public scenes whose system stalls the one-second maintenance populates, replaces and restocks (
     // logins and scene loads add their scene). Before, one scene (the last loaded) was kept.
-    private readonly HashSet<long> _maintenanceScenes = [];
+    /// <summary>Scenes the maintenance keeps: map loops read it on a scene load, the world's loop adds to it.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, byte> _maintenanceScenes = new();
     private readonly StallTaxChecks _taxChecks = new();
     internal Func<Task>? OpeningCommittedForTests { get; set; }
 
@@ -61,7 +62,7 @@ public sealed partial class StallsService
         scenes.PublicLineOpened.Subscribe(ActivateLine);
         lines.HasPendingWork.Subscribe(HasPendingWork);
         lines.Retiring.Subscribe(RetireLineAsync, order: PublicLineManager.RetireOrderStalls);
-        loop.ScheduleRuntime(TimeSpan.FromSeconds(1), MaintainAsync);
+        loop.ScheduleRuntimeOnWorld(TimeSpan.FromSeconds(1), MaintainAsync);
     }
 
     /// <summary>JSON escrow records contain complete instance clones, including enchantments and string itemInfos.</summary>
@@ -334,36 +335,40 @@ public sealed partial class StallsService
         if (notices != null) await notices.FlushAsync();
     }
 
+    private async Task ProjectAsync(StallRow row, RuntimeMapKey runtime, bool notify)
+    {
+        ProjectionStart(runtime);
+        try
+        {
+            var key = (row.Key, runtime.LineNumber);
+            if (row.Ended || !_activeLines.Contains(runtime))
+            {
+                if (_actors.Remove(key, out var old)) await _world.RemoveUnitAsync(old);
+            }
+            else if (!_actors.TryGetValue(key, out var actor))
+            {
+                actor = new StallActor(row, runtime, (Data.Config.PublicParams.Of(_data).StallsModelId ?? 25000002),
+                    () => Interlocked.Increment(ref _nextProjectionId));
+                _actors.Add(key, actor);
+                await _world.AddUnitAsync(actor);
+                if (!_activeLines.Contains(runtime) && _actors.Remove(key)) await _world.RemoveUnitAsync(actor);
+            }
+            else
+            {
+                actor.Row = row;
+                if (notify) await _world.ToUnitViewersAsync(actor, CharacterService.EntityBaseChange, actor.Entity());
+            }
+        }
+        finally { ProjectionEnd(runtime); }
+    }
+
     private async Task PublishCoreAsync(StallRow row, bool notify)
     {
         var lines = row.SystemId == 0 ? new[] { RuntimeMapKey.Public(row.Scene, row.LineNumber) }
             : [.. _activeLines.Where(x => x.SceneEntry == row.Scene)];
         foreach (var runtime in lines)
-        {
-            ProjectionStart(runtime);
-            try
-            {
-                var key = (row.Key, runtime.LineNumber);
-                if (row.Ended || !_activeLines.Contains(runtime))
-                {
-                    if (_actors.Remove(key, out var old)) await _world.RemoveUnitAsync(old);
-                }
-                else if (!_actors.TryGetValue(key, out var actor))
-                {
-                    actor = new StallActor(row, runtime, (Data.Config.PublicParams.Of(_data).StallsModelId ?? 25000002),
-                        () => Interlocked.Increment(ref _nextProjectionId));
-                    _actors.Add(key, actor);
-                    await _world.AddUnitAsync(actor);
-                    if (!_activeLines.Contains(runtime) && _actors.Remove(key)) await _world.RemoveUnitAsync(actor);
-                }
-                else
-                {
-                    actor.Row = row;
-                    if (notify) await _world.ToUnitViewersAsync(actor, CharacterService.EntityBaseChange, actor.Entity());
-                }
-            }
-            finally { ProjectionEnd(runtime); }
-        }
+            // An actor belongs to its line's map (E1.3); the projection runs on the world's loop.
+            await _loop.OnMapAsync(runtime.WorldScene, () => ProjectAsync(row, runtime, notify));
         if (!notify) return;
         foreach (var s in _sessions.All().Where(s => s.Role != null))
         {
