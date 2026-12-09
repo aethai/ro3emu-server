@@ -250,7 +250,8 @@ public sealed class TerritoryEscortTests : IAsyncLifetime
         var origins = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin")
             .EnumerateObject().Select(o => o.Name).ToList();
         Assert.DoesNotContain(origins, o => o.Contains("scene loaded hooks", StringComparison.Ordinal)
-            || o.Contains("scene after-loaded hook", StringComparison.Ordinal) || o.Contains("escort/", StringComparison.Ordinal));
+            || o.Contains("scene after-loaded hook", StringComparison.Ordinal) || o.Contains("escort/", StringComparison.Ordinal)
+            || o.Contains("territory/", StringComparison.Ordinal));
     }
 
     [ClientDataFact]
