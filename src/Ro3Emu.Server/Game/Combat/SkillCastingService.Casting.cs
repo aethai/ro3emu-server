@@ -888,11 +888,25 @@ public sealed partial class SkillCastingService
     private int? WalkHoldMs(JsonElement row, ActiveSkillCast action)
     {
         var skill = new SkillConfig(row);
-        if (skill.Movement != 0 || skill.IsNormalAttack(_data) || action.ChantMs > 0 && skill.ChantMoveEffect != 0) return null;
+        if (!HoldsCaster(skill, _data, action.ChantMs)) return null;
         int hold = SkillShow.StartMoveOffset(_data.SkillTemplate(skill.ScriptShow), action.ChantMs, action.ActionMs)
             ?? action.ChantMs + action.ActionMs;
         return hold > 0 ? hold : null;
     }
+
+    /// <summary>SkillTagConfig 100 "Normal Attack": the type the skill panel shows.</summary>
+    internal const long NormalAttackTag = 100;
+
+    /// <summary>
+    /// Whether <see cref="WalkHoldMs"/> holds a cast at all. A skill the panel types "Normal Attack" (_kSkilltag 100) is
+    /// paced like a swing and not held, though it is no career attack: Focused Arrow Strike (1330525/1330545) replaces the
+    /// Ranger's basic attack, and holding it stopped the archer at every arrow and cut the shot when the key was held
+    /// (refused steps "casting 1330525" led every skill in a live log). That the client walks it like a swing is
+    /// (inferred) from that tag and those refusals.
+    /// </summary>
+    internal static bool HoldsCaster(SkillConfig skill, Ro3Emu.Server.Data.GameData data, int chantMs) =>
+        skill.Movement == 0 && !skill.IsNormalAttack(data) && !skill.Skilltag.Contains(NormalAttackTag)
+        && !(chantMs > 0 && skill.ChantMoveEffect != 0);
 
     internal int SkillMs(GameSession s, JsonElement row)
     {

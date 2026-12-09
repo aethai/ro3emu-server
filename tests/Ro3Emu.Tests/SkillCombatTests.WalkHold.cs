@@ -35,6 +35,21 @@ public sealed partial class SkillCombatTests
         Assert.Equal(0, await Loop.InvokeAsync(() => Task.FromResult(a.Combat.CastWalkLockUntilMs)));
     }
 
+    /// <summary>
+    /// A skill the panel types "Normal Attack" (_kSkilltag 100) replaces a basic attack and is not held: Focused Arrow
+    /// Strike 1330525/1330545 (Ranger) and Cleaving Slash 1130201 are Lock rows like Double Strafe, which still is.
+    /// </summary>
+    [ClientDataFact]
+    public void NormalAttackTaggedSkillsAreNotHeld()
+    {
+        var data = _app.Services.GetRequiredService<Ro3Emu.Server.Data.GameData>();
+        bool Holds(int id) => SkillCastingService.HoldsCaster(Ro3Emu.Server.Data.Config.SkillConfig.Get(data, id)!.Value, data, 0);
+        Assert.False(Holds(1330525));
+        Assert.False(Holds(1330545));
+        Assert.False(Holds(1130201));
+        Assert.True(Holds(1300310));
+    }
+
     /// <summary>Clearing the caster's skills (death, a scene change, a role switch) ends the hold with them.</summary>
     [ClientDataFact]
     public async Task ClearingSkillsEndsTheHold()
