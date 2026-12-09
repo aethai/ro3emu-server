@@ -124,6 +124,8 @@ public sealed partial class EquipmentService
                 var lucky = Flat(row.Value, "_kBlessingDeplete02");
                 foreach (var extra in req.ExtraItems)
                 {
+                    // A blessing left selected from the previous level arrives with count 0: it costs and adds nothing.
+                    if (extra.ItemCount <= 0) continue;
                     if (guard.Length >= 2 && extra.ItemEntry == guard[0] && extra.ItemCount == guard[1]) protect = true;
                     else if (lucky.Length >= 3 && extra.ItemEntry == lucky[0] && extra.ItemCount == lucky[1]) (bonus, protect) = (lucky[2], true); // Legend Ore: chance and no drop
                     else { error = new(ErrorCodes.RefineParameter, $"blessing {extra.ItemEntry}x{extra.ItemCount} not for this level"); break; }
