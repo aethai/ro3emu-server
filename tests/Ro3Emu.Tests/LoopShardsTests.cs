@@ -706,6 +706,22 @@ public sealed class LoopShardsTests
     }
 
     [ClientDataFact]
+    public async Task ARoleSwitchLoadsTheRoleOnTheWorldsLoopLikeALogin()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        await using var alice = await server.InWorldAsync("Alice");
+        Assert.NotEqual(LoopShards.World, await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(server.Session(alice)))));
+        await server.OnLoopAsync(() => shards.Reset());
+        // A select sent while the role is in the world arrives on its map loop; the old role is handed over there and
+        // the selected one loads on the world's (stage E1.4, Q167).
+        await alice.EnterWorldAsync(alice.Roles.Single().Id);
+
+        var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("role select", StringComparison.Ordinal));
+    }
+
+    [ClientDataFact]
     public async Task AScenesFirstVisitPopulatesItsStallsOnTheWorldsLoop()
     {
         await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
