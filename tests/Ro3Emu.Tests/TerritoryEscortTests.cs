@@ -234,18 +234,17 @@ public sealed class TerritoryEscortTests : IAsyncLifetime
         await owner.SendGameAsync(TerritoryEscortService.Cart, new TerritoryWarsEscortCartReq { CartType = 0, PointId = 3001 });
         var cart = await Next(owner, TerritoryEscortService.Cart, TerritoryWarsEscortCartRes.Parser);
         Assert.Equal(0, cart.Result);
+        long uid = (1L << 43) | cart.CartId; // TerritoryEscortService.CartUidBase
+        // The cart's own 31037 on the first map, so the wait below sees only the one after the warp.
+        await Next(owner, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser, view => view.Bases.Any(u => u.Uuid == (ulong)uid));
 
         var shards = Service<LoopShards>();
         await OnLoop(() => { shards.Reset(); return Task.CompletedTask; });
         await Warp(owner, 30312, 273.29f, 392.25f);
-        long uid = (1L << 43) | cart.CartId; // TerritoryEscortService.CartUidBase
-        var deadline = DateTime.UtcNow + Wait;
+        // The owner sees the cart arrive on the new map in a 31037 after the load.
+        await Next(owner, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser, view => view.Bases.Any(u => u.Uuid == (ulong)uid));
         long scene = 0;
-        while (scene != 30312 && DateTime.UtcNow < deadline)
-        {
-            await OnLoop(() => { scene = Service<World>().AllUnits().FirstOrDefault(u => u.Uid == uid)?.SceneEntry ?? 0; return Task.CompletedTask; });
-            if (scene != 30312) await Task.Delay(50);
-        }
+        await OnLoop(() => { scene = Service<World>().AllUnits().FirstOrDefault(u => u.Uid == uid)?.SceneEntry ?? 0; return Task.CompletedTask; });
         Assert.Equal(30312, scene);
         var origins = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin")
             .EnumerateObject().Select(o => o.Name).ToList();

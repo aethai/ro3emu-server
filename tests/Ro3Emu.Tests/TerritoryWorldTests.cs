@@ -176,17 +176,8 @@ public sealed partial class TerritoryWorldTests : IAsyncLifetime
         await using var bot = await InWorld("WorldArmer");
         await Teleport(bot, 30311);
         var world = Service<FactionWorldService>();
-        MonsterUnit? boss = null;
-        for (int i = 0; i < 2000 && boss == null; i++)
-        {
-            await OnLoop(() =>
-            {
-                boss = Service<World>().AllUnits().OfType<MonsterUnit>()
-                    .FirstOrDefault(u => u.SceneEntry == 30311 && u.Entity().EntityTemplateID == 4907011);
-                return Task.CompletedTask;
-            });
-            if (boss == null) await Task.Delay(10);
-        }
+        // The first load spawns the land activity before the player joins the map's AOI.
+        var boss = (await Units()).OfType<MonsterUnit>().FirstOrDefault(u => u.SceneEntry == 30311 && u.Entity().EntityTemplateID == 4907011);
         Assert.NotNull(boss);
         await OnLoop(() => Service<GameLoop>().Owners!.RunRuntimeAsync("test/land kill", () =>
         {
