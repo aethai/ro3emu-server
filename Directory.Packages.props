@@ -8,7 +8,7 @@
   <ItemGroup>
     <!-- Unity bundles and their textures, for the panel's icons from the player's client (MIT both). -->
     <PackageVersion Include="AssetRipper.TextureDecoder" Version="2.7.0" />
-    <PackageVersion Include="AssetsTools.NET" Version="3.0.5" />
+    <PackageVersion Include="AssetsTools.NET" Version="3.0.6" />
     <PackageVersion Include="Google.Protobuf" Version="3.36.2" />
     <PackageVersion Include="Grpc.Tools" Version="2.86.0" />
     <PackageVersion Include="KeraLua" Version="1.4.11" />
