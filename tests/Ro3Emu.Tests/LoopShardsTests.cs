@@ -706,6 +706,24 @@ public sealed class LoopShardsTests
     }
 
     [ClientDataFact]
+    public async Task AScenesFirstVisitPopulatesItsStallsOnTheWorldsLoop()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        var stalls = server.Service<StallsService>();
+        await server.OnLoopAsync(() => shards.Reset());
+        // The scene load on the map's loop only asks; the market's maintenance and its actors' publication run on the
+        // world's loop and on each line's map loop (stage E1.5, Q167).
+        await using var alice = await server.InWorldAsync("Alice");
+        long scene = server.Session(alice).SceneEntry;
+        await server.UntilAsync(() => stalls.KeepsScene(scene), "Alice's scene kept by the stall maintenance");
+        await server.OnLoopAsync(() => Task.CompletedTask);
+
+        var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("stall", StringComparison.Ordinal));
+    }
+
+    [ClientDataFact]
     public async Task ALoginAndAMapChangePrepareTheArrivalOnTheLoopOfTheDestination()
     {
         await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);

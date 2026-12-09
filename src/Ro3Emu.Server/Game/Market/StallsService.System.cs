@@ -112,9 +112,17 @@ public sealed partial class StallsService
     /// scenes stay in the set: the maintenance also replaces their expired system stalls and restocks them.</summary>
     internal bool RequestScene(GameSession s) => s.InstanceId == 0 && s.SceneEntry > 0 && _maintenanceScenes.Add(s.SceneEntry);
 
+    /// <summary>Whether the maintenance keeps this scene's stalls (tests).</summary>
+    internal bool KeepsScene(long sceneEntry) => _maintenanceScenes.Contains(sceneEntry);
+
+    /// <summary>A scene's first visit populates its stalls on the world's loop, which owns the market (E1.5, Q167): the
+    /// scene load on the map's loop only reads whether the scene is already kept.</summary>
     private void PopulateFirstVisit(GameSession s)
     {
-        if (RequestScene(s)) _loop.TrackRuntimeDetached("stall first visit", RefreshWorldMaintenanceAsync);
+        long scene = s.SceneEntry;
+        if (s.InstanceId != 0 || scene <= 0 || _maintenanceScenes.Contains(scene)) return;
+        _loop.PostRuntimeOnWorld(() => _maintenanceScenes.Add(scene) ? RefreshWorldMaintenanceAsync() : Task.CompletedTask,
+            "stall first visit");
     }
 
     /// <summary>Use captured scene values only; timed settlement belongs to its own owner plan.</summary>
@@ -190,7 +198,7 @@ public sealed partial class StallsService
         foreach (var actor in _actors.Values.Where(a => a.Row.SystemId > 0 && a.Row.Timeout <= Now).ToList())
         {
             _actors.Remove((actor.Row.Key, actor.RuntimeMap.LineNumber));
-            await _world.RemoveUnitAsync(actor);
+            await _loop.OnMapAsync(actor.WorldScene, () => _world.RemoveUnitAsync(actor));
         }
     }
 
@@ -201,6 +209,6 @@ public sealed partial class StallsService
             await RefreshWorldMaintenanceAsync();
             await _trade.TickMaintenanceAsync();
         }
-        finally { _loop.ScheduleRuntime(TimeSpan.FromSeconds(1), MaintainAsync); }
+        finally { _loop.ScheduleRuntimeOnWorld(TimeSpan.FromSeconds(1), MaintainAsync); }
     }
 }
