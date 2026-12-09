@@ -41,7 +41,8 @@ public sealed partial class StallsService
     private readonly Dictionary<long, long> _lastShare = [];
     // Visited public scenes whose system stalls the one-second maintenance populates, replaces and restocks (
     // logins and scene loads add their scene). Before, one scene (the last loaded) was kept.
-    private readonly HashSet<long> _maintenanceScenes = [];
+    /// <summary>Scenes the maintenance keeps: map loops read it on a scene load, the world's loop adds to it.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, byte> _maintenanceScenes = new();
     private readonly StallTaxChecks _taxChecks = new();
     internal Func<Task>? OpeningCommittedForTests { get; set; }
 

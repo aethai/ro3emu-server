@@ -110,23 +110,20 @@ public sealed partial class StallsService
 
     /// <summary>Ask the realm maintenance to keep this session's scene populated (login and scene load). Visited
     /// scenes stay in the set: the maintenance also replaces their expired system stalls and restocks them.</summary>
-    internal bool RequestScene(GameSession s) => s.InstanceId == 0 && s.SceneEntry > 0 && _maintenanceScenes.Add(s.SceneEntry);
+    internal bool RequestScene(GameSession s) => s.InstanceId == 0 && s.SceneEntry > 0 && _maintenanceScenes.TryAdd(s.SceneEntry, 0);
 
     /// <summary>Whether the maintenance keeps this scene's stalls (tests).</summary>
-    internal bool KeepsScene(long sceneEntry) => _maintenanceScenes.Contains(sceneEntry);
+    internal bool KeepsScene(long sceneEntry) => _maintenanceScenes.ContainsKey(sceneEntry);
 
-    /// <summary>A scene's first visit populates its stalls on the world's loop, which owns the market (E1.5, Q167): the
-    /// scene load on the map's loop only reads whether the scene is already kept.</summary>
+    /// <summary>A scene's first visit marks the scene kept and populates its stalls on the world's loop, which owns the
+    /// market (E1.5, Q167): the scene load on the map's loop takes no market keys.</summary>
     private void PopulateFirstVisit(GameSession s)
     {
-        long scene = s.SceneEntry;
-        if (s.InstanceId != 0 || scene <= 0 || _maintenanceScenes.Contains(scene)) return;
-        _loop.PostRuntimeOnWorld(() => _maintenanceScenes.Add(scene) ? RefreshWorldMaintenanceAsync() : Task.CompletedTask,
-            "stall first visit");
+        if (RequestScene(s)) _loop.PostRuntimeOnWorld(RefreshWorldMaintenanceAsync, "stall first visit");
     }
 
     /// <summary>Use captured scene values only; timed settlement belongs to its own owner plan.</summary>
-    internal Task RefreshWorldMaintenanceAsync() => RefreshWorldCoreAsync(new HashSet<long>(_maintenanceScenes));
+    internal Task RefreshWorldMaintenanceAsync() => RefreshWorldCoreAsync(new HashSet<long>(_maintenanceScenes.Keys));
 
     private async Task RefreshWorldCoreAsync(IReadOnlySet<long> sceneEntries)
     {
