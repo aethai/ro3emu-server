@@ -706,6 +706,27 @@ public sealed class LoopShardsTests
     }
 
     [ClientDataFact]
+    public async Task AScenesFirstVisitPopulatesItsStallsOnTheWorldsLoop()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        await using var alice = await server.InWorldAsync("Alice");
+        await server.OnLoopAsync(() => shards.Reset());
+        // Prontera's first visit, beside its system stalls (StallSystemTrigger 2: 10100 at 585, 4). The scene load on
+        // the map's loop only asks; the market's maintenance runs on the world's loop, each stall actor on its line's
+        // map loop and the AOI notice to Alice on her session's loop (stage E1.5, Q167/Q168).
+        await server.GmAsync(alice, "!warp 10100 583 10");
+        await TestServer.NextAsync(alice, MsgId.SwitchSceneLine, Romsg.SwitchSceneLineResp.Parser, r => r.SceneEntry == 10100);
+        await alice.SendGameAsync(MsgId.SceneLoaded, new Romsg.SceneLoadedReq { SceneId = 10100 });
+        await TestServer.NextAsync(alice, GameAoiSink.SyncAoiView, Romsg.AoIViewChangeData.Parser,
+            view => view.Bases.Any(b => b.EntityType == 9));
+        Assert.True(server.Service<StallsService>().KeepsScene(10100));
+
+        var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("stall", StringComparison.Ordinal));
+    }
+
+    [ClientDataFact]
     public async Task ALoginAndAMapChangePrepareTheArrivalOnTheLoopOfTheDestination()
     {
         await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);

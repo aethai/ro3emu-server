@@ -18,8 +18,11 @@ internal sealed class OwnerNotices : IDisposable
         _context.Registry.AssertCurrent(_context);
         var role = session.Role;
         var lease = session.Attachment;
-        _notices.Add(() => !ReferenceEquals(session.Role, role) || !ReferenceEquals(session.Attachment, lease)
-            || lease?.Cancelled == true ? Task.CompletedTask : send());
+        Task Deliver() => !ReferenceEquals(session.Role, role) || !ReferenceEquals(session.Attachment, lease)
+            || lease?.Cancelled == true ? Task.CompletedTask : send();
+        // A notice is published on its session's loop (E-design §3 phase 3): an operation of another loop, the
+        // world's included, never sends to a session it does not own.
+        _notices.Add(() => session.Shards is { } shards ? shards.RunAsync(shards.ShardOf(session), Deliver) : Deliver());
     }
     public void Dispose()
     {
