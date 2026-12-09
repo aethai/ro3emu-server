@@ -842,6 +842,7 @@ public sealed class LoopShardsTests
         var ran = new[] { NewDone(), NewDone(), NewDone() };
         Task Probe(TaskCompletionSource done)
         {
+            Assert.Equal(LoopShards.World, shards.Current);
             shards.TouchWorld("legacy probe");
             done.SetResult();
             return Task.CompletedTask;
@@ -851,6 +852,7 @@ public sealed class LoopShardsTests
             server.Loop.PostLegacy(() => Probe(ran[0]), "post probe");
             server.Loop.ScheduleLegacy(TimeSpan.Zero, () => Probe(ran[1]), "schedule probe");
             server.Loop.TrackLegacyDetached("detached probe", () => Probe(ran[2]));
+            Assert.Equal(map, shards.Current); // the detached start does not leak the world's loop to its caller
             return Task.CompletedTask;
         }));
         await server.AdvanceAsync(TimeSpan.FromSeconds(1));
