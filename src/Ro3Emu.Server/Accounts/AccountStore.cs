@@ -539,7 +539,7 @@ public sealed partial class AccountStore : IDisposable
         {
             // Stage E1 accounting: a shared entity's write belongs to the world loop, a role's to its session's loop.
             if (plan.EntityWrites.Count != 0 || plan.EntityDeltaWrites.Count != 0) shards.TouchWorld("db-entity");
-            foreach (long role in roles) shards.TouchRole(role, "db-role");
+            foreach (long role in roles) shards.ReserveRole(role, "db-role");
         }
         if (_loop?.IsOnLoop == true && _loop.Owners?.Current is { } context)
         {

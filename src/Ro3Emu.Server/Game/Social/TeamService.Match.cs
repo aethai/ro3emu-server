@@ -61,7 +61,7 @@ public sealed partial class TeamService
         foreach (var old in sourceTeams)
         {
             _teams.Remove(old.Id);
-            foreach (long id in old.Members) _byMember.Remove(id);
+            foreach (long id in old.Members) { _byMember.Remove(id); _teamed.TryRemove(id, out _); }
         }
         var team = new Team
         {
