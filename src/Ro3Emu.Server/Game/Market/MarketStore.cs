@@ -425,10 +425,12 @@ public sealed class MarketTransaction
         _accounts.ReadSync<Dictionary<(int Entry, int SpecialType), TradeListingSummary>>(
             new TradeListingInventoryReadPlan(entries, specialType, publicity, nowMs));
 
-    public (List<TradeService.Listing> Matured, List<TradeService.Listing> Expired, long NextDueMs) QueryDueListings(long nowMs)
+    /// <summary>Due listings, without those of deleted sellers, and the deleted roles (see TradeListingDueSnapshot).</summary>
+    public (List<TradeService.Listing> Matured, List<TradeService.Listing> Expired, long NextDueMs, IReadOnlySet<long> DeletedRoles)
+        QueryDueListings(long nowMs)
     {
         var snap = _accounts.ReadSync<TradeListingDueSnapshot>(new TradeListingDueReadPlan(nowMs));
-        return (DeserializeListings(snap.Matured), DeserializeListings(snap.Expired), snap.NextDueMs);
+        return (DeserializeListings(snap.Matured), DeserializeListings(snap.Expired), snap.NextDueMs, snap.DeletedRoles);
     }
 
     public List<TradeService.Sale> QueryHistoryPage(long? buyerId, long? sellerId, int[] entries, int pageNo, int pageSize)
