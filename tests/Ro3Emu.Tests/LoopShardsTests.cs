@@ -881,6 +881,28 @@ public sealed class LoopShardsTests
         Assert.DoesNotContain(origins, o => o.StartsWith("reserve-world M->W", StringComparison.Ordinal));
     }
 
+    [ClientDataFact]
+    public async Task ARoomsUnitsAreSpawnedAndRemovedOnItsMapsLoop()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        var instances = server.Service<InstanceService>();
+        await using var alice = await server.InWorldAsync("Alice");
+        var room = await server.OnLoopAsync(() => Task.FromResult(instances.Create(3120401, [server.Session(alice)])));
+        Assert.NotEqual(LoopShards.World, await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(room.WorldScene))));
+        await server.OnLoopAsync(() => shards.Reset());
+
+        // The world's work (an event, a settlement) spawns into and clears a room: the units are the room map's state, so
+        // their adds and removals run on its loop (stage E1.3, Q167).
+        var point = server.Service<SceneService>().BornPoint(3120401)!.Value;
+        var boss = await server.OnLoopAsync(() => instances.SpawnAsync(room, 4300001, point));
+        Assert.NotNull(boss);
+        await server.OnLoopAsync(() => instances.ClearMonstersAsync(room));
+
+        var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("room", StringComparison.Ordinal) || o.Contains("W->M", StringComparison.Ordinal) && !o.Contains("Tick", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task WorkUnderTheRealmKeyTouchesAnyLoopWithoutAViolation()
     {

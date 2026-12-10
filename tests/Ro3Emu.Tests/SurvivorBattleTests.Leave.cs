@@ -11,6 +11,30 @@ public sealed partial class SurvivorBattleTests
     /// teleport must take those keys instead of failing inside the sender's role scope and dropping the player.
     /// </summary>
     [ClientDataFact]
+    public async Task TheMatchTickRunsOnTheRoomsMapLoop()
+    {
+        await HostAsync(2, 1, mapLoops: 2);
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        var stage0 = await StartAsync(alice, bob);
+        var shards = Service<LoopShards>();
+        await OnLoop(() =>
+        {
+            Assert.NotEqual(LoopShards.World, shards.ShardOf(Session(alice)));
+            shards.Reset();
+            return Task.CompletedTask;
+        });
+        // The world's ticker posts each match's tick; every participant is in the room, so it runs on the room's map
+        // loop (stage E1.3, Q167) and its stage change reaches both players from there.
+        await NextStageAsync([alice, bob], stage0);
+
+        string snapshot = "";
+        await OnLoop(() => { snapshot = System.Text.Json.JsonSerializer.Serialize(shards.Snapshot()); return Task.CompletedTask; });
+        var origins = System.Text.Json.JsonDocument.Parse(snapshot).RootElement.GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("W->M", StringComparison.Ordinal) && o.Contains("Tick", StringComparison.Ordinal));
+    }
+
+    [ClientDataFact]
     public async Task TeleportingToTheCityOutOfARunningMatchLeavesItCleanly()
     {
         const long City = 10100; // LC_TransitionBase: a failed load returns here; allowed from any map

@@ -428,8 +428,10 @@ public sealed partial class InstanceService
         }
         try
         {
-            var actor = await _monsters.SpawnSingleAsync(room.SceneEntry, npcId, point, room.Id, hpRatio, damageRatio, customTemplate,
-                grounded);
+            // The room's units live on its map's loop (stage E1.3, Q167): a spawn queued by another map or the world runs there.
+            MonsterUnit? actor = null;
+            await _loop.OnMapAsync(room.WorldScene, async () => actor = await _monsters.SpawnSingleAsync(room.SceneEntry, npcId,
+                point, room.Id, hpRatio, damageRatio, customTemplate, grounded));
             if (actor == null) return null;
             bool keep;
             lock (room.Gate)
@@ -440,7 +442,7 @@ public sealed partial class InstanceService
             if (keep) return actor;
             actor.Dead = true;
             actor.Target = null;
-            await _world.RemoveUnitAsync(actor);
+            await OnRoomMap(room, () => _world.RemoveUnitAsync(actor));
             return null;
         }
         finally { lock (room.Gate) room.SpawnFinished(); }
@@ -464,14 +466,14 @@ public sealed partial class InstanceService
         }
         try
         {
-            await _world.AddUnitAsync(prop);
+            await OnRoomMap(room, () => _world.AddUnitAsync(prop));
             bool keep;
             lock (room.Gate)
             {
                 keep = !room.IsClosed && room.Generation == generation;
                 if (keep) room.Props.Add(prop);
             }
-            if (!keep) await _world.RemoveUnitAsync(prop);
+            if (!keep) await OnRoomMap(room, () => _world.RemoveUnitAsync(prop));
             return keep;
         }
         finally { lock (room.Gate) room.SpawnFinished(); }
@@ -493,7 +495,7 @@ public sealed partial class InstanceService
         if (!keep)
         {
             if (prop is MonsterUnit monster) monster.Dead = true;
-            await _world.RemoveUnitAsync(prop);
+            await OnRoomMap(room, () => _world.RemoveUnitAsync(prop));
         }
         return keep;
     });
@@ -502,7 +504,7 @@ public sealed partial class InstanceService
     {
         lock (room.Gate) room.Props.Remove(prop);
         if (prop is MonsterUnit tracked) { tracked.Dead = true; tracked.Target = null; }
-        await _world.RemoveUnitAsync(prop);
+        await OnRoomMap(room, () => _world.RemoveUnitAsync(prop));
     });
 
     /// <summary>Remove one tracked monster of the room (an event boss whose phase ended); the room's other actors stay.</summary>
@@ -513,8 +515,11 @@ public sealed partial class InstanceService
         if (!tracked) return; // already cleared with the room
         actor.Dead = true;
         actor.Target = null;
-        await _world.RemoveUnitAsync(actor);
+        await OnRoomMap(room, () => _world.RemoveUnitAsync(actor));
     });
+
+    /// <summary>The room's units are its map's state: their adds and removals run on that map's loop.</summary>
+    private Task OnRoomMap(Room room, Func<Task> work) => _loop.OnMapAsync(room.WorldScene, work);
 
     /// <summary>Idempotent actor removal, including a generation barrier for spawns already in flight.</summary>
     /// <param name="keepBodies">Leave the defeated monsters in the world: each removes itself after its own body time.</param>
@@ -540,13 +545,13 @@ public sealed partial class InstanceService
             foreach (var prop in props)
             {
                 if (prop is MonsterUnit tracked) { tracked.Dead = true; tracked.Target = null; }
-                await _world.RemoveUnitAsync(prop);
+                await OnRoomMap(room, () => _world.RemoveUnitAsync(prop));
             }
             foreach (var actor in actors)
             {
                 actor.Dead = true;
                 actor.Target = null;
-                await _world.RemoveUnitAsync(actor);
+                await OnRoomMap(room, () => _world.RemoveUnitAsync(actor));
             }
         }
         finally { room.Cleanup.Release(); }
