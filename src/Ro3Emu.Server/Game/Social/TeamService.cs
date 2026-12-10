@@ -310,8 +310,11 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
     /// <summary>Game login of a member: the party comes back (42048), the others see it online again (via the ticker).</summary>
     public async Task OnEnteredAsync(GameSession s)
     {
-        TakeOwnCard(s);
-        if (s.Role is { } role && _byMember.TryGetValue(role.Id, out var team)) await s.SendGameAsync(TeamAll, All(team));
+        if (s.Role is { } role && _byMember.TryGetValue(role.Id, out var team))
+        {
+            TakeOwnCard(s); // its own card in 42048 is this login's, not one of an earlier session
+            await s.SendGameAsync(TeamAll, All(team));
+        }
         await SyncUnitTeamAsync(s);
     }
 
