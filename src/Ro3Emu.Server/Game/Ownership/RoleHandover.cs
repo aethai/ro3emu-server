@@ -48,6 +48,7 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         owner.Detaching = completion.Task;
         session.HandoverShard = shard;
+        loop.Shards?.HandingOver(owner.RoleId, shard);
         bool started = false;
         // Fresh loop permit: the caller may still own Realm and must release it before awaiting this task.
         loop.TrackDetachedOn(session, "role handover", async () =>
@@ -56,7 +57,11 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
             try { await FinishAsync(session, owner, lease); completion.TrySetResult(); }
             catch (Exception e) { completion.TrySetException(e); }
         });
-        if (!started) session.HandoverShard = null; // a stopped loop refused it: FinishAsync will not clear the pin
+        if (!started)
+        {
+            session.HandoverShard = null; // a stopped loop refused it: FinishAsync will not clear the pin
+            loop.Shards?.HandingOver(owner.RoleId, null);
+        }
         return completion.Task;
     }
 
@@ -90,6 +95,7 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
 
     private async Task FinishAsync(GameSession session, RoleOwner owner, AttachmentLease lease)
     {
+        bool unpinned = false;
         try
         {
             PhaseForTest?.Invoke("Quiescing", session);
@@ -124,6 +130,9 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
             if (!ReferenceEquals(owner.Attachment, lease))
                 throw new InvalidOperationException("Role attachment changed before its handover fence.");
             owner.Attachment = null;
+            // The pin ends before the role is free: once Detaching is null a new handover of the role may pin it.
+            loop.Shards?.HandingOver(owner.RoleId, null);
+            unpinned = true;
             owner.State = RoleOwnerState.Detached;
             owner.Detaching = null;
             if (ReferenceEquals(session.Attachment, lease))
@@ -140,6 +149,10 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
             log.LogError(e, "Role {Role} handover failed; attachment retained for recovery", owner.RoleId);
             throw;
         }
-        finally { session.HandoverShard = null; }
+        finally
+        {
+            session.HandoverShard = null;
+            if (!unpinned) loop.Shards?.HandingOver(owner.RoleId, null);
+        }
     }
 }
