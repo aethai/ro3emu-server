@@ -399,7 +399,9 @@ public sealed partial class ChickenBattleService
             await _buffs.AddAsync(player, PoisonBuff(), 1500, 0);
             await _combat.EnvironmentDamageAsync(player, amount, () => Chicken(player) != null);
         }
-        if (settle) await SettleMatchAsync(match);
+        // The tick runs on the room's map loop; the settlement changes the world's match registry, so it runs there.
+        if (settle)
+            await (_loop.Shards is { } shards ? shards.RunAsync(LoopShards.World, () => SettleMatchAsync(match)) : SettleMatchAsync(match));
     }
 
     private async Task AdvanceStageAsync(Match match, ChickenRun run, long now)

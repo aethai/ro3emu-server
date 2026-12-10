@@ -1088,7 +1088,8 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
             if (!match.Settled && match.Chicken != null && now < match.Deadline)
                 // Its own loading rule: AdvanceStageAsync. Every participant is in the room, so the tick runs on the room's
                 // map loop (stage E1.3, Q167).
-                _loop.PostRuntime(match.Room?.WorldScene ?? 0, () => ChickenTickAsync(match), nameof(ChickenTickAsync));
+                _loop.PostRuntime(match.Room is { Closed: false } room ? room.WorldScene : 0, () => ChickenTickAsync(match),
+                    nameof(ChickenTickAsync));
             else if (!match.Settled && match.Chicken == null && match.Loaded.Count < match.Players.Length && now >= match.Open + 60)
                 _loop.PostRuntime(() => RunMatchTransitionAsync(match, "timed match entry timeout",
                     () => AbortMatchAsync(match, null)));

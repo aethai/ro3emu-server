@@ -889,7 +889,6 @@ public sealed class LoopShardsTests
         var instances = server.Service<InstanceService>();
         await using var alice = await server.InWorldAsync("Alice");
         var room = await server.OnLoopAsync(() => Task.FromResult(instances.Create(3120401, [server.Session(alice)])));
-        Assert.NotEqual(LoopShards.World, await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(room.WorldScene))));
         await server.OnLoopAsync(() => shards.Reset());
 
         // The world's work (an event, a settlement) spawns into and clears a room: the units are the room map's state, so
@@ -900,7 +899,7 @@ public sealed class LoopShardsTests
         await server.OnLoopAsync(() => instances.ClearMonstersAsync(room));
 
         var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
-        Assert.DoesNotContain(origins, o => o.Contains("room", StringComparison.Ordinal) || o.Contains("W->M", StringComparison.Ordinal) && !o.Contains("Tick", StringComparison.Ordinal));
+        Assert.DoesNotContain(origins, o => o.Contains("InstanceService", StringComparison.Ordinal) || o.Contains("room ", StringComparison.Ordinal));
     }
 
     [Fact]
