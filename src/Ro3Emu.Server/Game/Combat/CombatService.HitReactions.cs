@@ -168,7 +168,8 @@ public sealed partial class CombatService
         flag.Value = false;
         long generation = s.SceneGeneration;
         var role = s.Role;
-        _loop.ScheduleLegacy(TimeSpan.FromSeconds(ParseDesc(seconds)), async () =>
+        // The strike hits monsters around the caster on its map: it runs on the caster's loop (stage E1.5, Q167).
+        _loop.ScheduleRuntimeOn(s, TimeSpan.FromSeconds(ParseDesc(seconds)), async () =>
         {
             if (!ReferenceEquals(s.Role, role) || s.Dead || s.SceneLoading || s.SceneGeneration != generation) return;
             if (SkillConfig.Get(_data, AutoCounterStrike + Math.Max(1, cast.Level)) is not { } strike) return;

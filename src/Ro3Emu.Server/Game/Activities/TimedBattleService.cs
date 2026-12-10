@@ -640,7 +640,7 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
             Result = ErrorCodes.DungeonDeclined, MatchEntryId = match.Entry,
             PenaltyMemberGuid = failedId, FailPlayer = failedId, MatchStartTime = match.Open
         };
-        await RoleFanout.EachAsync(match.Players, player => player.SendGameAsync(DungeonMatchService.FailNotify, notify));
+        await RoleFanout.EachOnSessionAsync(match.Players, player => player.SendGameAsync(DungeonMatchService.FailNotify, notify));
     }
 
     private async Task BroadcastReadyAsync(Match match)
@@ -657,7 +657,7 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
         notify.EndTime = match.Open + 30;
         if (match.Entry == DragonEntry) notify.DragonIslandReadyProgress = new DragonIslandReadyProgress
         { ReadyCount = match.Ready.Count, ExpectedCount = match.Players.Length };
-        await RoleFanout.EachAsync(match.Players, player => player.SendGameAsync(ReadyNotify, notify));
+        await RoleFanout.EachOnSessionAsync(match.Players, player => player.SendGameAsync(ReadyNotify, notify));
     }
 
     public async Task ReadyAsync(GameSession session, MatchReadyReq req)
@@ -699,7 +699,7 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
                     if (!entered) { _active.Remove(player); player.Instances.EventFaction = 0; }
                 }
             });
-            await RoleFanout.EachAsync(match.Players.Where(_active.ContainsKey), player =>
+            await RoleFanout.EachOnSessionAsync(match.Players.Where(_active.ContainsKey), player =>
                 player.SendGameAsync(MatchStartNotify, new StartMatchNotify { MatchEntryId = match.Entry }));
             if (match.Players.Any(p => !_active.ContainsKey(p))) settle = match;
         }

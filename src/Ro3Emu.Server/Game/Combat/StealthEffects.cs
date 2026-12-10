@@ -195,7 +195,7 @@ public sealed class StealthEffects : IShardTicker
                 || BuffConfig.Get(_data, ruwach.ConfigId) is not { LogicData: [var hitId, ..] }
                 || SkillConfig.Get(_data, hitId) is not { } hit
                 || RuwachTarget(s, hit) is null) continue;
-            _loop.PostLegacy(() => RuwachAsync(s, ruwach, hit), "ruwach");
+            _loop.PostRuntimeOn(s, () => RuwachAsync(s, ruwach, hit), "ruwach"); // its target shares the scene
         }
     }
 

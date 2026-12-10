@@ -100,9 +100,10 @@ public sealed partial class CombatEffectsService
             if (!ReferenceEquals(s.Role, role) || s.Dead || s.SceneLoading || s.SceneGeneration != generation || Now > ends + 100) return;
             var party = AlliesNear(s, s.Position, metres).Where(p => p == s || IsSameParty(s, p)).ToList();
             if (party.Count > 0) await CastExtraOnAlliesAsync(s, heal.Row, party);
-            if (Now + 1000 <= ends) _loop.ScheduleLegacy(TimeSpan.FromSeconds(1), TickAsync, "hymn of devotion");
+            if (Now + 1000 <= ends) _loop.ScheduleRuntimeOn(s, TimeSpan.FromSeconds(1), TickAsync, "hymn of devotion");
         }
-        _loop.ScheduleLegacy(TimeSpan.FromSeconds(1), TickAsync, "hymn of devotion");
+        // The caster's party near it shares its map: each second runs on the caster's loop (stage E1.5, Q167).
+        _loop.ScheduleRuntimeOn(s, TimeSpan.FromSeconds(1), TickAsync, "hymn of devotion");
         return Task.CompletedTask;
     }
 
