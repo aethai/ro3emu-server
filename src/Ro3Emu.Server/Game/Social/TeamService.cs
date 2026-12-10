@@ -383,7 +383,7 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
             if (s.Role is { } role && _teamed.ContainsKey(role.Id))
             {
                 try { TakeCard(s); }
-                catch (Exception e) { _log.LogWarning(e, "Team card of {Role} failed", role.Id); }
+                catch (Exception e) { LogCardFailed(_log, e, role.Id); }
             }
         if (shard.Shard != LoopShards.World) return;
         // A card of a role that went offline and is in no team is dropped: a later login takes a new one.
@@ -394,6 +394,9 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
             _loop.PostRuntimeOnWorld(() => RunTeamAsync("team/refresh", [.. team.Members], team.Id, () => RefreshAsync(team),
                 takeCards: false), "team refresh");
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Team card of {Role} failed")]
+    private static partial void LogCardFailed(ILogger log, Exception e, long role);
 
     /// <summary>A member's card fields of its own loop, taken there; the world's team work reads only this.</summary>
     private sealed record MemberCard(int Job, int Level, long Scene, int Line, TeamMemberBattleInfo Battle);
