@@ -684,7 +684,8 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
 
     internal async Task SendQuietAsync(GameSession s, uint id, IMessage msg)
     {
-        try { await s.SendGameAsync(id, msg); }
+        // Published on the recipient's loop (E-design §3 phase 3): a notice from another member's map loop or the world's.
+        try { await _loop.OnSessionAsync(s, () => s.SendGameAsync(id, msg)); }
         catch (Exception e) { _log.LogWarning(e, "Dungeon notification {Message} failed for {Role}", id, s.Role?.Id); }
     }
 

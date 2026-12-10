@@ -160,7 +160,7 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
     {
         var ntf = new SystemBoardCastMsgNtf { Source = MsgSource.System, ChatId = chatId };
         for (int i = 0; i < args.Length; i++) ntf.ParamList[i + 1] = new ChatParameter { Params = { args[i] }, Type = ChatParamType.ChatParamString };
-        return RoleFanout.EachAsync(_sessions.All().Where(p => p.Role != null), p => p.SendGameAsync(SystemBroadcast, ntf));
+        return RoleFanout.EachOnSessionAsync(_sessions.All().Where(p => p.Role != null), p => p.SendGameAsync(SystemBroadcast, ntf));
     }
 
     private bool Near(GameSession s, long[] npc, long reach)

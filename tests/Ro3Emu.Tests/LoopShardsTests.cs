@@ -923,6 +923,37 @@ public sealed class LoopShardsTests
         Assert.DoesNotContain(origins, o => o.Contains("handover", StringComparison.OrdinalIgnoreCase) || o.Contains("RoleHandover", StringComparison.Ordinal));
     }
 
+    [ClientDataFact]
+    public async Task ARoomCorpseLeavesOnItsMapsLoop()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2, TestServer.CreateFakeClock());
+        var shards = server.Service<LoopShards>();
+        var instances = server.Service<InstanceService>();
+        await using var alice = await server.InWorldAsync("Alice");
+        var room = await server.OnLoopAsync(() => Task.FromResult(instances.Create(3120401, [server.Session(alice)])));
+        var point = server.Service<SceneService>().BornPoint(3120401)!.Value;
+        var boss = await server.OnLoopAsync(() => instances.SpawnAsync(room, 4300001, point));
+        Assert.NotNull(boss);
+        int map = await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(room.WorldScene)));
+        int? removedOn = null;
+        server.Service<World>().UnitRemoved.Add(unit =>
+        {
+            if (unit.Uid == boss!.Uid) removedOn = shards.Current;
+            return Task.CompletedTask;
+        });
+        await server.OnLoopAsync(() => shards.Reset());
+
+        // A room monster dies on its map's loop; its corpse timer removes it there too, without the realm (Q167 4b).
+        await server.OnLoopAsync(() => shards.RunAsync(map, () => server.Service<MonsterService>().KillAsync(boss!)));
+        Assert.False(boss!.Removed); // the corpse stays until its timer
+        await server.AdvanceAsync(TimeSpan.FromMilliseconds(boss!.Template.BodyRemainMs + 1000));
+
+        Assert.DoesNotContain(server.Service<World>().UnitsIn(room.WorldScene), u => u.Uid == boss.Uid);
+        Assert.Equal(map, removedOn);
+        var origins = JsonSerializer.SerializeToElement(shards.Snapshot(top: 1000)).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("KillAsync", StringComparison.Ordinal) || o.Contains("corpse", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task WorkUnderTheRealmKeyTouchesAnyLoopWithoutAViolation()
     {

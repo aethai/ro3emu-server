@@ -332,11 +332,19 @@ public sealed partial class PronteraDefenseService : IGameTicker
     {
         if (PronteraDefenseMonsterConfig.Get(_data, selector) is not { } config || config.NpcId <= 0
             || Invader((int)config.NpcId) is not { } template) return;
-        if (await _monsters.SpawnSingleAsync(map, template.NpcId, point, customTemplate: template) is not { } unit) return;
+        // The invader is the line's unit: it is born and given its march on that map's loop, before the map's tick sees
+        // it; the round's books stay the world's (Q167).
+        MonsterUnit? unit = null;
+        await _loop.OnMapAsync(RuntimeMapKey.Public(map).WorldScene, async () =>
+        {
+            if (await _monsters.SpawnSingleAsync(map, template.NpcId, point, customTemplate: template) is not { } born) return;
+            if (Heart(map) is { } heart) born.March = new MonsterMarch(heart.X, heart.Z, HeartRadius) { LeashX = born.X, LeashZ = born.Z };
+            born.Ignores = _ignoresRevived;
+            unit = born;
+        });
+        if (unit == null) return;
         _actors[unit.Uid] = unit;
         _restore[unit.Uid] = PronteraDefenseDifficultyConfig.Get(_data, config.Difficulty)?.KillPoint ?? 0;
-        if (Heart(map) is { } heart) unit.March = new MonsterMarch(heart.X, heart.Z, HeartRadius) { LeashX = unit.X, LeashZ = unit.Z };
-        unit.Ignores = _ignoresRevived;
     }
 
     private readonly Func<GameSession, bool> _ignoresRevived;

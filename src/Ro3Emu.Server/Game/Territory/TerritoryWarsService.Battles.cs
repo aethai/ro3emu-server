@@ -439,7 +439,7 @@ public sealed partial class TerritoryWarsService
                 GuildId = guild,
                 PlayerCount = b.Room.ActiveMembers.Count(m => m.Session.Instances.TerritoryBattle == b && Own(m.Session)?.Id == guild)
             };
-            await RoleFanout.EachAsync(b.Room.ActiveMembers.Select(m => m.Session), s => Send(s, 83094, msg));
+            await RoleFanout.EachOnSessionAsync(b.Room.ActiveMembers.Select(m => m.Session), s => Send(s, 83094, msg));
         }
     }
     private Task SendMarkersAsync(GameSession s)
