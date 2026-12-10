@@ -28,7 +28,7 @@ public sealed partial class SurvivorBattleTests : IAsyncLifetime
 
     public Task InitializeAsync() => Task.CompletedTask;
 
-    private async Task HostAsync(int players, int teamSize)
+    private async Task HostAsync(int players, int teamSize, int mapLoops = 0)
     {
         // Five minutes into the exported weekly window of activity 114, past the realm's opening weeks.
         _clock.Set(ScheduleRows.Weekly(114, new DateTime(2026, 11, 10), _clock.LocalTimeZone).Start + 300);
@@ -39,6 +39,7 @@ public sealed partial class SurvivorBattleTests : IAsyncLifetime
             o.HttpPort = port; o.MicroGatePort = micro; o.GameGatePort = game;
             o.SeasonStart = "2026-10-05";
             o.ChickenTestPlayers = players; o.ChickenTestTeamSize = teamSize; // test aid
+            o.Loops.MapLoops = mapLoops;
         }, _clock);
         SureHitRolls.Install(_app);
         await _app.StartAsync();

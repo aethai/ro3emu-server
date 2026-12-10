@@ -37,6 +37,11 @@ public sealed partial class GameLoop
     public void PostRuntimeOnWorld(Func<Task> work, [CallerMemberName] string origin = "runtime")
         => PostCore(() => RunRuntimeIntentAsync(origin, work), bind: false, origin);
 
+    /// <summary><see cref="PostRuntime"/> for one map's work (a room's tick): it runs on the map's loop whichever loop
+    /// queues it. No map (0) is the world's.</summary>
+    public void PostRuntime(long worldScene, Func<Task> work, [CallerMemberName] string origin = "runtime")
+        => PostCore(OnMap(worldScene, () => RunRuntimeIntentAsync(origin, work)), bind: false, origin);
+
     /// <summary><see cref="ScheduleRuntime(TimeSpan, Func{Task}, string)"/> for one map's work (a cast's later hit).</summary>
     public void ScheduleRuntime(long worldScene, TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "runtime")
         => ScheduleCore(delay, OnMap(worldScene, () => RunRuntimeIntentAsync(origin, work)), bind: false);
