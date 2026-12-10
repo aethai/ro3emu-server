@@ -32,6 +32,7 @@ public sealed class LoopShards
     private readonly GameLoop _loop;
     private readonly object _sync = new();
     private readonly ConcurrentDictionary<long, int> _placement = [];
+    private readonly ConcurrentDictionary<long, int> _handovers = new(); // role id -> the loop its handover runs on
     private readonly int[] _mapsPerShard;
     private readonly Dictionary<string, long> _byOrigin = [];
     private readonly Dictionary<string, long> _bySite = [];
@@ -164,11 +165,23 @@ public sealed class LoopShards
         Count(World, kind);
     }
 
-    /// <summary>Work touched a role: its session's loop when online, the world's when offline.</summary>
+    /// <summary>Work touched a role: the loop its handover runs on while it is handed over, else its session's loop
+    /// when online, the world's when offline.</summary>
     public void TouchRole(long roleId, string kind)
     {
         if (!Enabled) return;
-        Count(Sessions?.Invoke(roleId) is { } session ? ShardOf(session) : World, kind);
+        Count(_handovers.TryGetValue(roleId, out int handover) ? handover
+            : Sessions?.Invoke(roleId) is { } session ? ShardOf(session) : World, kind);
+    }
+
+    /// <summary>
+    /// A role's handover pins its loop (<see cref="GameSession.HandoverShard"/>) until it finishes; null ends the pin. A
+    /// replaced connection leaves the registry's role index before its handover finishes, so the role is found here.
+    /// </summary>
+    internal void HandingOver(long roleId, int? shard)
+    {
+        if (shard is { } pinned) _handovers[roleId] = pinned;
+        else _handovers.TryRemove(roleId, out _);
     }
 
     private void Count(int owner, string kind)

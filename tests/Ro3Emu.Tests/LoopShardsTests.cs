@@ -1,3 +1,4 @@
+using Ro3Emu.Server.Game.Ownership;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -900,6 +901,26 @@ public sealed class LoopShardsTests
 
         var origins = Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
         Assert.DoesNotContain(origins, o => o.Contains("InstanceService", StringComparison.Ordinal) || o.Contains("room ", StringComparison.Ordinal));
+    }
+
+    [ClientDataFact]
+    public async Task AReplacedConnectionsHandoverTouchesItsRoleOnTheLoopItBeganOn()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        await using var first = await server.InWorldAsync("Alice");
+        Assert.NotEqual(LoopShards.World, await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(server.Session(first)))));
+        int? detachedOn = null;
+        server.Service<RoleHandover>().PhaseForTest = (phase, _) => { if (phase == "Detached") detachedOn = shards.Current; };
+        await server.OnLoopAsync(() => shards.Reset());
+        // A second login replaces the first connection: the registry drops the old session from the role index before
+        // its handover finishes on the map's loop, and the handover's own role writes still belong to that loop.
+        await using var second = await server.InWorldAsync("Alice", create: false);
+
+        Assert.NotNull(detachedOn); // the handover ran (on its map's loop)
+        Assert.NotEqual(LoopShards.World, detachedOn);
+        var origins = JsonSerializer.SerializeToElement(shards.Snapshot(top: 1000)).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("handover", StringComparison.OrdinalIgnoreCase) || o.Contains("RoleHandover", StringComparison.Ordinal));
     }
 
     [Fact]
