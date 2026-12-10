@@ -678,7 +678,7 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
         ReleaseSurroundSlot(monster);
         // The monster's facing and its viewers are its map's: the handlers run on that map's loop (stage E1.3, Q167).
         foreach (var handler in TargetChanged.Handlers)
-            _loop.TrackRuntimeDetached("monster target change", () => _loop.OnMapAsync(monster.WorldScene, () => handler(monster, previous, target)));
+            _loop.TrackRuntimeDetached(monster.WorldScene, "monster target change", () => handler(monster, previous, target));
     }
 
     /// <summary>A tower pet's attack can draw aggro without losing the player fallback (inferred).</summary>
@@ -1087,8 +1087,9 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
             // Private/event room ownership stays with InstanceService; its one-shot corpse timer does not
             // retain a public-line spawn state after room teardown.
             // The corpse is its map's unit only: it leaves on that map's loop, without the realm (stage E1.5, Q167).
-            _loop.ScheduleRuntime(m.WorldScene, TimeSpan.FromMilliseconds(m.Template.BodyRemainMs + 200), () => _world.RemoveUnitAsync(m),
-                "room corpse removal");
+            // A corpse the room's teardown already retired is left alone (its map may be gone).
+            _loop.ScheduleRuntime(m.WorldScene, TimeSpan.FromMilliseconds(m.Template.BodyRemainMs + 200),
+                () => m.Removed ? Task.CompletedTask : _world.RemoveUnitAsync(m), "room corpse removal");
             return;
         }
         if (!SpawnsOf(m.RuntimeMap).TryGetValue(m.RuntimeMap, out var state) || state.Retired) return;

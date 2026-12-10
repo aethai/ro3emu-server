@@ -945,6 +945,7 @@ public sealed class LoopShardsTests
 
         // A room monster dies on its map's loop; its corpse timer removes it there too, without the realm (Q167 4b).
         await server.OnLoopAsync(() => shards.RunAsync(map, () => server.Service<MonsterService>().KillAsync(boss!)));
+        Assert.False(boss!.Removed); // the corpse stays until its timer
         await server.AdvanceAsync(TimeSpan.FromMilliseconds(boss!.Template.BodyRemainMs + 1000));
 
         Assert.DoesNotContain(server.Service<World>().UnitsIn(room.WorldScene), u => u.Uid == boss.Uid);
