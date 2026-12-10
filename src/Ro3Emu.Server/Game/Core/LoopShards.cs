@@ -178,14 +178,14 @@ public sealed class LoopShards
     }
 
     /// <summary>
-    /// A reservation of a role, or a write of its row: from the world's loop it is a world family's remote reservation
-    /// (counted as remote), from any other loop a <see cref="TouchRole"/>.
+    /// A reservation of a role, or a write of its row: inside a world family's operation on the world's loop it is a
+    /// remote reservation (counted as remote), anywhere else a <see cref="TouchRole"/>.
     /// </summary>
     public void ReserveRole(long roleId, string kind)
     {
         if (!Enabled) return;
         int owner = RoleShard(roleId);
-        if (owner != World && Current == World)
+        if (owner != World && Current == World && _family.Value)
         {
             Interlocked.Increment(ref _touches);
             Interlocked.Increment(ref _remote);
@@ -193,6 +193,16 @@ public sealed class LoopShards
         }
         Count(owner, kind);
     }
+
+    /// <summary>Runs a world family's operation (a team's) on the world's loop: its members' role reservations and row
+    /// writes are remote (<see cref="ReserveRole"/>). Other world work that reserves a member's role still counts.</summary>
+    public async Task RunWorldFamilyAsync(Func<Task> work)
+    {
+        _family.Value = true;
+        await work();
+    }
+
+    private readonly AsyncLocal<bool> _family = new();
 
     private int RoleShard(long roleId) => _handovers.TryGetValue(roleId, out int handover) ? handover
         : Sessions?.Invoke(roleId) is { } session ? ShardOf(session) : World;

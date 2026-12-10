@@ -831,7 +831,10 @@ public sealed class LoopShardsTests
         await TestServer.NextAsync(bob, TeamService.TeamNotifyInvitee, Romsg.NotifyInvitee.Parser);
         await bob.SendGameAsync(TeamService.TeamInviteeResp, new Romsg.InviteeResp { TeamId = created.TeamId, IsAgree = true, InviteGuid = aliceId });
         Assert.Equal(0, (await TestServer.NextAsync(bob, TeamService.TeamInviteeResp, Romsg.InviteeRespResp.Parser)).Result);
-        await TestServer.NextAsync(alice, TeamService.TeamNewMember, Romsg.BroadCastNewMemberEnter.Parser, m => m.DetailInfo.Guid == bobId);
+        var joined = await TestServer.NextAsync(alice, TeamService.TeamNewMember, Romsg.BroadCastNewMemberEnter.Parser, m => m.DetailInfo.Guid == bobId);
+        // Bob's card was taken on his own loop when he answered: his town and his real HP, not a login-time card.
+        Assert.Equal(away, joined.DetailInfo.MapId);
+        Assert.True(joined.DetailInfo.BattleInfo.MaxHpValue > 1);
         await bob.SendGameAsync(TeamService.TeamLeave, new Romsg.LeaveTeamReq());
         Assert.Equal(0, (await TestServer.NextAsync(bob, TeamService.TeamLeave, Romsg.LeaveTeamResp.Parser)).Result);
         await TestServer.NextAsync(alice, TeamService.TeamBroadcastLeave, Romsg.BroadCastMemberLeave.Parser);

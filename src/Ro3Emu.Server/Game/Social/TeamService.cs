@@ -310,6 +310,7 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
     /// <summary>Game login of a member: the party comes back (42048), the others see it online again (via the ticker).</summary>
     public async Task OnEnteredAsync(GameSession s)
     {
+        TakeOwnCard(s);
         if (s.Role is { } role && _byMember.TryGetValue(role.Id, out var team)) await s.SendGameAsync(TeamAll, All(team));
         await SyncUnitTeamAsync(s);
     }
@@ -379,11 +380,19 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
     public void Tick(GameTime time, ShardView shard)
     {
         foreach (var s in shard.Sessions)
-            if (s.Role is { } role && (_teamed.ContainsKey(role.Id) || !_cards.ContainsKey(role.Id))) TakeCard(s);
+            if (s.Role is { } role && _teamed.ContainsKey(role.Id))
+            {
+                try { TakeCard(s); }
+                catch (Exception e) { _log.LogWarning(e, "Team card of {Role} failed", role.Id); }
+            }
         if (shard.Shard != LoopShards.World) return;
+        // A card of a role that went offline and is in no team is dropped: a later login takes a new one.
+        foreach (long id in _cards.Keys)
+            if (!_teamed.ContainsKey(id) && Session(id) == null) _cards.TryRemove(id, out _);
+        // The world's view is stepped first; the refreshes are posted, so they run after every loop took its cards.
         foreach (var team in _teams.Values.ToList())
-            _loop.PostRuntimeOnWorld(() => RunTeamAsync("team/refresh", [.. team.Members], team.Id, () => RefreshAsync(team)),
-                "team refresh");
+            _loop.PostRuntimeOnWorld(() => RunTeamAsync("team/refresh", [.. team.Members], team.Id, () => RefreshAsync(team),
+                takeCards: false), "team refresh");
     }
 
     /// <summary>A member's card fields of its own loop, taken there; the world's team work reads only this.</summary>
