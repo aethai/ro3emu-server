@@ -34,6 +34,32 @@ public sealed partial class SurvivorBattleTests
     }
 
     /// <summary>
+    /// A match's start touches each player's own state (its battle slot, faction) on that player's loop, whichever
+    /// player readied last and wherever the room opened (stage E1.4).
+    /// </summary>
+    [ClientDataFact]
+    public async Task TheMatchStartTouchesEachPlayerOnItsOwnLoop()
+    {
+        await HostAsync(2, 1, mapLoops: 2);
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        var players = new[] { alice, bob };
+        var shards = Service<LoopShards>();
+        await OnLoop(() => { shards.Reset(); return Task.CompletedTask; });
+
+        await StartAsync(players);
+        await OnLoop(() => Task.CompletedTask);
+
+        string snapshot = "";
+        await OnLoop(() => { snapshot = System.Text.Json.JsonSerializer.Serialize(shards.Snapshot(top: 1000)); return Task.CompletedTask; });
+        // Only the start's own touches: the login's tail (activity reconciliation) may still land in the window, and the
+        // matchmaking queue is the world's until its commands move there (next step).
+        var origins = System.Text.Json.JsonDocument.Parse(snapshot).RootElement.GetProperty("byOrigin").EnumerateObject()
+            .Where(o => o.Name.EndsWith(" timed battle ready", StringComparison.Ordinal)).Select(o => $"{o.Name}={o.Value}").ToList();
+        Assert.Empty(origins);
+    }
+
+    /// <summary>
     /// The end of a match runs on the room's map loop like the match's other work (Q167 item 6), and what it does to a
     /// player that already left the room (its battle slot, faction, stats) runs on that player's new loop (stage E1.4).
     /// The settlement's obligation rows are counted as the world's until their ownership is settled (next step).
