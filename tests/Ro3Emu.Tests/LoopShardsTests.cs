@@ -1271,6 +1271,59 @@ public sealed class LoopShardsTests
     }
 
     [ClientDataFact]
+    public async Task AnAdventureGroupApplicationFromTwoMapLoopsIsRunOnTheWorldsLoop()
+    {
+        // Function 1000000 (the group) is base level 9999 in the export: OpenContent opens it.
+        await using var server = await TestServer.StartClientAsync(o =>
+        { o.Loops.MapLoops = 2; o.SeasonStart = "2026-10-05"; o.PlayBook = 101; o.OpenContent.Enabled = true; });
+        var shards = server.Service<LoopShards>();
+        var scenes = server.Service<SceneService>();
+        await using var alice = await server.InWorldAsync("Alice");
+        await using var bob = await server.InWorldAsync("Bob");
+        foreach (var bot in new[] { alice, bob }) await server.GmAsync(bot, "!lvl 40");
+        var (a, b) = (server.Session(alice), server.Session(bob));
+        await server.UntilAsync(() => a.Progress!.Level >= 40 && b.Progress!.Level >= 40, "level 40");
+        long away = await server.OnLoopAsync(() => Task.FromResult(OtherLoopsMap(shards, a.SceneEntry)));
+        await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(b), async () => Assert.True(await scenes.EnterSceneAsync(b, away))));
+        await TestServer.NextAsync(bob, MsgId.SwitchSceneLine, Romsg.SwitchSceneLineResp.Parser, r => r.SceneEntry == away);
+        await bob.SendGameAsync(MsgId.SceneLoaded, new Romsg.SceneLoadedReq { SceneId = away });
+        await server.UntilAsync(() => !b.SceneLoading, "Bob in the town");
+        await server.GmAsync(alice, "!advguild create Bravo");
+        var created = await TestServer.NextAsync(alice, AdventureGroupService.FullData, Romsg.AdventureGroupDataNotify.Parser,
+            n => n.Data?.Data?.Name == "Bravo");
+        long group = created.Data.Uuid;
+        await server.GmAsync(bob, "!item 1200900 1"); // [118,101]: unlocks the group's card background 101
+        await server.UntilAsync(() => b.Items.Any(i => i.Entry == 1200900), "the card item");
+        await server.OnLoopAsync(() => shards.Reset());
+
+        // The group and its members' rows are the world's (E1.5, Q167): Bob applies from his loop, Alice admits him.
+        async Task<Romsg.NormalAdventureGroupOpeRes> Ope(Ro3Emu.Bot.BotClient bot, Romsg.OpeType op, Romsg.NormalOpeData data)
+        {
+            await bot.SendGameAsync(AdventureGroupService.NormalOpe, new Romsg.NormalAdventureGroupOpeReq { Tp = op, Opedata = data });
+            return await TestServer.NextAsync(bot, AdventureGroupService.NormalOpe, Romsg.NormalAdventureGroupOpeRes.Parser);
+        }
+        Assert.Equal(0, (await Ope(bob, Romsg.OpeType.OpeApply, new Romsg.NormalOpeData { AdventureId = group })).Result);
+        Assert.Equal(0, (await Ope(alice, Romsg.OpeType.OpeAgreeApply, new Romsg.NormalOpeData { InvitedPlayerId = b.Role!.Id, IsAgree = true })).Result);
+        await TestServer.NextAsync(bob, AdventureGroupService.FullData, Romsg.AdventureGroupDataNotify.Parser,
+            n => n.Data?.Uuid == group && n.Data.MemberData.Count == 2);
+        // A member's item whose action is the group's: the world's loop holds the group, his loop spends the item.
+        await bob.SendGameAsync(CharacterService.ItemUse, new Romsg.ItemUseReq { ItemGuid = b.Items.First(i => i.Entry == 1200900).Guid, ItemCount = 1 });
+        Assert.Equal(0, (await TestServer.NextAsync(bob, CharacterService.ItemUse, Romsg.ItemUseResp.Parser)).Result);
+        await server.UntilAsync(() => server.Service<Ro3Emu.Server.Accounts.AdventureGroupStore>().Get(group)?.AvailableBackgrounds.Contains(101) == true, "background 101");
+        // His level reward is paid into his bag, then he leaves: his own rows and views, on his loop.
+        long coins = b.Progress!.Currency.GetValueOrDefault(2);
+        Assert.Equal(0, (await Ope(bob, Romsg.OpeType.OpeTakenLevelUpReward, new Romsg.NormalOpeData { LevelReward = 1 })).Result);
+        await server.UntilAsync(() => b.Progress.Currency.GetValueOrDefault(2) > coins, "the level reward");
+        Assert.Equal(0, (await Ope(bob, Romsg.OpeType.OpeLeave, new Romsg.NormalOpeData { AdventureId = group })).Result);
+        await server.OnLoopAsync(() => Task.CompletedTask);
+
+        var snapshot = JsonSerializer.SerializeToElement(shards.Snapshot(top: 1000));
+        Assert.True(snapshot.GetProperty("remote").GetInt64() > 0);
+        Assert.Equal(0, snapshot.GetProperty("underRealm").GetInt64());
+        Assert.Empty(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"));
+    }
+
+    [ClientDataFact]
     public async Task AMarketPurchaseAcrossTwoMapLoopsIsRunOnTheWorldsLoop()
     {
         await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);

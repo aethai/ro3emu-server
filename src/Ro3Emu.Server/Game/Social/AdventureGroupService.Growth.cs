@@ -59,7 +59,15 @@ public sealed partial class AdventureGroupService
         return gained;
     }
 
+    // The claim is the member's own (its bag, its relation view): on its loop, under the group held by the world's.
     private async Task<int> ClaimLevelRewardAsync(GameSession s, int level)
+    {
+        int result = 0;
+        await _loop.OnSessionAsync(s, async () => result = await ClaimLevelRewardOnSessionAsync(s, level));
+        return result;
+    }
+
+    private async Task<int> ClaimLevelRewardOnSessionAsync(GameSession s, int level)
     {
         var g = Own(s);
         if (g == null || g.Status != StatusNormal) return ErrNotInGroup;

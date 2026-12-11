@@ -155,7 +155,7 @@ public sealed partial class AdventureGroupService
             await SendFullAsync(member, g, joined: true);
             await SyncRelationAsync(member, g);
             Pin(member);
-            await _tasks.StartAdventureRitualAsync(member, chain);
+            await _loop.OnSessionAsync(member, () => _tasks.StartAdventureRitualAsync(member, chain));
         }
         foreach (var member in party) await _instances.EnterAsync(room, member, 3);
     }
@@ -223,7 +223,8 @@ public sealed partial class AdventureGroupService
         foreach (var member in RoomMembers(r))
         {
             Pin(member);
-            await _tasks.SetAdventureRitualAsync(member, chain[0], 1, complete: true, next: chain.Length > 1 ? chain[1] : 0);
+            await _loop.OnSessionAsync(member, () =>
+                _tasks.SetAdventureRitualAsync(member, chain[0], 1, complete: true, next: chain.Length > 1 ? chain[1] : 0));
         }
     }
 
@@ -271,7 +272,7 @@ public sealed partial class AdventureGroupService
         await BroadcastBaseAsync(g);
         if (r == null)
         {
-            await _tasks.OnSaplingWateredAsync(s);
+            await _loop.OnSessionAsync(s, () => _tasks.OnSaplingWateredAsync(s));
             return;
         }
         var present = RoomMembers(r);
@@ -281,7 +282,8 @@ public sealed partial class AdventureGroupService
         foreach (var member in present)
         {
             Pin(member);
-            await _tasks.SetAdventureRitualAsync(member, chain[1], r.Watered.Count, complete: done, next: done && chain.Length > 2 ? chain[2] : 0);
+            await _loop.OnSessionAsync(member, () => _tasks.SetAdventureRitualAsync(member, chain[1], r.Watered.Count,
+                complete: done, next: done && chain.Length > 2 ? chain[2] : 0));
         }
     }
 
@@ -323,7 +325,8 @@ public sealed partial class AdventureGroupService
         foreach (var member in present)
         {
             Pin(member);
-            await _tasks.SetAdventureRitualAsync(member, chain[^1], r.Declared.Count, complete: done);
+            await _loop.OnSessionAsync(member, () =>
+                _tasks.SetAdventureRitualAsync(member, chain[^1], r.Declared.Count, complete: done));
         }
         if (done) await FoundAsync(r);
     }
@@ -376,10 +379,12 @@ public sealed partial class AdventureGroupService
     /// <summary>A member of a normal group gets the group quests (DailyActivityConfig 3200, 3210-3213) at once.</summary>
     private async Task RefreshGroupQuestsAsync(GameSession s)
     {
-        if (!s.Activities.DailyReady || s.Tasks == null) return;
         // A role that cannot be pinned (a handover began after the admission) gets its quests at the next login.
         if (_loop.Owners?.Current is { RuntimeOnly: false } context && s.Owner is { } owner && !context.CanPin(owner)) return;
         Pin(s);
-        await _tasks.EnsureDailyTrackingAsync(s, _daily.TrackingTasks(s));
+        await _loop.OnSessionAsync(s, async () =>
+        {
+            if (s.Activities.DailyReady && s.Tasks != null) await _tasks.EnsureDailyTrackingAsync(s, _daily.TrackingTasks(s));
+        });
     }
 }
