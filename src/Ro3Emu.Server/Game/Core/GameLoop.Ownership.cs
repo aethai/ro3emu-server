@@ -54,6 +54,42 @@ public sealed partial class GameLoop
         => TrackDetached(name, OnSession(session, () => RunRuntimeIntentAsync(name, work)));
 
     /// <summary>
+    /// <see cref="TrackRuntimeDetached(GameSession, string, Func{Task})"/> for work that changes nothing before it takes the
+    /// session's character gate (CharacterService.LockAsync), such as regeneration. When the session moved to another loop
+    /// while the work waited at the gate (a map change held it: stage E1.4, the Moving step), the gate refuses it
+    /// (<see cref="SessionMovedException"/>) and the work starts over on the session's new loop instead of touching the
+    /// session from the old one.
+    /// </summary>
+    public void TrackRuntimeDetachedFollowing(GameSession session, string name, Func<Task> work)
+    {
+        if (Shards is not { } shards) { TrackRuntimeDetached(session, name, work); return; }
+        TrackDetached(name, async () =>
+        {
+            for (int attempt = 1; ; attempt++)
+                try
+                {
+                    await shards.RunAsync(shards.ShardOf(session), () => RunRuntimeIntentAsync(name, () => FollowingAsync(session, work)));
+                    return;
+                }
+                // A session that kept moving: this run is dropped (the next period serves it on its loop).
+                catch (SessionMovedException) when (attempt < MaxFollows) { }
+                catch (SessionMovedException) { return; }
+        });
+    }
+
+    private const int MaxFollows = 3;
+    private static readonly AsyncLocal<GameSession?> FollowedSession = new();
+
+    /// <summary>Whether this flow is <paramref name="session"/>'s following work (<see cref="TrackRuntimeDetachedFollowing"/>).</summary>
+    internal static bool Follows(GameSession session) => ReferenceEquals(FollowedSession.Value, session);
+
+    private static async Task FollowingAsync(GameSession session, Func<Task> work)
+    {
+        FollowedSession.Value = session;
+        await work();
+    }
+
+    /// <summary>
     /// <see cref="PostRuntime(Func{Task}, string)"/> on the loop that would own <paramref name="session"/>. Unlike
     /// <see cref="PostRuntimeFor"/> it runs even after the session's role changed: for work that checks that itself.
     /// </summary>

@@ -783,6 +783,48 @@ public sealed class LoopShardsTests
         Assert.Null(a.ArrivalShard);
     }
 
+    /// <summary>
+    /// Regeneration that waited at the character gate while a map change held it (stage E1.4, the Moving step) must not
+    /// go on from the old map's loop once the role moved: it starts over on the new one.
+    /// </summary>
+    [ClientDataFact]
+    public async Task FollowingWorkThatWaitedThroughAMoveStartsOverOnTheNewLoop()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        await using var alice = await server.InWorldAsync("Alice");
+        var a = server.Session(alice);
+        var ran = new TaskCompletionSource<(int Current, int Owner)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int attempts = 0, from = 0, to = 0;
+        await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(a), async () =>
+        {
+            shards.Reset();
+            from = shards.Current;
+            to = from == 1 ? 2 : 1;
+            // The map change: it holds Alice's gate while she moves to the other map loop.
+            using (await CharacterService.LockAsync(a, flush: false))
+            {
+                server.Service<GameLoop>().TrackRuntimeDetachedFollowing(a, "test regeneration", async () =>
+                {
+                    attempts++;
+                    using var held = await CharacterService.LockAsync(a, flush: false);
+                    ran.TrySetResult((shards.Current, shards.ShardOf(a)));
+                });
+                a.HandoverShard = to;
+            }
+        }));
+        try
+        {
+            var (current, owner) = await ran.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal(to, owner);
+            Assert.Equal(to, current);
+            Assert.Equal(2, attempts);
+        }
+        finally { await server.OnLoopAsync(() => { a.HandoverShard = null; return Task.CompletedTask; }); }
+        Assert.Empty(Snapshot(shards).GetProperty("byOrigin").EnumerateObject()
+            .Where(o => o.Name.Contains("test regeneration", StringComparison.Ordinal)).Select(o => o.Name));
+    }
+
     [ClientDataFact]
     public async Task RoleWorkQueuedWhileTheRoleLoadsRunsOnItsMapsLoopOnceAdmitted()
     {
