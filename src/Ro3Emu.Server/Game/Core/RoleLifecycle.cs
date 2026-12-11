@@ -123,7 +123,6 @@ public static class RoleLifecycleOrder
     public const int LoginKeysTimedBattles = 90;
 
     // ---- LeaveKeys ----
-    public const int LeaveKeysGuild = 10;
     public const int LeaveKeysTimedBattles = 20;
 
     // ---- Move ----

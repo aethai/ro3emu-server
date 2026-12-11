@@ -98,8 +98,7 @@ LoginKeys (9)
   70: DungeonService.LoginKeys
   80: CasualBattleService.LoginKeys
   90: TimedBattleService.LoginKeys
-LeaveKeys (2)
-  10: GuildPublication.Keys
+LeaveKeys (1)
   20: TimedBattleService.CleanupKeys
 Move (10)
   10: World.Move

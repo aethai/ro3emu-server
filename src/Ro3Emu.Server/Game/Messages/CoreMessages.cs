@@ -90,7 +90,7 @@ public sealed class CoreMessages(
                 member = guilds.Own(session) != null;
                 if (!member) await guilds.SceneGuildIdAsync(session);
             }
-            if (member) await guilds.PublishSceneLoadedAsync(session, Current);
+            if (member) await GuildPublication.SceneLoadedAsync(guilds, session, Current);
         }, runtimeOrigin: OwnedContinuation);
         routes.Map(MsgId.Heartbeat, "daily", RouteAdmission.Runtime, async session =>
         {
