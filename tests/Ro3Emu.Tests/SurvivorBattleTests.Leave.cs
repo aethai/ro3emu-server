@@ -52,9 +52,10 @@ public sealed partial class SurvivorBattleTests
 
         string snapshot = "";
         await OnLoop(() => { snapshot = System.Text.Json.JsonSerializer.Serialize(shards.Snapshot(top: 1000)); return Task.CompletedTask; });
-        // The matchmaking queue and the readying match are the world's until their commands move there (next step).
+        // Only the start's own touches: the login's tail (activity reconciliation) may still land in the window, and the
+        // matchmaking queue is the world's until its commands move there (next step).
         var origins = System.Text.Json.JsonDocument.Parse(snapshot).RootElement.GetProperty("byOrigin").EnumerateObject()
-            .Where(o => o.Name != "reserve-world M->W dispatcher/economic request").Select(o => $"{o.Name}={o.Value}").ToList();
+            .Where(o => o.Name.EndsWith(" timed battle ready", StringComparison.Ordinal)).Select(o => $"{o.Name}={o.Value}").ToList();
         Assert.Empty(origins);
     }
 

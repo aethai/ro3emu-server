@@ -698,7 +698,8 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
             if (match.Entry == ChickenEntry) match.Chicken = NewRun(match);
             else if (match.Entry == DragonEntry) { match.Open = _time.GetUtcNow().ToUnixTimeSeconds(); match.Deadline = match.Open + 300; match.Dragon = NewDragonRun(match); }
             // Each player's slot and faction on its own loop: the players may stand on other maps than the one that
-            // readied last, and one that entered is the room's (stage E1.4).
+            // readied last, and one that entered is the room's (stage E1.4). The step also enters the room and fills a
+            // list of the caller's: fine while E1 runs each step inline, one at a time; E2 hands the room entry over.
             var started = new List<GameSession>();
             await RoleFanout.EachOnSessionAsync(match.Players, async player =>
             {
