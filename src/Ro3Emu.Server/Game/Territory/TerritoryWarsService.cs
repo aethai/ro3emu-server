@@ -694,7 +694,7 @@ public sealed partial class TerritoryWarsService : IGameTicker, ICombatRule, ISt
         await RoleFanout.EachAsync(batch.Peers.Keys.Where(Current), async peer =>
         {
             if (!Current(peer)) return;
-            try { await SyncActivityAsync(peer); }
+            try { await _loop.OnSessionAsync(peer, () => SyncActivityAsync(peer)); }
             catch (Exception e) when (e is IOException or ObjectDisposedException or System.Net.Sockets.SocketException)
             { _log.LogDebug(e, "Territory activity delivery deferred for disconnected role {Role}", peer.Role?.Id); }
         });
@@ -822,7 +822,9 @@ public sealed partial class TerritoryWarsService : IGameTicker, ICombatRule, ISt
         }
         // The world's pass (stage E1.5): it reserves participants on their loops as a world family and changes their
         // sessions on those loops (ClearFatigueAsync).
-        if (_loop.Shards is { Current: LoopShards.World } shards) { await shards.RunWorldFamilyAsync(ReconcileCoreAsync); return; }
+        // Under an inherited scope (Realm: GM, maintenance) it borrows that scope, as the guild and team families do.
+        if (_loop.Shards is { Current: LoopShards.World } shards && _loop.Owners?.Current is not { RuntimeOnly: false })
+        { await shards.RunWorldFamilyAsync(ReconcileCoreAsync); return; }
         await ReconcileCoreAsync();
     }
     private async Task ReconcileCoreAsync()

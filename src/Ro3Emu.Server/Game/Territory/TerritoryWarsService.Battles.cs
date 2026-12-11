@@ -740,9 +740,8 @@ public sealed partial class TerritoryWarsService
             if (r.Fatigue == 0 || _clock.Now < r.LastFatigue + Math.Max(1, (Data.Config.PublicParams.Of(_data).TerritoryFatigueBuffPileDelTime ?? 1000) / 1000)) return;
             r.Fatigue = Math.Max(0, r.Fatigue - (int)(Data.Config.PublicParams.Of(_data).TerritoryFatigueBuffPileDelStacks ?? 20));
             r.LastFatigue = _clock.Now; await SaveRoleAsync(s.Role.Id, r);
-            await _loop.OnSessionAsync(s, async () =>
+            await _loop.OnSessionAsync(s, async () => // SyncSiegeAsync sets the session's committed role
             {
-                s.Instances.TerritoryWars = r;
                 await RemoveBuffAsync(s, (int)(Data.Config.PublicParams.Of(_data).TerritoryFatigueBuffId ?? 4920001)); await SyncSiegeAsync(s, r);
             });
         });
