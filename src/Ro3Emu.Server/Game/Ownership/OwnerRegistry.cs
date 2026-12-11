@@ -309,7 +309,7 @@ public sealed partial class OwnerRegistry
             if (key.Kind is ReservationKind.Realm or ReservationKind.Entity) shards.TouchWorld("reserve-world");
             else if (key.Kind is ReservationKind.RolePart or ReservationKind.RoleLifecycle
                 && long.TryParse(key.Id, System.Globalization.CultureInfo.InvariantCulture, out long role))
-                shards.TouchRole(role, "reserve-role");
+                shards.ReserveRole(role, "reserve-role");
     }
 
     public Task<LegacyOwnerScope> EnterAsync(string origin, params ReservationKey[] keys)

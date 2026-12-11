@@ -21,6 +21,10 @@ namespace Ro3Emu.Server.Game;
 /// (<see cref="GameLoop.Post"/>, <see cref="GameLoop.Schedule"/>), awaits carry it as an async local.</item>
 /// <item>Work that holds the Realm key may touch any loop's state: after the split Realm stops every map loop while it
 /// runs (E-design §3), so its touches are counted apart (underRealm), not as violations.</item>
+/// <item>The world's loop may reserve a role of a map loop and write its row (stage E1.5, Q167): a world family (a
+/// team, a guild) owns the operation, reserves its members' keys from the world (E-design §3 phase 2) and publishes to
+/// them on their loops (phase 3). Those reservations and row writes are counted apart (remote), not as violations;
+/// any other touch of the member's state from the world is one.</item>
 /// </list>
 /// </summary>
 public sealed class LoopShards
@@ -36,7 +40,7 @@ public sealed class LoopShards
     private readonly int[] _mapsPerShard;
     private readonly Dictionary<string, long> _byOrigin = [];
     private readonly Dictionary<string, long> _bySite = [];
-    private long _touches, _violations, _underRealm;
+    private long _touches, _violations, _underRealm, _remote;
 
     public LoopShards(GameLoop loop, IOptions<ServerOptions> options)
     {
@@ -170,9 +174,38 @@ public sealed class LoopShards
     public void TouchRole(long roleId, string kind)
     {
         if (!Enabled) return;
-        Count(_handovers.TryGetValue(roleId, out int handover) ? handover
-            : Sessions?.Invoke(roleId) is { } session ? ShardOf(session) : World, kind);
+        Count(RoleShard(roleId), kind);
     }
+
+    /// <summary>
+    /// A reservation of a role, or a write of its row: inside a world family's operation on the world's loop it is a
+    /// remote reservation (counted as remote), anywhere else a <see cref="TouchRole"/>.
+    /// </summary>
+    public void ReserveRole(long roleId, string kind)
+    {
+        if (!Enabled) return;
+        int owner = RoleShard(roleId);
+        if (owner != World && Current == World && _family.Value)
+        {
+            Interlocked.Increment(ref _touches);
+            Interlocked.Increment(ref _remote);
+            return;
+        }
+        Count(owner, kind);
+    }
+
+    /// <summary>Runs a world family's operation (a team's) on the world's loop: its members' role reservations and row
+    /// writes are remote (<see cref="ReserveRole"/>). Other world work that reserves a member's role still counts.</summary>
+    public async Task RunWorldFamilyAsync(Func<Task> work)
+    {
+        _family.Value = true;
+        await work();
+    }
+
+    private readonly AsyncLocal<bool> _family = new();
+
+    private int RoleShard(long roleId) => _handovers.TryGetValue(roleId, out int handover) ? handover
+        : Sessions?.Invoke(roleId) is { } session ? ShardOf(session) : World;
 
     /// <summary>
     /// A role's handover pins its loop (<see cref="GameSession.HandoverShard"/>) until it finishes; null ends the pin. A
@@ -249,6 +282,7 @@ public sealed class LoopShards
             {
                 enabled = Enabled, mapLoops = MapLoops, touches = Interlocked.Read(ref _touches),
                 violations = Interlocked.Read(ref _violations), underRealm = Interlocked.Read(ref _underRealm),
+                remote = Interlocked.Read(ref _remote),
                 mapsPerShard = _mapsPerShard.Skip(1).ToArray(), sampleEvery = StackSampleEvery,
                 byOrigin = _byOrigin.OrderByDescending(x => x.Value).Take(top).ToDictionary(x => x.Key, x => x.Value),
                 bySite = _bySite.OrderByDescending(x => x.Value).Take(top).ToDictionary(x => x.Key, x => x.Value),
@@ -262,6 +296,7 @@ public sealed class LoopShards
             Interlocked.Exchange(ref _touches, 0);
             Interlocked.Exchange(ref _violations, 0);
             Interlocked.Exchange(ref _underRealm, 0);
+            Interlocked.Exchange(ref _remote, 0);
             _byOrigin.Clear();
             _bySite.Clear();
         }

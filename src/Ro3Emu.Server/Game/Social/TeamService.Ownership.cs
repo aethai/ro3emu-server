@@ -17,10 +17,33 @@ public sealed partial class TeamService
             .Distinct()];
     }
 
-    private async Task RunTeamAsync(string origin, IEnumerable<long> roles, long teamId, Func<Task> work)
+    /// <summary>A team is the world's (stage E1.5, Q167): its operations run on the world's loop, its members' replies
+    /// and notices go out on their own loops (<see cref="OwnerNotices"/>).</summary>
+    private async Task RunTeamAsync(string origin, IEnumerable<long> roles, long teamId, Func<Task> work, bool takeCards = true)
+    {
+        long[] participants = [.. roles];
+        // The participants' cards are fresh: each taken on its own loop before the work goes to the world's. Other members
+        // are in a team, so their loops took their cards at most a tick ago.
+        if (takeCards) await TakeCardsAsync(participants);
+        await _loop.OnWorldAsync(() => _loop.Shards is { } shards
+            ? shards.RunWorldFamilyAsync(() => RunTeamCoreAsync(origin, participants, teamId, work))
+            : RunTeamCoreAsync(origin, participants, teamId, work));
+    }
+
+    private async Task TakeCardsAsync(long[] roles)
+    {
+        foreach (long id in roles)
+        {
+            if (id <= 0 || Session(id) is not { } s) continue;
+            // Under an inherited scope (a Realm route on the world's loop) nothing may hop: the card is taken here.
+            if (_loop.Owners?.Current is { RuntimeOnly: false }) TakeCard(s);
+            else await _loop.OnSessionAsync(s, () => { TakeCard(s); return Task.CompletedTask; });
+        }
+    }
+
+    private async Task RunTeamCoreAsync(string origin, long[] participants, long teamId, Func<Task> work)
     {
         var owners = _loop.Owners ?? throw new InvalidOperationException("Team owner registry is unavailable.");
-        long[] participants = [.. roles];
         while (true)
         {
             var keys = TeamKeys(participants, teamId);

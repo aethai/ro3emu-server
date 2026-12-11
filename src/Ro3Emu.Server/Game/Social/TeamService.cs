@@ -15,7 +15,7 @@ namespace Ro3Emu.Server.Game;
 /// </summary>
 public sealed partial class TeamService(SessionRegistry sessions, CharacterService character, ChatService chat, RoleStore roles, FriendStore friends,
     GameData data, SeasonService seasons, IOptions<ServerOptions> options, GameLoop loop, Maps.World world, ILogger<TeamService> log)
-    : IGameTicker, ICombatRule
+    : IShardTicker, ICombatRule
 {
     bool ICombatRule.IsSameParty(GameSession a, GameSession b) => a.Role is { } ar && b.Role is { } br
         && TeamOf(ar.Id).TeamId is var team and not 0 && TeamOf(br.Id).TeamId == team;
@@ -80,7 +80,6 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
     private readonly Dictionary<long, Team> _byMember = [];
     private readonly Dictionary<(long Target, long Team), DateTime> _invites = [];
     private long _nextId = 1L << 24;
-    private TimeSpan _sinceUpdate;
 
     /// <summary>Party EXP multiplier for a kill (‱ of TeamExpBuffNum by the killer's group on its map).</summary>
     public int ExpBonus(GameSession killer) => ExpBuff[Math.Clamp(SameMapMembers(killer).Count + 1, 1, ExpBuff.Length) - 1];
@@ -311,7 +310,11 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
     /// <summary>Game login of a member: the party comes back (42048), the others see it online again (via the ticker).</summary>
     public async Task OnEnteredAsync(GameSession s)
     {
-        if (s.Role is { } role && _byMember.TryGetValue(role.Id, out var team)) await s.SendGameAsync(TeamAll, All(team));
+        if (s.Role is { } role && _byMember.TryGetValue(role.Id, out var team))
+        {
+            TakeOwnCard(s); // its own card in 42048 is this login's, not one of an earlier session
+            await s.SendGameAsync(TeamAll, All(team));
+        }
         await SyncUnitTeamAsync(s);
     }
 
@@ -323,6 +326,7 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
         team.Members.Add(role);
         team.Joined[role] = _loop.NowSec;
         _byMember[role] = team;
+        _teamed[role] = 0;
     }
 
     private async Task RemoveAsync(Team team, long role, int leaveType, bool notifyLeaver = true)
@@ -340,6 +344,7 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
         team.LastBattle.Remove(role);
         team.Offline.Remove(role);
         _byMember.Remove(role);
+        _teamed.TryRemove(role, out _);
         _log.LogInformation("{Name} leaves party {Team} ({Left} left)", name, team.Id, team.Members.Count);
         await NotifyRosterAsync([.. team.Members, role]);
         if (team.Members.Count == 0)
@@ -367,14 +372,67 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
 
     // ---- live member cards ----
 
-    public void Tick(GameTime time)
+    public TimeSpan Interval { get; } = TimeSpan.FromSeconds(2);
+
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
+
+    /// <summary>
+    /// Every loop takes the cards of its sessions in a team (stats, position, life: its own state), and the world's loop
+    /// refreshes the teams from those cards after this pass (stage E1.5, Q167).
+    /// </summary>
+    public void Tick(GameTime time, ShardView shard)
     {
-        _sinceUpdate += time.Delta;
-        if (_sinceUpdate < TimeSpan.FromSeconds(2)) return;
-        _sinceUpdate = TimeSpan.Zero;
+        foreach (var s in shard.Sessions)
+            if (s.Role is { } role && _teamed.ContainsKey(role.Id))
+            {
+                try { TakeCard(s); }
+                catch (Exception e) { LogCardFailed(_log, e, role.Id); }
+            }
+        if (shard.Shard != LoopShards.World) return;
+        // A card of a role that went offline and is in no team is dropped: a later login takes a new one.
+        foreach (long id in _cards.Keys)
+            if (!_teamed.ContainsKey(id) && Session(id) == null) _cards.TryRemove(id, out _);
+        // The world's view is stepped first; the refreshes are posted, so they run after every loop took its cards.
         foreach (var team in _teams.Values.ToList())
-            _loop.TrackRuntimeDetached("team refresh", () => RunTeamAsync("team/refresh", [.. team.Members],
-                team.Id, () => RefreshAsync(team)));
+            _loop.PostRuntimeOnWorld(() => RunTeamAsync("team/refresh", [.. team.Members], team.Id, () => RefreshAsync(team),
+                takeCards: false), "team refresh");
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Team card of {Role} failed")]
+    private static partial void LogCardFailed(ILogger log, Exception e, long role);
+
+    /// <summary>A member's card fields of its own loop, taken there; the world's team work reads only this.</summary>
+    private sealed record MemberCard(int Job, int Level, long Scene, int Line, TeamMemberBattleInfo Battle);
+
+    // Role id -> its last card (written by the role's loop, read by the world's); the roles in a team (read by every loop).
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, MemberCard> _cards = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, byte> _teamed = new();
+
+    /// <summary>Takes <paramref name="s"/>'s card on the loop that owns it.</summary>
+    private void TakeCard(GameSession s)
+    {
+        if (s.Role is not { } role) return;
+        var battle = new TeamMemberBattleInfo { Pos = new Vec3(), MaxHpValue = 1, MaxMpValue = 1 };
+        var p = s.Progress;
+        if (p != null)
+        {
+            _character.ReuseStatsInThisWork(s);
+            var stats = _character.Stats(s);
+            battle.MaxHpValue = Math.Max(1, stats[MaxHp]);
+            battle.MaxMpValue = Math.Max(1, stats[MaxSp]);
+            battle.HpPercent = (int)Math.Min(int.MaxValue, s.CurrentHp ?? battle.MaxHpValue);
+            battle.MpPercent = (int)Math.Min(int.MaxValue, s.CurrentSp ?? battle.MaxMpValue);
+            battle.Pos = new Vec3 { X = s.Position.X, Y = s.Position.Y, Z = s.Position.Z };
+            battle.PlayerLifeStatus = s.Dead ? EPlayerLifeStatus.Dead : EPlayerLifeStatus.Alive;
+        }
+        _cards[role.Id] = new MemberCard(p?.Career ?? role.Career, p?.Level ?? role.Level, s.SceneEntry,
+            s.InstanceId == 0 ? s.LineNumber : 1, battle);
+    }
+
+    /// <summary>A request's own card is fresh: taken on its session's loop before the team work goes to the world's.</summary>
+    private void TakeOwnCard(GameSession s)
+    {
+        if (_loop.Shards is not { } shards || shards.Current == shards.ShardOf(s)) TakeCard(s);
     }
 
     private async Task RefreshAsync(Team team)
@@ -437,31 +495,20 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
         var s = Session(role);
         if (s != null) team.Offline.Remove(role);
         var r = s?.Role ?? OfflineRole(team, role);
-        var p = s?.Progress;
+        // An online member's live fields are its loop's: the card it took there (stage E1.5).
+        var card = s != null ? _cards.GetValueOrDefault(role) : null;
         var detail = new TeamMemberDetailInfo
         {
-            Guid = role, Job = p?.Career ?? r?.Career ?? 1000, Level = p?.Level ?? r?.Level ?? 1, Name = r?.Name ?? "", Gender = r?.Sex ?? 1,
-            GuildName = "", MapId = (int)(s?.SceneEntry ?? r?.SceneEntry ?? 0),
-            LineId = s is { InstanceId: 0 } ? s.LineNumber : 1,
+            Guid = role, Job = card?.Job ?? r?.Career ?? 1000, Level = card?.Level ?? r?.Level ?? 1, Name = r?.Name ?? "", Gender = r?.Sex ?? 1,
+            GuildName = "", MapId = (int)(card?.Scene ?? r?.SceneEntry ?? 0),
+            LineId = card?.Line ?? 1,
             Title = team.Leader == role ? TeamTitleType.Leader : team.ViceLeaders.Contains(role) ? TeamTitleType.ViceLeader : TeamTitleType.None,
             TeamIndex = team.Members.IndexOf(role),
             JoinTeamTime = team.Joined.GetValueOrDefault(role),
             OnlineState = s == null ? TeamMemberOnlineState.Offline : team.OnlineStates.GetValueOrDefault(role),
             ChatState = team.ChatStates.GetValueOrDefault(role), IsForbiddenChat = team.Muted.Contains(role), IsFollow = team.Following.Contains(role),
         };
-        var battle = new TeamMemberBattleInfo { Pos = new Vec3(), MaxHpValue = 1, MaxMpValue = 1 };
-        if (s?.Progress != null)
-        {
-            _character.ReuseStatsInThisWork(s);
-            var stats = _character.Stats(s);
-            battle.MaxHpValue = Math.Max(1, stats[MaxHp]);
-            battle.MaxMpValue = Math.Max(1, stats[MaxSp]);
-            battle.HpPercent = (int)Math.Min(int.MaxValue, s.CurrentHp ?? battle.MaxHpValue);
-            battle.MpPercent = (int)Math.Min(int.MaxValue, s.CurrentSp ?? battle.MaxMpValue);
-            battle.Pos = new Vec3 { X = s.Position.X, Y = s.Position.Y, Z = s.Position.Z };
-            battle.PlayerLifeStatus = s.Dead ? EPlayerLifeStatus.Dead : EPlayerLifeStatus.Alive;
-        }
-        detail.BattleInfo = battle;
+        detail.BattleInfo = card?.Battle.Clone() ?? new TeamMemberBattleInfo { Pos = new Vec3(), MaxHpValue = 1, MaxMpValue = 1 };
         if (s != null && MultiDungeonInfo != null) detail.MultiDungeonBytes = MultiDungeonInfo(s, team.Members).ToByteString();
         return detail;
     }

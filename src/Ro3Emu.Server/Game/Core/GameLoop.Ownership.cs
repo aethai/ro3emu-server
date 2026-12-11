@@ -82,6 +82,19 @@ public sealed partial class GameLoop
     /// One session's step of a ticker that walks every session (stage E1, <see cref="LoopShards"/>): it runs on the
     /// loop that would own the session. With the loop split off this is just <paramref name="work"/>.
     /// </summary>
+    /// <summary>
+    /// Work of a world family (a team, a guild) entered from a session's request (stage E1.5, Q167): it runs on the world's
+    /// loop, which reserves the family's keys and its members' roles there. Nothing may be held across the hop: a key
+    /// held on a map loop would be borrowed by the world's scope and hide a cross-loop wait (Q167 1).
+    /// </summary>
+    public Task OnWorldAsync(Func<Task> work)
+    {
+        if (Shards is not { } shards || shards.Current == LoopShards.World) return work();
+        if (Owners?.Current is { RuntimeOnly: false } held)
+            throw new InvalidOperationException($"World work entered under {held.Origin}: release the map loop's keys first.");
+        return shards.RunAsync(LoopShards.World, work);
+    }
+
     public Task OnSessionAsync(GameSession session, Func<Task> work) =>
         Shards is { } shards ? shards.RunAsync(shards.ShardOf(session), work) : work();
 

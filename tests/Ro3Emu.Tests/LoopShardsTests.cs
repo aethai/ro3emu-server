@@ -802,6 +802,50 @@ public sealed class LoopShardsTests
     }
 
     /// <summary>A town on another loop than <paramref name="scene"/>'s.</summary>
+    [ClientDataFact]
+    public async Task ATeamOfTwoMapLoopsIsRunOnTheWorldsLoop()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        var scenes = server.Service<SceneService>();
+        await using var alice = await server.InWorldAsync("Alice");
+        await using var bob = await server.InWorldAsync("Bob");
+        var (a, b) = (server.Session(alice), server.Session(bob));
+        long away = await server.OnLoopAsync(() => Task.FromResult(OtherLoopsMap(shards, a.SceneEntry)));
+        await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(b), async () => Assert.True(await scenes.EnterSceneAsync(b, away))));
+        await TestServer.NextAsync(bob, MsgId.SwitchSceneLine, Romsg.SwitchSceneLineResp.Parser, r => r.SceneEntry == away);
+        await bob.SendGameAsync(MsgId.SceneLoaded, new Romsg.SceneLoadedReq { SceneId = away });
+        await server.UntilAsync(() => !b.SceneLoading, "Bob in the town");
+        Assert.NotEqual(await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(a))),
+            await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(b))));
+        long bobId = b.Role!.Id, aliceId = a.Role!.Id;
+        await server.OnLoopAsync(() => shards.Reset());
+
+        // A team across two map loops: its routes run on the world's loop (E1.5, Q167), the members' sessions and
+        // replies on their own loops.
+        await alice.SendGameAsync(TeamService.TeamCreate, new Romsg.TeamCreateReq { TeamType = Romsg.TeamType.Five, TargetId = 1001 });
+        var created = await TestServer.NextAsync(alice, TeamService.TeamCreate, Romsg.TeamCreateResp.Parser);
+        Assert.Equal(0, created.Result);
+        await alice.SendGameAsync(TeamService.TeamInvite, new Romsg.InviteIntoTeamReq { Guid = bobId });
+        Assert.Equal(0, (await TestServer.NextAsync(alice, TeamService.TeamInvite, Romsg.InviteIntoTeamResp.Parser)).Result);
+        await TestServer.NextAsync(bob, TeamService.TeamNotifyInvitee, Romsg.NotifyInvitee.Parser);
+        await bob.SendGameAsync(TeamService.TeamInviteeResp, new Romsg.InviteeResp { TeamId = created.TeamId, IsAgree = true, InviteGuid = aliceId });
+        Assert.Equal(0, (await TestServer.NextAsync(bob, TeamService.TeamInviteeResp, Romsg.InviteeRespResp.Parser)).Result);
+        var joined = await TestServer.NextAsync(alice, TeamService.TeamNewMember, Romsg.BroadCastNewMemberEnter.Parser, m => m.DetailInfo.Guid == bobId);
+        // Bob's card was taken on his own loop when he answered: his town and his real HP, not a login-time card.
+        Assert.Equal(away, joined.DetailInfo.MapId);
+        Assert.True(joined.DetailInfo.BattleInfo.MaxHpValue > 1);
+        await bob.SendGameAsync(TeamService.TeamLeave, new Romsg.LeaveTeamReq());
+        Assert.Equal(0, (await TestServer.NextAsync(bob, TeamService.TeamLeave, Romsg.LeaveTeamResp.Parser)).Result);
+        await TestServer.NextAsync(alice, TeamService.TeamBroadcastLeave, Romsg.BroadCastMemberLeave.Parser);
+
+        // The members' roles are reserved and their rows written from the world (remote); nothing else of theirs is touched.
+        var snapshot = JsonSerializer.SerializeToElement(shards.Snapshot(top: 1000));
+        Assert.True(snapshot.GetProperty("remote").GetInt64() > 0);
+        var origins = snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("team", StringComparison.OrdinalIgnoreCase) || o.Contains("dispatcher/economic", StringComparison.Ordinal));
+    }
+
     private static long OtherLoopsMap(LoopShards shards, long scene)
     {
         foreach (long candidate in (long[])[10100, 10200, 10300, 10400, 10500, 10600, 10700])
