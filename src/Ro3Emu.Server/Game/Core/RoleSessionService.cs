@@ -206,7 +206,7 @@ public sealed partial class RoleSessionService(
     /// A scene load's own part (team entry; the scene guild id of a role without a guild: a join takes the role's key, so
     /// none lands while this scope holds it) under the role's own keys on its map loop. A guild member's online state and scene guild
     /// id are the guild's: published from the world's loop once these keys are released
-    /// (<see cref="GuildService.PublishSceneLoadedAsync"/>, E-design §12).
+    /// (<see cref="GuildPublication.SceneLoadedAsync"/>, E-design §12).
     /// </summary>
     internal static Task<Ownership.LegacyOwnerScope> EnterSceneOwnAsync(Ownership.OwnerRegistry owners, GameSession session) =>
         owners.EnterAsync("scene online publication", session.Role is { } role

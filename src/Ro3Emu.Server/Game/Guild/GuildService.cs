@@ -179,13 +179,18 @@ public sealed partial class GuildService(GameData data, GuildStore store, RoleSt
         }
     }
 
-    private async Task OnlineChangedCoreAsync(GameSession session, bool online)
+    internal Task OnlineChangedCoreAsync(GameSession session, bool online) => session.Role is { } role
+        ? RosterOnlineAsync(role.Id, session.Progress?.Level, session.Progress?.Career, online) : Task.CompletedTask;
+
+    internal async Task RosterOnlineAsync(long roleId, int? atLevel, int? atCareer, bool online,
+        long guildId = 0, Ownership.AttachmentLease? leaving = null)
     {
-        // A replaced connection must not overwrite the currently active session's roster state.
-        if (!online && session.Role != null && Online(session.Role.Id) is { } current && current != session) return;
-        var guild = Own(session);
-        if (guild == null || !guild.Members.TryGetValue(session.Role!.Id, out var member)) return;
-        int level = session.Progress?.Level ?? member.Level, career = session.Progress?.Career ?? member.Career;
+        // Offline is published after the role's handover. A later login that already published itself online wins; one
+        // that has not (it may drop before its scene loads, publishing nothing) is corrected by its own scene load.
+        if (!online && Online(roleId) is { GuildOnlinePublished: true } current && !ReferenceEquals(current.Attachment, leaving)) return;
+        var guild = store.ForRole(roleId);
+        if (guild == null || guildId != 0 && guild.Id != guildId || !guild.Members.TryGetValue(roleId, out var member)) return;
+        int level = atLevel ?? member.Level, career = atCareer ?? member.Career;
         long offline = online ? -1 : NowSec();
         // Every scene load of an online member lands here (login, map change, dungeon entry) and holds the whole guild's
         // scope: write the roster only when it changes, not on each load of a member already shown online at that level.
@@ -574,7 +579,7 @@ public sealed partial class GuildService(GameData data, GuildStore store, RoleSt
         return s.SendGameAsync(Detail, resp);
     }
 
-    private Task SceneGuildIdCoreAsync(GameSession s) => s.SendGameAsync(SceneGuildId,
+    internal Task SceneGuildIdCoreAsync(GameSession s) => s.SendGameAsync(SceneGuildId,
         new SwitchSceneSyncGuildId { Guildid = Own(s)?.Id ?? 0 });
 
     private async Task SyncOnceCoreAsync(GameSession s, SyncGuildDataOnceReq req)

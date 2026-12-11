@@ -97,7 +97,7 @@ public sealed partial class GuildService
     }
 
     /// <summary>The keys of the actor's own ordinary guild operation (own guild, its members, the catalog and the
-    /// actor's role): what <see cref="OnlineChangedAsync"/> and <see cref="SceneGuildIdAsync"/> admit.</summary>
+    /// actor's role).</summary>
     internal ReservationKey[] OwnGuildKeys(GameSession s) => GuildKeys(s, s.Role?.Id, [], [], false, false);
 
     public Task CreateAsync(GameSession s, GuildCreateReq req) => FieldGainsService.WithHoldAsync(s, () => RunGuildAsync(s, [], [], () => CreateCoreAsync(s, req), characterGate: true));
@@ -122,20 +122,10 @@ public sealed partial class GuildService
     // reservation covers; elsewhere it admits its own guild scope.
     public Task LoginAsync(GameSession s) => ownerRegistry.Current is { RuntimeOnly: false }
         ? LoginCoreAsync(s) : RunGuildAsync(s, [], [], () => LoginCoreAsync(s));
-    public Task OnlineChangedAsync(GameSession s, bool online) => GuildPublication.Skips(this, s) ? Task.CompletedTask : RunGuildAsync(s, [], [], () => OnlineChangedCoreAsync(s, online));
     public Task ReconcileAsync() => RunGuildAsync(null, [], [], ReconcileCoreAsync, true);
     public Task RecommendAsync(GameSession s, GuildRecommendListReq req) => RunGuildAsync(s, [], [], () => RecommendCoreAsync(s, req));
     public Task HelperListAsync(GameSession s, GuildCreateHelperListReq req) => RunGuildAsync(s, [], [], () => HelperListCoreAsync(s, req));
     public Task DetailAsync(GameSession s, GuildDetailInfoReq req) => RunGuildAsync(s, [req.GuildId], [], () => DetailCoreAsync(s, req));
-    /// <summary>A member's scene load published to its guild (online state, scene guild id) from the world's loop once
-    /// the load's map loop released the role (E-design §12); nothing once the load is stale (<paramref name="current"/>).
-    /// A requester whose record changed while it waited (a job change) is admitted again.</summary>
-    internal async Task PublishSceneLoadedAsync(GameSession s, Func<bool> current)
-    {
-        for (int attempt = 1; ; attempt++)
-            try { await RunGuildAsync(s, [], [], async () => { if (current()) { await OnlineChangedCoreAsync(s, true); await SceneGuildIdCoreAsync(s); } }); return; }
-            catch (OperationCanceledException) when (!current() || attempt < 3) { if (!current()) return; }
-    }
     public Task SceneGuildIdAsync(GameSession s) => GuildPublication.Skips(this, s) ? SceneGuildIdCoreAsync(s) : RunGuildAsync(s, [], [], () => SceneGuildIdCoreAsync(s));
     public Task SyncOnceAsync(GameSession s, SyncGuildDataOnceReq req) => RunGuildAsync(s, [], [], () => SyncOnceCoreAsync(s, req));
     public Task MemberIdsAsync(GameSession s, GuildMemberIDListReq req) => RunGuildAsync(s, [], [], () => MemberIdsCoreAsync(s, req));

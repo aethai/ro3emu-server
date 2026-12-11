@@ -307,9 +307,8 @@ public sealed partial class GuildService : IRoleLifecycle
     void IRoleLifecycle.RegisterLifecycle(RoleLifecycleBuilder builder)
     {
         builder.OnLogin(RoleLifecycleOrder.LoginGuilds, "GuildService.Login", LoginAsync);
-        builder.OnLeaveKeys(RoleLifecycleOrder.LeaveKeysGuild, "GuildPublication.Keys", s => GuildPublication.Keys(this, s));
         builder.OnLeave(RoleLifecycleOrder.LeaveGuild, "guild", "GuildService.OfflineNotice",
-            s => OnlineChangedAsync(s, false), condition: ctx => ctx.Session.GuildOnlinePublished);
+            s => GuildPublication.Offline(this, s), condition: ctx => ctx.Session.GuildOnlinePublished);
     }
 }
 

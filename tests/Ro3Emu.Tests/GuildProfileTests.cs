@@ -88,7 +88,7 @@ public sealed class GuildProfileTests : IAsyncLifetime
             long before = GuildSaves();
             Assert.True(before > 0); // the join saved the roster under this label
             await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(
-                () => _app.Services.GetRequiredService<GuildService>().OnlineChangedAsync(bobSession, true));
+                () => GuildPublication.SceneLoadedAsync(_app.Services.GetRequiredService<GuildService>(), bobSession, () => true));
             Assert.Equal(before, GuildSaves());
         }
         finally { await bob.DisposeAsync(); }
