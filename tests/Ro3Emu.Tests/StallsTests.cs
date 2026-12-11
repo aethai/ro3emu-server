@@ -24,6 +24,7 @@ public sealed partial class StallsTests : IAsyncLifetime
     private readonly MutableClock _clock = new();
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
     private WebApplication _app = null!;
+    private int _mapLoops;
     private string _http = "";
     private T Service<T>() where T : notnull => _app.Services.GetRequiredService<T>();
     private GameSession Session(BotClient bot) => Service<SessionRegistry>().All().Single(s => s.Account == bot.Account && s.Role != null);
@@ -38,6 +39,7 @@ public sealed partial class StallsTests : IAsyncLifetime
         {
             o.DataDir = _dataDir; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
             o.HttpPort = port; o.MicroGatePort = microPort; o.GameGatePort = gamePort;
+            o.Loops.MapLoops = _mapLoops;
         }, _clock);
         await _app.StartAsync(); _http = $"http://127.0.0.1:{port}";
     }
@@ -410,6 +412,43 @@ public sealed partial class StallsTests : IAsyncLifetime
         await Claim(seller, 1030);
         Assert.Equal(2, Items(seller).Where(i => i.Entry == 1000100).Sum(i => i.Stack));
         Assert.Equal(ErrorCodes.StallMissing, await Purchase(buyer, Id(seller), offer.StallsItemID));
+    }
+
+    /// <summary>
+    /// A stall's projection is the world's (stage E1.5): opening, buying and closing publish it from the world's loop, and
+    /// the seller's synced view and both players' notices go out on their own loops.
+    /// </summary>
+    [ClientDataFact]
+    public async Task StallPublicationFromMapLoopsRunsOnTheWorldsLoop()
+    {
+        await _app.StopAsync(); await _app.DisposeAsync();
+        _mapLoops = 2;
+        await InitializeAsync();
+        await using var seller = await InWorld("Seller"); await using var buyer = await InWorld("Buyer");
+        await Ready(seller); await Ready(buyer);
+        await Gm(seller, "!item 1000100 3"); await Gm(buyer, "!item 2 50000");
+        long guid = Items(seller).Single(i => i.Entry == 1000100).Guid;
+        var shards = Service<LoopShards>();
+        await Service<GameLoop>().InvokeAsync(() => { shards.Reset(); return Task.CompletedTask; });
+        var opened = await Open(seller, Offer(guid)); Assert.Equal(0, opened.Result);
+        await Next(buyer, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser, m => m.Bases.Any(b => b.StallsInfo?.StallsID == Id(seller)));
+        await buyer.SendGameAsync(StallsService.View, new PlayerStallsSyncBuyerStallsInfoReq { StallsID = Id(seller), SceneEntryID = 10100, SceneLineNum = 1 });
+        Assert.Equal(0, (await Next(buyer, StallsService.View, PlayerStallsSyncBuyerStallsInfoResp.Parser)).Result);
+        Assert.Equal(0, await Purchase(buyer, Id(seller), Assert.Single(opened.Info.Itembase).StallsItemID));
+        await Next(buyer, StallsService.BuyerChange, PlayerStallsSyncBuyerStallsInfoNtf.Parser);
+        await seller.SendGameAsync(StallsService.End, new PlayerStallsEndReq());
+        int mark = seller.Inbox.Snapshot().Count;
+        Assert.Equal(0, (await Next(seller, StallsService.End, PlayerStallsEndResp.Parser)).Result);
+        await Next(buyer, StallsService.BuyerChange, PlayerStallsSyncBuyerStallsInfoNtf.Parser, m => m.Info.BEnd);
+        // The seller's view in its order: the reply, its synced metadata, the settlement, then the closed stall.
+        await Next(seller, StallsService.Change, PlayerStallsChangeNtf.Parser, m => m.Info.Baseinfo.StallsID == 0);
+        var order = seller.Inbox.Snapshot().Skip(mark).Select(e => e.MsgId)
+            .Where(id => id is StallsService.End or StallsService.Sync or StallsService.Settlement or StallsService.Change).ToList();
+        Assert.Equal([StallsService.End, StallsService.Sync, StallsService.Settlement, StallsService.Change], order);
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot(400));
+        Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+        var origins = snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}").ToList();
+        Assert.Empty(origins); // no cross-loop count at all: the market and the projection on W, the views on M
     }
 
     [ClientDataFact]

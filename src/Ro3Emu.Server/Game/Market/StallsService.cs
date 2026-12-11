@@ -316,8 +316,17 @@ public sealed partial class StallsService
         else _pendingProjections[runtime]--;
     }
 
-    /// <summary>Post-commit delivery; AOI actor and both UI views always reflect the same durable escrow.</summary>
-    private async Task PublishAsync(StallRow row, bool notify = true, Func<StallRow, Task>? beforeProjection = null)
+    /// <summary>
+    /// Post-commit delivery; AOI actor and both UI views always reflect the same durable escrow. The projection's realm
+    /// scope is the world's (stage E1.5): a seller's or buyer's request hops there, its views go out on each player's loop.
+    /// Under a held durable scope (none today) it runs in place and borrows that scope.
+    /// </summary>
+    private Task PublishAsync(StallRow row, bool notify = true, Func<StallRow, Task>? beforeProjection = null) =>
+        _loop.Owners?.Current is { RuntimeOnly: false }
+            ? PublishOnWorldAsync(row, notify, beforeProjection)
+            : _loop.OnWorldAsync(() => PublishOnWorldAsync(row, notify, beforeProjection));
+
+    private async Task PublishOnWorldAsync(StallRow row, bool notify, Func<StallRow, Task>? beforeProjection)
     {
         // The world projection retains its conservative bridge until the world family is converted.
         // Reload after admission: an older response may have waited behind a newer committed stall.
@@ -334,6 +343,18 @@ public sealed partial class StallsService
             await PublishCoreAsync(row, notify);
         }
         if (notices != null) await notices.FlushAsync();
+    }
+
+    /// <summary>Work on the seller's own state from the projection: on another loop it goes out with the projection's
+    /// notices on the seller's loop, after the projection's scope (no hop while it is held); in place otherwise.</summary>
+    private Task OnSellerAsync(GameSession seller, Func<Task> work)
+    {
+        if (_loop.Shards is { } shards && shards.Current != shards.ShardOf(seller) && _loop.Owners?.Current?.Notices is { } notices)
+        {
+            notices.Add(seller, work);
+            return Task.CompletedTask;
+        }
+        return work();
     }
 
     private async Task ProjectAsync(StallRow row, RuntimeMapKey runtime, bool notify)
@@ -377,8 +398,10 @@ public sealed partial class StallsService
             {
                 if (s.Role!.Id == row.Owner)
                 {
-                    // Market Apply already published every seller's committed metadata before any notice.
-                    await CharacterService.SyncAsync(s, Sync, (s.Social.Stalls ?? NewMetadata()).Clone());
+                    // Market Apply already published every seller's committed metadata before any notice. The synced view
+                    // is the seller's loop's: from the world's it is computed there with the captured notices, in order.
+                    var metadata = (s.Social.Stalls ?? NewMetadata()).Clone();
+                    await OnSellerAsync(s, () => CharacterService.SyncAsync(s, Sync, metadata));
                     var info = SellerView(row);
                     if (row.Ended)
                     {
