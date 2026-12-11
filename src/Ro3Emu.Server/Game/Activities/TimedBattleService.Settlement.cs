@@ -17,7 +17,7 @@ public sealed partial class TimedBattleService
     /// commit, and at login (the role select reserves the pending rows, <see cref="LoginKeysAsync"/>).</summary>
     internal static class Obligations
     {
-        internal static ReservationKey Key(string source) => RoleObligations<TimedBattleObligationRow>.Key(source);
+        internal static ReservationKey Key(string source, long role) => RoleObligations<TimedBattleObligationRow>.Key(source, role);
         internal static DbPlan CreatePlan(IEnumerable<TimedBattleObligationRow> rows) =>
             RoleObligations<TimedBattleObligationRow>.CreatePlan(rows);
         internal static DbPlan DeliverPlan(TimedBattleObligationRow row) => RoleObligations<TimedBattleObligationRow>.DeliverPlan(row);
@@ -40,7 +40,7 @@ public sealed partial class TimedBattleService
                 : ReservationKey.Entity("timed_match", matchId.ToString(CultureInfo.InvariantCulture)) }
             .Concat(match.Participants.Values.Select(participant => ReservationKey.Role(participant.Id)))
             .Concat(match.Participants.Values.Select(participant => Obligations.Key(
-                $"timed_battle/{matchId}/{participant.Id}"))).Distinct()];
+                $"timed_battle/{matchId}/{participant.Id}", participant.Id))).Distinct()];
 
     private async Task SettleMatchCoreAsync(Match match)
     {
@@ -315,7 +315,7 @@ public sealed partial class TimedBattleService
             var item = recipients[player];
             try
             {
-                var keys = new[] { ReservationKey.Role(item.Obligation.RoleId), Obligations.Key(item.Obligation.SourceKey) };
+                var keys = new[] { ReservationKey.Role(item.Obligation.RoleId), Obligations.Key(item.Obligation.SourceKey, item.Obligation.RoleId) };
                 // On the recipient's loop, taken again once admitted: one that gave up may still be leaving the room for
                 // another map while the delivery waits for its role (stage E1.4).
                 if (_loop.Owners is { } owners)
@@ -363,7 +363,7 @@ public sealed partial class TimedBattleService
         foreach (var obligation in pending)
         {
             if (session.Role?.Id != roleId) throw new OperationCanceledException("Timed battle recipient changed role.");
-            var keys = new[] { ReservationKey.Role(obligation.RoleId), Obligations.Key(obligation.SourceKey) };
+            var keys = new[] { ReservationKey.Role(obligation.RoleId), Obligations.Key(obligation.SourceKey, obligation.RoleId) };
             if (_loop.Owners is { } owners)
                 await owners.RunSessionAsync("timed battle delivery", keys, session,
                     () => DeliverOneAsync(session, obligation));

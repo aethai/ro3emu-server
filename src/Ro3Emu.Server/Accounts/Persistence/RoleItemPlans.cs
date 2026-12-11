@@ -32,6 +32,8 @@ internal sealed class RoleItemPlan : DbPlan
     internal override IReadOnlyList<RoleRevisionKey> RoleWrites => [.. _parts.SelectMany(part => part.RoleWrites).Distinct()];
     internal override IReadOnlyList<long> RolePins => [.. _guards.Concat(_parts).SelectMany(part => part.RolePins).Distinct()];
     internal override IReadOnlyList<OwnerRevisionKey> EntityWrites => [.. _parts.SelectMany(part => part.EntityWrites).Distinct()];
+    internal override IReadOnlyList<(OwnerRevisionKey Key, long Role)> RoleEntityWrites =>
+        [.. _parts.SelectMany(part => part.RoleEntityWrites).Distinct()];
     internal override IReadOnlyList<OwnerRevisionKey> EntityDeltaWrites =>
         [.. _parts.SelectMany(part => part.EntityDeltaWrites).Distinct()];
     internal override IReadOnlyList<RoleRevisionKey> MutatedRoleWrites(object? result)

@@ -537,9 +537,13 @@ public sealed partial class AccountStore : IDisposable
                 throw new InvalidOperationException($"Missing captured entity {key} for {plan.Label}.");
         if (_loop?.IsOnLoop == true && _loop.Shards is { } shards)
         {
-            // Stage E1 accounting: a shared entity's write belongs to the world loop, a role's to its session's loop.
-            if (plan.EntityWrites.Count != 0 || plan.EntityDeltaWrites.Count != 0) shards.TouchWorld("db-entity");
-            foreach (long role in roles) shards.ReserveRole(role, "db-role");
+            // Stage E1 accounting: a shared entity's write belongs to the world loop, a role's (and an entity of one
+            // role's, DbPlan.RoleEntityWrites) to its session's loop.
+            var owned = plan.RoleEntityWrites;
+            if (plan.EntityDeltaWrites.Count != 0 || plan.EntityWrites.Any(key => !owned.Any(item => item.Key == key)))
+                shards.TouchWorld("db-entity");
+            foreach (long role in roles.Concat(owned.Select(item => item.Role)).Distinct())
+                shards.ReserveRole(role, "db-role");
         }
         if (_loop?.IsOnLoop == true && _loop.Owners?.Current is { } context)
         {

@@ -526,7 +526,7 @@ public sealed partial class RiftBattleService
         var roleIds = present.ToDictionary(m => m, m => m.Role!.Id);
         var keys = new[] { ReservationKey.Entity("timed_onepiece", a.Room.Id.ToString(CultureInfo.InvariantCulture)) }
             .Concat(roleIds.Values.Select(id => ReservationKey.Role(id)))
-            .Concat(roleIds.Values.Select(id => Obligations.Key(TreasureSource(a, id))))
+            .Concat(roleIds.Values.Select(id => Obligations.Key(TreasureSource(a, id), id)))
             .ToArray();
         TreasurePay[] paid = [];
         using (var scope = _loop.Owners is { } owners
@@ -559,7 +559,7 @@ public sealed partial class RiftBattleService
             var pay = paid.First(p => p.Player == recipient);
             try
             {
-                var deliveryKeys = new[] { ReservationKey.Role(pay.Obligation.RoleId), Obligations.Key(pay.Obligation.SourceKey) };
+                var deliveryKeys = new[] { ReservationKey.Role(pay.Obligation.RoleId), Obligations.Key(pay.Obligation.SourceKey, pay.Obligation.RoleId) };
                 if (_loop.Owners is { } owners)
                     await owners.RunSessionAsync("timed battle onepiece delivery", deliveryKeys, recipient,
                         () => DeliverOneAsync(recipient, pay.Obligation));

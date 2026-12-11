@@ -829,7 +829,7 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
         var payout = JsonSerializer.Deserialize<Payout>(row.Payout)
             ?? throw new InvalidDataException("Invalid Mock Battle payout " + row.SourceKey);
         bool paid = false;
-        using (await CharacterService.Lock(s, [RoleObligations<CasualBattleObligationRow>.Key(row.SourceKey)]))
+        using (await CharacterService.Lock(s, [RoleObligations<CasualBattleObligationRow>.Key(row.SourceKey, row.RoleId)]))
         {
             if (s.Role?.Id != row.RoleId || s.Instances.TimedBattle == null || s.Progress == null)
                 throw new OperationCanceledException("Mock Battle recipient left the game.");
