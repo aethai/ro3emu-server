@@ -158,10 +158,13 @@ public sealed partial class GameLoop
                 // Also when the work threw after its commit, or leaked a scope: what it captured has happened.
                 notices.Detach();
                 try { await notices.FlushAsync(); }
-                catch (Exception e) { _log.LogWarning(e, "Committed world request notices failed for {Origin}", request.Origin); }
+                catch (Exception e) { LogWorldRequestNoticesFailed(_log, e, request.Origin); }
             }
         }));
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Committed world request notices failed for {Origin}")]
+    private static partial void LogWorldRequestNoticesFailed(ILogger logger, Exception error, string origin);
 
     public Task OnSessionAsync(GameSession session, Func<Task> work)
     {
