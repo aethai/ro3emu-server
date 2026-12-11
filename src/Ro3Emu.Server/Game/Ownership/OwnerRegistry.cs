@@ -420,8 +420,9 @@ public sealed partial class OwnerRegistry
     /// <summary>Declare the complete scope together with an old semaphore. Independent intents do not
     /// retain owner keys while queued at that gate. At wake-up, TryEnter either admits both in the same
     /// loop turn or releases the gate before waiting for an owner. The caller releases the gate.</summary>
-    /// <remarks><paramref name="moved"/>: checked each time the gate is taken, before any key is counted or reserved;
-    /// true refuses the caller with <see cref="SessionMovedException"/>.</remarks>
+    /// <remarks><paramref name="moved"/>: checked each time an admission of its own takes the gate (not when a held
+    /// scope is borrowed), before any key is counted or reserved; true refuses the caller with
+    /// <see cref="SessionMovedException"/>.</remarks>
     internal Task<LegacyOwnerScope> EnterWithGateAsync(string origin, SemaphoreSlim gate,
         ReservationKey[] keys, CancellationToken cancellation = default) => EnterWithGateAsync(origin, gate, keys, null, cancellation);
 

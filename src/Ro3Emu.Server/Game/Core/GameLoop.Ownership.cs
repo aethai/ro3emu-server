@@ -71,7 +71,9 @@ public sealed partial class GameLoop
                     await shards.RunAsync(shards.ShardOf(session), () => RunRuntimeIntentAsync(name, () => FollowingAsync(session, work)));
                     return;
                 }
+                // A session that kept moving: this run is dropped (the next period serves it on its loop).
                 catch (SessionMovedException) when (attempt < MaxFollows) { }
+                catch (SessionMovedException) { return; }
         });
     }
 

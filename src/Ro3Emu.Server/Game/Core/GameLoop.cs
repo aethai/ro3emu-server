@@ -436,10 +436,16 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     {
         var previous = SynchronizationContext.Current;
         var priorPermit = _currentPermit.Value;
+        var priorFollowed = FollowedSession.Value;
         SynchronizationContext.SetSynchronizationContext(permit.Context);
         _currentPermit.Value = permit;
+        FollowedSession.Value = null; // work started from following work does not follow (it has no retry around it)
         try { return FinishTracked(work, permit); }
-        finally { _currentPermit.Value = priorPermit; SynchronizationContext.SetSynchronizationContext(previous); }
+        finally
+        {
+            FollowedSession.Value = priorFollowed;
+            _currentPermit.Value = priorPermit; SynchronizationContext.SetSynchronizationContext(previous);
+        }
     }
 
     private async Task<T> FinishTracked<T>(Func<Task<T>> work, WorkPermit permit)
