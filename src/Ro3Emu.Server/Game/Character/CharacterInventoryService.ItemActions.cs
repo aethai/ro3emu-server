@@ -94,7 +94,7 @@ public sealed partial class CharacterInventoryService
     /// which may change while the use waits: re-admit until the admitted reservation still covers them. Inside an
     /// already admitted scope (31337 shortcut use) the role is borrowed and an action whose keys it lacks refuses.
     /// </summary>
-    private async Task<IDisposable?> EnterItemUseAsync(GameSession session, Func<GameSession, Ownership.ReservationKey[]>? keys)
+    private static async Task<IDisposable?> EnterItemUseAsync(GameSession session, Func<GameSession, Ownership.ReservationKey[]>? keys)
     {
         if (session.Owners is not { } owners) return null;
         var role = Ownership.ReservationKey.Role(session.Role!.Id);
