@@ -265,7 +265,8 @@ public sealed partial class AccountStore : IDisposable
     internal Action<string>? AfterWriterCommitForTest { set => Writer.AfterCommitForTest = value; }
     /// <summary>Converted owner families retain their full capability through receipt/apply.
     /// This does not enable async writes for legacy families.</summary>
-    internal async Task<T> WriteOwnedAsync<T>(DbPlan plan)
+    internal Task<T> WriteOwnedAsync<T>(DbPlan plan) => OnWorldWhenSharedAsync(plan, () => WriteOwnedCoreAsync<T>(plan));
+    private async Task<T> WriteOwnedCoreAsync<T>(DbPlan plan)
     {
         plan = Prepare(plan);
         if (_loop?.IsOnLoop == true && _loop.Owners is { } owners)
@@ -292,7 +293,9 @@ public sealed partial class AccountStore : IDisposable
     /// <summary>Family envelopes resolve their own retained receipt after an ambiguous writer ACK.</summary>
     internal Func<string, Task>? BeforeEconomyResolveForTest { get; set; }
     /// <summary>Resolve an escrow plan's retained typed result before owner Apply when the writer ACK is lost.</summary>
-    internal async Task<object?[]> WriteEscrowEconomyAsync(DbPlan plan, EscrowEconomyIntent intent, RoleItemPlan child)
+    internal Task<object?[]> WriteEscrowEconomyAsync(DbPlan plan, EscrowEconomyIntent intent, RoleItemPlan child) =>
+        OnWorldWhenSharedAsync(plan, () => WriteEscrowEconomyCoreAsync(plan, intent, child));
+    private async Task<object?[]> WriteEscrowEconomyCoreAsync(DbPlan plan, EscrowEconomyIntent intent, RoleItemPlan child)
     {
         plan = Prepare(plan);
         if (_loop?.IsOnLoop == true && _loop.Owners is { } owners)
@@ -336,7 +339,10 @@ public sealed partial class AccountStore : IDisposable
         catch { RequireOwnerRecovery(plan, intent.OperationId); throw; }
         return result;
     }
-    internal async Task<object?[]> WriteFamilyEconomyAsync(DbPlan plan, EconomyMutation mutation, int expectedIds,
+    internal Task<object?[]> WriteFamilyEconomyAsync(DbPlan plan, EconomyMutation mutation, int expectedIds,
+        int expectedChildren, FieldCheckpointItemPlan? checkpointRows = null) =>
+        OnWorldWhenSharedAsync(plan, () => WriteFamilyEconomyCoreAsync(plan, mutation, expectedIds, expectedChildren, checkpointRows));
+    private async Task<object?[]> WriteFamilyEconomyCoreAsync(DbPlan plan, EconomyMutation mutation, int expectedIds,
         int expectedChildren, FieldCheckpointItemPlan? checkpointRows = null)
     {
         plan = Prepare(plan);
@@ -517,6 +523,23 @@ public sealed partial class AccountStore : IDisposable
             plan.ExpectEntities([.. plan.EntityWrites.Distinct().Select(key => ReadSync<OwnerRevisionValue>(new OwnerRevisionReadPlan(key)))]);
         return cached;
     }
+    /// <summary>
+    /// Stage E1: a shared entity's revisions are the world loop's. An owned commit from a map loop (a player's bag
+    /// exchange that also pays a guild, an auction or a caravan) checks, writes and records on the world's loop, under
+    /// the keys its operation holds; the player's own publication afterwards stays on the caller's loop.
+    /// </summary>
+    private Task<T> OnWorldWhenSharedAsync<T>(DbPlan plan, Func<Task<T>> write)
+    {
+        if (_loop?.IsOnLoop != true || _loop.Shards is not { Enabled: true } shards || shards.Current == Game.LoopShards.World
+            || !WritesShared(plan)) return write();
+        return shards.RunOnWorldAsync(write);
+    }
+    private static bool WritesShared(DbPlan plan)
+    {
+        var owned = plan.RoleEntityWrites;
+        return plan.EntityDeltaWrites.Count != 0 || plan.EntityWrites.Any(key => !owned.Any(item => item.Key == key));
+    }
+
     private DbPlan Prepare(DbPlan plan)
     {
         plan.ResolveRoleWrites(this);
@@ -540,8 +563,7 @@ public sealed partial class AccountStore : IDisposable
             // Stage E1 accounting: a shared entity's write belongs to the world loop, a role's (and an entity of one
             // role's, DbPlan.RoleEntityWrites) to its session's loop.
             var owned = plan.RoleEntityWrites;
-            if (plan.EntityDeltaWrites.Count != 0 || plan.EntityWrites.Any(key => !owned.Any(item => item.Key == key)))
-                shards.TouchWorld("db-entity");
+            if (WritesShared(plan)) shards.TouchWorld("db-entity");
             foreach (long role in roles.Concat(owned.Select(item => item.Role)).Distinct())
                 shards.ReserveRole(role, "db-role");
         }

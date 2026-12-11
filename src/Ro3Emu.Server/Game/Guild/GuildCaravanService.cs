@@ -124,12 +124,82 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
             .Select(key => long.Parse(key.Id, System.Globalization.CultureInfo.InvariantCulture))
             .Select(id => owners.Cached(id)?.Detaching).FirstOrDefault(task => task != null);
 
-    private sealed class GuildGateScope(SemaphoreSlim gate, LegacyOwnerScope owner,
-        SemaphoreSlim? characterGate = null) : IDisposable
+    private sealed class GuildGateScope : IDisposable
     {
-        public OwnerContext Context => owner.Context;
-        public bool CharacterLocked => characterGate != null;
-        public void Dispose() { characterGate?.Release(); gate.Release(); owner.Dispose(); }
+        private readonly SemaphoreSlim _gate;
+        private readonly LegacyOwnerScope _owner;
+        private readonly SemaphoreSlim? _characterGate;
+        private readonly WorldNoticeCapture? _notices;
+        public GuildGateScope(SemaphoreSlim gate, LegacyOwnerScope owner, SemaphoreSlim? characterGate = null)
+        {
+            (_gate, _owner, _characterGate) = (gate, owner, characterGate);
+            _notices = WorldNoticeCapture.Begin(owner.Context);
+        }
+        public OwnerContext Context => _owner.Context;
+        public bool CharacterLocked => _characterGate != null;
+        public void Dispose()
+        {
+            try { _notices?.Dispose(); }
+            finally { _characterGate?.Release(); _gate.Release(); _owner.Dispose(); }
+        }
+    }
+
+    /// <summary>A caravan sub-scope (a notice, a task refresh): its sends join the request's like a gate scope's.</summary>
+    private sealed class CapturedScope(LegacyOwnerScope owner) : IDisposable
+    {
+        private readonly WorldNoticeCapture? _notices = WorldNoticeCapture.Begin(owner.Context);
+        public void Dispose()
+        {
+            try { _notices?.Dispose(); }
+            finally { owner.Dispose(); }
+        }
+    }
+
+    private async Task<CapturedScope?> EnterAsync(string origin, params ReservationKey[] keys) =>
+        _loop.Owners is { } owners ? new CapturedScope(await owners.EnterAsync(origin, keys)) : null;
+
+    private static readonly AsyncLocal<OwnerNotices?> WorldNotices = new();
+
+    /// <summary>On the world's loop a scope's sends and member syncs wait for the request's end and go out on each
+    /// session's loop, in the order they were made (<see cref="OnWorldAsync"/>).</summary>
+    private sealed class WorldNoticeCapture : IDisposable
+    {
+        private readonly OwnerNotices _notices;
+        private readonly OwnerNotices _request;
+        private WorldNoticeCapture(OwnerContext context, OwnerNotices request) => (_notices, _request) = (new(context), request);
+        public static WorldNoticeCapture? Begin(OwnerContext context) =>
+            WorldNotices.Value is { } request && context.Notices == null ? new(context, request) : null;
+        public void Dispose()
+        {
+            try { _notices.Dispose(); }
+            finally { _notices.MoveTo(_request); }
+        }
+    }
+
+    /// <summary>
+    /// A caravan is its guild's (stage E1.5, Q167): a member's request runs on the world's loop, which reserves the
+    /// guild, its members' roles and the caravan rows there. Its sends, under the guild's keys or after them, are held
+    /// in order and go out on each session's loop once the request is done. Under an inherited scope (the role select's
+    /// login) it runs in place.
+    /// </summary>
+    internal Task OnWorldAsync(Func<Task> work)
+    {
+        if (_loop.Owners is not { } owners || owners.Current is not { RuntimeOnly: true, Notices: null } request
+            || _loop.Shards is not { } shards) return work();
+        return _loop.OnWorldAsync(() => shards.RunWorldFamilyAsync(async () =>
+        {
+            var notices = new OwnerNotices(request);
+            WorldNotices.Value = notices;
+            try { await work(); }
+            finally
+            {
+                // Nothing the delivery sets off joins this batch.
+                WorldNotices.Value = null;
+                try { notices.Dispose(); }
+                // Also when the request threw after its commit: what it captured has happened.
+                finally { await notices.FlushAsync(); }
+            }
+        }));
     }
 
     // The member set can change while an intent waits. Admit the guild gate and all role/entity
@@ -480,7 +550,8 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
             await _roles.CommitAsync(transaction, "guild-caravan/projection");
         }
         s.Guild = next;
-        await CharacterService.SyncAsync(s, GuildService.GuildSync, next);
+        // The member's sync versions are its loop's: from the world's loop it goes out with the request's notices.
+        await _guildService.OnMemberAsync(s, () => CharacterService.SyncAsync(s, GuildService.GuildSync, next));
     }
 
     private async Task ShowCoreAsync(GameSession s, State state, int result = 0)
@@ -512,12 +583,12 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
         }
     }
 
-    private async Task RefreshDepartureTasksAsync(GameSession s)
+    // The member's tasks are its loop's (from the world's loop the refresh runs there; its sends join the request's).
+    private Task RefreshDepartureTasksAsync(GameSession s) => _loop.OnSessionAsync(s, async () =>
     {
-        using var scope = _loop.Owners is { } owners
-            ? await owners.EnterAsync("guild-caravan/depart-task-refresh", ReservationKey.Role(s.Role!.Id)) : null;
+        using var scope = await EnterAsync("guild-caravan/depart-task-refresh", ReservationKey.Role(s.Role!.Id));
         await _tasks.RefreshAsync(s);
-    }
+    });
 
     public async Task LoginAsync(GameSession s)
     {
@@ -908,8 +979,7 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
             if (committedOwn != null && committedTarget != null)
             {
                 // Notifications may persist role guild-info, so use a new short realm scope.
-                using (var noticeScope = _loop.Owners is { } noticeOwners
-                    ? await noticeOwners.EnterAsync("guild-caravan/help-notice", [Ownership.ReservationKey.Realm]) : null)
+                using (var noticeScope = await EnterAsync("guild-caravan/help-notice", Ownership.ReservationKey.Realm))
                 {
                     if (refreshResources) await _guildService.RefreshCaravanResourcesAsync(guild.Id);
                     if (ReferenceEquals(s.Role, helperRole) && ReferenceEquals(s.Attachment, helperAttachment)
@@ -1010,9 +1080,7 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
                 || online.Owner?.LifecycleEpoch != recipientEpoch
                 || !_sessions.All().Any(x => ReferenceEquals(x, online))
                 || Guild(online)?.Id != guildId) return;
-            using var noticeScope = _loop.Owners is { } recipientOwners
-                ? await recipientOwners.EnterAsync("guild-caravan/recipient-notice",
-                    [Ownership.ReservationKey.Role(recipientId)]) : null;
+            using var noticeScope = await EnterAsync("guild-caravan/recipient-notice", Ownership.ReservationKey.Role(recipientId));
             if (ReferenceEquals(online.Role, recipientRole)
                 && ReferenceEquals(online.Attachment, recipientAttachment)
                 && ReferenceEquals(online.Owner, recipientOwner)
@@ -1061,25 +1129,29 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
                         if (group == 0) resp.Result = ErrorCodes.Unknown;
                         else
                         {
-                            GetRewardNotify? reward;
-                            using (var taskGate = await TaskService.LockTasksAsync(s))
+                            GetRewardNotify? reward = null;
+                            // The member's task gate and staged tasks are its loop's; the guild's keys stay held.
+                            await _loop.OnSessionAsync(s, async () =>
                             {
-                                var staged = _tasks.StageCaravanDeparture(s);
-                                reward = await ExchangeAwardAsync(s, state, group, guild.Id, [], next =>
+                                using (var taskGate = await TaskService.LockTasksAsync(s))
                                 {
-                                    next.CurRound++;
-                                    // (inferred) IsAwardGot marks exhaustion of all daily departures,
-                                    // while the active order can still depart with five through eight loaded slots.
-                                    next.IsAwardGot = next.CurRound >= (Data.Config.GuildSettings.Of(_data).GuildTransportRoundNum ?? 5);
-                                    next.Skus.Clear();
-                                }, tx =>
-                                {
-                                    tx.Add(new CaravanVersionPlan(guild.Id, state.Day));
-                                    if (staged != null) tx.RoleBlob(s.Role!.Id, "tasks", staged.ToByteArray());
-                                }, stateLockHeld: operation.CharacterLocked,
-                                    sourceKey: $"guild-caravan:depart:{s.Role!.Id}:{state.Day}:{state.CurRound}");
-                                if (reward != null && staged != null) s.Tasks = staged;
-                            }
+                                    var staged = _tasks.StageCaravanDeparture(s);
+                                    reward = await ExchangeAwardAsync(s, state, group, guild.Id, [], next =>
+                                    {
+                                        next.CurRound++;
+                                        // (inferred) IsAwardGot marks exhaustion of all daily departures,
+                                        // while the active order can still depart with five through eight loaded slots.
+                                        next.IsAwardGot = next.CurRound >= (Data.Config.GuildSettings.Of(_data).GuildTransportRoundNum ?? 5);
+                                        next.Skus.Clear();
+                                    }, tx =>
+                                    {
+                                        tx.Add(new CaravanVersionPlan(guild.Id, state.Day));
+                                        if (staged != null) tx.RoleBlob(s.Role!.Id, "tasks", staged.ToByteArray());
+                                    }, stateLockHeld: operation.CharacterLocked,
+                                        sourceKey: $"guild-caravan:depart:{s.Role!.Id}:{state.Day}:{state.CurRound}");
+                                    if (reward != null && staged != null) s.Tasks = staged;
+                                }
+                            });
                             if (reward == null) resp.Result = ErrorCodes.Unknown;
                             else
                             {

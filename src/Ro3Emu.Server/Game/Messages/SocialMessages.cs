@@ -157,13 +157,18 @@ public sealed class SocialMessages(
 
     private void MapCaravanEmblemsAndChat(MessageRoutes routes)
     {
-        routes.Map(GuildCaravanService.Show, "caravan", RouteAdmission.Economic, caravan.ShowAsync);
-        routes.Map<GuildCatShopItemSubmitReq>(GuildCaravanService.Submit, "caravan", RouteAdmission.Economic, caravan.SubmitAsync);
-        routes.Map<GuildCatShopItemWantHelpReq>(GuildCaravanService.WantHelp, "caravan", RouteAdmission.Economic, caravan.WantHelpAsync);
-        routes.Map<GuildCatShopItemHelpOtherReq>(GuildCaravanService.HelpOther, "caravan", RouteAdmission.Economic, caravan.HelpOtherAsync);
-        routes.Map(GuildCaravanService.HelpList, "caravan", RouteAdmission.Economic, caravan.HelpListAsync);
-        routes.Map(GuildCaravanService.Depart, "caravan", RouteAdmission.Economic, caravan.DepartAsync);
-        routes.Map<GuildCatShopRefreshReq>(GuildCaravanService.Refresh, "caravan", RouteAdmission.Economic, caravan.RefreshAsync);
+        // A caravan is its guild's: each request runs on the world's loop (GuildCaravanService.OnWorldAsync).
+        routes.Map(GuildCaravanService.Show, "caravan", RouteAdmission.Economic, s => caravan.OnWorldAsync(() => caravan.ShowAsync(s)));
+        routes.Map<GuildCatShopItemSubmitReq>(GuildCaravanService.Submit, "caravan", RouteAdmission.Economic,
+            (s, req) => caravan.OnWorldAsync(() => caravan.SubmitAsync(s, req)));
+        routes.Map<GuildCatShopItemWantHelpReq>(GuildCaravanService.WantHelp, "caravan", RouteAdmission.Economic,
+            (s, req) => caravan.OnWorldAsync(() => caravan.WantHelpAsync(s, req)));
+        routes.Map<GuildCatShopItemHelpOtherReq>(GuildCaravanService.HelpOther, "caravan", RouteAdmission.Economic,
+            (s, req) => caravan.OnWorldAsync(() => caravan.HelpOtherAsync(s, req)));
+        routes.Map(GuildCaravanService.HelpList, "caravan", RouteAdmission.Economic, s => caravan.OnWorldAsync(() => caravan.HelpListAsync(s)));
+        routes.Map(GuildCaravanService.Depart, "caravan", RouteAdmission.Economic, s => caravan.OnWorldAsync(() => caravan.DepartAsync(s)));
+        routes.Map<GuildCatShopRefreshReq>(GuildCaravanService.Refresh, "caravan", RouteAdmission.Economic,
+            (s, req) => caravan.OnWorldAsync(() => caravan.RefreshAsync(s, req)));
         routes.Map<SetUpEmblemReq>(EmblemService.SetUp, "emblems", RouteAdmission.Role, emblems.SetUpAsync);
         routes.Map<SetDownEmblemReq>(EmblemService.SetDown, "emblems", RouteAdmission.Role, emblems.SetDownAsync);
         routes.Map<UpgradeEmblemReq>(EmblemService.Upgrade, "emblems", RouteAdmission.Role, emblems.UpgradeAsync);
