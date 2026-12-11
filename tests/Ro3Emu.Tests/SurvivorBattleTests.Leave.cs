@@ -34,6 +34,38 @@ public sealed partial class SurvivorBattleTests
     }
 
     /// <summary>
+    /// The end of a match runs on the room's map loop like the match's other work (Q167 item 6), and what it does to a
+    /// player that already left the room (its battle slot, faction, stats) runs on that player's new loop (stage E1.4).
+    /// The settlement's obligation rows are counted as the world's until their ownership is settled (next step).
+    /// </summary>
+    [ClientDataFact]
+    public async Task TheMatchEndRunsOnTheRoomsMapLoop()
+    {
+        await HostAsync(2, 1, mapLoops: 2);
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        var players = new[] { alice, bob };
+        var battle = await BattleAsync(players, await StartAsync(players));
+        await PastFreeReviveAsync(players, battle);
+        var shards = Service<LoopShards>();
+        await OnLoop(() => { shards.Reset(); return Task.CompletedTask; });
+
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Battles.SettlementCompletedForTest = () => settled.TrySetResult();
+        await bob.SendGameAsync(TimedBattleService.ForceDead, new ChickenPlayerForceDeadReq());
+        Assert.Equal(0, (await Next(bob, TimedBattleService.ForceDead, ChickenPlayerForceDeadResp.Parser)).Result);
+        await settled.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        await OnLoop(() => Task.CompletedTask);
+
+        string snapshot = "";
+        await OnLoop(() => { snapshot = System.Text.Json.JsonSerializer.Serialize(shards.Snapshot(top: 1000)); return Task.CompletedTask; });
+        var origins = System.Text.Json.JsonDocument.Parse(snapshot).RootElement.GetProperty("byOrigin").EnumerateObject()
+            .Where(o => o.Name is not ("reserve-world M->W runtime/PostEndCheck" or "db-entity M->W timed battle recipient"
+                or "db-entity M->W timed battle settlement")).Select(o => $"{o.Name}={o.Value}").ToList();
+        Assert.Empty(origins);
+    }
+
+    /// <summary>
     /// 30012 to the main city is allowed from any map (SceneService.TravelAllowed), so a player can leave a running
     /// match with it. Leaving runs the match's own leave, which reserves the match and every participant: the
     /// teleport must take those keys instead of failing inside the sender's role scope and dropping the player.

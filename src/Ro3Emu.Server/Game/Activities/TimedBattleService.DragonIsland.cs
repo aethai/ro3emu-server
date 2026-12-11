@@ -159,7 +159,7 @@ public sealed partial class TimedBattleService
         run.BossDamage[s] = before + damage;
         long steps = (before + damage) / step - before / step;
         DragonScore(match, s, ScoreBossDamage, steps);
-        if (scored || steps > 0) _loop.PostRuntime(() => BroadcastDragonAsync(match)); // only when a score changed
+        if (scored || steps > 0) _loop.PostRuntime(SceneOf(match), () => BroadcastDragonAsync(match), nameof(BroadcastDragonAsync)); // only when a score changed
     }
 
     private async Task DragonBossKilledAsync(GameSession s, MonsterUnit monster)

@@ -316,10 +316,12 @@ public sealed partial class TimedBattleService
             try
             {
                 var keys = new[] { ReservationKey.Role(item.Obligation.RoleId), Obligations.Key(item.Obligation.SourceKey) };
+                // On the recipient's loop, taken again once admitted: one that gave up may still be leaving the room for
+                // another map while the delivery waits for its role (stage E1.4).
                 if (_loop.Owners is { } owners)
-                    await owners.RunSessionAsync("timed battle recipient", keys, item.Player,
-                        () => DeliverOneAsync(item.Player, item.Obligation));
-                else await DeliverOneAsync(item.Player, item.Obligation);
+                    await _loop.OnSessionAsync(item.Player, () => owners.RunSessionAsync("timed battle recipient", keys, item.Player,
+                        () => _loop.OnSessionAsync(item.Player, () => DeliverOneAsync(item.Player, item.Obligation))));
+                else await _loop.OnSessionAsync(item.Player, () => DeliverOneAsync(item.Player, item.Obligation));
             }
             catch (OperationCanceledException) { throw; /* Login delivers the frozen obligation. */ }
             catch (Exception error) { _log.LogError(error, "Timed battle delivery deferred for role {Role}", item.Obligation.RoleId); }
@@ -336,8 +338,13 @@ public sealed partial class TimedBattleService
             { _log.LogWarning(error, "Timed battle room leave failed for role {Role}", match.Participants[player].Id); }
             finally
             {
-                player.Instances.EventFaction = 0;
-                _active.Remove(player);
+                // The player left the room: its session is its new map's (stage E1.4).
+                await _loop.OnSessionAsync(player, () =>
+                {
+                    player.Instances.EventFaction = 0;
+                    _active.Remove(player);
+                    return Task.CompletedTask;
+                });
                 // A player in a handover may refuse the stat refresh; that must not keep the match open.
                 if (match.Chicken != null)
                     try { await ChickenDetachAsync(match, player); }

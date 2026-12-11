@@ -323,11 +323,12 @@ public sealed partial class ChickenBattleService
 
     // ---- end ----
 
-    private void PostEndCheck(Match match) => _loop.PostRuntime(async () =>
+    /// <summary>On the room's map loop, like the match's other work (Q167 item 6).</summary>
+    private void PostEndCheck(Match match) => _loop.PostRuntime(TimedBattleService.SceneOf(match), async () =>
     {
         if (!match.Settled && match.Chicken is { Stage: StageStartGame } && RemainingFactions(match).Count <= 1)
             await SettleMatchAsync(match);
-    });
+    }, nameof(PostEndCheck));
 
     /// <summary>
     /// Team ranks: standing teams first (more members standing, then kills, then damage; (inferred) tie-break), then the
@@ -349,20 +350,31 @@ public sealed partial class ChickenBattleService
         return order.Select((faction, index) => (faction, index + 1)).ToDictionary(x => x.faction, x => x.Item2);
     }
 
-    /// <summary>Clears the match state off a participant when it leaves the room (settlement, abort, give up).</summary>
+    /// <summary>Clears the match state off a participant when it leaves the room (settlement, abort, give up). The match's
+    /// part runs on the room's loop, the player's own on its loop: a player that already left the room is another map's
+    /// (stage E1.4).</summary>
     internal async Task ChickenDetachAsync(Match match, GameSession player)
     {
-        player.Synced.Remove(RoundSync);
-        ClearChickenCustom(player);
-        await ReappearAsync(player);
-        await ClearAdventureAsync(player);
-        if (match.Chicken is { } run && run.Channels.Count > 0) await InterruptChannelsAsync(match, run, c => c.Reviver == player);
-        if (player.Role != null && player.Progress != null)
+        try
         {
-            player.CurrentHp = null; player.CurrentSp = null;
-            _character.Refresh(player);
+            if (match.Chicken is { } run && run.Channels.Count > 0) await InterruptChannelsAsync(match, run, c => c.Reviver == player);
         }
+        finally { await DetachPlayerAsync(player); }
     }
+
+    private Task DetachPlayerAsync(GameSession player) =>
+        _loop.OnSessionAsync(player, async () =>
+        {
+            player.Synced.Remove(RoundSync);
+            ClearChickenCustom(player);
+            await ReappearAsync(player);
+            await ClearAdventureAsync(player);
+            if (player.Role != null && player.Progress != null)
+            {
+                player.CurrentHp = null; player.CurrentSp = null;
+                _character.Refresh(player);
+            }
+        });
 
     /// <summary>32700 on a chest: the pickup panel is client-hosted (ActionConfig OpenPickUpPanel), so only acknowledge.</summary>
     internal async Task<bool> TryChestInteractAsync(GameSession session, NpcInteractionReq req)
