@@ -185,7 +185,7 @@ public sealed class LoopShards
     {
         if (!Enabled) return;
         int owner = RoleShard(roleId);
-        if (owner != World && Current == World && _family.Value)
+        if (owner != World && Current == World && (_family.Value || _commitFrom.Value == owner))
         {
             Interlocked.Increment(ref _touches);
             Interlocked.Increment(ref _remote);
@@ -201,6 +201,20 @@ public sealed class LoopShards
         _family.Value = true;
         await work();
     }
+
+    /// <summary>A shared entity's write from a map loop (stage E1): its check, write and record run on the world's loop;
+    /// the caller resumes on its own loop. Only the roles of the caller's loop are its remote work there: a role of
+    /// another map loop still counts. Counted apart (worldCommits): the hop still holds the map loop's keys (E2).</summary>
+    public async Task<T> RunOnWorldAsync<T>(Func<Task<T>> work)
+    {
+        Interlocked.Increment(ref _worldCommits);
+        _commitFrom.Value = Current;
+        _current.Value = World;
+        return await work();
+    }
+
+    private readonly AsyncLocal<int?> _commitFrom = new();
+    private long _worldCommits;
 
     private readonly AsyncLocal<bool> _family = new();
 
@@ -282,7 +296,7 @@ public sealed class LoopShards
             {
                 enabled = Enabled, mapLoops = MapLoops, touches = Interlocked.Read(ref _touches),
                 violations = Interlocked.Read(ref _violations), underRealm = Interlocked.Read(ref _underRealm),
-                remote = Interlocked.Read(ref _remote),
+                remote = Interlocked.Read(ref _remote), worldCommits = Interlocked.Read(ref _worldCommits),
                 mapsPerShard = _mapsPerShard.Skip(1).ToArray(), sampleEvery = StackSampleEvery,
                 byOrigin = _byOrigin.OrderByDescending(x => x.Value).Take(top).ToDictionary(x => x.Key, x => x.Value),
                 bySite = _bySite.OrderByDescending(x => x.Value).Take(top).ToDictionary(x => x.Key, x => x.Value),
@@ -296,6 +310,7 @@ public sealed class LoopShards
             Interlocked.Exchange(ref _touches, 0);
             Interlocked.Exchange(ref _violations, 0);
             Interlocked.Exchange(ref _underRealm, 0);
+            Interlocked.Exchange(ref _worldCommits, 0);
             Interlocked.Exchange(ref _remote, 0);
             _byOrigin.Clear();
             _bySite.Clear();

@@ -29,6 +29,14 @@ internal sealed class OwnerNotices : IDisposable
         _context.Registry.AssertCurrent(_context);
         if (ReferenceEquals(_context.Notices, this)) _context.Notices = null;
     }
+    /// <summary>Hands this released batch to <paramref name="target"/>, after what it already holds: a nested scope's
+    /// notices go out with its request's, in the order they were made.</summary>
+    internal void MoveTo(OwnerNotices target)
+    {
+        if (ReferenceEquals(_context.Notices, this)) throw new InvalidOperationException("Release notice capture before transport.");
+        target._notices.AddRange(_notices);
+        _notices.Clear();
+    }
     internal async Task FlushAsync(Func<Func<Task>, Task>? dispatch = null)
     {
         if (ReferenceEquals(_context.Notices, this)) throw new InvalidOperationException("Release notice capture before transport.");

@@ -1094,6 +1094,81 @@ public sealed class LoopShardsTests
     }
 
     [ClientDataFact]
+    public async Task AGuildCaravanAcrossTwoMapLoopsIsRunOnTheWorldsLoop()
+    {
+        await using var server = await TestServer.StartClientAsync(o => { o.Loops.MapLoops = 2; o.SeasonStart = "2026-10-05"; o.PlayBook = 101; });
+        var shards = server.Service<LoopShards>();
+        var scenes = server.Service<SceneService>();
+        var data = server.Service<Ro3Emu.Server.Data.GameData>();
+        await using var alice = await server.InWorldAsync("Alice");
+        await using var bob = await server.InWorldAsync("Bob");
+        await server.GmAsync("alice", "!lvl 40");
+        await server.GmAsync("bob", "!lvl 40");
+        var (a, b) = (server.Session(alice), server.Session(bob));
+        long away = await server.OnLoopAsync(() => Task.FromResult(OtherLoopsMap(shards, a.SceneEntry)));
+        await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(b), async () => Assert.True(await scenes.EnterSceneAsync(b, away))));
+        await TestServer.NextAsync(bob, MsgId.SwitchSceneLine, Romsg.SwitchSceneLineResp.Parser, r => r.SceneEntry == away);
+        await bob.SendGameAsync(MsgId.SceneLoaded, new Romsg.SceneLoadedReq { SceneId = away });
+        await server.UntilAsync(() => !b.SceneLoading, "Bob in the town");
+        await alice.SendGameAsync(GuildService.Create, new Romsg.GuildCreateReq
+        {
+            Name = "Wagons", Icon = new Romsg.GuildHeadIcon { BackgroundType = 100101, IconType = 200101 },
+        });
+        Assert.Equal(0, (await TestServer.NextAsync(alice, GuildService.Create, Romsg.GuildCreateResp.Parser)).Result);
+        long guild = (await TestServer.NextAsync(alice, GuildService.Full, Romsg.GuildFullInfoNtf.Parser, x => x.Guid > 0)).Guid;
+        await alice.SendGameAsync(GuildService.Invite, new Romsg.GuildInviteReq { TarPlayerID = { b.Role!.Id } });
+        var invite = await TestServer.NextAsync(bob, GuildService.InviteNtf, Romsg.GuildInviteNtf.Parser);
+        await bob.SendGameAsync(GuildService.InviteAck, new Romsg.GuildInviteAckReq { GuildID = guild, Token = invite.Token, Accept = true });
+        Assert.Equal(0, (await TestServer.NextAsync(bob, GuildService.InviteAck, Romsg.GuildInviteAckResp.Parser)).Result);
+        await server.UntilAsync(() => b.Guild?.GuildId == guild, "Bob's guild view");
+        await alice.SendGameAsync(GuildCaravanService.Show, new Romsg.GuildCatShopShowReq());
+        var show = await TestServer.NextAsync(alice, GuildCaravanService.Show, Romsg.GuildCatShopShowResp.Parser);
+        Assert.Equal(0, show.Result);
+        (int Entry, int Count) Cargo(Romsg.DBGuildCatShopSku sku)
+        {
+            var row = data.Row("GuildTransportConfig", sku.CfgId)!.Value;
+            return ((int)Ro3Emu.Server.Data.GameData.Int(row, "_iItem"), (int)Ro3Emu.Server.Data.GameData.Int(row, "_iNum"));
+        }
+        var (own, help) = (show.SkuData[0], show.SkuData[1]);
+        // Four orders loaded before the count starts: asking for help needs a nearly loaded caravan.
+        foreach (var sku in show.SkuData.Skip(2).Take(4).Prepend(own))
+            await server.GmAsync("alice", $"!item {Cargo(sku).Entry} {Cargo(sku).Count}");
+        await server.GmAsync("bob", $"!item {Cargo(help).Entry} {Cargo(help).Count}");
+        foreach (var sku in show.SkuData.Skip(2).Take(4))
+        {
+            await alice.SendGameAsync(GuildCaravanService.Submit, new Romsg.GuildCatShopItemSubmitReq { SkuIndex = sku.Index, DayVersion = show.DayVersion });
+            Assert.Equal(0, (await TestServer.NextAsync(alice, GuildCaravanService.Submit, Romsg.GuildCatShopItemSubmitResp.Parser)).Result);
+        }
+        await server.OnLoopAsync(() => Task.CompletedTask);
+        await server.OnLoopAsync(() => shards.Reset());
+
+        // A caravan across two map loops: Alice loads an order and asks for help, Bob on the other loop delivers it
+        // (E1.5, Q167). The guild's rows, both bags and both roles are the world's work; the replies reach each on its loop.
+        await alice.SendGameAsync(GuildCaravanService.Submit, new Romsg.GuildCatShopItemSubmitReq { SkuIndex = own.Index, DayVersion = show.DayVersion });
+        Assert.Equal(0, (await TestServer.NextAsync(alice, GuildCaravanService.Submit, Romsg.GuildCatShopItemSubmitResp.Parser)).Result);
+        await alice.SendGameAsync(GuildCaravanService.WantHelp, new Romsg.GuildCatShopItemWantHelpReq { SkuIndex = help.Index, DayVersion = show.DayVersion });
+        Assert.Equal(0, (await TestServer.NextAsync(alice, GuildCaravanService.WantHelp, Romsg.GuildCatShopItemWantHelpResp.Parser)).Result);
+        await bob.SendGameAsync(GuildCaravanService.HelpList, new Romsg.GuildCatShopItemHelpListReq());
+        var list = await TestServer.NextAsync(bob, GuildCaravanService.HelpList, Romsg.GuildCatShopItemHelpListResp.Parser);
+        await bob.SendGameAsync(GuildCaravanService.HelpOther, new Romsg.GuildCatShopItemHelpOtherReq
+        { PlayerID = a.Role!.Id, SkuIndex = help.Index, DayVersion = list.DayVersion });
+        Assert.Equal(0, (await TestServer.NextAsync(bob, GuildCaravanService.HelpOther, Romsg.GuildCatShopItemHelpOtherResp.Parser)).Result);
+        await TestServer.NextAsync(alice, GuildCaravanService.HelpNotify, Romsg.GuildCatShopHelpNotify.Parser);
+        // Alice's loaded caravan departs, her tasks refresh and the next order shows.
+        await alice.SendGameAsync(GuildCaravanService.Depart, new Romsg.GuildCatShopDepartReq());
+        Assert.Equal(0, (await TestServer.NextAsync(alice, GuildCaravanService.Depart, Romsg.GuildCatShopDepartResp.Parser)).Result);
+        await alice.SendGameAsync(GuildCaravanService.Show, new Romsg.GuildCatShopShowReq());
+        Assert.Equal(0, (await TestServer.NextAsync(alice, GuildCaravanService.Show, Romsg.GuildCatShopShowResp.Parser,
+            x => x.DayVersion > show.DayVersion)).Result);
+        await server.OnLoopAsync(() => Task.CompletedTask);
+
+        var snapshot = JsonSerializer.SerializeToElement(shards.Snapshot(top: 1000));
+        Assert.True(snapshot.GetProperty("remote").GetInt64() > 0);
+        Assert.Equal(0, snapshot.GetProperty("underRealm").GetInt64()); // no send hidden under the help notice's Realm
+        Assert.Empty(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"));
+    }
+
+    [ClientDataFact]
     public async Task AMarketPurchaseAcrossTwoMapLoopsIsRunOnTheWorldsLoop()
     {
         await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
