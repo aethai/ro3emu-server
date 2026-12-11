@@ -321,7 +321,7 @@ public sealed partial class TimedBattleService
                 if (_loop.Owners is { } owners)
                     await _loop.OnSessionAsync(item.Player, () => owners.RunSessionAsync("timed battle recipient", keys, item.Player,
                         () => _loop.OnSessionAsync(item.Player, () => DeliverOneAsync(item.Player, item.Obligation))));
-                else await DeliverOneAsync(item.Player, item.Obligation);
+                else await _loop.OnSessionAsync(item.Player, () => DeliverOneAsync(item.Player, item.Obligation));
             }
             catch (OperationCanceledException) { throw; /* Login delivers the frozen obligation. */ }
             catch (Exception error) { _log.LogError(error, "Timed battle delivery deferred for role {Role}", item.Obligation.RoleId); }

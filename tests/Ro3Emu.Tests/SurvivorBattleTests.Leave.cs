@@ -60,8 +60,8 @@ public sealed partial class SurvivorBattleTests
         string snapshot = "";
         await OnLoop(() => { snapshot = System.Text.Json.JsonSerializer.Serialize(shards.Snapshot(top: 1000)); return Task.CompletedTask; });
         var origins = System.Text.Json.JsonDocument.Parse(snapshot).RootElement.GetProperty("byOrigin").EnumerateObject()
-            .Select(o => $"{o.Name}={o.Value}").Where(o => !o.StartsWith("reserve-world", StringComparison.Ordinal)
-                && !o.StartsWith("db-entity", StringComparison.Ordinal)).ToList();
+            .Where(o => o.Name is not ("reserve-world M->W runtime/PostEndCheck" or "db-entity M->W timed battle recipient"
+                or "db-entity M->W timed battle settlement")).Select(o => $"{o.Name}={o.Value}").ToList();
         Assert.Empty(origins);
     }
 
