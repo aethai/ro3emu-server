@@ -89,7 +89,9 @@ public sealed partial class GuildService(GameData data, GuildStore store, RoleSt
     public Task EliteSaveAsync(GameSession s, QuickJoinEliteGroupReq req) => Wartime.EliteSaveAsync(s, req);
     internal Task<int> FillLeagueElitesAsync(long guildId, Func<GuildStore.Member, bool> eligible) => Wartime.FillLeagueElitesAsync(guildId, eligible);
     public Task EliteTeamAsync(GameSession s) => Wartime.EliteTeamAsync(s);
-    public Task MarketAsync(GameSession s, uint id, ReadOnlyMemory<byte> body) => Wartime.MarketAsync(s, id, body);
+    /// <summary>The guild market is the world's (stage E1.5): each command is its request on the world's loop.</summary>
+    public Task MarketAsync(GameSession s, uint id, ReadOnlyMemory<byte> body) =>
+        loop.OnWorldRequestAsync(() => Wartime.MarketAsync(s, id, body));
     public Task ConveneAsync(GameSession s) => Wartime.ConveneAsync(s);
     public Task ConfirmConveneAsync(GameSession s, ConfirmConveneReq req) => Wartime.ConfirmConveneAsync(s, req);
     internal Task MachineGoneAsync(long role, long machine) => Wartime.MachineGoneAsync(role, machine);

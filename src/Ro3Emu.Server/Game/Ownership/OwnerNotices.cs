@@ -54,6 +54,17 @@ internal sealed class OwnerNotices : IDisposable
         _notices.Clear();
         _movedTo = target;
     }
+    /// <summary>
+    /// Sends what an open request batch holds so far and keeps capturing: committed notices of a request that is about
+    /// to wait for other operations, which must not be overtaken by a newer notice of theirs.
+    /// </summary>
+    internal Task FlushSoFarAsync(Func<Func<Task>, Task>? dispatch = null)
+    {
+        var pending = _notices.ToArray();
+        _notices.Clear();
+        return Task.WhenAll([.. pending.Select(notice => dispatch == null ? notice() : dispatch(notice))]);
+    }
+
     private bool _flushing;
     private OwnerNotices? _movedTo;
     internal async Task FlushAsync(Func<Func<Task>, Task>? dispatch = null)

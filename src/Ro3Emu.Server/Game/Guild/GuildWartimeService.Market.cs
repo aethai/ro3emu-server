@@ -116,7 +116,10 @@ public sealed partial class GuildWartimeService
                 }
             }
             finally { if (ownNotices) notices.Dispose(); scope.Dispose(); }
+            // Under a world request what this pass committed goes out now, as its own batch would: an expiry's refund
+            // must not wait in the request's batch while the next pass waits for keys another operation holds.
             if (ownNotices) await notices.FlushAsync(SendMarketNoticeAsync);
+            else await loop.FlushRequestNoticesAsync(SendMarketNoticeAsync);
             if (restage) continue;
             if (reply != null && Attached()) await reply();
             return;

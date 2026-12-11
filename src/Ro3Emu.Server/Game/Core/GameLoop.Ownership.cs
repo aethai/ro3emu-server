@@ -164,6 +164,13 @@ public sealed partial class GameLoop
     }
 
     /// <summary>
+    /// Sends the notices a world request captured so far (each on its session's loop), as its own flush would: for a
+    /// request that commits, then waits for other operations before it goes on. Outside a request it does nothing.
+    /// </summary>
+    internal Task FlushRequestNoticesAsync(Func<Func<Task>, Task>? dispatch = null) =>
+        Owners?.Current is { Notices: { CaptureNested: true } batch } ? batch.FlushSoFarAsync(dispatch) : Task.CompletedTask;
+
+    /// <summary>
     /// Sends on the session's loop now, past a world request's batch: a notice whose increment was captured against
     /// the session's synced view (an economic items notice) must leave before anything its loop computes after it.
     /// </summary>

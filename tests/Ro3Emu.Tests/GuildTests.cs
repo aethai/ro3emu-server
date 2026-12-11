@@ -21,6 +21,8 @@ public sealed partial class GuildTests : IAsyncLifetime
     private WebApplication _app = null!;
     private string _http = "";
 
+    private int _mapLoops;
+
     public async Task InitializeAsync()
     {
         var (web, micro, gate) = TestPorts.FreePorts();
@@ -32,6 +34,7 @@ public sealed partial class GuildTests : IAsyncLifetime
             o.MicroGatePort = micro;
             o.GameGatePort = gate;
             o.GuildBlockedWords = ["ban"];
+            o.Loops.MapLoops = _mapLoops;
         }, _clock);
         await _app.StartAsync();
         _http = $"http://127.0.0.1:{web}";

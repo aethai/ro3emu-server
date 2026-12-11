@@ -24,6 +24,50 @@ public sealed partial class GuildTests
         public void Advance(TimeSpan by) => Interlocked.Add(ref _frozenTicks, by.Ticks);
     }
 
+    /// <summary>
+    /// The guild market is the world's (stage E1.5): a listing and a booth query from a map's loop are its requests on the
+    /// world's loop and reserve nothing of the world's from the map.
+    /// </summary>
+    [ClientDataFact]
+    public async Task MarketCommandsFromAMapLoopAreTheWorldsRequests()
+    {
+        _mapLoops = 2;
+        await _app.StopAsync(); await _app.DisposeAsync(); await InitializeAsync();
+        await using var seller = await InWorld("Loopseller");
+        await Level("loopseller");
+        using (var client = new HttpClient())
+            (await client.PostAsync($"{_http}/ro3emu/gm?account=loopseller", Operator.Command("!lvl 99")))
+                .EnsureSuccessStatusCode();
+        long guildId = await CreateGuild(seller, "Loops");
+        var store = _app.Services.GetRequiredService<GuildStore>();
+        var funded = store.Get(guildId)!;
+        funded.Materials = 10;
+        Assert.True(store.Save(funded));
+        var shards = _app.Services.GetRequiredService<LoopShards>();
+        var session = _app.Services.GetRequiredService<SessionRegistry>().All().Single(x => x.Role?.Id == (long)seller.Self!.Uuid);
+        await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() =>
+        {
+            Assert.NotEqual(LoopShards.World, shards.ShardOf(session));
+            shards.Reset();
+            return Task.CompletedTask;
+        });
+
+        await seller.SendGameAsync(GuildService.MarketList, new ListOnBlackMarketReq { UnitPrice = 500, Count = 10 });
+        Assert.Equal(0, (await Next(seller, GuildService.MarketList, ListOnBlackMarketRsp.Parser)).Result);
+        // The listing's resource notice leaves from the request's batch, on the seller's loop.
+        await Next(seller, GuildService.BaseChange, GuildBaseInfoChangeNtf.Parser,
+            n => n.Tp == GuildBaseInfoChangeNtf.Types.ChangeType.ChangeResource);
+        await seller.SendGameAsync(GuildService.MarketBooth, new GetBlackMarketBoothReq());
+        Assert.Equal(0, (await Next(seller, GuildService.MarketBooth, GetBlackMarketBoothRsp.Parser)).Result);
+
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot(400));
+        Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+        Assert.True(snapshot.GetProperty("remote").GetInt64() > 0); // the seller's role, reserved from the world's loop
+        var origins = snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}").ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("guild/market", StringComparison.Ordinal)
+            || o.Contains("dispatcher/economic request", StringComparison.Ordinal));
+    }
+
     [ClientDataFact]
     public async Task MarketListUsesExpiryRefundBeforeCheckingOwnMaterials()
     {
