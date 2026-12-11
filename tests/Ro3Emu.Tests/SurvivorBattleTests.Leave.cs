@@ -30,11 +30,11 @@ public sealed partial class SurvivorBattleTests
 
         string snapshot = "";
         await OnLoop(() => { snapshot = System.Text.Json.JsonSerializer.Serialize(shards.Snapshot()); return Task.CompletedTask; });
-        var origins = System.Text.Json.JsonDocument.Parse(snapshot).RootElement.GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
-        // The match's own key (Entity timed_match) is still counted as the world's: where a room's entity keys belong is
-        // the open accounting point of Q167 (6), so only the tick's touches of the room's sessions and map are checked.
-        Assert.DoesNotContain(origins, o => o.Contains("W->M", StringComparison.Ordinal)
-            && (o.Contains("ChickenTickAsync", StringComparison.Ordinal) || o.Contains("chicken tick", StringComparison.Ordinal)));
+        var origins = System.Text.Json.JsonDocument.Parse(snapshot).RootElement.GetProperty("byOrigin").EnumerateObject()
+            .Select(o => $"{o.Name}={o.Value}").ToList();
+        // The match's own key (Entity timed_match) belongs to the room's map (Q167 item 6), so the tick touches nothing
+        // of another loop.
+        Assert.Empty(origins);
     }
 
     [ClientDataFact]

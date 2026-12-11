@@ -446,7 +446,7 @@ public sealed partial class GatheringService : IShardTicker, Messaging.INpcInter
                 if (code == 0)
                 {
                     using var held = await CharacterService.Lock(session,
-                        [Ownership.ReservationKey.Entity("gathering", node.GenerationId)]);
+                        [Ownership.ReservationKey.MapEntity("gathering", node.GenerationId, node.WorldScene)]);
                     code = ValidatePending(session, pending);
                     if (code == 0 && pending.Resolution == null)
                     {

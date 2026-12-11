@@ -453,11 +453,16 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
             keys.AddRange(waiting.Where(player => player.Role != null).Select(player => ReservationKey.Role(player.Role!.Id)));
         if (_preparing.TryGetValue(session, out var match))
         {
-            keys.Add(ReservationKey.Entity("timed_match", MatchKey(match)));
+            keys.Add(MatchReservation(match));
             keys.AddRange(match.Participants.Values.Select(participant => ReservationKey.Role(participant.Id)));
         }
         return [.. keys.Distinct().OrderBy(key => key.Kind).ThenBy(key => key.Id, StringComparer.Ordinal).ThenBy(key => key.Part, StringComparer.Ordinal)];
     }
+
+    /// <summary>A match in a room is the room's map's (Q167 item 6); one still preparing is the world's.</summary>
+    internal static ReservationKey MatchReservation(Match match) => match.Room is { } room
+        ? ReservationKey.MapEntity("timed_match", MatchKey(match), room.WorldScene)
+        : ReservationKey.Entity("timed_match", MatchKey(match));
 
     private static string MatchKey(Match match) => match.Room?.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)
         ?? $"prepare/{match.Entry}/{match.Open}/{string.Join(',', match.Participants.Values.Select(p => p.Id).Order())}";
@@ -945,12 +950,12 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
             keys.AddRange(CommandKeys(session, entry));
         if (_preparing.TryGetValue(session, out var preparingMatch))
         {
-            keys.Add(ReservationKey.Entity("timed_match", MatchKey(preparingMatch)));
+            keys.Add(MatchReservation(preparingMatch));
             keys.AddRange(preparingMatch.Participants.Values.Select(p => ReservationKey.Role(p.Id)));
         }
         if (_active.TryGetValue(session, out var activeMatch))
         {
-            keys.Add(ReservationKey.Entity("timed_match", MatchKey(activeMatch)));
+            keys.Add(MatchReservation(activeMatch));
             keys.AddRange(activeMatch.Participants.Values.Select(p => ReservationKey.Role(p.Id)));
         }
         Rift.AddLeaveKeys(session, keys);
@@ -1053,7 +1058,7 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
 
     internal async Task RunMatchTransitionAsync(Match match, string origin, Func<Task> work)
     {
-        var keys = new[] { ReservationKey.Entity("timed_match", MatchKey(match)) }
+        var keys = new[] { MatchReservation(match) }
             .Concat(match.Participants.Values.Select(participant => ReservationKey.Role(participant.Id)))
             .Distinct().ToArray();
         using var scope = _loop.Owners is { } owners ? await owners.EnterAsync(origin, keys) : null;

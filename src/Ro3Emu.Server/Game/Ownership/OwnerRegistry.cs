@@ -306,7 +306,8 @@ public sealed partial class OwnerRegistry
     {
         if (_loop.Shards is not { } shards) return;
         foreach (var key in keys)
-            if (key.Kind is ReservationKind.Realm or ReservationKind.Entity) shards.TouchWorld("reserve-world");
+            if (key is { Kind: ReservationKind.Entity, Scene: not 0 }) shards.TouchMap(key.Scene, "reserve-map");
+            else if (key.Kind is ReservationKind.Realm or ReservationKind.Entity) shards.TouchWorld("reserve-world");
             else if (key.Kind is ReservationKind.RolePart or ReservationKind.RoleLifecycle
                 && long.TryParse(key.Id, System.Globalization.CultureInfo.InvariantCulture, out long role))
                 shards.ReserveRole(role, "reserve-role");
