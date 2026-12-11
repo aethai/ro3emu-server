@@ -27,6 +27,7 @@ public abstract class AuctionTestsHost : IAsyncLifetime
     protected WebApplication app = null!;
     protected string http = "";
     protected (int Http, int Micro, int Game) ports;
+    protected int MapLoops { get; set; }
     protected const int Multi = 50101, Boss = 4300001, Entry = 1200000;
     protected const long Scene = 3120401;
     protected static readonly TimeSpan Wait = TimeSpan.FromSeconds(15);
@@ -51,6 +52,7 @@ public abstract class AuctionTestsHost : IAsyncLifetime
             o.HttpPort = ports.Http;
             o.MicroGatePort = ports.Micro;
             o.GameGatePort = ports.Game;
+            o.Loops.MapLoops = MapLoops;
         }, clock);
         SureHitRolls.Install(app); // lethal hits are prepared; a FLEE miss would only be noise
         await app.StartAsync();

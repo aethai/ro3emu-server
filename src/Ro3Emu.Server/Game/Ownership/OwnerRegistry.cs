@@ -308,7 +308,8 @@ public sealed partial class OwnerRegistry
         if (_loop.Shards is not { } shards) return;
         foreach (var key in keys)
             if (key is { Kind: ReservationKind.Entity, OwnerRole: not 0 }) shards.ReserveRole(key.OwnerRole, "reserve-role");
-            else if (key is { Kind: ReservationKind.Entity, Scene: not 0 }) shards.TouchMap(key.Scene, "reserve-map");
+            // A map that closed since its key was made is no loop's any more: placing it again would never be undone.
+            else if (key is { Kind: ReservationKind.Entity, Scene: not 0 } && shards.Placed(key.Scene)) shards.TouchMap(key.Scene, "reserve-map");
             else if (key.Kind is ReservationKind.Realm or ReservationKind.Entity) shards.TouchWorld("reserve-world");
             else if (key.Kind is ReservationKind.RolePart or ReservationKind.RoleLifecycle
                 && long.TryParse(key.Id, System.Globalization.CultureInfo.InvariantCulture, out long role))
