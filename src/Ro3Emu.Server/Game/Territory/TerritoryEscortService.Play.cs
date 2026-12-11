@@ -41,16 +41,14 @@ public sealed partial class TerritoryEscortService
             return;
         }
         bool stageChanged = _lastStageType != _clock.Current.Type || Volatile.Read(ref _committedEpoch) != Epoch;
-        using var reservation = await EnterGateAsync("escort/reconciliation",
-            includeOnlineRoles: ledger.SeasonStart != _clock.SeasonStart || ledger.PlayBook != _clock.PlayBook || ledger.Cycle != _clock.Cycle,
-            includeAllGuilds: true);
+        using var reservation = await EnterGateAsync("escort/reconciliation", reconcile: true, includeAllGuilds: true);
         using var stagedEscortLedger = StageLedger();
         try
         {
             bool changed = false;
             bool resetTransient = false;
             var alignedRoles = new List<(GameSession Peer, long RoleId, object? Attachment, RoleState State)>();
-            if (ledger.SeasonStart != _clock.SeasonStart || ledger.PlayBook != _clock.PlayBook || ledger.Cycle != _clock.Cycle)
+            if (EpochChanged)
             {
                 // (inferred) A season/playbook epoch owns its own escrow and round numbers. Return
                 // every unfinished reservation before archiving the old epoch; IDs remain monotonic.
@@ -157,7 +155,7 @@ public sealed partial class TerritoryEscortService
         _reconciledOnce = true;
         _lastTick = time.Now;
         _ticking = true;
-        _loop.PostRuntime(async () => { try { await ReconcileAsync(); } finally { _ticking = false; } });
+        _loop.PostRuntime(async () => { try { await ReconcileAsync(); } finally { _ticking = false; } }, "escort/tick");
     }
 
     /// <summary>83094: changed guild population in a territory scene, from active authenticated sessions.</summary>
@@ -172,7 +170,7 @@ public sealed partial class TerritoryEscortService
             int count = next.GetValueOrDefault(key);
             if (_lastSceneCounts.GetValueOrDefault(key) == count) continue;
             if (count == 0) _lastSceneCounts.TryRemove(key, out _); else _lastSceneCounts[key] = count;
-            await RoleFanout.EachAsync(_sessions.All().Where(s => s.Role != null && s.SceneEntry == key.Scene && EscortLine(s)),
+            await RoleFanout.EachOnSessionAsync(_sessions.All().Where(s => s.Role != null && s.SceneEntry == key.Scene && EscortLine(s)),
                 peer => peer.SendGameAsync(SceneCountNtf,
                     new TerritoryWarsGuildScenePlayerCountNtf { GuildId = key.Guild, PlayerCount = count }));
         }
