@@ -89,7 +89,8 @@ public sealed partial class GuildWartimeService
                 || store.ForRole(s.Role.Id) == null || !_depositQueued.Add(s)) return;
             // Detached runtime work: the guild write reserves the guild and its members, which a role-owned post
             // could not widen to (a nested scope may not expand).
-            loop.TrackRuntimeDetached("guild/deposit", async () =>
+            // On the member's loop (its field gains are flushed there), whichever loop changed its state.
+            loop.TrackRuntimeDetached(s, "guild/deposit", async () =>
             {
                 _depositQueued.Remove(s);
                 if (s.Role != null && s.Attachment?.Cancelled != true) await DepositAsync(s);

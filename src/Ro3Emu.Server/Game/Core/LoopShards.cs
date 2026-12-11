@@ -219,6 +219,10 @@ public sealed class LoopShards
     /// <summary>A hop to a session's loop under another loop's keys (<see cref="GameLoop.OnSessionAsync"/>).</summary>
     internal void CountHeldHop() => Interlocked.Increment(ref _heldHops);
 
+    /// <summary>The world's loop holding Realm: after the split Realm stops every map loop while it runs (E-design §3), so
+    /// its work touches any loop's state in place. Only the world's loop may hold Realm, and only while the scope lasts.</summary>
+    internal bool UnderRealm => Current == World && _loop.CurrentWork?.Ownership is { RealmAdmittedAt: not 0, Active: true };
+
     private readonly AsyncLocal<bool> _family = new();
 
     private int RoleShard(long roleId) => _handovers.TryGetValue(roleId, out int handover) ? handover
@@ -239,9 +243,7 @@ public sealed class LoopShards
         int current = Current;
         Interlocked.Increment(ref _touches);
         if (owner == current) return;
-        // Only the world's loop may hold Realm after the split, and only while the scope lasts.
-        if (current == World && _loop.CurrentWork?.Ownership is { RealmAdmittedAt: not 0, Active: true })
-        { Interlocked.Increment(ref _underRealm); return; }
+        if (UnderRealm) { Interlocked.Increment(ref _underRealm); return; }
         long n = Interlocked.Increment(ref _violations);
         string origin = $"{kind} {Label(current)}->{Label(owner)} {Origin()}";
         string? site = n % StackSampleEvery == 1 ? $"{kind} {Site()}" : null;

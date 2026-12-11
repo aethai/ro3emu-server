@@ -180,7 +180,7 @@ public sealed partial class ActivityPassService
         // Detached: the event often fires inside another owned operation; the activity gate then admits the role and its
         // lifecycle itself once that operation is done.
         var role = session.Role;
-        _loop.TrackRuntimeDetached("pass progress", async () =>
+        _loop.TrackRuntimeDetached(session, "pass progress", async () =>
         {
             if (!ReferenceEquals(session.Role, role)) return;
             try { await PassEventAsync(session, progress, kills, dungeons, mvps, quest); }

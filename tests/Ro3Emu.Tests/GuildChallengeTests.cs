@@ -331,6 +331,49 @@ public sealed class GuildChallengeTests : IAsyncLifetime
         Assert.True(Service<GuildChallengeStore>().Load(guild).Cycle > 0);
     }
 
+    /// <summary>
+    /// A stage's settlement holds the realm, which is the world's (stage E1.5): a kill on the room's map loop settles on
+    /// the world's loop, paying the present members, publishing the guild's auction and telling the absent member.
+    /// </summary>
+    [ClientDataFact]
+    public async Task AStageKilledOnTheRoomsLoopSettlesOnTheWorldsLoop()
+    {
+        await _app.StopAsync(); await _app.DisposeAsync();
+        _mapLoops = 2;
+        await InitializeAsync();
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        await using var carol = await InWorld("Carol");
+        long guild = await Guild(alice, bob, carol);
+        await Gm(alice, "!guildchallenge open");
+        Assert.Equal(0, await Open(alice));
+        Assert.Equal(0, await Enter(alice)); long room = await Load(alice);
+        Assert.Equal(0, await Enter(bob)); Assert.Equal(room, await Load(bob));
+        await Command(alice, "DungeonStart");
+        await Command(bob, "DungeonStart");
+        await Command(alice, "DungeonWin");
+        var shards = Service<LoopShards>();
+        await OnLoop(() =>
+        {
+            // The room and the absent member's town are on different map loops.
+            Assert.NotEqual(shards.ShardOf(Session(alice)), shards.ShardOf(Session(carol)));
+            shards.Reset();
+            return Task.CompletedTask;
+        });
+        await Kill(alice);
+        foreach (var b in new[] { alice, bob })
+            Assert.Equal(DungeonRes.Success, (await Next(b, DungeonService.Result, DungeonResNotify.Parser)).Res);
+        await Next(carol, GuildChallengeService.Notify, GuildDungeonChallengeSync.Parser); // the absent member, on its own loop
+        Assert.Contains(Service<AuctionStore>().Items(), r => r.GuildId == guild);
+        var snapshot = JsonSerializer.SerializeToElement(shards.Snapshot(400));
+        Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+        var origins = snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}").ToList();
+        // Nothing but the test's own reach into the room (its kill) crosses a loop.
+        Assert.DoesNotContain(origins, o => !o.Contains(" GuildChallengeTests.", StringComparison.Ordinal));
+        Assert.True(snapshot.GetProperty("underRealm").GetInt64() > 0);
+        Assert.Equal(0, snapshot.GetProperty("heldHops").GetInt64()); // nothing waits on a map loop under the realm
+    }
+
     [ClientDataFact]
     public async Task ClosingTestWindowSettlesFailureAndCreatesNoEntitlementOrAuction()
     {
