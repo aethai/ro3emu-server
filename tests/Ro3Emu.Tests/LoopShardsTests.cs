@@ -1009,6 +1009,47 @@ public sealed class LoopShardsTests
         Assert.True(store.Get(guild)!.Members[role].OfflineTime > 0);
     }
 
+    /// <summary>The territory reconciliation is the world's (stage E1.5): it reserves a participant on another loop as a
+    /// world family and changes that participant's session (its fatigue, buff, siege data) on the participant's loop.</summary>
+    [ClientDataFact]
+    public async Task TheTerritoryReconciliationReachesAParticipantOnItsOwnLoop()
+    {
+        await using var server = await TestServer.StartClientAsync(o => { o.Loops.MapLoops = 2; o.SeasonStart = "2026-10-05"; o.PlayBook = 101; });
+        var shards = server.Service<LoopShards>();
+        var scenes = server.Service<SceneService>();
+        var territory = server.Service<TerritoryWarsService>();
+        var roles = server.Service<Ro3Emu.Server.Accounts.RoleStore>();
+        var owners = server.Service<OwnerRegistry>();
+        await using var alice = await server.InWorldAsync("Alice");
+        var a = server.Session(alice);
+        long id = a.Role!.Id;
+        long away = await server.OnLoopAsync(() => Task.FromResult(OtherLoopsMap(shards, a.SceneEntry)));
+        await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(a), async () => Assert.True(await scenes.EnterSceneAsync(a, away))));
+        await TestServer.NextAsync(alice, MsgId.SwitchSceneLine, Romsg.SwitchSceneLineResp.Parser, r => r.SceneEntry == away);
+        await alice.SendGameAsync(MsgId.SceneLoaded, new Romsg.SceneLoadedReq { SceneId = away });
+        await server.UntilAsync(() => !a.SceneLoading && a.GuildOnlinePublished, "Alice in the town");
+        // Alice has fatigue that has run out.
+        await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(a), async () =>
+        {
+            using var scope = await owners.EnterAsync("test fatigue", ReservationKey.Role(id));
+            var r = territory.LoadRole(id);
+            r.Fatigue = 5;
+            r.LastFatigue = 0;
+            var transaction = roles.NewTransaction();
+            TerritoryWarsService.SaveRole(id, r, transaction);
+            await roles.CommitAsync(transaction, "test fatigue");
+            a.Instances.TerritoryWars = r;
+        }));
+        await server.OnLoopAsync(() => shards.Reset());
+
+        await server.OnLoopAsync(territory.ReconcileAsync);
+        await server.OnLoopAsync(() => Task.CompletedTask);
+
+        Assert.Equal(0, a.Instances.TerritoryWars!.Fatigue);
+        var snapshot = JsonSerializer.SerializeToElement(shards.Snapshot(top: 1000));
+        Assert.Empty(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"));
+    }
+
     [ClientDataFact]
     public async Task AGuildOfTwoMapLoopsIsRunOnTheWorldsLoop()
     {

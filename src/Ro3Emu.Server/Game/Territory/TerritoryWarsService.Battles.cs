@@ -627,7 +627,7 @@ public sealed partial class TerritoryWarsService
         foreach (var (key, r) in state.Battles.ToArray())
         {
             _battles.TryGetValue(key, out var b);
-            if (b is { Room.Closed: false }) await RoleFanout.EachAsync(b.Room.ActiveMembers.Select(m => m.Session), GuildTechSync);
+            if (b is { Room.Closed: false }) await RoleFanout.EachOnSessionAsync(b.Room.ActiveMembers.Select(m => m.Session), GuildTechSync);
             if (r.Settled)
             {
                 if (b != null && _clock.Now >= r.End + (Data.Config.GvgConstants.Of(_data).GVGEndAutoLeaveTime ?? 5))
@@ -739,8 +739,11 @@ public sealed partial class TerritoryWarsService
             var r = LoadRole(s.Role!.Id);
             if (r.Fatigue == 0 || _clock.Now < r.LastFatigue + Math.Max(1, (Data.Config.PublicParams.Of(_data).TerritoryFatigueBuffPileDelTime ?? 1000) / 1000)) return;
             r.Fatigue = Math.Max(0, r.Fatigue - (int)(Data.Config.PublicParams.Of(_data).TerritoryFatigueBuffPileDelStacks ?? 20));
-            r.LastFatigue = _clock.Now; await SaveRoleAsync(s.Role.Id, r); s.Instances.TerritoryWars = r;
-            await RemoveBuffAsync(s, (int)(Data.Config.PublicParams.Of(_data).TerritoryFatigueBuffId ?? 4920001)); await SyncSiegeAsync(s);
+            r.LastFatigue = _clock.Now; await SaveRoleAsync(s.Role.Id, r);
+            await _loop.OnSessionAsync(s, async () => // SyncSiegeAsync sets the session's committed role
+            {
+                await RemoveBuffAsync(s, (int)(Data.Config.PublicParams.Of(_data).TerritoryFatigueBuffId ?? 4920001)); await SyncSiegeAsync(s, r);
+            });
         });
     }
 

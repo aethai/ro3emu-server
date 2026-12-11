@@ -477,9 +477,10 @@ public sealed partial class TerritoryWarsService : IGameTicker, ICombatRule, ISt
     public Func<long, int, long> GuildEscortScore { get; set; } = (_, _) => 0;
     internal int RootOf(int id) { while (Parent(id) != 0) id = Parent(id); return id; }
     internal static long Id(JsonElement row) => GameData.Int(row, "_iID");
+    /// <summary>A notice to one role, sent on the loop that owns its session (the world's passes reach every map's).</summary>
     internal async Task Send(GameSession s, uint id, IMessage msg)
     {
-        try { await s.SendGameAsync(id, msg); }
+        try { await _loop.OnSessionAsync(s, () => s.SendGameAsync(id, msg)); }
         catch (Exception e) when (e is IOException or ObjectDisposedException or System.Net.Sockets.SocketException)
         { _log.LogDebug(e, "Territory notification {Id} to closed role {Role}", id, s.Role?.Id); }
     }
@@ -693,7 +694,7 @@ public sealed partial class TerritoryWarsService : IGameTicker, ICombatRule, ISt
         await RoleFanout.EachAsync(batch.Peers.Keys.Where(Current), async peer =>
         {
             if (!Current(peer)) return;
-            try { await SyncActivityAsync(peer); }
+            try { await _loop.OnSessionAsync(peer, () => SyncActivityAsync(peer)); }
             catch (Exception e) when (e is IOException or ObjectDisposedException or System.Net.Sockets.SocketException)
             { _log.LogDebug(e, "Territory activity delivery deferred for disconnected role {Role}", peer.Role?.Id); }
         });
@@ -819,6 +820,15 @@ public sealed partial class TerritoryWarsService : IGameTicker, ICombatRule, ISt
             await _loop.InvokeAsync(ReconcileAsync);
             return;
         }
+        // The world's pass (stage E1.5): it reserves participants on their loops as a world family and changes their
+        // sessions on those loops (ClearFatigueAsync).
+        // Under an inherited scope (Realm: GM, maintenance) it borrows that scope, as the guild and team families do.
+        if (_loop.Shards is { Current: LoopShards.World } shards && _loop.Owners?.Current is not { RuntimeOnly: false })
+        { await shards.RunWorldFamilyAsync(ReconcileCoreAsync); return; }
+        await ReconcileCoreAsync();
+    }
+    private async Task ReconcileCoreAsync()
+    {
         using var reservation = await EnterGateAsync("territory/reconciliation", includeParticipants: true);
         using var stagedTerritoryState = StageState();
         try { await ReconcileLockedAsync(); }
