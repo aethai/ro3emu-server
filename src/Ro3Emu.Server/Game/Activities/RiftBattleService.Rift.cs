@@ -244,6 +244,12 @@ public sealed partial class RiftBattleService
     /// </summary>
     private void ReleaseRiftStone(Treasure a, bool cleared)
     {
+        // The stones are the world's (its round tick rebuilds them): a room's settlement releases its stone there.
+        if (_loop.Shards is { } shards && shards.Current != LoopShards.World)
+        {
+            _loop.PostRuntimeOnWorld(() => { ReleaseRiftStone(a, cleared); return Task.CompletedTask; }, "rift stone release");
+            return;
+        }
         if (a.Stone is not { } stone || _riftStones.GetValueOrDefault(stone.Uid) != stone || stone.Challenger != a.Leader) return;
         if (!cleared) { stone.Challenger = null; PostRiftState(stone); return; }
         _riftStones.Remove(stone.Uid);

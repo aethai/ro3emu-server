@@ -230,6 +230,15 @@ public sealed partial class RiftBattleService
     public async Task<bool> TryEnterOnePieceAsync(GameSession session, EnterDungeonReq req)
     {
         if (_data.Row("OnePieceRewardConfig", req.SceneEntry) == null) return false;
+        // The realm is the world's (stage E1.5): the leader's request admits it on the world's loop, which places the
+        // party; under a held durable scope it runs in place.
+        if (_loop.Owners?.Current is { RuntimeOnly: false }) await EnterOnePieceAsync(session, req);
+        else await _loop.OnWorldAsync(() => EnterOnePieceAsync(session, req));
+        return true;
+    }
+
+    private async Task EnterOnePieceAsync(GameSession session, EnterDungeonReq req)
+    {
         using var scope = _loop.Owners is { } owners
             ? await owners.EnterAsync("timed battle onepiece entry", [ReservationKey.Realm]) : null;
         if (session.Owner != null) scope?.Context.Pin(session.Owner);
@@ -255,19 +264,19 @@ public sealed partial class RiftBattleService
         if (error == 0 && req.InitData?.HiddenTreasureInitData is { PlayerIds.Count: > 0 } init
             && !init.PlayerIds.Order().SequenceEqual(members.Select(m => m.Role!.Id).Order())) error = ErrorCodes.Parameter;
         await session.SendGameAsync(DungeonService.Enter, new EnterDungeonRsp { Result = error });
-        if (error != 0) return true;
+        if (error != 0) return;
         stone!.Challenger = session;
         PostRiftState(stone);
-        if (members.Length == 1) { await BeginTreasureAsync(session, members, stone); return true; }
+        if (members.Length == 1) { await BeginTreasureAsync(session, members, stone); return; }
         var vote = new RiftVote { Leader = session, Members = members, Stone = stone, TeamId = teamId };
         vote.Ready.Add(session); // Asking is the leader's own answer, as DungeonService's ready check (inferred).
         foreach (var member in members) _riftVotes[member] = vote;
         await BroadcastRiftVoteAsync(vote);
         // The prepare panel counts down GetInPositionMaxTime from the first 42033 (LC_DAL_Team).
         long seconds = (Data.Config.PublicParams.Of(_data).GetInPositionMaxTime ?? 0) is > 0 and var configured ? configured : 30;
-        _loop.ScheduleRuntime(TimeSpan.FromSeconds(seconds),
+        // The ready check spans its members and the world's stone: its timeout is the realm's, as DungeonService's.
+        _loop.ScheduleLegacy(TimeSpan.FromSeconds(seconds),
             () => vote.Closed ? Task.CompletedTask : CancelRiftVoteAsync(vote, ErrorCodes.Parameter, 0));
-        return true;
     }
 
     private (int Error, GameSession[] Members, long TeamId) RiftParty(GameSession leader, RiftStone stone)
@@ -430,8 +439,8 @@ public sealed partial class RiftBattleService
         }
         if (!members.Any(m => _treasure.GetValueOrDefault(m) == a)) { a.Settled = true; ReleaseRiftStone(a, cleared: false); return; }
         // A client that never acknowledges the scene cannot hold the shared stone (60 s as DungeonService, inferred):
-        // without a loaded member the run fails, a member still loading is sent back.
-        _loop.ScheduleRuntime(TimeSpan.FromSeconds(60), async () =>
+        // without a loaded member the run fails, a member still loading is sent back. The room's work, on its map's loop.
+        _loop.ScheduleRuntime(RoomScene(a), TimeSpan.FromSeconds(60), async () =>
         {
             if (a.Settled) return;
             if (a.Boss == null) { await SettleTreasureAsync(a, false); return; }
@@ -471,7 +480,7 @@ public sealed partial class RiftBattleService
         a.Spawning = true;
         try { a.Boss = await _instances.SpawnAsync(a.Room, a.Monster, point.Value); }
         finally { a.Spawning = false; }
-        _loop.ScheduleRuntime(TimeSpan.FromMilliseconds(RiftFightMilliseconds), async () =>
+        _loop.ScheduleRuntime(RoomScene(a), TimeSpan.FromMilliseconds(RiftFightMilliseconds), async () =>
         { if (!a.Settled) await SettleTreasureAsync(a, false); });
     }
 
@@ -496,8 +505,9 @@ public sealed partial class RiftBattleService
     /// </summary>
     private Task OnePieceDiedAsync(GameSession player)
     {
+        // The room's work, on its map's loop whichever loop the death was dealt on.
         if (_treasure.GetValueOrDefault(player) is { } a && !a.Settled && a.Room.Id == player.InstanceId)
-            _loop.ScheduleRuntime(TimeSpan.FromSeconds(3), async () =>
+            _loop.ScheduleRuntime(RoomScene(a), TimeSpan.FromSeconds(3), async () =>
             {
                 if (!a.Settled && Present(a) is { Length: > 0 } present && present.All(m => m.Dead))
                     await SettleTreasureAsync(a, false);
@@ -515,6 +525,16 @@ public sealed partial class RiftBattleService
             && a.Boss?.Uid == monster.Uid) await SettleTreasureAsync(a, true);
     }
 
+    /// <summary>The run is its room's while the room is open (Q167 item 6), as a timed match's; a closed room's the world's.</summary>
+    private static ReservationKey RunKey(Treasure a)
+    {
+        string run = a.Room.Id.ToString(CultureInfo.InvariantCulture);
+        return a.Room.Closed ? ReservationKey.Entity("timed_onepiece", run) : ReservationKey.MapEntity("timed_onepiece", run, a.Room.WorldScene);
+    }
+
+    /// <summary>The room's map for its timers, or none (the world's) once it closed: a closed room is never placed again.</summary>
+    private static long RoomScene(Treasure a) => a.Room.Closed ? 0 : a.Room.WorldScene;
+
     private static string TreasureSource(Treasure a, long roleId) =>
         $"timed_battle/onepiece/{a.Room.Id.ToString(CultureInfo.InvariantCulture)}/{roleId.ToString(CultureInfo.InvariantCulture)}";
 
@@ -524,7 +544,7 @@ public sealed partial class RiftBattleService
         if (a.Settled) return;
         var present = Present(a);
         var roleIds = present.ToDictionary(m => m, m => m.Role!.Id);
-        var keys = new[] { ReservationKey.Entity("timed_onepiece", a.Room.Id.ToString(CultureInfo.InvariantCulture)) }
+        var keys = new[] { RunKey(a) }
             .Concat(roleIds.Values.Select(id => ReservationKey.Role(id)))
             .Concat(roleIds.Values.Select(id => Obligations.Key(TreasureSource(a, id), id)))
             .ToArray();
