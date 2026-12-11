@@ -250,18 +250,19 @@ public sealed partial class TradeService
     private async Task NotifyTradeAsync(IReadOnlyDictionary<long, int> expired,
         IReadOnlySet<long> succeeded, IReadOnlySet<long> failed)
     {
-        // 32630 is a client reminder/red-dot invalidation; the durable mail remains authoritative.
-        foreach (var session in sessions.All())
+        // 32630 is a client reminder/red-dot invalidation; the durable mail remains authoritative. Each goes out on its
+        // session's loop: the settlement runs on the world's.
+        await RoleFanout.EachOnSessionAsync([.. sessions.All()], async session =>
         {
-            if (session.Role is not { } role) continue;
+            if (session.Role is not { } role) return;
             var notice = new TradeCommonNtf();
             if (expired.TryGetValue(role.Id, out int count)) notice.ExpireNtf = new ExpiredItemsNtf { ExpiredCount = count };
             if (succeeded.Contains(role.Id)) notice.PreTradeSuccessNtf = new PreTradeSuccessNtf();
             if (failed.Contains(role.Id)) notice.PreTradeNtf = new PreTradeFailNtf();
-            if (notice.ExpireNtf == null && notice.PreTradeSuccessNtf == null && notice.PreTradeNtf == null) continue;
+            if (notice.ExpireNtf == null && notice.PreTradeSuccessNtf == null && notice.PreTradeNtf == null) return;
             try { await session.SendGameAsync(PreorderNotify, notice); }
             catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or ObjectDisposedException)
             { log.LogDebug(e, "Trade reminder recipient disconnected after commit"); }
-        }
+        });
     }
 }

@@ -889,6 +889,48 @@ public sealed class LoopShardsTests
         Assert.Empty(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"));
     }
 
+    [ClientDataFact]
+    public async Task AMarketPurchaseAcrossTwoMapLoopsIsRunOnTheWorldsLoop()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        var scenes = server.Service<SceneService>();
+        var market = server.Service<MarketStore>();
+        await using var alice = await server.InWorldAsync("Alice");
+        await using var bob = await server.InWorldAsync("Bob");
+        var (a, b) = (server.Session(alice), server.Session(bob));
+        long away = await server.OnLoopAsync(() => Task.FromResult(OtherLoopsMap(shards, a.SceneEntry)));
+        await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(b), async () => Assert.True(await scenes.EnterSceneAsync(b, away))));
+        await TestServer.NextAsync(bob, MsgId.SwitchSceneLine, Romsg.SwitchSceneLineResp.Parser, r => r.SceneEntry == away);
+        await bob.SendGameAsync(MsgId.SceneLoaded, new Romsg.SceneLoadedReq { SceneId = away });
+        await server.UntilAsync(() => !b.SceneLoading, "Bob in the town");
+        long aliceId = a.Role!.Id, bobId = b.Role!.Id;
+        long aliceBefore = a.Progress!.Currency.GetValueOrDefault(1), bobBefore = b.Progress!.Currency.GetValueOrDefault(1);
+        await server.OnLoopAsync(() => shards.Reset());
+
+        // Bob, on the other map loop, pays Alice and she gets an item: two purses and a bag change in one market
+        // transaction (E1.5). Her bag sync and item hooks are hers: captured on her loop under the keys.
+        using var aliceBag = alice.Inbox.Expect(e => e.IsGame(CharacterService.ItemsSync)
+            && Romsg.DBItemsInfoIncrement.Parser.ParseFrom(e.Body).ToString().Contains("1000000", StringComparison.Ordinal));
+        int code = await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(b), () => market.RunAsync(b, tx =>
+        {
+            tx.Economy.Source(new(Ro3Emu.Server.Economy.EconomyAssetKind.Item, 1000000), 1, Ro3Emu.Server.Economy.EconomyReason.GmGrant);
+            tx.Role(bobId).Currency[1] = tx.Role(bobId).Currency.GetValueOrDefault(1) - 10;
+            tx.Role(aliceId).Currency[1] = tx.Role(aliceId).Currency.GetValueOrDefault(1) + 10;
+            tx.Role(aliceId).Items.Add(new Ro3Emu.Server.Accounts.InvItem { Entry = 1000000, Stack = 1, Pack = 1 });
+            return 0;
+        })));
+        Assert.Equal(0, code);
+        await aliceBag.WaitAsync(TimeSpan.FromSeconds(10));
+        await server.OnLoopAsync(() => Task.CompletedTask);
+        Assert.Equal(bobBefore - 10, b.Progress!.Currency.GetValueOrDefault(1));
+        Assert.Equal(aliceBefore + 10, a.Progress!.Currency.GetValueOrDefault(1));
+        // The participants' rows are the world's remote work; their bag syncs and hooks ran on their own loops.
+        var snapshot = JsonSerializer.SerializeToElement(shards.Snapshot(top: 1000));
+        Assert.True(snapshot.GetProperty("remote").GetInt64() > 0);
+        Assert.Empty(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"));
+    }
+
     private static long OtherLoopsMap(LoopShards shards, long scene)
     {
         foreach (long candidate in (long[])[10100, 10200, 10300, 10400, 10500, 10600, 10700])

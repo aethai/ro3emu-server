@@ -17,7 +17,8 @@ namespace Ro3Emu.Server.Game;
 /// SQL guards revalidate the detached capture; publication precedes releasing keys and sending notices.
 /// </summary>
 public sealed partial class MarketStore(AccountStore accounts, ItemStore items, RoleStore roles, SessionRegistry sessions,
-    OwnerRegistry owners, CharacterService character, MailService mail, TimeProvider clock, ILogger<MarketStore> log) : IStartupInitializer
+    OwnerRegistry owners, CharacterService character, MailService mail, TimeProvider clock, ILogger<MarketStore> log, GameLoop loop)
+    : IStartupInitializer
 {
     private readonly AccountStore _accounts = accounts;
     private readonly SessionRegistry _sessions = sessions;
@@ -101,7 +102,20 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
         return snapshot;
     }
 
+    /// <summary>The market is the world's (stage E1.5, Q167): its transactions run on the world's loop, the participants'
+    /// role reservations and rows counted as remote. Under an inherited scope it runs in place, borrowing that scope.</summary>
     private async Task<int> RunCoreAsync(GameSession? requester, Func<MarketTransaction, int> action,
+        Func<MarketTransaction, Task>? afterCommit, string command)
+    {
+        if (_owners.Current is { RuntimeOnly: false } || loop.Shards is not { } shards)
+            return await RunMarketAsync(requester, action, afterCommit, command);
+        int code = 0;
+        await loop.OnWorldAsync(() => shards.RunWorldFamilyAsync(async () =>
+            code = await RunMarketAsync(requester, action, afterCommit, command)));
+        return code;
+    }
+
+    private async Task<int> RunMarketAsync(GameSession? requester, Func<MarketTransaction, int> action,
         Func<MarketTransaction, Task>? afterCommit, string command)
     {
         LegacyOwnerScope? scope = null;
@@ -156,7 +170,7 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
                 if (code == 0 && !tx.HasWrites)
                 {
                     if (!currentRequest()) return ErrorCodes.Unknown;
-                    if (afterCommit != null) await NotifyAsync(() => afterCommit(tx));
+                    if (afterCommit != null) await NotifyAsync(() => OnRequester(requester, () => afterCommit(tx)));
                     return 0;
                 }
                 var keys = tx.ReservationKeys.Concat(role == null ? [] : new[] { ReservationKey.Role(role.Id) }).Distinct().ToArray();
@@ -181,21 +195,27 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
             Version++;
             var notices = new List<Func<Task>>();
             foreach (var p in tx.Participants.Where(p => p.Session != null))
-                foreach (var entry in p.Items.Where(i => p.Before.All(b => b.Guid != i.Guid)).Select(i => i.Entry).Distinct())
-                    foreach (var gained in _character.ItemGained.Handlers)
-                    {
-                        int count = (int)Math.Clamp(p.Items.Where(i => i.Entry == entry).Sum(i => (long)i.Stack)
-                            - p.Before.Where(i => i.Entry == entry).Sum(i => (long)i.Stack), 1, int.MaxValue);
-                        try { gained(p.Session!, entry, count); }
-                        catch (Exception e) { _log.LogError(e, "Market committed; item-gained hook failed for role {Role} item {Item}", p.RoleId, entry); }
-                    }
-            foreach (var p in tx.Participants.Where(p => p.Session != null))
-                notices.Add(_character.CaptureEconomicItemsNotice(p.Session!));
-            notices.AddRange(tx.CaptureTradeNotices());
+            {
+                var gains = p.Items.Where(i => p.Before.All(b => b.Guid != i.Guid)).Select(i => i.Entry).Distinct()
+                    .Select(entry => (Entry: entry, Count: (int)Math.Clamp(p.Items.Where(i => i.Entry == entry).Sum(i => (long)i.Stack)
+                        - p.Before.Where(i => i.Entry == entry).Sum(i => (long)i.Stack), 1, int.MaxValue))).ToList();
+                var session = p.Session!;
+                notices.Add(await OnParticipantAsync(session, () =>
+                {
+                    foreach (var (entry, count) in gains)
+                        foreach (var gained in _character.ItemGained.Handlers)
+                        {
+                            try { gained(session, entry, count); }
+                            catch (Exception e) { _log.LogError(e, "Market committed; item-gained hook failed for role {Role} item {Item}", p.RoleId, entry); }
+                        }
+                    return _character.CaptureEconomicItemsNotice(session);
+                }));
+            }
+            foreach (var (session, capture) in tx.TradeNoticeCaptures().ToList()) notices.Add(await OnParticipantAsync(session, capture));
             scope?.Dispose();
             scope = null;
             await Task.WhenAll(notices.Select(NotifyAsync));
-            if (afterCommit != null) await NotifyAsync(() => afterCommit(tx));
+            if (afterCommit != null) await NotifyAsync(() => OnRequester(requester, () => afterCommit(tx)));
             foreach (long id in tx.MailRecipients)
                 await NotifyAsync(() => _mail.NotifyMarketAsync(id));
             return 0;
@@ -220,14 +240,15 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
 
     /// <summary>Holds every not yet held live participant (by role: a session may have switched character between
     /// captures); true when one of them wrote field kills or was leaving, so the capture is taken again.</summary>
-    private static async Task<bool> HoldParticipantsAsync(MarketTransaction tx, Dictionary<(GameSession, long), IDisposable> holds)
+    private async Task<bool> HoldParticipantsAsync(MarketTransaction tx, Dictionary<(GameSession, long), IDisposable> holds)
     {
         bool recapture = false;
         foreach (var session in tx.Participants.Select(p => p.Session).OfType<GameSession>().Distinct().ToArray())
         {
             if (session.Role?.Id is not { } role || holds.ContainsKey((session, role))) continue;
             recapture |= session.FieldGains is { Dirty: true };
-            try { holds[(session, role)] = await FieldGainsService.HoldAsync(session); }
+            // The hold (and the flush of kills it may write) is the participant's own state: on its loop.
+            try { holds[(session, role)] = await HoldOnItsLoopAsync(session); }
             catch (OperationCanceledException) when (session.Owner?.Detaching is { } detaching)
             {
                 // A participant leaving writes its field kills in its own cleanup; capture again once it is gone.
@@ -238,8 +259,32 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
         return recapture;
     }
 
+    private async Task<IDisposable> HoldOnItsLoopAsync(GameSession session)
+    {
+        IDisposable hold = null!;
+        await loop.OnSessionAsync(session, async () => hold = await FieldGainsService.HoldAsync(session));
+        return hold;
+    }
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Market transaction refused because the database is busy: {Reason}")]
     private static partial void LogDatabaseBusy(ILogger logger, string reason);
+
+    /// <summary>
+    /// A participant's hooks and economic syncs: its bag views, sync versions and plan writes are its own loop's. They are
+    /// captured under the transaction's keys (a plan prune or a hook may write the role's rows) and sent after release.
+    /// From another loop (the world's) both steps run on the participant's loop; the keys stay held across the capture.
+    /// </summary>
+    private async Task<Func<Task>> OnParticipantAsync(GameSession session, Func<Func<Task>> capture)
+    {
+        if (loop.Shards is not { } shards || shards.Current == shards.ShardOf(session)) return capture();
+        Func<Task> send = () => Task.CompletedTask;
+        await loop.OnSessionAsync(session, () => { send = capture(); return Task.CompletedTask; });
+        return () => loop.OnSessionAsync(session, send);
+    }
+
+    /// <summary>The requester's continuation (its reply) on the requester's loop.</summary>
+    private Task OnRequester(GameSession? requester, Func<Task> work) =>
+        requester == null ? work() : loop.OnSessionAsync(requester, work);
 
     private async Task NotifyAsync(Func<Task> notify)
     {
@@ -528,10 +573,12 @@ public sealed class MarketTransaction
         }
     }
 
-    internal IEnumerable<Func<Task>> CaptureTradeNotices()
+    /// <summary>The trade view syncs of the live participants whose trade changed, captured where the caller says.</summary>
+    internal IEnumerable<(GameSession Session, Func<Func<Task>> Capture)> TradeNoticeCaptures()
     {
         foreach (var ((role, column), _) in _blobs)
-            if (column == "trade_info" && _live.FirstOrDefault(s => s.Role?.Id == role) is { Social.Trade: { } trade } session)
-                yield return CharacterService.CaptureEconomicSync(session, TradeService.TradeSync, trade.Clone());
+            if (column == "trade_info" && _live.FirstOrDefault(s => s.Role?.Id == role) is { Social.Trade: not null } session)
+                yield return (session, () => session.Social.Trade is { } trade
+                    ? CharacterService.CaptureEconomicSync(session, TradeService.TradeSync, trade.Clone()) : () => Task.CompletedTask);
     }
 }
