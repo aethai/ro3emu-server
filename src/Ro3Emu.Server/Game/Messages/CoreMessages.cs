@@ -78,7 +78,8 @@ public sealed class CoreMessages(
             long sceneGeneration = session.SceneGeneration;
             session.WorldState.NameBoardLimit = Math.Min(loadedReq.NameBoardMaxCount, 1000);
             if (!await scene.SceneLoadedAsync(session, loadedReq)) return; // a request of a connection that is gone
-            bool Current() => ReferenceEquals(session.Role, loadedRole) && ReferenceEquals(session.Attachment, loadedAttachment)
+            // The role's id, not its record: a job change replaces the record without making the load stale.
+            bool Current() => session.Role is { } now && now.Id == loadedRole?.Id && ReferenceEquals(session.Attachment, loadedAttachment)
                 && session.SceneGeneration == sceneGeneration;
             bool member;
             using (session.Owners is { } loadedOwners ? await RoleSessionService.EnterSceneOwnAsync(loadedOwners, session) : null)
