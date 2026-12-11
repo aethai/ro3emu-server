@@ -1,9 +1,9 @@
+using System.Text.Json;
 using Romsg;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Data;
 using Ro3Emu.Server.Economy;
 using Ro3Emu.Server.Game.Ownership;
-using IWarMachineSite = Ro3Emu.Server.Game.GuildService.IWarMachineSite;
 
 namespace Ro3Emu.Server.Game;
 
@@ -60,4 +60,24 @@ public sealed partial class GuildWartimeService(GuildService guilds, AwardServic
     private const int GuildMaterialItem = GuildService.GuildMaterialItem;
     private const int ErrInvitationInvalid = GuildService.ErrInvitationInvalid;
     private long NextToken() => guilds.NextToken();
+}
+
+/// <summary>The siege side of building a cannon (TerritoryWarsService.WarMachines).</summary>
+public interface IWarMachineSite
+{
+    /// <summary>0, or 530 (<see cref="ErrorCodes.GuildCannonPlace"/>) when the blueprint stands where the client
+    /// would refuse it.</summary>
+    int CheckPlace(GameSession builder, JsonElement cannon, Vec3 pos);
+    /// <summary>The builder's 32702: BuildingCannon with <paramref name="state"/>, Idle when null.</summary>
+    Task BuildStateAsync(GameSession builder, BuildCannonState? state);
+    /// <summary>The cannon raised for a builder still fighting there; its unit id, or 0.</summary>
+    Task<long> RaiseAsync(GameSession builder, JsonElement cannon, Vec3 pos, float face);
+    /// <summary>The vehicle NPC <paramref name="npcId"/> raised beside its owner still fighting there; its unit id, or 0.</summary>
+    Task<long> RaiseVehicleAsync(GameSession owner, int npcId);
+    /// <summary>A cannon or vehicle of a running siege still stands.</summary>
+    bool Standing(long machine);
+    /// <summary>Destroys a standing cannon or vehicle; whoever is on it gets off first.</summary>
+    Task RemoveAsync(long machine);
+    /// <summary>The repair zone of a repair item's GVG_S0_RepairArea skill at the member's feet; false if it could not stand.</summary>
+    Task<bool> RaiseRepairZoneAsync(GameSession user, int item, long skill);
 }

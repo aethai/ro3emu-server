@@ -879,10 +879,14 @@ public sealed class LoopShardsTests
 
         // Bob's own guild view and what follows from it reach him on his loop.
         await server.UntilAsync(() => b.Guild?.GuildId == guild, "Bob's guild view");
+        await alice.SendGameAsync(GuildService.Kick, new Romsg.GuildMemberKickReq { TarPlayerIDs = { b.Role!.Id }, IfSingleKick = true });
+        Assert.Equal(0, (await TestServer.NextAsync(alice, GuildService.Kick, Romsg.GuildMemberKickResp.Parser)).Result);
+        await server.UntilAsync(() => b.Guild is not { GuildId: > 0 }, "Bob out of the guild");
+        await server.OnLoopAsync(() => Task.CompletedTask); // the follow-ups the kick posted
+        // Nothing crossed loops: not the guild's work, nor what it set off on Bob (chat, guild tech, quests).
         var snapshot = JsonSerializer.SerializeToElement(shards.Snapshot(top: 1000));
         Assert.True(snapshot.GetProperty("remote").GetInt64() > 0);
-        var origins = snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
-        Assert.DoesNotContain(origins, o => o.Contains("guild", StringComparison.OrdinalIgnoreCase) || o.Contains("dispatcher/economic", StringComparison.Ordinal));
+        Assert.Empty(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"));
     }
 
     private static long OtherLoopsMap(LoopShards shards, long scene)

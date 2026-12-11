@@ -4,6 +4,7 @@ using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Accounts.Persistence;
 using Ro3Emu.Server.Game.Ownership;
 using Ro3Emu.Server.Economy;
+using static Ro3Emu.Server.Game.GuildViews;
 
 namespace Ro3Emu.Server.Game;
 
@@ -167,7 +168,7 @@ public sealed partial class GuildService
                     online.Guild = view;
                     // What follows from it (chat channels, guild tech, quests, achievements) is the member's own state:
                     // it runs on the member's loop after the commit (E-design §3 phase 3).
-                    OnMember(online, () =>
+                    _ = OnMemberAsync(online, () =>
                     {
                         if (previous != view.GuildId)
                         {
@@ -176,6 +177,7 @@ public sealed partial class GuildService
                         }
                         if (previous != view.GuildId || previousOfficial != view.Official)
                             foreach (var handler in MembershipChanged.Handlers) handler(online);
+                        return Task.CompletedTask;
                     });
                 }
             });
@@ -184,11 +186,14 @@ public sealed partial class GuildService
 
     /// <summary>Work on a member's own state from the guild's operation: on the member's loop, delivered with the
     /// operation's notices when the operation runs on another loop (the world's), in place otherwise.</summary>
-    private void OnMember(GameSession member, Action work)
+    internal Task OnMemberAsync(GameSession member, Func<Task> work)
     {
         if (loop.Shards is { } shards && shards.Current != shards.ShardOf(member) && ownerRegistry.Current?.Notices is { } notices)
-            notices.Add(member, () => { work(); return Task.CompletedTask; });
-        else work();
+        {
+            notices.Add(member, work);
+            return Task.CompletedTask;
+        }
+        return work();
     }
 
     internal async Task<bool> SaveGuildAsync(GuildStore.State guild, IEnumerable<long>? removed = null, EconomyEnvelope? economy = null)
