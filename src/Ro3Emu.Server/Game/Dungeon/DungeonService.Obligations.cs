@@ -330,7 +330,7 @@ public sealed partial class DungeonService
         if (s.Role?.Id != row.RoleId || s.Instances.Dungeons == null) return (false, []);
         var settlement = new RewardSettlement(row.Key, "dungeon-reward") { DeferPresentation = true };
         var shown = new List<ItemBaseInfo>();
-        using (await CharacterService.Lock(s, [RunKey(row.RoomId)]))
+        using (await CharacterService.Lock(s, [RunKey(row.RoomId, s)]))
         {
             if (s.Role?.Id != row.RoleId || s.Instances.Dungeons == null) return (false, []);
             var next = ApplyFrozenState(s.Instances.Dungeons, row);
@@ -391,8 +391,18 @@ public sealed partial class DungeonService
         catch (Exception e) { _log.LogError(e, "Auction publication deferred for dungeon {Room}", room); }
     }
 
-    private static Ownership.ReservationKey RunKey(long room) =>
-        Ownership.ReservationKey.Entity("auction_run", room.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    /// <summary>
+    /// A run's auction record is reserved where its delivery runs (Q167 item 6): on the room's map loop for a member still
+    /// in the open room (the settlement), on the world's otherwise (the role select, a later entry). The placement is not
+    /// part of the key's identity, so both reserve the same record.
+    /// </summary>
+    private Ownership.ReservationKey RunKey(long room, GameSession? inRoom = null)
+    {
+        string id = room.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return inRoom?.InstanceId == room && _instances.Find(room) is { } open
+            ? Ownership.ReservationKey.MapEntity("auction_run", id, open.WorldScene)
+            : Ownership.ReservationKey.Entity("auction_run", id);
+    }
 
     /// <summary>The auction runs of the role's pending obligations, read before the role select admits so it
     /// can reserve them up front.</summary>

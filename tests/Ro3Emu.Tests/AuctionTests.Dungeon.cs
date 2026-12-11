@@ -1,4 +1,5 @@
 using Romsg;
+using Ro3Emu.Bot;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Economy;
 using Ro3Emu.Server.Game;
@@ -17,35 +18,7 @@ public sealed partial class AuctionContentTests : AuctionTestsHost
         await using var alice = await InWorld("Alice");
         await using var bob = await InWorld("Bob");
         await using var carol = await InWorld("Carol");
-        foreach (var bot in new[] { alice, bob, carol }) await Gm(bot, "!lvl 99");
-        long team = await Party(alice, bob, carol);
-        await alice.SendGameAsync(DungeonService.Enter, new EnterDungeonReq
-        {
-            SceneEntry = Scene,
-            InitData = new DungeonInitData
-            {
-                MultiDungeonInitData = new MultiDungeonInitData
-                { MultiDungeonId = Multi, MarkId = 1 }
-            },
-        });
-        Assert.Equal(0, (await Next(alice, DungeonService.Enter, EnterDungeonRsp.Parser)).Result);
-        foreach (var member in new[] { bob, carol })
-        {
-            await Next(member, DungeonService.ReadyQueue, TeamEnterReadyQueueNotify.Parser, n => n.ReadyQueue.Count == 3);
-            await member.SendGameAsync(DungeonService.Confirm, new ConfirmTeamDungeonReq { IsAgree = true });
-            Assert.Equal(0, (await Next(member, DungeonService.Confirm, ConfirmTeamDungeonRsp.Parser)).Result);
-        }
-        long runId = await Load(alice);
-        Assert.Equal(runId, await Load(bob));
-        Assert.Equal(runId, await Load(carol));
-        var actor = await BossIn(runId);
-        await Kill(alice, actor);
-        foreach (var bot in new[] { alice, bob, carol })
-        {
-            Assert.Equal((DungeonRes)1, (await Next(bot, DungeonService.Result, DungeonResNotify.Parser)).Res);
-            var award = await Next(bot, DungeonService.AwardNotify, SyncMultiDungeonAwardNotify.Parser);
-            Assert.NotEmpty(award.AutionAward);
-        }
+        long runId = await ClearBossRunAsync(alice, bob, carol);
         var rows = Service<AuctionService>().DungeonRows(runId);
         Assert.NotEmpty(rows);
         Assert.All(rows, r => Assert.Equal(AuctionState.Public, r.State));
@@ -180,5 +153,66 @@ public sealed partial class AuctionContentTests : AuctionTestsHost
         var wholeCheck = EconomyExactnessChecker.Check(opening, afterSale, wholeWindow);
         Assert.All(wholeCheck.Assets, value => Assert.Equal("0", value.Residual));
         Assert.All(wholeCheck.Locations, value => Assert.Equal("0", value.Residual));
+    }
+
+    /// <summary>The three bots clear the configured boss run as a party; returns the run's instance.</summary>
+    private async Task<long> ClearBossRunAsync(BotClient alice, BotClient bob, BotClient carol, Func<Task>? beforeKill = null)
+    {
+        foreach (var bot in new[] { alice, bob, carol }) await Gm(bot, "!lvl 99");
+        await Party(alice, bob, carol);
+        await alice.SendGameAsync(DungeonService.Enter, new EnterDungeonReq
+        {
+            SceneEntry = Scene,
+            InitData = new DungeonInitData
+            {
+                MultiDungeonInitData = new MultiDungeonInitData
+                { MultiDungeonId = Multi, MarkId = 1 }
+            },
+        });
+        Assert.Equal(0, (await Next(alice, DungeonService.Enter, EnterDungeonRsp.Parser)).Result);
+        foreach (var member in new[] { bob, carol })
+        {
+            await Next(member, DungeonService.ReadyQueue, TeamEnterReadyQueueNotify.Parser, n => n.ReadyQueue.Count == 3);
+            await member.SendGameAsync(DungeonService.Confirm, new ConfirmTeamDungeonReq { IsAgree = true });
+            Assert.Equal(0, (await Next(member, DungeonService.Confirm, ConfirmTeamDungeonRsp.Parser)).Result);
+        }
+        long runId = await Load(alice);
+        Assert.Equal(runId, await Load(bob));
+        Assert.Equal(runId, await Load(carol));
+        var actor = await BossIn(runId);
+        if (beforeKill != null) await beforeKill();
+        await Kill(alice, actor);
+        foreach (var bot in new[] { alice, bob, carol })
+        {
+            Assert.Equal((DungeonRes)1, (await Next(bot, DungeonService.Result, DungeonResNotify.Parser)).Res);
+            var award = await Next(bot, DungeonService.AwardNotify, SyncMultiDungeonAwardNotify.Parser);
+            Assert.NotEmpty(award.AutionAward);
+        }
+        return runId;
+    }
+
+    /// <summary>
+    /// A boss clear on its room's map loop: the members' reward deliveries reserve the run's auction record there (Q167
+    /// item 6), and the realm's first-clear record (the Hall of Fame) is written on the world's loop.
+    /// </summary>
+    [ClientDataFact]
+    public async Task ABossRunsRewardDeliveriesReserveItsAuctionRecordOnTheRoomsLoop()
+    {
+        await app.StopAsync(); await app.DisposeAsync();
+        MapLoops = 2;
+        await StartHostAsync();
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        await using var carol = await InWorld("Carol");
+        var shards = Service<LoopShards>();
+        long runId = await ClearBossRunAsync(alice, bob, carol,
+            () => Service<GameLoop>().InvokeAsync(() => { shards.Reset(); return Task.CompletedTask; }));
+        Assert.NotEmpty(Service<AuctionService>().DungeonRows(runId));
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot(400));
+        Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+        var origins = snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}").ToList();
+        // The settlement runs from the kill's schedule on the room's loop; the realm's first-clear record on the world's.
+        Assert.DoesNotContain(origins, o => o.StartsWith("reserve-world M->W", StringComparison.Ordinal)
+            || o.StartsWith("reserve-map", StringComparison.Ordinal) || o.Contains("hall-of-fame", StringComparison.Ordinal));
     }
 }

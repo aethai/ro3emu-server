@@ -90,7 +90,8 @@ public sealed partial class RealmOfGodsService
         // The MVP panel shows up to ten roles (UI_Sys_Dungeon_Group_MvpPanelCtrl m_kWT_Role01..10), leader first.
         foreach (var member in party.OrderBy(s => s == leader ? 0 : 1).ThenBy(s => Slot(a, s.Role!.Id)).Take(10))
             record.RoleInfo.Add(_character.DetailInfo(member));
-        _loop.TrackRuntimeDetached("dungeon hall of fame", () => StoreFirstClearAsync(record));
+        // The realm's record is the world's (stage E1.5): the room's loop hands it over.
+        _loop.TrackRuntimeDetached("dungeon hall of fame", () => _loop.OnWorldAsync(() => StoreFirstClearAsync(record)));
     }
 
     internal async Task StoreFirstClearAsync(DBMultiDungeonHallOfFame record, bool replace = false)
