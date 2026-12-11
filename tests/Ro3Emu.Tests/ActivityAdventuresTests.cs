@@ -24,6 +24,7 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
     private string _http = "";
     private readonly Dictionary<string, BotClient> _clients = [];
     private readonly FixedClock _clock = new();
+    private int _mapLoops;
 
     private sealed class FixedClock : TimeProvider
     {
@@ -44,6 +45,7 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
             o.GameGatePort = gamePort;
             o.PlayBook = 101;
             o.SeasonStart = "2026-10-05";
+            o.Loops.MapLoops = _mapLoops;
         }, _clock);
         await _app.StartAsync();
         _http = $"http://127.0.0.1:{httpPort}";
@@ -1275,6 +1277,51 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
         await using var relog = await InWorld("Alice", create: false);
         var persisted = registry.All().Single(s => s.Role?.Name == "Alice" && !ReferenceEquals(s, owner));
         Assert.Equal(1, persisted.Items.Where(i => i.Entry == 1111001).Sum(i => i.Stack));
+    }
+
+    /// <summary>
+    /// A fragment gift is a social request (another role, its ask): the world's (stage E1.5). From a map loop its scope
+    /// is entered on the world's loop, and the donor's and the asker's activity state stay on their loops.
+    /// </summary>
+    [ClientDataFact]
+    public async Task AFragmentGiftFromAMapLoopIsTheWorldsRequest()
+    {
+        _mapLoops = 2;
+        await _app.StopAsync(); await _app.DisposeAsync(); await InitializeAsync();
+        var window = _app.Services.GetRequiredService<ActivityClock>()
+            .Segments(1014, _clock.GetUtcNow().ToUnixTimeSeconds()).Single();
+        _clock.Set(window.Start + 60);
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        await Gm("alice", "!lvl 99"); await Gm("bob", "!lvl 99");
+        await Gm("bob", "!item 1111001 2");
+        var shards = _app.Services.GetRequiredService<LoopShards>();
+        await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() => { shards.Reset(); return Task.CompletedTask; });
+
+        await alice.SendGameAsync(82963, new NewActivityFragmentGatherAskReq { ItemConfigID = 1111001 });
+        var ask = await Next(alice, 82963, NewActivityFragmentGatherAskResp.Parser, r => r.AskID > 0);
+        long aliceId = (long)alice.Self!.Uuid;
+        await bob.SendGameAsync(82967, new NewActivityFragmentGatherAskFinishedReq { UserID = aliceId, AskID = ask.AskID });
+        Assert.False((await Next(bob, 82967, NewActivityFragmentGatherAskFinishedResp.Parser)).IsFinished);
+        await bob.SendGameAsync(NewActivityService.Common, new CommonActivityReq
+        {
+            ActivityId = 105, RequestId = 801,
+            FragmentGatherSend = new NewActivityFragmentGatherSendReq { ToUserID = aliceId, AskID = ask.AskID, ItemID = 1111001 },
+        });
+        Assert.Equal(0, (await Next(bob, NewActivityService.Common, CommonActivityRes.Parser, r => r.RequestId == 801)).Result);
+        var registry = _app.Services.GetRequiredService<SessionRegistry>();
+        Assert.Equal(1, registry.All().Single(s => s.Role?.Id == aliceId).Items.Sum(i => i.Entry == 1111001 ? i.Stack : 0));
+
+        await bob.SendGameAsync(82964, new NewActivityFragmentGatherSendReq { ToUserID = aliceId, AskID = ask.AskID, ItemID = 1111001 });
+        await Next(bob, 82964, NewActivityFragmentGatherSendResp.Parser);
+        await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() => Task.CompletedTask);
+
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot(400));
+        Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+        // The social scope's role keys are reserved from the world's loop: remote, not a violation.
+        Assert.True(snapshot.GetProperty("remote").GetInt64() > 0);
+        var origins = snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.StartsWith("reserve-world M->W", StringComparison.Ordinal));
     }
 
     [ClientDataFact]

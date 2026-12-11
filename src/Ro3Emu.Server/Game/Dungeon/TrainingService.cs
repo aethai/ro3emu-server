@@ -261,8 +261,9 @@ public sealed partial class TrainingService : IShardTicker
 
     public async Task ClaimAsync(GameSession s, TrainingAimAwardReq req)
     {
+        // The claims row is the role's own: counted on its loop (stage E1.5), not as a world entity.
         using var held = await CharacterService.Lock(s,
-            [ReservationKey.Entity("training-claims", s.Role!.Id.ToString())]);
+            [ReservationKey.Entity("training-claims", s.Role!.Id.ToString()) with { OwnerRole = s.Role.Id }]);
         int result = Gate(s);
         if (result == 0 && (req.AimAwardIds.Count == 0 || req.AimAwardIds.Distinct().Count() != req.AimAwardIds.Count)) result = ErrorCodes.Parameter;
         long rootJob = RootJob(_data, s.Progress?.Career ?? 0);

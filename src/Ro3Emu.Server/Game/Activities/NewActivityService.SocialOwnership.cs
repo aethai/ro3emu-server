@@ -63,8 +63,78 @@ public sealed partial class NewActivityService
         return cycle > 0 && EveWrites(session, request, loadedEnded) ? EveKey(cycle) : null;
     }
 
+    /// <summary>
+    /// An activity operation under the activity gate and its scope (stage E1.5). A world key in the scope (the Eve
+    /// settlement row near a cycle's end, the defense's event, a social ask or another role) makes it that family's
+    /// request: the scope is entered on the world's loop and <paramref name="work"/>, the session's activity state, runs
+    /// on the session's loop. A scope that does not capture its sends for a request keeps its own notices
+    /// (<paramref name="ownNotices"/>), flushed after its release.
+    /// </summary>
+    internal async Task<T> AdmittedAsync<T>(GameSession session, bool world, Func<Task<LegacyOwnerScope?>> enter,
+        Func<Task<T>> work, bool ownNotices = false, CancellationToken cancellation = default)
+    {
+        OwnerNotices? notices = null;
+        try
+        {
+            return await _loop.InScopeAsync(session, world && _loop.Owners != null, async () =>
+            {
+                var scope = await enter();
+                if (scope == null) await session.ActivityGate.WaitAsync(cancellation);
+                if (ownNotices && scope is { Context.Notices: null }) notices = new OwnerNotices(scope.Context);
+                return new Admission(session, scope, notices);
+            }, work);
+        }
+        finally
+        {
+            if (notices != null)
+                try { await notices.FlushAsync(); }
+                catch (Exception e) { LogActivityNoticeFailed(_log, e, session.Role?.Id); }
+        }
+    }
+
+    internal Task AdmittedAsync(GameSession session, bool world, Func<Task<LegacyOwnerScope?>> enter, Func<Task> work,
+        bool ownNotices = false, CancellationToken cancellation = default) =>
+        AdmittedAsync(session, world, enter, async () => { await work(); return true; }, ownNotices, cancellation);
+
+    /// <summary>
+    /// <see cref="AdmittedAsync{T}"/> under the role's own keys (<see cref="EnterLocalWithGateAsync"/>). The Eve key
+    /// can appear while the admission waits (its lead window opens): admitted on a map's loop, the operation then goes
+    /// to the world's instead of reserving it there.
+    /// </summary>
+    internal async Task AdmittedLocalAsync(GameSession session, string origin, Func<Task> work, CommonActivityReq? request = null,
+        CancellationToken cancellation = default)
+    {
+        bool world = WorldKeyed(session, request);
+        try
+        {
+            await AdmittedAsync(session, world, async () => _loop.Owners != null
+                ? await EnterLocalWithGateAsync(session, origin, request, worldOnly: !world) : null, work, cancellation: cancellation);
+        }
+        catch (WorldKeyAppeared)
+        {
+            await AdmittedAsync(session, true, async () => await EnterLocalWithGateAsync(session, origin, request), work,
+                cancellation: cancellation);
+        }
+    }
+
+    /// <summary>A world key joined a local admission's set during its wait, on a map's loop.</summary>
+    private sealed class WorldKeyAppeared() : OperationCanceledException("A world key appeared during a local activity admission.");
+
+    /// <summary>Whether a local activity scope holds a world key: the Eve settlement row, the defense's event.</summary>
+    internal bool WorldKeyed(GameSession session, CommonActivityReq? request = null) =>
+        EveKeyFor(session, request) != null || request?.ActivityId == 118;
+
+    private sealed class Admission(GameSession session, LegacyOwnerScope? scope, OwnerNotices? notices) : IDisposable
+    {
+        public void Dispose() { notices?.Dispose(); session.ActivityGate.Release(); scope?.Dispose(); }
+    }
+
+    [Microsoft.Extensions.Logging.LoggerMessage(Level = Microsoft.Extensions.Logging.LogLevel.Warning,
+        Message = "Committed activity notice failed for {Role}")]
+    private static partial void LogActivityNoticeFailed(Microsoft.Extensions.Logging.ILogger logger, Exception error, long? role);
+
     internal async Task<LegacyOwnerScope> EnterLocalWithGateAsync(GameSession session, string origin,
-        CommonActivityReq? request = null, long? loadedEveCycle = null, bool? loadedEveEnded = null)
+        CommonActivityReq? request = null, long? loadedEveCycle = null, bool? loadedEveEnded = null, bool worldOnly = false)
     {
         var owners = _loop.Owners ?? throw new InvalidOperationException("Activity owner registry is unavailable.");
         var role = session.Role ?? throw new OperationCanceledException("Activity role disappeared before admission.");
@@ -88,6 +158,9 @@ public sealed partial class NewActivityService
                 {
                     session.ActivityGate.Release();
                     scope.Dispose();
+                    // Admitted on a map's loop without a world key (stage E1.5): one now needed goes to the world's.
+                    if (worldOnly && _loop.Shards is { } shards && shards.Current != LoopShards.World
+                        && currentKeys.Count > keys.Count && WorldKeyed(session, request)) throw new WorldKeyAppeared();
                     continue;
                 }
                 scope.Context.Pin(owner);

@@ -81,7 +81,7 @@ dotnet_diagnostic.CA1716.severity = suggestion
 dotnet_diagnostic.CA1720.severity = suggestion
 # 162: mark members as static
 dotnet_diagnostic.CA1822.severity = suggestion
-# 370: use LoggerMessage delegates
+# 368: use LoggerMessage delegates
 dotnet_diagnostic.CA1848.severity = suggestion
 # 55: use concrete types for performance
 dotnet_diagnostic.CA1859.severity = suggestion

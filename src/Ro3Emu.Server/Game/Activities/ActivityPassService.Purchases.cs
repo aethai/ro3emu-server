@@ -41,17 +41,16 @@ public sealed partial class ActivityPassService
         else
         {
             var lease = _deadlines.Capture(session);
-            LegacyOwnerScope? ownerScope = _loop.Owners != null ? await EnterLocalWithGateAsync(session, "activity/purchase") : null;
-            if (ownerScope == null) await session.ActivityGate.WaitAsync();
-            try
+            bool stale = false;
+            await _activities.AdmittedLocalAsync(session, "activity/purchase", async () =>
             {
-                if (!_deadlines.IsCurrent(session, lease)) return;
+                if (stale = !_deadlines.IsCurrent(session, lease)) return;
                 string order = $"ro3emu-{session.Role.Id.ToString(CultureInfo.InvariantCulture)}-{Guid.NewGuid():N}";
                 (response.Result, firstCharge) = await PurchaseAsync(session, req, order);
                 if (response.Result == 0) { response.OrderId = order; response.OrderData = "{}"; }
-                if (!_deadlines.IsCurrent(session, lease)) return;
-            }
-            finally { session.ActivityGate.Release(); ownerScope?.Dispose(); }
+                stale = !_deadlines.IsCurrent(session, lease);
+            });
+            if (stale) return;
         }
         if (response.Result != 0) response.ErrMsg = ErrorText(response.Result);
         await session.SendGameAsync(CreateOrder, response);

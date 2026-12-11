@@ -162,11 +162,11 @@ public sealed partial class AdventureActivityService
                 r => FragmentAskFinishedCoreAsync(session, 105, req, r));
             return;
         }
-        var scope = await EnterSocialWithGateAsync(session, req.UserID, "activity/fragment-status", req.AskID);
-        int error;
+        // A social request reads another role: the world's (stage E1.5).
         var response = new NewActivityFragmentGatherAskFinishedResp();
-        try { error = await FragmentAskFinishedCoreAsync(session, 105, req, response); }
-        finally { session.ActivityGate.Release(); scope.Dispose(); }
+        int error = await _activities.AdmittedAsync(session, true,
+            async () => await EnterSocialWithGateAsync(session, req.UserID, "activity/fragment-status", req.AskID),
+            () => FragmentAskFinishedCoreAsync(session, 105, req, response));
         if (error != 0) await session.SendGameAsync(MsgId.CommonError, new CommonErrorNtf { ErrorCode = error });
         await session.SendGameAsync(NewActivityService.FragmentAskFinished, response);
     }
@@ -231,20 +231,11 @@ public sealed partial class AdventureActivityService
                 _ => FragmentSendCoreAsync(session, 105, req));
             return;
         }
-        var scope = await EnterSocialWithGateAsync(session, req.ToUserID, "activity/fragment-send", req.AskID);
-        // Under a world request the scope already captures its sends into the request's batch.
-        var notices = scope.Context.Notices == null ? new OwnerNotices(scope.Context) : null;
-        int error;
-        try { error = await FragmentSendCoreAsync(session, 105, req); }
-        finally
-        {
-            notices?.Dispose();
-            session.ActivityGate.Release();
-            scope.Dispose();
-            if (notices != null)
-                try { await notices.FlushAsync(); }
-                catch (Exception e) { _log.LogWarning(e, "Committed fragment notice failed for {Role}", session.Role?.Id); }
-        }
+        // A social request moves a crystal to another role: the world's (stage E1.5). Under a world request the scope
+        // captures its sends into the request's batch; otherwise it keeps its own notices.
+        int error = await _activities.AdmittedAsync(session, true,
+            async () => await EnterSocialWithGateAsync(session, req.ToUserID, "activity/fragment-send", req.AskID),
+            () => FragmentSendCoreAsync(session, 105, req), ownNotices: true);
         if (error != 0) await session.SendGameAsync(MsgId.CommonError, new CommonErrorNtf { ErrorCode = error });
         await session.SendGameAsync(NewActivityService.FragmentSend, new NewActivityFragmentGatherSendResp());
     }

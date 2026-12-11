@@ -359,65 +359,54 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         bool social = session.Activities.ActivitiesReady && session.Owner != null && session.Attachment != null
             && (req.FragmentGatherSend != null || req.FragmentGatherAskFinished != null
                 || req.BattlePassGift != null);
-        LegacyOwnerScope? socialScope = social
+        // A social request (another role, an ask) and one holding a world key are the world's (stage E1.5).
+        await AdmittedAsync(session, social || WorldKeyed(session, req), async () => social
             ? await EnterSocialWithGateAsync(session,
                 req.FragmentGatherSend?.ToUserID ?? req.FragmentGatherAskFinished?.UserID
                     ?? req.BattlePassGift!.TargetPlayerId,
                 req.FragmentGatherSend != null ? "activity/fragment-send"
                     : req.FragmentGatherAskFinished != null ? "activity/fragment-status" : "activity/pass-gift",
                 req.FragmentGatherSend?.AskID ?? req.FragmentGatherAskFinished?.AskID ?? 0)
-            : null;
-        LegacyOwnerScope? localScope = socialScope == null && _loop.Owners != null
-            ? await EnterLocalWithGateAsync(session, "activity/common", req) : null;
-        if (socialScope == null && localScope == null) await session.ActivityGate.WaitAsync();
-        OwnerNotices? notices = socialScope is { Context.Notices: null } ? new OwnerNotices(socialScope.Context) : null;
-        try
+            : _loop.Owners != null ? await EnterLocalWithGateAsync(session, "activity/common", req) : null,
+            () => CommonAdmittedAsync(session, req, lease), ownNotices: social);
+    }
+
+    private async Task CommonAdmittedAsync(GameSession session, CommonActivityReq req, DeadlineLease lease)
+    {
+        if (!_deadlines.IsCurrent(session, lease)) return;
+        if (session.Activities.ActivitiesReady && session.Activities.NewActivities != null)
         {
+            await SettleEveExpiredAsync(session, lease);
             if (!_deadlines.IsCurrent(session, lease)) return;
-            if (session.Activities.ActivitiesReady && session.Activities.NewActivities != null)
-            {
-                await SettleEveExpiredAsync(session, lease);
-                if (!_deadlines.IsCurrent(session, lease)) return;
-                await RefreshCalendarAndSaveAsync(session);
-            }
-            var response = new CommonActivityRes { ActivityId = req.ActivityId, RequestId = req.RequestId, Result = ActivityError(session, req.ActivityId) };
-            if (response.Result == 0)
-            {
-                if (req.GetRewardCommon != null)
-                {
-                    response.Result = req.GetRewardCommon.ActivityID != req.ActivityId ? ErrorCodes.Parameter : await ClaimCoreAsync(session, req.GetRewardCommon);
-                    response.GetRewardCommon = new() { Result = response.Result };
-                }
-                else if (req.LevelAwardGetReward != null)
-                {
-                    response.Result = await ClaimSimpleAsync(session, req.ActivityId, req.LevelAwardGetReward.LevelAwardCfgId, false);
-                    response.LevelAwardGetReward = new();
-                }
-                else if (req.FunctionPreviewGetReward != null)
-                {
-                    response.Result = await ClaimSimpleAsync(session, req.ActivityId, req.FunctionPreviewGetReward.FunctionPreviewCfgId, true);
-                    response.FunctionPreviewGetReward = new();
-                }
-                else if (req.ActivityId == 118) response = await _defense.HandleAsync(session, req);
-                else if (!await HandlePassCommonAsync(session, req, response)
-                    && !await HandleMonthCardCommonAsync(session, req, response)
-                    && !await HandleAdventureCommonAsync(session, req, response)) response.Result = ErrorCodes.Parameter;
-            }
-            if (!_deadlines.IsCurrent(session, lease)) return;
-            if (session.Activities.ActivitiesReady) await SyncAsync(session);
-            if (!_deadlines.IsCurrent(session, lease)) return;
-            await session.SendGameAsync(Common, response);
+            await RefreshCalendarAndSaveAsync(session);
         }
-        finally
+        var response = new CommonActivityRes { ActivityId = req.ActivityId, RequestId = req.RequestId, Result = ActivityError(session, req.ActivityId) };
+        if (response.Result == 0)
         {
-            notices?.Dispose();
-            session.ActivityGate.Release();
-            localScope?.Dispose();
-            socialScope?.Dispose();
-            if (notices != null)
-                try { await notices.FlushAsync(); }
-                catch (Exception e) { _log.LogWarning(e, "Committed activity notice failed for {Role}", session.Role?.Id); }
+            if (req.GetRewardCommon != null)
+            {
+                response.Result = req.GetRewardCommon.ActivityID != req.ActivityId ? ErrorCodes.Parameter : await ClaimCoreAsync(session, req.GetRewardCommon);
+                response.GetRewardCommon = new() { Result = response.Result };
+            }
+            else if (req.LevelAwardGetReward != null)
+            {
+                response.Result = await ClaimSimpleAsync(session, req.ActivityId, req.LevelAwardGetReward.LevelAwardCfgId, false);
+                response.LevelAwardGetReward = new();
+            }
+            else if (req.FunctionPreviewGetReward != null)
+            {
+                response.Result = await ClaimSimpleAsync(session, req.ActivityId, req.FunctionPreviewGetReward.FunctionPreviewCfgId, true);
+                response.FunctionPreviewGetReward = new();
+            }
+            else if (req.ActivityId == 118) response = await _defense.HandleAsync(session, req);
+            else if (!await HandlePassCommonAsync(session, req, response)
+                && !await HandleMonthCardCommonAsync(session, req, response)
+                && !await HandleAdventureCommonAsync(session, req, response)) response.Result = ErrorCodes.Parameter;
         }
+        if (!_deadlines.IsCurrent(session, lease)) return;
+        if (session.Activities.ActivitiesReady) await SyncAsync(session);
+        if (!_deadlines.IsCurrent(session, lease)) return;
+        await session.SendGameAsync(Common, response);
     }
 
     public async Task ClaimAsync(GameSession session, NewActivityGetRewardCommonReq req)
@@ -428,10 +417,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
             return;
         }
         var lease = _deadlines.Capture(session);
-        LegacyOwnerScope? ownerScope = _loop.Owners != null
-            ? await EnterLocalWithGateAsync(session, "activity/claim") : null;
-        if (ownerScope == null) await session.ActivityGate.WaitAsync();
-        try
+        await AdmittedLocalAsync(session, "activity/claim", async () =>
         {
             if (!_deadlines.IsCurrent(session, lease)) return;
             if (session.Activities.ActivitiesReady && session.Activities.NewActivities != null)
@@ -446,8 +432,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
             if (session.Activities.ActivitiesReady) await SyncAsync(session);
             if (!_deadlines.IsCurrent(session, lease)) return;
             await session.SendGameAsync(GetReward, new NewActivityGetRewardCommonResp { Result = result });
-        }
-        finally { session.ActivityGate.Release(); ownerScope?.Dispose(); }
+        });
     }
 
     private async Task<int> ClaimCoreAsync(GameSession session, NewActivityGetRewardCommonReq req)
@@ -631,12 +616,9 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         if (!_loop.IsOnLoop) { await _loop.InvokeAsync(() => _loop.OnSessionAsync(session, () => ReconcileAsync(session, scheduled))); return; }
         if (!session.Activities.ActivitiesReady || session.Role == null || session.Activities.NewActivities == null) return;
         var lease = scheduled ?? _deadlines.Capture(session);
-        var ownerScope = _loop.Owners != null
-            ? await EnterLocalWithGateAsync(session, "activity reconciliation") : null;
-        if (ownerScope == null) await session.ActivityGate.WaitAsync();
         // Admitted after a wait (queued while the role loaded): the reconciliation runs on the loop that owns it now.
-        try { await _loop.OnSessionAsync(session, () => ReconcileAdmittedAsync(session, lease)); }
-        finally { session.ActivityGate.Release(); ownerScope?.Dispose(); }
+        await AdmittedLocalAsync(session, "activity reconciliation",
+            () => _loop.OnSessionAsync(session, () => ReconcileAdmittedAsync(session, lease)));
     }
 
     private async Task ReconcileAdmittedAsync(GameSession session, DeadlineLease lease)
