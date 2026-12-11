@@ -300,7 +300,8 @@ public sealed partial class OwnerRegistry
         Current is not { RuntimeOnly: false } parent || Reservations.Covers(parent.Operation, keys);
     /// <summary>
     /// Stage E1 accounting (<see cref="LoopShards"/>): a reservation of the realm or a shared entity belongs to the world
-    /// loop, one of a role to the loop of that role's session. A nested request that borrows its parent's keys counts too.
+    /// loop, one of an entity on a runtime map (<see cref="ReservationKey.Scene"/>) to that map's loop, one of a role to
+    /// the loop of that role's session. A nested request that borrows its parent's keys counts too.
     /// </summary>
     private void TouchShards(ReservationKey[] keys)
     {

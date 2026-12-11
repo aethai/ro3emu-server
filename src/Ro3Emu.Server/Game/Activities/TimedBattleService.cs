@@ -460,9 +460,13 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
     }
 
     /// <summary>A match in a room is the room's map's (Q167 item 6); one still preparing is the world's.</summary>
-    internal static ReservationKey MatchReservation(Match match) => match.Room is { } room
-        ? ReservationKey.MapEntity("timed_match", MatchKey(match), room.WorldScene)
+    internal static ReservationKey MatchReservation(Match match) => SceneOf(match) is not 0 and long scene
+        ? ReservationKey.MapEntity("timed_match", MatchKey(match), scene)
         : ReservationKey.Entity("timed_match", MatchKey(match));
+
+    /// <summary>The open room's runtime map; 0 (the world's) before the room exists and once it closed, so a closed
+    /// room's scene is never placed on a loop again.</summary>
+    private static long SceneOf(Match match) => match.Room is { Closed: false } room ? room.WorldScene : 0;
 
     private static string MatchKey(Match match) => match.Room?.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)
         ?? $"prepare/{match.Entry}/{match.Open}/{string.Join(',', match.Participants.Values.Select(p => p.Id).Order())}";
@@ -1089,18 +1093,19 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
                 if (await DropQueuedAsync(entry, p => Admission(p, entry, alreadyQueued: true) != 0, manual: false))
                     await SendQueueCountAsync(entry);
             });
+        // A match's work runs on its room's map loop (stage E1.3, Q167), where its key (MatchReservation) is counted.
         foreach (var match in _matches.Values.Distinct().ToArray())
             if (!match.Settled && match.Chicken != null && now < match.Deadline)
-                // Its own loading rule: AdvanceStageAsync. Every participant is in the room, so the tick runs on the room's
-                // map loop (stage E1.3, Q167).
-                _loop.PostRuntime(match.Room is { Closed: false } room ? room.WorldScene : 0, () => ChickenTickAsync(match),
-                    nameof(ChickenTickAsync));
+                // Its own loading rule: AdvanceStageAsync. Every participant is in the room.
+                _loop.PostRuntime(SceneOf(match), () => ChickenTickAsync(match), nameof(ChickenTickAsync));
             else if (!match.Settled && match.Chicken == null && match.Loaded.Count < match.Players.Length && now >= match.Open + 60)
-                _loop.PostRuntime(() => RunMatchTransitionAsync(match, "timed match entry timeout",
-                    () => AbortMatchAsync(match, null)));
-            else if (!match.Settled && now >= match.Deadline) _loop.PostRuntime(() => SettleMatchAsync(match));
+                _loop.PostRuntime(SceneOf(match), () => RunMatchTransitionAsync(match, "timed match entry timeout",
+                    () => AbortMatchAsync(match, null)), "timed match entry timeout");
+            else if (!match.Settled && now >= match.Deadline)
+                _loop.PostRuntime(SceneOf(match), () => SettleMatchAsync(match), nameof(SettleMatchAsync));
             else if (!match.Settled && match.Dragon != null)
-                _loop.PostRuntime(() => RunMatchTransitionAsync(match, "dragon island timeline", () => DragonTickAsync(match)));
+                _loop.PostRuntime(SceneOf(match), () => RunMatchTransitionAsync(match, "dragon island timeline",
+                    () => DragonTickAsync(match)), "dragon island timeline");
         TickOnePiece(now);
     }
 }

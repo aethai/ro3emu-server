@@ -5,11 +5,7 @@ namespace Ro3Emu.Tests;
 
 public sealed partial class SurvivorBattleTests
 {
-    /// <summary>
-    /// 30012 to the main city is allowed from any map (SceneService.TravelAllowed), so a player can leave a running
-    /// match with it. Leaving runs the match's own leave, which reserves the match and every participant: the
-    /// teleport must take those keys instead of failing inside the sender's role scope and dropping the player.
-    /// </summary>
+    /// <summary>The match's tick, its key and its stage change all belong to the room's map loop (Q167 E1.3 and item 6).</summary>
     [ClientDataFact]
     public async Task TheMatchTickRunsOnTheRoomsMapLoop()
     {
@@ -37,6 +33,11 @@ public sealed partial class SurvivorBattleTests
         Assert.Empty(origins);
     }
 
+    /// <summary>
+    /// 30012 to the main city is allowed from any map (SceneService.TravelAllowed), so a player can leave a running
+    /// match with it. Leaving runs the match's own leave, which reserves the match and every participant: the
+    /// teleport must take those keys instead of failing inside the sender's role scope and dropping the player.
+    /// </summary>
     [ClientDataFact]
     public async Task TeleportingToTheCityOutOfARunningMatchLeavesItCleanly()
     {
