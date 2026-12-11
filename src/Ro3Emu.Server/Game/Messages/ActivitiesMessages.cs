@@ -51,7 +51,7 @@ public sealed class ActivitiesMessages(
         routes.Map(GenreService.Seek, "genre", RouteAdmission.Economic, s => genre.RunOwnedAsync(s, () => genre.SeekAsync(s), 0, codes: true));
         MapOwn<GenreResponserReq>(GenreService.Respond, genre.RespondAsync, r => r.SeekUserId);
         MapOwn<GenreResponserSendPlanReq>(GenreService.SendPlan, genre.SendRecommendationAsync, r => r.SeekUserId);
-        MapOwn<GenreResponserSaveReq>(GenreService.SaveRec, genre.SaveRecommendationAsync, r => r.SeekUserId);
+        routes.Map<GenreResponserSaveReq>(GenreService.SaveRec, "genre", RouteAdmission.Economic, genre.SaveRecommendationRouteAsync);
         MapOwn<GenreResponserDeleteReq>(GenreService.DeleteRec, genre.DeleteRecommendationAsync, r => r.SeekerUserId);
         MapOwn<GenreSeekerDeleteReq>(GenreService.DeleteSeeker, genre.DeleteSeekerAsync, r => r.ResponseUserId);
         MapOwn<SwitchGenrePlanReq>(GenreService.SwitchPlan, genre.SwitchAsync);
@@ -59,7 +59,7 @@ public sealed class ActivitiesMessages(
         routes.Map(GenreService.MyRecs, "genre", RouteAdmission.Economic, s => genre.RunOwnedAsync(s, () => genre.MyRecommendationsAsync(s), 0, codes: false));
         MapOwn<GenreGetAllOtherRecommendReq>(GenreService.Others, genre.OthersAsync, r => r.ResponseUserID);
         MapOwn<GenreGetMyRecConcretePlanReq>(GenreService.Concrete, genre.ConcreteAsync, r => r.SeekerUserId);
-        MapOwn<GenreSeekerApplyPlanReq>(GenreService.ApplyRec, genre.ApplyRecommendationAsync, r => r.ResponseUserId);
+        MapOwn<GenreSeekerApplyPlanReq>(GenreService.ApplyRec, genre.ApplyRecommendationOnOwnLoopAsync, r => r.ResponseUserId);
         MapOwn<GenreChangePlanNameReq>(GenreService.RenamePlan, genre.RenameAsync);
         MapOwn<GenreGetPlanPropertyReq>(GenreService.Property, genre.PropertyAsync);
         MapOwn<GenreResponserNameSaveReq>(GenreService.RenameRec, genre.RenameRecommendationAsync, r => r.SeekUserId);

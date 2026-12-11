@@ -324,6 +324,8 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     public Task<List<InvItem>?> ExchangeAsync(GameSession session, ExchangeRequest request) => _inventory.ExchangeAsync(session, request);
     public Task<List<InvItem>?> ExchangeAsync(GameSession session, IReadOnlyList<(int Entry, long Count)> cost,
         IReadOnlyList<(int Entry, int Count)> goods) => _inventory.ExchangeAsync(session, cost, goods);
+    internal GameLoop Loop => loop;
+
     /// <summary>An exchange under the caller's held character gate. The bag is the session's own state: from another
     /// loop (a world family's command spending its actor's items) the exchange runs on the session's loop.</summary>
     internal Task<List<InvItem>?> ExchangeLockedAsync(GameSession session, ExchangeRequest request) =>

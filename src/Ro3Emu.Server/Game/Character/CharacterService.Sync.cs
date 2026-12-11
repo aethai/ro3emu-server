@@ -48,6 +48,7 @@ public sealed partial class CharacterService
     /// <summary>Sends the dataset's change since the last send (the full object, with syncAllMark, the first time).</summary>
     internal static async Task SyncAsync(GameSession session, uint msgId, IMessage now, Action<IMessage>? prepare = null)
     {
+        session.Shards?.Touch(session, "sync"); // the sent views and versions are the session's loop's
         session.PlanPowers?.Invoke(msgId, now);
         var inc = LastSent(session, msgId, now) is { } before
             ? AutoSync.Changes(before, now, NextVersion(session, msgId))

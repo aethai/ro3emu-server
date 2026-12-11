@@ -171,24 +171,41 @@ public sealed partial class GenreService
         await s.SendGameAsync(RespondCode, new GenreResponseCodeResp { Result = result, ResponseId = response, SeekUserId = seekerId });
     }
 
-    internal async Task SaveRecommendationAsync(GameSession s, GenreResponserSaveReq req)
+    /// <summary>
+    /// 82803. The pair of records (both roles) is written as the world's (<see cref="RunOwnedAsync"/>). The plan may
+    /// describe only the responder's own items, skills and stats: checked on the responder's loop under its character
+    /// lock, inside the same reservation; the seeker revalidates everything on apply.
+    /// </summary>
+    internal Task SaveRecommendationRouteAsync(GameSession s, GenreResponserSaveReq req) => RunOwnedAsync(s, async () =>
+    {
+        int own = 0;
+        await character.Loop.OnSessionAsync(s, async () => own = await OwnPlanCheckAsync(s, req.Plan));
+        await SaveRecommendationAsync(s, req, own);
+    }, req.SeekUserId);
+
+    private async Task<int> OwnPlanCheckAsync(GameSession s, GenrePlanConcrete? plan)
+    {
+        int own = Gate(s);
+        if (own != 0 || plan == null) return own;
+        using var held = await CharacterService.Lock(s);
+        return !OwnsConcrete(s, plan) ? ErrorCodes.Parameter : ValidateOwnConcrete(s, plan);
+    }
+
+    private async Task SaveRecommendationAsync(GameSession s, GenreResponserSaveReq req, int own)
     {
         int result = Gate(s);
+        var seeker = Stored(req.SeekUserId);
+        var mine = s.Profile.Genre!.Clone();
+        var plan = FindMy(mine, req.SeekUserId, req.ResponseId);
+        if (result == 0 && (seeker == null || plan == null || FindOther(seeker, s.Role!.Id, req.ResponseId) == null
+            || req.Plan == null)) result = ErrorCodes.Parameter;
+        if (result == 0) result = own;
+        if (result == 0)
         {
-            using var held = await CharacterService.Lock(s);
-            var seeker = Stored(req.SeekUserId);
-            var mine = s.Profile.Genre!.Clone();
-            var plan = FindMy(mine, req.SeekUserId, req.ResponseId);
-            if (result == 0 && (seeker == null || plan == null || FindOther(seeker, s.Role!.Id, req.ResponseId) == null
-                || req.Plan == null || !OwnsConcrete(s, req.Plan))) result = ErrorCodes.Parameter;
-            if (result == 0) result = ValidateOwnConcrete(s, req.Plan!);
-            if (result == 0)
-            {
-                plan!.Plans = req.Plan!.Clone();
-                plan.NotWork = false;
-                Put(seeker!, mine, req.SeekUserId, s.Role!.Id, req.ResponseId, plan);
-                await PublishPairAsync(s, mine, req.SeekUserId, seeker!);
-            }
+            plan!.Plans = req.Plan!.Clone();
+            plan.NotWork = false;
+            Put(seeker!, mine, req.SeekUserId, s.Role!.Id, req.ResponseId, plan);
+            await PublishPairAsync(s, mine, req.SeekUserId, seeker!);
         }
         await s.SendGameAsync(SaveRec, new GenreResponserSaveResp { Result = result });
     }
@@ -420,6 +437,11 @@ public sealed partial class GenreService
         }
         await s.SendGameAsync(Concrete, response);
     }
+
+    /// <summary>82813 as routed: the donor's role is reserved by the world's loop (its items stay a snapshot through
+    /// the apply), and the apply itself, the seeker's own state, runs on the seeker's loop under those keys.</summary>
+    internal Task ApplyRecommendationOnOwnLoopAsync(GameSession s, GenreSeekerApplyPlanReq req) =>
+        character.Loop.OnSessionAsync(s, () => ApplyRecommendationAsync(s, req));
 
     /// <summary>82813: import only checked child systems, resolving donor instances to owned items before publishing.</summary>
     internal async Task ApplyRecommendationAsync(GameSession s, GenreSeekerApplyPlanReq req)
