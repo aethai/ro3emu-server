@@ -161,7 +161,7 @@ public sealed partial class GuildChallengeService : IGameTicker
             await Owner.ClientEventAsync(session, req);
             return true;
         }
-        Task IDungeonMode.SettleAsync(DungeonService.Attempt attempt, bool won) => Owner.SettleAsync(attempt, won);
+        Task IDungeonMode.SettleAsync(DungeonService.Attempt attempt, bool won) => Owner.SettleOnWorldAsync(attempt, won);
     }
 
     private static Run? RunOf(DungeonService.Attempt? attempt) => attempt?.Mode as Run;
@@ -517,6 +517,14 @@ public sealed partial class GuildChallengeService : IGameTicker
 
     /// <summary>A settled stage attempt, won or lost, for each guild member present (quest target 103014); listeners post.</summary>
     public SyncHook<GameSession> Participated { get; } = new("GuildChallengeService.Participated");
+
+    /// <summary>
+    /// The settlement holds the realm, which is the world's (stage E1.5): from the room's loop it runs on the world's,
+    /// where the realm covers the room, its members and the guild's auction. Under a held durable scope it runs in place
+    /// (a timer or request already admitted under Realm on the world's loop).
+    /// </summary>
+    private Task SettleOnWorldAsync(DungeonService.Attempt a, bool won) => _loop.Owners?.Current is { RuntimeOnly: false }
+        ? SettleAsync(a, won) : _loop.OnWorldAsync(() => SettleAsync(a, won));
 
     internal async Task SettleAsync(DungeonService.Attempt a, bool won)
     {

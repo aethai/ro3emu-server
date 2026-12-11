@@ -327,9 +327,11 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     internal GameLoop Loop => loop;
 
     /// <summary>An exchange under the caller's held character gate. The bag is the session's own state: from another
-    /// loop (a world family's command spending its actor's items) the exchange runs on the session's loop.</summary>
+    /// loop (a world family's command spending its actor's items) the exchange runs on the session's loop. Under the
+    /// world's Realm (a settlement paying its members) it runs in place: Realm stops the map loops, a hop would wait on
+    /// one.</summary>
     internal Task<List<InvItem>?> ExchangeLockedAsync(GameSession session, ExchangeRequest request) =>
-        loop.Shards is { } shards && shards.Current != shards.ShardOf(session)
+        loop.Shards is { } shards && shards.Current != shards.ShardOf(session) && !shards.UnderRealm
             ? shards.RunAsync(shards.ShardOf(session), () => _inventory.ExchangeLockedAsync(session, request))
             : _inventory.ExchangeLockedAsync(session, request);
     internal Task<List<InvItem>?> ExchangeAsync(GameSession session, IReadOnlyList<(int Entry, long Count)> cost,
