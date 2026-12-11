@@ -254,7 +254,7 @@ public sealed partial class LotteryService
         var attachment = session.Attachment;
         var owners = _loop.Owners ?? throw new InvalidOperationException("Lottery needs an owner registry.");
         using var scope = await owners.EnterWithGateAsync("lottery/draw", session.ActivityGate,
-            [ReservationKey.Role(role.Id), ReservationKey.Entity("lottery", role.Id.ToString())]);
+            [ReservationKey.Role(role.Id)]); // the whole role: a per-role entity key added nothing
         try
         {
             if (!session.Activities.ActivitiesReady || !ReferenceEquals(session.Attachment, attachment)

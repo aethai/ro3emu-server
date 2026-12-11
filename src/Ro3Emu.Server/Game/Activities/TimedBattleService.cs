@@ -882,9 +882,9 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
         long roleId = session.Role?.Id ?? 0;
         int selectedRank = session.Instances.TimedBattle?.DragonRank ?? 0;
         using var scope = roleId > 0 && _loop.Owners is { } owners
+            // The whole role already excludes any other claim of it (a per-role entity key added nothing).
             ? await owners.EnterAsync("timed battle dragon rank claim", [ReservationKey.Role(roleId),
-                ReservationKey.Lifecycle(roleId),
-                ReservationKey.Entity("timed_battle_rank_claim", $"{roleId}/{selectedRank}")]) : null;
+                ReservationKey.Lifecycle(roleId)]) : null;
         if (session.Role?.Id != roleId || session.Instances.TimedBattle?.DragonRank != selectedRank)
             throw new OperationCanceledException("Dragon rank changed before claim admission.");
         if (session.Owner != null) scope?.Context.Pin(session.Owner);

@@ -254,8 +254,9 @@ public sealed partial class RealmOfGodsService
         string key = $"{req.MultiDungeonId}:{req.MarkId}";
         long roleId = s.Role?.Id ?? 0;
         using var scope = roleId > 0 && _loop.Owners is { } owners
+            // The whole role already excludes any other claim of it (a per-role entity key added nothing).
             ? await owners.EnterAsync("dungeon honor claim", [Ownership.ReservationKey.Role(roleId),
-                Ownership.ReservationKey.Lifecycle(roleId), Ownership.ReservationKey.Entity("dungeon_honor_claim", $"{roleId}/{key}")]) : null;
+                Ownership.ReservationKey.Lifecycle(roleId)]) : null;
         if (s.Role?.Id != roleId) throw new OperationCanceledException("Role changed before honor claim admission.");
         if (s.Owner != null) scope?.Context.Pin(s.Owner);
         var ids = BossOf(req.MultiDungeonId, req.MarkId) is { } boss ? TrialIds(boss) : [];
