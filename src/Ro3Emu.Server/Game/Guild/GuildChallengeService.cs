@@ -349,7 +349,11 @@ public sealed partial class GuildChallengeService : IGameTicker
         await s.SendGameAsync(Notify, Snapshot(s));
     }
 
-    public async Task InfoAsync(GameSession s)
+    // A guild's challenge is the world's (stage E1.5): each command is the challenge's request on the world's loop, its
+    // replies and the muster's calls leaving from the request's batch on each member's loop.
+    public Task InfoAsync(GameSession s) => _loop.OnWorldRequestAsync(() => InfoOnWorldAsync(s));
+
+    private async Task InfoOnWorldAsync(GameSession s)
     {
         var guild = Guild(s)?.Id ?? 0;
         var role = s.Role;
@@ -372,7 +376,9 @@ public sealed partial class GuildChallengeService : IGameTicker
         finally { _gate.Release(); }
     }
 
-    public async Task OpenAsync(GameSession s, GuildDungeonChallengeOpenReq req)
+    public Task OpenAsync(GameSession s, GuildDungeonChallengeOpenReq req) => _loop.OnWorldRequestAsync(() => OpenOnWorldAsync(s, req));
+
+    private async Task OpenOnWorldAsync(GameSession s, GuildDungeonChallengeOpenReq req)
     {
         var guild = Guild(s)?.Id ?? 0;
         var role = s.Role;
@@ -413,7 +419,10 @@ public sealed partial class GuildChallengeService : IGameTicker
     /// (inferred) A call needs the open activity, a selected unfinished stage matching dungeonID, and waits
     /// GVESummonButtonCd seconds per guild.
     /// </summary>
-    public async Task CallMembersAsync(GameSession s, DungeonCallMemberReq req)
+    public Task CallMembersAsync(GameSession s, DungeonCallMemberReq req) =>
+        _loop.OnWorldRequestAsync(() => CallMembersOnWorldAsync(s, req));
+
+    private async Task CallMembersOnWorldAsync(GameSession s, DungeonCallMemberReq req)
     {
         var guild = Guild(s)?.Id ?? 0;
         var role = s.Role;
