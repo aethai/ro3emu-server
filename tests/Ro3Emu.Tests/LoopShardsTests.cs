@@ -738,6 +738,28 @@ public sealed class LoopShardsTests
         Assert.DoesNotContain(origins, o => o.StartsWith("send ", StringComparison.Ordinal));
     }
 
+    /// <summary>A role's own claims (Realm of Gods first pass and honor) reserve only the role: nothing of the world's.</summary>
+    [ClientDataFact]
+    public async Task ARolesOwnClaimsReserveNothingOfTheWorlds()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        await using var alice = await server.InWorldAsync("Alice");
+        await server.OnLoopAsync(() =>
+        {
+            Assert.NotEqual(LoopShards.World, shards.ShardOf(server.Session(alice)));
+            shards.Reset();
+            return Task.CompletedTask;
+        });
+        await alice.SendGameAsync(DungeonService.ClaimFirstPass, new Romsg.ClaimFirstPassAwardReq { MultiDungeonId = 1, MarkId = 1 });
+        await TestServer.NextAsync(alice, DungeonService.ClaimFirstPass, Romsg.ClaimFirstPassAwardResp.Parser);
+        await alice.SendGameAsync(DungeonService.ClaimHonor, new Romsg.MultiDungeonClaimHonorAwardReq { MultiDungeonId = 1, MarkId = 1 });
+        await TestServer.NextAsync(alice, DungeonService.ClaimHonor, Romsg.MultiDungeonClaimHonorAwardResp.Parser);
+        await server.OnLoopAsync(() => Task.CompletedTask);
+
+        Assert.Empty(Snapshot(shards).GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"));
+    }
+
     [ClientDataFact]
     public async Task AScenesFirstVisitPopulatesItsStallsOnTheWorldsLoop()
     {
