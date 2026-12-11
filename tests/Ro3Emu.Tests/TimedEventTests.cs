@@ -21,6 +21,7 @@ public sealed class TimedEventTests : IAsyncLifetime
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), "ro3emu-timed-" + Guid.NewGuid().ToString("N"));
     private readonly ManualClock _clock = new(new DateTimeOffset(2026, 10, 8, 12, 0, 0, TimeSpan.Zero));
     private WebApplication _app = null!;
+    private int _mapLoops;
     private string _http = "";
     private T Service<T>() where T : notnull => _app.Services.GetRequiredService<T>();
     private Task OnLoop(Func<Task> work) => Service<GameLoop>().InvokeAsync(work);
@@ -33,6 +34,7 @@ public sealed class TimedEventTests : IAsyncLifetime
             o.DataDir = _dataDir; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
             o.HttpPort = port; o.MicroGatePort = micro; o.GameGatePort = game;
             o.SeasonStart = "2026-10-05";
+            o.Loops.MapLoops = _mapLoops;
         }, _clock);
         SureHitRolls.Install(_app); // lethal hits are prepared; a FLEE miss would only be noise
         await _app.StartAsync();
@@ -1082,6 +1084,53 @@ public sealed class TimedEventTests : IAsyncLifetime
         await ada.SendGameAsync(TimedBattleService.OnePieceInfo, new HiddenTreasureRoundInfoReq());
         vault = await Next(ada, TimedBattleService.OnePieceInfo, HiddenTreasureRoundInfoResp.Parser);
         Assert.All(vault.ItemInfo, i => Assert.Equal(0, i.CurGainCount));
+    }
+
+    /// <summary>
+    /// A Rift run with the map loops split (stage E1): the leader's entry admits the realm on the world's loop, the room's
+    /// boss and its wipe timer are the room's map loop's, and the settlement reserves the run there. Nothing crosses a loop
+    /// but the test's own reach into the room.
+    /// </summary>
+    [ClientDataFact]
+    public async Task ARiftRunEntersOnTheWorldsLoopAndSettlesOnItsRoomsLoop()
+    {
+        await _app.StopAsync(); await _app.DisposeAsync();
+        _mapLoops = 2;
+        await InitializeAsync();
+        var bots = await RiftPlayersAsync("Hal", "Ivy", "Jo");
+        await using var hal = bots[0];
+        await using var ivy = bots[1];
+        await using var jo = bots[2];
+        await RiftPartyAsync(hal, ivy, jo);
+        var shards = Service<LoopShards>();
+        var stone = await GmRiftStoneAsync(hal, "!rift 1 Cat");
+        await OnLoop(() => { shards.Reset(); return Task.CompletedTask; });
+        long instance = await RiftFightAsync(stone, hal, ivy, jo);
+        await OnLoop(() =>
+        {
+            // The room and the field the party came from are on different map loops.
+            Assert.NotEqual(shards.ShardOf(10110), shards.ShardOf(Session(hal)));
+            return Task.CompletedTask;
+        });
+        await RiftKillAsync(ivy, await RiftBossAsync(instance, 16000001));
+        foreach (var bot in bots) Assert.Equal((DungeonRes)1, (await Next(bot, DungeonService.Result, DungeonResNotify.Parser)).Res);
+        foreach (var bot in bots) await RiftBackAsync(bot);
+
+        // A second run lost by a wipe: the wipe's timer settles on the room's loop.
+        var second = await GmRiftStoneAsync(hal, "!rift 1 Cat");
+        instance = await RiftFightAsync(second, hal, ivy, jo);
+        await RiftBossAsync(instance, 16000001);
+        foreach (var bot in bots) // dealt on the room's loop, as a monster's hit is
+            await OnLoop(() => shards.RunAsync(shards.ShardOf(Session(bot)),
+                () => Service<CombatService>().EnvironmentDamageAsync(Session(bot), 10_000_000)));
+        foreach (var bot in bots)
+            Assert.Equal((DungeonRes)2, DungeonResNotify.Parser.ParseFrom((await bot.Inbox.WaitAsync(e => e.IsGame(DungeonService.Result)
+                && DungeonResNotify.Parser.ParseFrom(e.Body).Res == (DungeonRes)2, TimeSpan.FromSeconds(10))).Body).Res);
+        foreach (var bot in bots) await RiftBackAsync(bot);
+        var snapshot = JsonSerializer.SerializeToElement(shards.Snapshot(400));
+        Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+        var origins = snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}").ToList();
+        Assert.DoesNotContain(origins, o => !o.Contains(" TimedEventTests.", StringComparison.Ordinal));
     }
 
     [ClientDataFact]

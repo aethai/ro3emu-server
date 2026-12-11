@@ -59,8 +59,7 @@ public sealed partial class RiftBattleService
 
     internal void AddLeaveKeys(GameSession session, List<Ownership.ReservationKey> keys)
     {
-        if (_treasure.TryGetValue(session, out var run))
-            keys.Add(Ownership.ReservationKey.Entity("timed_onepiece", run.Room.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        if (_treasure.TryGetValue(session, out var run)) keys.Add(RunKey(run));
     }
 
     internal void LeaveTreasureRole(GameSession session)
