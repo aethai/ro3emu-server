@@ -200,7 +200,7 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
                     .Select(entry => (Entry: entry, Count: (int)Math.Clamp(p.Items.Where(i => i.Entry == entry).Sum(i => (long)i.Stack)
                         - p.Before.Where(i => i.Entry == entry).Sum(i => (long)i.Stack), 1, int.MaxValue))).ToList();
                 var session = p.Session!;
-                notices.Add(OnParticipant(session, () =>
+                notices.Add(await OnParticipantAsync(session, () =>
                 {
                     foreach (var (entry, count) in gains)
                         foreach (var gained in _character.ItemGained.Handlers)
@@ -211,7 +211,7 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
                     return _character.CaptureEconomicItemsNotice(session);
                 }));
             }
-            notices.AddRange(tx.TradeNoticeCaptures().Select(c => OnParticipant(c.Session, c.Capture)));
+            foreach (var (session, capture) in tx.TradeNoticeCaptures().ToList()) notices.Add(await OnParticipantAsync(session, capture));
             scope?.Dispose();
             scope = null;
             await Task.WhenAll(notices.Select(NotifyAsync));
@@ -240,14 +240,15 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
 
     /// <summary>Holds every not yet held live participant (by role: a session may have switched character between
     /// captures); true when one of them wrote field kills or was leaving, so the capture is taken again.</summary>
-    private static async Task<bool> HoldParticipantsAsync(MarketTransaction tx, Dictionary<(GameSession, long), IDisposable> holds)
+    private async Task<bool> HoldParticipantsAsync(MarketTransaction tx, Dictionary<(GameSession, long), IDisposable> holds)
     {
         bool recapture = false;
         foreach (var session in tx.Participants.Select(p => p.Session).OfType<GameSession>().Distinct().ToArray())
         {
             if (session.Role?.Id is not { } role || holds.ContainsKey((session, role))) continue;
             recapture |= session.FieldGains is { Dirty: true };
-            try { holds[(session, role)] = await FieldGainsService.HoldAsync(session); }
+            // The hold (and the flush of kills it may write) is the participant's own state: on its loop.
+            try { holds[(session, role)] = await HoldOnItsLoopAsync(session); }
             catch (OperationCanceledException) when (session.Owner?.Detaching is { } detaching)
             {
                 // A participant leaving writes its field kills in its own cleanup; capture again once it is gone.
@@ -258,18 +259,27 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
         return recapture;
     }
 
+    private async Task<IDisposable> HoldOnItsLoopAsync(GameSession session)
+    {
+        IDisposable hold = null!;
+        await loop.OnSessionAsync(session, async () => hold = await FieldGainsService.HoldAsync(session));
+        return hold;
+    }
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Market transaction refused because the database is busy: {Reason}")]
     private static partial void LogDatabaseBusy(ILogger logger, string reason);
 
     /// <summary>
-    /// A participant's hooks and economic syncs: its bag views and sync versions are its own loop's. On that loop they are
-    /// captured now (under the keys) and sent later; from another loop (the world's) both run on the participant's loop
-    /// after the keys are released, so the sync shows the bag as it is then.
+    /// A participant's hooks and economic syncs: its bag views, sync versions and plan writes are its own loop's. They are
+    /// captured under the transaction's keys (a plan prune or a hook may write the role's rows) and sent after release.
+    /// From another loop (the world's) both steps run on the participant's loop; the keys stay held across the capture.
     /// </summary>
-    private Func<Task> OnParticipant(GameSession session, Func<Func<Task>> capture)
+    private async Task<Func<Task>> OnParticipantAsync(GameSession session, Func<Func<Task>> capture)
     {
         if (loop.Shards is not { } shards || shards.Current == shards.ShardOf(session)) return capture();
-        return () => loop.OnSessionAsync(session, () => capture()());
+        Func<Task> send = () => Task.CompletedTask;
+        await loop.OnSessionAsync(session, () => { send = capture(); return Task.CompletedTask; });
+        return () => loop.OnSessionAsync(session, send);
     }
 
     /// <summary>The requester's continuation (its reply) on the requester's loop.</summary>

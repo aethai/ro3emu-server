@@ -908,14 +908,20 @@ public sealed class LoopShardsTests
         long aliceBefore = a.Progress!.Currency.GetValueOrDefault(1), bobBefore = b.Progress!.Currency.GetValueOrDefault(1);
         await server.OnLoopAsync(() => shards.Reset());
 
-        // Bob, on the other map loop, buys from Alice: both bags and purses change in one market transaction (E1.5).
+        // Bob, on the other map loop, pays Alice and she gets an item: two purses and a bag change in one market
+        // transaction (E1.5). Her bag sync and item hooks are hers: captured on her loop under the keys.
+        using var aliceBag = alice.Inbox.Expect(e => e.IsGame(CharacterService.ItemsSync)
+            && Romsg.DBItemsInfoIncrement.Parser.ParseFrom(e.Body).ToString().Contains("1000000", StringComparison.Ordinal));
         int code = await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(b), () => market.RunAsync(b, tx =>
         {
+            tx.Economy.Source(new(Ro3Emu.Server.Economy.EconomyAssetKind.Item, 1000000), 1, Ro3Emu.Server.Economy.EconomyReason.GmGrant);
             tx.Role(bobId).Currency[1] = tx.Role(bobId).Currency.GetValueOrDefault(1) - 10;
             tx.Role(aliceId).Currency[1] = tx.Role(aliceId).Currency.GetValueOrDefault(1) + 10;
+            tx.Role(aliceId).Items.Add(new Ro3Emu.Server.Accounts.InvItem { Entry = 1000000, Stack = 1, Pack = 1 });
             return 0;
         })));
         Assert.Equal(0, code);
+        await aliceBag.WaitAsync(TimeSpan.FromSeconds(10));
         await server.OnLoopAsync(() => Task.CompletedTask);
         Assert.Equal(bobBefore - 10, b.Progress!.Currency.GetValueOrDefault(1));
         Assert.Equal(aliceBefore + 10, a.Progress!.Currency.GetValueOrDefault(1));
