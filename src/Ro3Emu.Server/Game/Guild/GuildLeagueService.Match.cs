@@ -606,9 +606,38 @@ public sealed partial class GuildLeagueService
     // ---- clock -------------------------------------------------------------------------------------------------------
 
     /// <summary>Per-second match work: spawns, capture points, flags, revivals, the end and the departure grace.</summary>
+    /// <summary>
+    /// The battle clock holds the league on the world's loop: its notices (scores, circles, events, a wave's units) are
+    /// captured and go out on each fighter's loop once the league is released (stage E1.4). An ended battlefield is
+    /// cleared after them, so no unit it spawned in the same second appears after it left.
+    /// </summary>
     private async Task BattleClockAsync(long now)
     {
-        using var scope = _loop.Owners is { } owners ? await owners.EnterAsync("guild-league/battle", LeagueKey) : null;
+        OwnerNotices? notices = null;
+        var clears = new List<InstanceService.Room>();
+        try
+        {
+            using var scope = _loop.Owners is { } owners ? await owners.EnterAsync("guild-league/battle", LeagueKey) : null;
+            if (scope is { Context.Notices: null }) notices = new OwnerNotices(scope.Context);
+            try { await BattleClockLockedAsync(now, clears); }
+            finally { notices?.Dispose(); }
+        }
+        finally
+        {
+            // What the clock already applied (dirty flags, shown circles) was sent once: it goes out even if a later
+            // match failed.
+            if (notices != null) await notices.FlushAsync();
+            foreach (var room in clears) StartClear(room);
+        }
+    }
+
+    private void StartClear(InstanceService.Room room)
+    {
+        if (!room.Closed) _loop.TrackRuntimeDetached("guild league clear", () => _instances.ClearMonstersAsync(room));
+    }
+
+    private async Task BattleClockLockedAsync(long now, List<InstanceService.Room> clears)
+    {
         foreach (var m in _matches.Values.ToArray())
         {
             if (!m.Ended)
@@ -616,7 +645,7 @@ public sealed partial class GuildLeagueService
                 await SpawnAsync(m, m.Main);
                 await SpawnAsync(m, m.Sub);
                 await PointsAsync(m, now);
-                if (m.Points.Values.Any(p => p >= MaxGuildPoint) || now >= m.End) End(m, now);
+                if (m.Points.Values.Any(p => p >= MaxGuildPoint) || now >= m.End) End(m, now, clears);
             }
             foreach (var field in new[] { m.Main, m.Sub })
                 foreach (var s in Present(field).Where(s => s.Dead && field.Fighters.TryGetValue(s.Role!.Id, out var f)
@@ -647,7 +676,7 @@ public sealed partial class GuildLeagueService
     /// The winner: the first to MaxGuildPoint; when both reach it or the time runs out level, more Main Battlefield player
     /// defeats wins (UITips 90001/90009). Still level: blue, the guild drawn first (inferred).
     /// </summary>
-    private void End(Match m, long now)
+    private void End(Match m, long now, List<InstanceService.Room>? clears = null)
     {
         long blue = m.Points[m.Blue], red = m.Points[m.Red];
         bool blueFull = blue >= MaxGuildPoint, redFull = red >= MaxGuildPoint;
@@ -657,7 +686,9 @@ public sealed partial class GuildLeagueService
         m.Ended = true; m.EndedAt = now; m.Dirty = true;
         m.Boss = null;
         foreach (var field in new[] { m.Main, m.Sub })
-            if (field.Room is { Closed: false } room) _loop.TrackRuntimeDetached("guild league clear", () => _instances.ClearMonstersAsync(room));
+            if (field.Room is { } room)
+                if (clears != null) clears.Add(room);
+                else StartClear(room);
     }
 
     /// <summary>

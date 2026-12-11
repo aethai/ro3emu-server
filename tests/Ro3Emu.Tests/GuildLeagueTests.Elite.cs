@@ -119,6 +119,53 @@ public sealed partial class GuildLeagueTests
         Assert.Equal(new[] { Id(alice), Id(bob) }.Order(), joined.MemberList.Keys.Order());
     }
 
+    /// <summary>
+    /// The battle clock is the world's (it holds the league) with the map loops split (stage E1): its score, circle
+    /// and event notices to the fighters on the battlefields go out on each fighter's loop once the league is released.
+    /// </summary>
+    [ClientDataFact]
+    public async Task TheBattleClockNotifiesEachFighterOnItsOwnLoop()
+    {
+        await _app.StopAsync(); await _app.DisposeAsync();
+        _mapLoops = 2;
+        await InitializeAsync();
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        await using var carol = await InWorld("Carol");
+        await using var dave = await InWorld("Dave");
+        long astra = await Guild("Astra", alice, bob);
+        long borea = await Guild("Borea", carol, dave);
+        await Go(At(1, 3, 5, 0, 30));
+        await Until(() => Read(() => League.State.Index == 1), "registration");
+        await Go(At(1, 3, 21, 0, 30));
+        await Until(() => Read(() => League.State.Cup!.SettledRound == 1), "the preliminaries closed");
+        await Go(At(1, 5, 21, 0, 30));
+        await Until(() => Read(() => League.State.Cup!.SettledRound == 2), "the semifinals closed");
+        await Go(At(1, 6, 20, 30, 5));
+        var cup = await Read(() => League.State.Cup!);
+        var pairs = GuildLeagueBracket.Pairs([.. cup.Groups[0].Pairs.Select(p => new GuildLeagueBracket.Pair(p[0], p[1]))],
+            new Dictionary<long, int> { [astra] = 6, [borea] = 6 }, 3);
+        int astraCamp = pairs[0].Blue == astra ? 1 : 2;
+        Assert.Equal(0, await Enter(alice, League.MainScene, astraCamp));
+        Assert.Equal(0, await Enter(carol, League.MainScene, 3 - astraCamp));
+        Assert.Equal(0, await Enter(bob, League.SubScene, astraCamp));
+        var shards = Service<LoopShards>();
+        Assert.NotEqual(LoopShards.World, await Read(() => shards.ShardOf(Session(alice))));
+
+        var fire = Service<WorldData>().Map(League.MainScene)!.Regions[43];
+        await OnLoop(() => Service<SceneService>().TeleportInMapAsync(Session(alice), new MapPoint(fire.X, fire.Y, fire.Z, 0)));
+        await OnLoop(() => { shards.Reset(); return Task.CompletedTask; });
+        await Step(8);
+        long fireUid = await Read(() => League.Matches.Single().Main.Points[43].Uid);
+        await Next(alice, DungeonService.Event, DungeonEventNotify.Parser, e => e.Vars.Any(v => v.VarId == 10103 && v.Vi64[0] == fireUid));
+        Assert.Equal(astra, (await Next(carol, GuildLeagueService.EventNotify, GuildLeagueEventNtf.Parser, e => e.EventID == 2)).Id);
+        await Next(bob, DungeonService.Event, DungeonEventNotify.Parser, e => e.Vars.Any(v => v.VarId == 411));
+        var snapshot = JsonSerializer.SerializeToElement(shards.Snapshot(400));
+        Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+        Assert.DoesNotContain(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"),
+            o => o.Contains("guild-league", StringComparison.Ordinal) || o.Contains("guild league", StringComparison.Ordinal));
+    }
+
     [ClientDataFact]
     public async Task MainBattlefieldAdmitsElitesAndShowsCirclesAndFlags()
     {
