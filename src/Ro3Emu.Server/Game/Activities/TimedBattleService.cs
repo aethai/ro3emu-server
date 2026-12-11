@@ -466,7 +466,7 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
 
     /// <summary>The open room's runtime map; 0 (the world's) before the room exists and once it closed, so a closed
     /// room's scene is never placed on a loop again.</summary>
-    private static long SceneOf(Match match) => match.Room is { Closed: false } room ? room.WorldScene : 0;
+    internal static long SceneOf(Match match) => match.Room is { Closed: false } room ? room.WorldScene : 0;
 
     private static string MatchKey(Match match) => match.Room?.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)
         ?? $"prepare/{match.Entry}/{match.Open}/{string.Join(',', match.Participants.Values.Select(p => p.Id).Order())}";
