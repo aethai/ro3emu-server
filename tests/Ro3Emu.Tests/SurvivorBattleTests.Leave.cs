@@ -60,6 +60,35 @@ public sealed partial class SurvivorBattleTests
     }
 
     /// <summary>
+    /// The matchmaking queue is the world's (stage E1.5): a start, a cancel and a ready check from players on map loops
+    /// are the queue's requests on the world's loop, and none of them reserves the queue or another player from a map.
+    /// </summary>
+    [ClientDataFact]
+    public async Task MatchmakingCommandsFromMapLoopsAreTheQueuesRequests()
+    {
+        await HostAsync(2, 1, mapLoops: 2);
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        var shards = Service<LoopShards>();
+        await OnLoop(() => { shards.Reset(); return Task.CompletedTask; });
+
+        await alice.SendGameAsync(TimedBattleService.StartMatch, new StartMatchReq { MatchEntryId = 2 });
+        Assert.Equal(0, (await Next(alice, TimedBattleService.StartMatch, StartMatchResp.Parser)).Result);
+        await alice.SendGameAsync(TimedBattleService.CancelMatch, new CancelMatchReq { MatchEntryId = 2 });
+        Assert.Equal(0, (await Next(alice, TimedBattleService.CancelMatch, CancelMatchResp.Parser)).Result);
+        await StartAsync(alice, bob);
+
+        string snapshot = "";
+        await OnLoop(() => { snapshot = System.Text.Json.JsonSerializer.Serialize(shards.Snapshot(top: 1000)); return Task.CompletedTask; });
+        var root = System.Text.Json.JsonDocument.Parse(snapshot).RootElement;
+        Assert.Equal(2, root.GetProperty("mapLoops").GetInt32());
+        var origins = root.GetProperty("byOrigin").EnumerateObject()
+            .Where(o => o.Name.Contains(" timed battle ", StringComparison.Ordinal) || o.Name.EndsWith("/economic request", StringComparison.Ordinal))
+            .Select(o => $"{o.Name}={o.Value}").ToList();
+        Assert.Empty(origins);
+    }
+
+    /// <summary>
     /// The end of a match runs on the room's map loop like the match's other work (Q167 item 6), and what it does to a
     /// player that already left the room (its battle slot, faction, stats) runs on that player's new loop (stage E1.4).
     /// The settlement's obligation rows are each one role's: reserved and written on that role's loop.
