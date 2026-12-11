@@ -846,6 +846,49 @@ public sealed class LoopShardsTests
         Assert.DoesNotContain(origins, o => o.Contains("team", StringComparison.OrdinalIgnoreCase) || o.Contains("dispatcher/economic", StringComparison.Ordinal));
     }
 
+    [ClientDataFact]
+    public async Task AGuildOfTwoMapLoopsIsRunOnTheWorldsLoop()
+    {
+        await using var server = await TestServer.StartClientAsync(o => { o.Loops.MapLoops = 2; o.SeasonStart = "2026-10-05"; o.PlayBook = 101; });
+        var shards = server.Service<LoopShards>();
+        var scenes = server.Service<SceneService>();
+        await using var alice = await server.InWorldAsync("Alice");
+        await using var bob = await server.InWorldAsync("Bob");
+        await server.GmAsync("alice", "!lvl 40");
+        await server.GmAsync("bob", "!lvl 40");
+        var (a, b) = (server.Session(alice), server.Session(bob));
+        long away = await server.OnLoopAsync(() => Task.FromResult(OtherLoopsMap(shards, a.SceneEntry)));
+        await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(b), async () => Assert.True(await scenes.EnterSceneAsync(b, away))));
+        await TestServer.NextAsync(bob, MsgId.SwitchSceneLine, Romsg.SwitchSceneLineResp.Parser, r => r.SceneEntry == away);
+        await bob.SendGameAsync(MsgId.SceneLoaded, new Romsg.SceneLoadedReq { SceneId = away });
+        await server.UntilAsync(() => !b.SceneLoading, "Bob in the town");
+        await server.OnLoopAsync(() => shards.Reset());
+
+        // A guild across two map loops: create, invite, accept (E1.5, Q167).
+        await alice.SendGameAsync(GuildService.Create, new Romsg.GuildCreateReq
+        {
+            Name = "Hearth", Icon = new Romsg.GuildHeadIcon { BackgroundType = 100101, IconType = 200101 },
+        });
+        Assert.Equal(0, (await TestServer.NextAsync(alice, GuildService.Create, Romsg.GuildCreateResp.Parser)).Result);
+        long guild = (await TestServer.NextAsync(alice, GuildService.Full, Romsg.GuildFullInfoNtf.Parser, x => x.Guid > 0)).Guid;
+        await alice.SendGameAsync(GuildService.Invite, new Romsg.GuildInviteReq { TarPlayerID = { b.Role!.Id } });
+        var invite = await TestServer.NextAsync(bob, GuildService.InviteNtf, Romsg.GuildInviteNtf.Parser);
+        await bob.SendGameAsync(GuildService.InviteAck, new Romsg.GuildInviteAckReq { GuildID = guild, Token = invite.Token, Accept = true });
+        Assert.Equal(0, (await TestServer.NextAsync(bob, GuildService.InviteAck, Romsg.GuildInviteAckResp.Parser)).Result);
+        await TestServer.NextAsync(bob, GuildService.Full, Romsg.GuildFullInfoNtf.Parser, x => x.Guid == guild);
+
+        // Bob's own guild view and what follows from it reach him on his loop.
+        await server.UntilAsync(() => b.Guild?.GuildId == guild, "Bob's guild view");
+        await alice.SendGameAsync(GuildService.Kick, new Romsg.GuildMemberKickReq { TarPlayerIDs = { b.Role!.Id }, IfSingleKick = true });
+        Assert.Equal(0, (await TestServer.NextAsync(alice, GuildService.Kick, Romsg.GuildMemberKickResp.Parser)).Result);
+        await server.UntilAsync(() => b.Guild is not { GuildId: > 0 }, "Bob out of the guild");
+        await server.OnLoopAsync(() => Task.CompletedTask); // the follow-ups the kick posted
+        // Nothing crossed loops: not the guild's work, nor what it set off on Bob (chat, guild tech, quests).
+        var snapshot = JsonSerializer.SerializeToElement(shards.Snapshot(top: 1000));
+        Assert.True(snapshot.GetProperty("remote").GetInt64() > 0);
+        Assert.Empty(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"));
+    }
+
     private static long OtherLoopsMap(LoopShards shards, long scene)
     {
         foreach (long candidate in (long[])[10100, 10200, 10300, 10400, 10500, 10600, 10700])

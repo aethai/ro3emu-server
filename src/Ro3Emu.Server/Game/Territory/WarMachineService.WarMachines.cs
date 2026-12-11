@@ -29,7 +29,7 @@ public sealed partial class WarMachineService
     private int WarSide(GameSession s) => WarRoomOf(s)?.Side ?? 0;
 
     /// <summary>GuildService.WarMachines for the siege and the type-18 territory battles.</summary>
-    private sealed class MachineSite(WarMachineService owner) : GuildService.IWarMachineSite
+    private sealed class MachineSite(WarMachineService owner) : IWarMachineSite
     {
         /// <summary>
         /// The client's checks (LC_GVGBuildCannon): the blueprint stays within _iBuildRadius of where its builder
@@ -53,7 +53,19 @@ public sealed partial class WarMachineService
         }
 
         /// <summary>32702 to the builder and the players who see it (WorldInteractionService.NotifyAsync's shape).</summary>
-        public async Task BuildStateAsync(GameSession builder, BuildCannonState? state)
+        // The machines stand in their battle's room: from the guild's command on the world's loop (E1.5) their work runs
+        // on the loop of the map they stand on (the builder's, the user's, the machine's room).
+        private async Task<T> OnSession<T>(GameSession s, Func<Task<T>> work)
+        {
+            T result = default!;
+            await owner._loop.OnSessionAsync(s, async () => result = await work());
+            return result;
+        }
+
+        public Task BuildStateAsync(GameSession builder, BuildCannonState? state) =>
+            owner._loop.OnSessionAsync(builder, () => BuildStateCoreAsync(builder, state));
+
+        private async Task BuildStateCoreAsync(GameSession builder, BuildCannonState? state)
         {
             if (builder.Role == null) return;
             var info = state == null ? new InteractInfo { EType = InteractInfo.Types.EState.Idle }
@@ -63,7 +75,10 @@ public sealed partial class WarMachineService
             foreach (var viewer in owner._world.Viewers(builder)) await owner.Send(viewer, WorldInteractionService.Change, message);
         }
 
-        public async Task<long> RaiseAsync(GameSession builder, JsonElement cannon, Vec3 pos, float face)
+        public Task<long> RaiseAsync(GameSession builder, JsonElement cannon, Vec3 pos, float face) =>
+            OnSession(builder, () => RaiseCoreAsync(builder, cannon, pos, face));
+
+        private async Task<long> RaiseCoreAsync(GameSession builder, JsonElement cannon, Vec3 pos, float face)
         {
             if (owner.WarRoomOf(builder) is not { } battle || builder.Role is not { } role) return 0;
             int npcId = (int)new GVGCannonConfig(cannon).NpcId;
@@ -95,18 +110,25 @@ public sealed partial class WarMachineService
             return unit.Uid;
         }
 
-        public Task<long> RaiseVehicleAsync(GameSession vehicleOwner, int npcId) => owner.RaiseVehicleAsync(vehicleOwner, npcId);
+        public Task<long> RaiseVehicleAsync(GameSession vehicleOwner, int npcId) =>
+            OnSession(vehicleOwner, () => owner.RaiseVehicleAsync(vehicleOwner, npcId));
 
-        public Task<bool> RaiseRepairZoneAsync(GameSession user, int item, long skill) => owner.RaiseRepairZoneAsync(user, item, skill);
+        public Task<bool> RaiseRepairZoneAsync(GameSession user, int item, long skill) =>
+            OnSession(user, () => owner.RaiseRepairZoneAsync(user, item, skill));
 
         public bool Standing(long machine) => owner._cannons.TryGetValue(machine, out var c) && !c.Unit.Removed && !c.Room.Closed
             || owner.VehicleStanding(machine);
 
-        public async Task RemoveAsync(long machine)
+        public Task RemoveAsync(long machine)
         {
-            if (await owner.RemoveVehicleAsync(machine) || !owner._cannons.TryRemove(machine, out var c)) return;
-            await owner.EjectCannonOperatorAsync(c.Unit);
-            await owner._instances.RemovePropAsync(c.Room, c.Unit);
+            long scene = owner._vehicles.TryGetValue(machine, out var v) ? v.Room.WorldScene
+                : owner._cannons.TryGetValue(machine, out var cannon) ? cannon.Room.WorldScene : 0;
+            return owner._loop.OnMapAsync(scene, async () =>
+            {
+                if (await owner.RemoveVehicleAsync(machine) || !owner._cannons.TryRemove(machine, out var c)) return;
+                await owner.EjectCannonOperatorAsync(c.Unit);
+                await owner._instances.RemovePropAsync(c.Room, c.Unit);
+            });
         }
     }
 

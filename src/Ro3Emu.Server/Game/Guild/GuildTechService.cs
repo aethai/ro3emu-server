@@ -150,9 +150,13 @@ public sealed class GuildTechService
         {
             if (_guilds.Online(member.RoleId) is not { Role: not null, Progress: not null } peer) continue;
             if (!ReferenceEquals(peer, buyer)) await peer.SendGameAsync(Query, update);
-            if (PlayingMethod(peer) is 0) continue;
-            Counted(peer).Value = MemoKey(peer); // the cached map the stats memo and SyncAsync compare
-            await _character.RefreshStatsAsync(peer);
+            // The member's stats are its own: refreshed on its loop (with the operation's notices when that is another).
+            await _guilds.OnMemberAsync(peer, async () =>
+            {
+                if (PlayingMethod(peer) is 0) return;
+                Counted(peer).Value = MemoKey(peer); // the cached map the stats memo and SyncAsync compare
+                await _character.RefreshStatsAsync(peer);
+            });
         }
     }
 

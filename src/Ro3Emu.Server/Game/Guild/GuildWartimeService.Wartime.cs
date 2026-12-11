@@ -5,7 +5,6 @@ using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Data;
 using Ro3Emu.Server.Data.Config;
 
-using IWarMachineSite = Ro3Emu.Server.Game.GuildService.IWarMachineSite;
 
 namespace Ro3Emu.Server.Game;
 

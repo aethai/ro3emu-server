@@ -324,7 +324,12 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     public Task<List<InvItem>?> ExchangeAsync(GameSession session, ExchangeRequest request) => _inventory.ExchangeAsync(session, request);
     public Task<List<InvItem>?> ExchangeAsync(GameSession session, IReadOnlyList<(int Entry, long Count)> cost,
         IReadOnlyList<(int Entry, int Count)> goods) => _inventory.ExchangeAsync(session, cost, goods);
-    internal Task<List<InvItem>?> ExchangeLockedAsync(GameSession session, ExchangeRequest request) => _inventory.ExchangeLockedAsync(session, request);
+    /// <summary>An exchange under the caller's held character gate. The bag is the session's own state: from another
+    /// loop (a world family's command spending its actor's items) the exchange runs on the session's loop.</summary>
+    internal Task<List<InvItem>?> ExchangeLockedAsync(GameSession session, ExchangeRequest request) =>
+        loop.Shards is { } shards && shards.Current != shards.ShardOf(session)
+            ? shards.RunAsync(shards.ShardOf(session), () => _inventory.ExchangeLockedAsync(session, request))
+            : _inventory.ExchangeLockedAsync(session, request);
     internal Task<List<InvItem>?> ExchangeAsync(GameSession session, IReadOnlyList<(int Entry, long Count)> cost,
         IReadOnlyList<(int Entry, int Count)> goods, DBPetInfo nextPets) => _inventory.ExchangeAsync(session, cost, goods, nextPets);
     internal EconomyMutation FamilyEconomy(GameSession session, string kind, IReadOnlyList<(int Entry, long Count)> costs,
