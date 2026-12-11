@@ -175,6 +175,27 @@ public sealed partial class GameLoop
         finally { request.Notices = batch; }
     });
 
+    /// <summary>
+    /// A session's operation under the scope <paramref name="enter"/> admits. When that scope holds a world family's
+    /// keys (<paramref name="family"/>), it is the family's request (<see cref="OnWorldRequestAsync"/>): the scope is
+    /// entered on the world's loop and <paramref name="work"/>, the session's own state, runs on the session's loop.
+    /// </summary>
+    internal async Task<T> InScopeAsync<T>(GameSession session, bool family, Func<Task<IDisposable?>> enter, Func<Task<T>> work)
+    {
+        if (!family || Shards == null)
+        {
+            using var scope = await enter();
+            return await work();
+        }
+        return await OnWorldRequestAsync(async () =>
+        {
+            using var scope = await enter();
+            T result = default!;
+            await OnSessionAsync(session, async () => result = await work());
+            return result;
+        });
+    }
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Committed world request notices failed for {Origin}")]
     private static partial void LogWorldRequestNoticesFailed(ILogger logger, Exception error, string origin);
 

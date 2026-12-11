@@ -59,10 +59,14 @@ public sealed partial class CharacterInventoryService
             if (reply) await session.SendGameAsync(ItemUse, new ItemUseResp { Result = ErrorCodes.FeatureUnavailable, ItemGuid = req.ItemGuid });
             return ErrorCodes.FeatureUnavailable;
         }
-        using var ownerScope = await EnterItemUseAsync(session, req);
-        var (result, move) = await UseItemLockedAsync(session, req, reply);
-        if (move != null) await move();
-        return result;
+        // An action reserving a world family's keys (a group's, a guild's) is its request (E1.5): the bag is read here.
+        var keys = ItemUseKeys(session, req.ItemGuid);
+        return await character.Loop.InScopeAsync(session, keys != null, () => EnterItemUseAsync(session, keys), async () =>
+        {
+            var (result, move) = await UseItemLockedAsync(session, req, reply);
+            if (move != null) await move();
+            return result;
+        });
     }
 
     /// <summary>The use under the treasure gate and the state lock. A wing's scene change is returned to run after them:

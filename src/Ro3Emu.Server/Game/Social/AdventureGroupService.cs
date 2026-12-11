@@ -294,16 +294,18 @@ public sealed partial class AdventureGroupService : IGameTicker
         return view;
     }
 
+    // The member's relation view is its session's: synced on its loop (the group's request runs on the world's).
     private Task SyncRelationAsync(GameSession s, AdventureGroupStore.State? g) =>
-        CharacterService.SyncAsync(s, RelationSync, Relation(s, g));
+        _loop.OnSessionAsync(s, () => CharacterService.SyncAsync(s, RelationSync, Relation(s, g)));
 
-    /// <summary>Persist the role's own values, then publish them (a plain role blob write: no goods move).</summary>
-    private async Task SavePersonalAsync(GameSession s, DBAdventureGroupRelationData next)
+    /// <summary>Persist the role's own values, then publish them (a plain role blob write: no goods move). They are its
+    /// session's: written on its loop.</summary>
+    private Task SavePersonalAsync(GameSession s, DBAdventureGroupRelationData next) => _loop.OnSessionAsync(s, async () =>
     {
         var transaction = _roles.NewTransaction();
         transaction.RoleBlob(s.Role!.Id, "adventure_group", next.ToByteArray());
         await _roles.CommitAsync(transaction, "advguild/personal", _ => s.Activities.AdventureGroupRole = next);
-    }
+    });
 
     // ---------------------------------------------------------------- pushes
 

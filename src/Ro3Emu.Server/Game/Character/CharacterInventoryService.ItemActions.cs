@@ -77,14 +77,10 @@ public sealed partial class CharacterInventoryService
     private bool AcceptsItemActionParam(JsonElement row, ItemUseReq req) =>
         ItemActionOf(row) is { } action && _itemActions[action].TakesParam && req.ItemParam.Count == 1;
 
-    /// <summary>The keys a use of this bag item reserves beyond the role, null for a role-only use.</summary>
-    private Ownership.ReservationKey[]? ItemUseKeys(GameSession session, long guid)
-    {
-        if (session.Role == null || session.Items.FirstOrDefault(i => i.Guid == guid && i.Grid == 0) is not { } item
-            || data.Row("ItemConfig", item.Entry) is not { } row || ItemActionOf(row) is not { } action
-            || _itemActions[action].Keys is not { } keys) return null;
-        return keys(session);
-    }
+    /// <summary>The keys a use of this item reserves beyond the role (its family's, read without the bag), or null.</summary>
+    private Func<GameSession, Ownership.ReservationKey[]>? ItemUseKeys(GameSession session, long guid) =>
+        session.Role != null && session.Items.FirstOrDefault(i => i.Guid == guid && i.Grid == 0) is { } item
+        && data.Row("ItemConfig", item.Entry) is { } row && ItemActionOf(row) is { } action ? _itemActions[action].Keys : null;
 
     /// <summary>31323 admission: an economic request when the use reserves more than the role (CharacterMessages).</summary>
     internal bool ItemUseWidens(GameSession session, ReadOnlyMemory<byte> body)
@@ -98,16 +94,16 @@ public sealed partial class CharacterInventoryService
     /// which may change while the use waits: re-admit until the admitted reservation still covers them. Inside an
     /// already admitted scope (31337 shortcut use) the role is borrowed and an action whose keys it lacks refuses.
     /// </summary>
-    private async Task<IDisposable?> EnterItemUseAsync(GameSession session, ItemUseReq req)
+    private static async Task<IDisposable?> EnterItemUseAsync(GameSession session, Func<GameSession, Ownership.ReservationKey[]>? keys)
     {
         if (session.Owners is not { } owners) return null;
         var role = Ownership.ReservationKey.Role(session.Role!.Id);
         while (true)
         {
-            var extra = ItemUseKeys(session, req.ItemGuid) ?? [];
+            var extra = keys?.Invoke(session) ?? [];
             if (extra.Length != 0 && owners.Current is { RuntimeOnly: false } && !owners.CurrentCovers([role, .. extra])) extra = [];
             var scope = await owners.EnterAsync("character item use", [role, .. extra]);
-            if (extra.Length == 0 || owners.Reservations.Covers(scope.Context.Operation, ItemUseKeys(session, req.ItemGuid) ?? []))
+            if (extra.Length == 0 || owners.Reservations.Covers(scope.Context.Operation, keys!(session)))
                 return scope;
             scope.Dispose();
         }

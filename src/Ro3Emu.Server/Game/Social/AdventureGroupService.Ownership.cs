@@ -88,6 +88,13 @@ public sealed partial class AdventureGroupService
             await work();
             return;
         }
+        // The group is a world family (stage E1.5): its request runs on the world's loop.
+        await _loop.OnWorldRequestAsync(() => RunGroupScopeAsync(owners, s, origin, keys, work));
+    }
+
+    private static async Task RunGroupScopeAsync(OwnerRegistry owners, GameSession s, string origin, Func<ReservationKey[]> keys,
+        Func<Task> work)
+    {
         for (int attempt = 0; ;)
         {
             bool narrow = attempt < ScopeAttempts;
