@@ -491,7 +491,29 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
     public bool IsMatching(GameSession session) => IsQueued(session) || _preparing.ContainsKey(session) || _active.ContainsKey(session);
     public Func<GameSession, bool>? OtherMatchBusy { get; set; }
 
-    private int Admission(GameSession session, int entry, bool alreadyQueued = false)
+    /// <summary>
+    /// A player's admission to the queue: its own state (and its running match, a slot of its session) is read on its loop,
+    /// the queue's on the caller's, the world's (stage E1.5).
+    /// </summary>
+    private async Task<int> AdmissionAsync(GameSession session, int entry, bool alreadyQueued = false)
+    {
+        int error = 0;
+        await _loop.OnSessionAsync(session, () => { error = SessionAdmission(session, entry); return Task.CompletedTask; });
+        return error != 0 ? error
+            : session.Role is { } role && _pendingDeliveryRoles.Contains(role.Id) || _preparing.ContainsKey(session)
+            || !alreadyQueued && IsQueued(session) || OtherMatchBusy?.Invoke(session) == true ? ErrorCodes.DungeonBusy : 0;
+    }
+
+    /// <summary>The queue's stale entrants: each one's admission, in queue order.</summary>
+    private async Task<HashSet<GameSession>> UnadmittedAsync(int entry)
+    {
+        var stale = new HashSet<GameSession>();
+        foreach (var player in _queue.GetValueOrDefault(entry)?.ToArray() ?? [])
+            if (await AdmissionAsync(player, entry, alreadyQueued: true) != 0) stale.Add(player);
+        return stale;
+    }
+
+    private int SessionAdmission(GameSession session, int entry)
     {
         if (session.Role == null || session.Progress == null || session.Instances.TimedBattle == null) return ErrorCodes.Parameter;
         if (!session.Activities.ActivitiesReady) return ErrorCodes.FeatureUnavailable;
@@ -500,14 +522,16 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
         int todo = entry == ChickenEntry ? 114 : 126;
         if (session.Progress.Level < 49 || !_schedule.IsOpen(todo)
             || !_functions.IsOpen(session, entry == ChickenEntry ? 65 : 6401)) return ErrorCodes.FeatureUnavailable;
-        if (session.SceneLoading || session.InstanceId != 0 || session.Dead || _active.ContainsKey(session)
-            || _pendingDeliveryRoles.Contains(session.Role.Id)
-            || _preparing.ContainsKey(session) || !alreadyQueued && IsQueued(session)
-            || OtherMatchBusy?.Invoke(session) == true) return ErrorCodes.DungeonBusy;
-        return 0;
+        return session.SceneLoading || session.InstanceId != 0 || session.Dead || _active.ContainsKey(session)
+            ? ErrorCodes.DungeonBusy : 0;
     }
 
-    public async Task StartMatchAsync(GameSession session, StartMatchReq req)
+    // The queue is the world's (stage E1.5): a matchmaking command is its request on the world's loop; the replies, the
+    // ready checks and the room entry leave on each player's loop as they happen (SendNowAsync), in the order they had.
+    public Task StartMatchAsync(GameSession session, StartMatchReq req) =>
+        _loop.OnWorldRequestAsync(() => StartMatchOnWorldAsync(session, req));
+
+    private async Task StartMatchOnWorldAsync(GameSession session, StartMatchReq req)
     {
         using var scope = await EnterCommandAsync(session, req.MatchEntryId, "timed battle start matchmaking");
         // Party mode (UI_Sys_ChickenContentWidgetBaseCtrl._startMatch, UI_Sys_DragonIslandWidgetCtrl): only a five-person
@@ -517,10 +541,11 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
         var shape = MatchShape(req.MatchEntryId);
         int result = req.OperateId != 0 || req.MatchData?.MultiDungeon != null ? ErrorCodes.Parameter
             : group.Error != 0 ? group.Error
-            : group.Members.Length > 1 && group.Members.Length > shape.TeamSize ? ErrorCodes.PartyFull
-            : group.Members.Select(member => Admission(member, req.MatchEntryId)).FirstOrDefault(error => error != 0);
+            : group.Members.Length > 1 && group.Members.Length > shape.TeamSize ? ErrorCodes.PartyFull : 0;
+        foreach (var member in group.Members)
+            if (result == 0) result = await AdmissionAsync(member, req.MatchEntryId);
         long startTime = _time.GetUtcNow().ToUnixTimeSeconds();
-        await session.SendGameAsync(StartMatch, new StartMatchResp
+        await SendNowAsync(session, StartMatch, new StartMatchResp
         {
             Result = result, MatchEntryId = req.MatchEntryId, MatchData = req.MatchData?.Clone(),
             // Same LC_DAL_Match.ResetMatchTimer consumer as dungeon matching: Unix seconds.
@@ -531,10 +556,11 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
         // The other members' searches start with the leader's (LC_DAL_Match._startMatchRespHandler), as in
         // DungeonMatchService.StartMatchAsync.
         foreach (var member in group.Members.Where(member => member != session))
-            await member.SendGameAsync(StartMatch, new StartMatchResp
+            await SendNowAsync(member, StartMatch, new StartMatchResp
             { MatchEntryId = entry, MatchData = req.MatchData?.Clone(), MatchStartTime = startTime });
         if (!_queue.TryGetValue(entry, out var waiting)) _queue[entry] = waiting = [];
-        await DropQueuedAsync(entry, p => Admission(p, entry, alreadyQueued: true) != 0, manual: false);
+        var stale = await UnadmittedAsync(entry);
+        await DropQueuedAsync(entry, stale.Contains, manual: false);
         if (!_queue.TryGetValue(entry, out waiting)) _queue[entry] = waiting = [];
         waiting.AddRange(group.Members);
         if (group.Members.Length > 1)
@@ -560,6 +586,10 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
         foreach (var player in players) _preparing[player] = match;
         await BroadcastReadyAsync(match);
     }
+
+    /// <summary>A matchmaking notice on the player's loop as it happens, past a world request's batch.</summary>
+    private Task SendNowAsync(GameSession player, uint message, Google.Protobuf.IMessage notice) =>
+        _loop.SendNowOnSessionAsync(player, () => player.SendGameAsync(message, notice));
 
     private GameSession[] QueueGroup(GameSession session) => _queueGroup.TryGetValue(session, out var group) ? group : [session];
 
@@ -593,7 +623,7 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
         foreach (var player in dropped.Concat(partners)) { waiting.Remove(player); _queueGroup.Remove(player); }
         if (waiting.Count == 0) _queue.Remove(entry);
         await RoleFanout.EachAsync(partners.Where(player => player != departed), player =>
-            player.SendGameAsync(CancelMatchNotify, new CancelMatchNotify { MatchEntryId = entry, ManualCancel = manual }));
+            SendNowAsync(player, CancelMatchNotify, new CancelMatchNotify { MatchEntryId = entry, ManualCancel = manual }));
         return true;
     }
 
@@ -605,17 +635,20 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
     {
         if (entry != ChickenEntry || !_queue.TryGetValue(entry, out var waiting) || waiting.Count == 0) return Task.CompletedTask;
         var notify = new ChickenMatchPlayerNumNotify { PlayerNum = waiting.Count, MaxNum = MatchShape(entry).Players };
-        return RoleFanout.EachAsync([.. waiting], p => p.SendGameAsync(MatchPlayerNum, notify));
+        return RoleFanout.EachAsync([.. waiting], p => SendNowAsync(p, MatchPlayerNum, notify));
     }
 
-    public async Task<bool> CancelMatchAsync(GameSession session, CancelMatchReq req)
+    public Task<bool> CancelMatchAsync(GameSession session, CancelMatchReq req) =>
+        _loop.OnWorldRequestAsync(() => CancelMatchOnWorldAsync(session, req));
+
+    private async Task<bool> CancelMatchOnWorldAsync(GameSession session, CancelMatchReq req)
     {
         using var scope = await EnterCommandAsync(session, req.MatchEntryId, "timed battle cancel matchmaking");
         int result = !session.Activities.ActivitiesReady ? ErrorCodes.FeatureUnavailable
             : _queue.GetValueOrDefault(req.MatchEntryId)?.Contains(session) == true
             || _preparing.TryGetValue(session, out var awaiting) && awaiting.Entry == req.MatchEntryId
             ? 0 : ErrorCodes.Parameter;
-        await session.SendGameAsync(CancelMatch, new CancelMatchResp { Result = result, MatchEntryId = req.MatchEntryId });
+        await SendNowAsync(session, CancelMatch, new CancelMatchResp { Result = result, MatchEntryId = req.MatchEntryId });
         if (result != 0) return false;
         // A party leaves the queue together (inferred: any member's cancel ends the party's search, as in DungeonMatchService).
         if (await DropQueuedAsync(req.MatchEntryId, p => p == session, manual: true, departed: session))
@@ -630,7 +663,7 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
         if (!match.Players.Any(_preparing.ContainsKey)) return;
         foreach (var player in match.Players) _preparing.Remove(player);
         await RoleFanout.EachAsync(match.Players.Where(player => player != disconnected), player =>
-            player.SendGameAsync(CancelMatchNotify,
+            SendNowAsync(player, CancelMatchNotify,
                 new CancelMatchNotify { MatchEntryId = match.Entry, ManualCancel = manual }));
     }
 
@@ -649,7 +682,7 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
             Result = ErrorCodes.DungeonDeclined, MatchEntryId = match.Entry,
             PenaltyMemberGuid = failedId, FailPlayer = failedId, MatchStartTime = match.Open
         };
-        await RoleFanout.EachOnSessionAsync(match.Players, player => player.SendGameAsync(DungeonMatchService.FailNotify, notify));
+        await RoleFanout.EachAsync(match.Players, player => SendNowAsync(player, DungeonMatchService.FailNotify, notify));
     }
 
     private async Task BroadcastReadyAsync(Match match)
@@ -666,10 +699,17 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
         notify.EndTime = match.Open + 30;
         if (match.Entry == DragonEntry) notify.DragonIslandReadyProgress = new DragonIslandReadyProgress
         { ReadyCount = match.Ready.Count, ExpectedCount = match.Players.Length };
-        await RoleFanout.EachOnSessionAsync(match.Players, player => player.SendGameAsync(ReadyNotify, notify));
+        await RoleFanout.EachAsync(match.Players, player => SendNowAsync(player, ReadyNotify, notify));
     }
 
     public async Task ReadyAsync(GameSession session, MatchReadyReq req)
+    {
+        // A match a player could not enter settles after the request, on its room's loop as the Tick's settlement does.
+        var settle = await _loop.OnWorldRequestAsync(() => ReadyOnWorldAsync(session, req));
+        if (settle != null) await _loop.OnMapAsync(SceneOf(settle), () => SettleMatchAsync(settle));
+    }
+
+    private async Task<Match?> ReadyOnWorldAsync(GameSession session, MatchReadyReq req)
     {
         Match? settle = null;
         using (var scope = await EnterCommandAsync(session, req.MatchEntryId, "timed battle ready"))
@@ -678,20 +718,20 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
             int result = !session.Activities.ActivitiesReady ? ErrorCodes.FeatureUnavailable
                 : match == null || match.Entry != req.MatchEntryId || session.Role?.Id != req.PlayerId
                 ? ErrorCodes.Parameter : !req.IsReady ? ErrorCodes.DungeonDeclined : 0;
-            await session.SendGameAsync(Ready, new MatchReadyResp
+            await SendNowAsync(session, Ready, new MatchReadyResp
             { Result = result, MatchEntryId = req.MatchEntryId, PlayerId = session.Role?.Id ?? 0, IsReady = req.IsReady });
-            if (match == null || result == ErrorCodes.Parameter) return;
+            if (match == null || result == ErrorCodes.Parameter) return null;
             if (result != 0)
             {
                 await FailReadyAsync(match, session);
-                return;
+                return null;
             }
             match.Ready.Add(session);
             await BroadcastReadyAsync(match);
-            if (match.Ready.Count != match.Players.Length) return;
+            if (match.Ready.Count != match.Players.Length) return null;
             int sceneEntry = match.Entry == ChickenEntry ? 2240101 : 3010303;
             try { match.Room = _instances.Create(sceneEntry, match.Players); }
-            catch (Exception e) { _log.LogWarning(e, "Timed battle room create failed"); await CancelReadyAsync(match, false); return; }
+            catch (Exception e) { _log.LogWarning(e, "Timed battle room create failed"); await CancelReadyAsync(match, false); return null; }
             foreach (var player in match.Players) _preparing.Remove(player);
             _matches[match.Room.Id] = match;
             _praise.Remember(match.Room.Id, sceneEntry, match.Participants.Values.Select(p => p.Id)); // the result screens' likes
@@ -701,7 +741,7 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
             // readied last, and one that entered is the room's (stage E1.4). The step also enters the room and fills a
             // list of the caller's: fine while E1 runs each step inline, one at a time; E2 hands the room entry over.
             var started = new List<GameSession>();
-            await RoleFanout.EachOnSessionAsync(match.Players, async player =>
+            await RoleFanout.EachAsync(match.Players, player => _loop.SendNowOnSessionAsync(player, async () =>
             {
                 _active[player] = match;
                 player.Instances.EventFaction = match.Faction[player];
@@ -712,18 +752,18 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
                     if (!entered) { _active.Remove(player); player.Instances.EventFaction = 0; }
                 }
                 started.Add(player);
-            });
+            }));
             bool missing = started.Count != match.Players.Length;
-            await RoleFanout.EachOnSessionAsync(started, player =>
+            await RoleFanout.EachAsync(started, player => _loop.SendNowOnSessionAsync(player, () =>
             {
                 if (_active.ContainsKey(player))
                     return player.SendGameAsync(MatchStartNotify, new StartMatchNotify { MatchEntryId = match.Entry });
                 missing = true;
                 return Task.CompletedTask;
-            });
+            }));
             if (missing) settle = match;
         }
-        if (settle != null) await SettleMatchAsync(settle);
+        return settle;
     }
 
     /// <summary>Called by the PvP combat extension before applying player-target damage.</summary>
@@ -1101,7 +1141,8 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
                         .Select(p => ReservationKey.Role(p.Role!.Id)) ?? []).Distinct().ToArray();
                 using var scope = _loop.Owners is { } owners ? await owners.EnterAsync("timed match queue expiry", keys) : null;
                 if (!_queue.ContainsKey(entry)) return;
-                if (await DropQueuedAsync(entry, p => Admission(p, entry, alreadyQueued: true) != 0, manual: false))
+                var stale = await UnadmittedAsync(entry);
+                if (await DropQueuedAsync(entry, stale.Contains, manual: false))
                     await SendQueueCountAsync(entry);
             });
         // A match's work runs on its room's map loop (stage E1.3, Q167), where its key (MatchReservation) is counted.
