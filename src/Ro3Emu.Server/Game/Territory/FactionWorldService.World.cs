@@ -80,11 +80,11 @@ public sealed partial class FactionWorldService
     private bool WorldScene(GameSession s) => s.Role != null && !s.SceneLoading && s.InstanceId == 0 && s.LineNumber == 1
         && IsWorldTerritory(s.SceneEntry);
 
-    /// <summary>The territory gate's keys, for a scene load whose hooks write territory state: a world territory
-    /// scene that still needs its first spawn or a land activity armed, or the loaded instance of the role's territory
-    /// or siege battle (participant loaded flag). Later loads of a spawned world map take no world keys (E1.5, Q165).</summary>
+    /// <summary>The territory gate's keys, for a scene load whose hooks write territory state: the loaded instance of
+    /// the role's territory or siege battle (participant loaded flag). A world map's load runs on the world's loop and
+    /// takes no keys here (E1.5, Q165).</summary>
     internal Ownership.ReservationKey[] SceneKeys(GameSession s) =>
-        WorldScene(s) && NeedsWorldLoad(s.SceneEntry) || s.Instances.TerritoryBattle is { } battle && s.InstanceId == battle.Room.Id
+        s.Instances.TerritoryBattle is { } battle && s.InstanceId == battle.Room.Id
             || s.Instances.SiegeBattle is { } siege && s.InstanceId == siege.Room.Id ? MutationKeys(s) : [];
 
     /// <summary>Whether a load of this world map has anything to do: the map's first spawn, or a land activity that is
@@ -102,8 +102,8 @@ public sealed partial class FactionWorldService
     public Task WorldLoadedAsync(GameSession s)
     {
         if (!WorldScene(s) || !NeedsWorldLoad(s.SceneEntry)) return Task.CompletedTask;
-        // The keys were not taken at admission (nothing to do then): the map's load runs on the world's loop.
-        if (_loop.Owners is { Current: { RuntimeOnly: false } } owners && !owners.CurrentCovers(MutationKeys(s)))
+        // Under a scene load's scope the map's load runs on the world's loop: the territories are the world's family.
+        if (_loop.Owners is { Current: { RuntimeOnly: false } })
         {
             QueueWorldMapLoad(s.SceneEntry);
             return Task.CompletedTask;

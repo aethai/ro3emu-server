@@ -132,7 +132,7 @@ public sealed partial class TerritoryWorldTests : IAsyncLifetime
         await bot.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = mapId });
         Assert.Equal(0, (await Next(bot, MsgId.SceneLoaded, SceneLoadedResp.Parser)).Result);
         await Next(bot, MsgId.EntitySelf, EntitySelf.Parser);
-        // The loaded-scene handler awaits land spawning before joining AOI; its final callback is asynchronous.
+        // The map's first load (land spawning) runs on the world's loop after the scene load: wait for its actors.
         WorldUnit[] actors = [];
         for (int i = 0; i < 2000 && actors.Length == 0; i++)
         {
@@ -176,8 +176,10 @@ public sealed partial class TerritoryWorldTests : IAsyncLifetime
         await using var bot = await InWorld("WorldArmer");
         await Teleport(bot, 30311);
         var world = Service<FactionWorldService>();
-        // The first load spawns the land activity before the player joins the map's AOI.
-        var boss = (await Units()).OfType<MonsterUnit>().FirstOrDefault(u => u.SceneEntry == 30311 && u.Entity().EntityTemplateID == 4907011);
+        // The map's first load spawns the land activity on the world's loop, after the scene load.
+        MonsterUnit? boss = null;
+        for (int i = 0; i < 2000 && boss == null; i++)
+            boss = (await Units()).OfType<MonsterUnit>().FirstOrDefault(u => u.SceneEntry == 30311 && u.Entity().EntityTemplateID == 4907011);
         Assert.NotNull(boss);
         await OnLoop(() => Service<GameLoop>().Owners!.RunRuntimeAsync("test/land kill", () =>
         {
