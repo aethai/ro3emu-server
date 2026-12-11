@@ -182,12 +182,14 @@ public sealed partial class GuildService(GameData data, GuildStore store, RoleSt
     internal Task OnlineChangedCoreAsync(GameSession session, bool online) => session.Role is { } role
         ? RosterOnlineAsync(role.Id, session.Progress?.Level, session.Progress?.Career, online) : Task.CompletedTask;
 
-    internal async Task RosterOnlineAsync(long roleId, int? atLevel, int? atCareer, bool online)
+    internal async Task RosterOnlineAsync(long roleId, int? atLevel, int? atCareer, bool online,
+        long guildId = 0, Ownership.AttachmentLease? leaving = null)
     {
-        // Offline is published after the role's handover: a login of the role since then publishes its own state.
-        if (!online && Online(roleId) != null) return;
+        // Offline is published after the role's handover. A later login that already published itself online wins; one
+        // that has not (it may drop before its scene loads, publishing nothing) is corrected by its own scene load.
+        if (!online && Online(roleId) is { GuildOnlinePublished: true } current && !ReferenceEquals(current.Attachment, leaving)) return;
         var guild = store.ForRole(roleId);
-        if (guild == null || !guild.Members.TryGetValue(roleId, out var member)) return;
+        if (guild == null || guildId != 0 && guild.Id != guildId || !guild.Members.TryGetValue(roleId, out var member)) return;
         int level = atLevel ?? member.Level, career = atCareer ?? member.Career;
         long offline = online ? -1 : NowSec();
         // Every scene load of an online member lands here (login, map change, dungeon entry) and holds the whole guild's

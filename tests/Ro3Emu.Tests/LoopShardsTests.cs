@@ -977,6 +977,38 @@ public sealed class LoopShardsTests
         Assert.Empty(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"));
     }
 
+    /// <summary>
+    /// The offline publication of a logout yields only to a later login that already published itself online. A login
+    /// that has not (it may drop before its scene loads and publish nothing) does not stop it (review of #986).
+    /// </summary>
+    [ClientDataFact]
+    public async Task AGuildMembersOfflineYieldsOnlyToALoginThatPublishedOnline()
+    {
+        await using var server = await TestServer.StartClientAsync(o => { o.Loops.MapLoops = 2; o.SeasonStart = "2026-10-05"; o.PlayBook = 101; });
+        await using var alice = await server.InWorldAsync("Alice");
+        await server.GmAsync("alice", "!lvl 40");
+        var a = server.Session(alice);
+        long role = a.Role!.Id;
+        await alice.SendGameAsync(GuildService.Create, new Romsg.GuildCreateReq
+        {
+            Name = "Hearth", Icon = new Romsg.GuildHeadIcon { BackgroundType = 100101, IconType = 200101 },
+        });
+        Assert.Equal(0, (await TestServer.NextAsync(alice, GuildService.Create, Romsg.GuildCreateResp.Parser)).Result);
+        long guild = (await TestServer.NextAsync(alice, GuildService.Full, Romsg.GuildFullInfoNtf.Parser, x => x.Guid > 0)).Guid;
+        var store = server.Service<Ro3Emu.Server.Accounts.GuildStore>();
+        var guilds = server.Service<GuildService>();
+        await server.UntilAsync(() => store.Get(guild)!.Members[role].OfflineTime == -1, "Alice online");
+        // An earlier attachment's offline publication, with Alice's current login online and published: it yields.
+        Task Offline() => server.OnLoopAsync(() => guilds.RunGuildAsync(null, [guild], [],
+            () => guilds.RosterOnlineAsync(role, null, null, false, guild, leaving: null)));
+        await Offline();
+        Assert.Equal(-1, store.Get(guild)!.Members[role].OfflineTime);
+        // The same with a login that has not published itself yet: the offline state lands.
+        await server.OnLoopAsync(() => { a.GuildOnlinePublished = false; return Task.CompletedTask; });
+        await Offline();
+        Assert.True(store.Get(guild)!.Members[role].OfflineTime > 0);
+    }
+
     [ClientDataFact]
     public async Task AGuildOfTwoMapLoopsIsRunOnTheWorldsLoop()
     {

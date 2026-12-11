@@ -30,15 +30,17 @@ internal static class GuildPublication
     }
 
     /// <summary>A leaving member's offline state, published from the world's loop once its handover ended (E-design §12):
-    /// the role's map loop never takes the guild's keys in its cleanup. A login of the role meanwhile publishes its own.</summary>
+    /// the role's map loop never takes the guild's keys in its cleanup. A failed handover (the role kept for recovery) is
+    /// published offline too, as the cleanup did before.</summary>
     internal static void Offline(GuildService guilds, GameSession s)
     {
         if (s.Role is not { } role || guilds.Own(s) is not { } guild) return;
-        var (handover, level, career) = (s.Owner?.Detaching, s.Progress?.Level, s.Progress?.Career);
+        var (handover, lease, level, career) = (s.Owner?.Detaching, s.Attachment, s.Progress?.Level, s.Progress?.Career);
         guilds.Loop.PostRuntimeOnWorld(async () =>
         {
-            if (handover != null) try { await handover; } catch (Exception) { return; } // recovery keeps the role
-            await guilds.RunGuildAsync(null, [guild.Id], [], () => guilds.RosterOnlineAsync(role.Id, level, career, false));
+            if (handover != null) try { await handover; } catch (Exception) { } // logged by the handover
+            await guilds.RunGuildAsync(null, [guild.Id], [],
+                () => guilds.RosterOnlineAsync(role.Id, level, career, false, guild.Id, lease));
         }, "guild offline");
     }
 
