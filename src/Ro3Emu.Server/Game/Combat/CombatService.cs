@@ -1192,7 +1192,7 @@ public sealed partial class CombatService : IShardTicker
             long served = s.Combat.RegenSlot;
             bool due = RegenDue(s.Role.Id, slot, ref served);
             s.Combat.RegenSlot = served;
-            if (due) _loop.TrackRuntimeDetached(s, "combat regeneration", () => RegenAsync(s));
+            if (due) _loop.TrackRuntimeDetachedFollowing(s, "combat regeneration", () => RegenAsync(s));
         }
     }
 
