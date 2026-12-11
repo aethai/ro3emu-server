@@ -127,6 +127,15 @@ public sealed partial class GuildService
     public Task RecommendAsync(GameSession s, GuildRecommendListReq req) => RunGuildAsync(s, [], [], () => RecommendCoreAsync(s, req));
     public Task HelperListAsync(GameSession s, GuildCreateHelperListReq req) => RunGuildAsync(s, [], [], () => HelperListCoreAsync(s, req));
     public Task DetailAsync(GameSession s, GuildDetailInfoReq req) => RunGuildAsync(s, [req.GuildId], [], () => DetailCoreAsync(s, req));
+    /// <summary>A member's scene load published to its guild (online state, scene guild id) from the world's loop once
+    /// the load's map loop released the role (E-design §12); nothing once the load is stale (<paramref name="current"/>).
+    /// A requester whose record changed while it waited (a job change) is admitted again.</summary>
+    internal async Task PublishSceneLoadedAsync(GameSession s, Func<bool> current)
+    {
+        for (int attempt = 1; ; attempt++)
+            try { await RunGuildAsync(s, [], [], async () => { if (current()) { await OnlineChangedCoreAsync(s, true); await SceneGuildIdCoreAsync(s); } }); return; }
+            catch (OperationCanceledException) when (!current() || attempt < 3) { if (!current()) return; }
+    }
     public Task SceneGuildIdAsync(GameSession s) => GuildPublication.Skips(this, s) ? SceneGuildIdCoreAsync(s) : RunGuildAsync(s, [], [], () => SceneGuildIdCoreAsync(s));
     public Task SyncOnceAsync(GameSession s, SyncGuildDataOnceReq req) => RunGuildAsync(s, [], [], () => SyncOnceCoreAsync(s, req));
     public Task MemberIdsAsync(GameSession s, GuildMemberIDListReq req) => RunGuildAsync(s, [], [], () => MemberIdsCoreAsync(s, req));

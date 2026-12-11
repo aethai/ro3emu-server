@@ -78,13 +78,19 @@ public sealed class CoreMessages(
             long sceneGeneration = session.SceneGeneration;
             session.WorldState.NameBoardLimit = Math.Min(loadedReq.NameBoardMaxCount, 1000);
             if (!await scene.SceneLoadedAsync(session, loadedReq)) return; // a request of a connection that is gone
-            using var scope = session.Owners is { } loadedOwners ? await roleSessions.EnterScenePublicationAsync(loadedOwners, session) : null;
-            if (!ReferenceEquals(session.Role, loadedRole) || !ReferenceEquals(session.Attachment, loadedAttachment)
-                || session.SceneGeneration != sceneGeneration) return;
-            await teams.OnEnteredAsync(session);
-            session.GuildOnlinePublished = true; // undo even if the publication throws after saving
-            await guilds.OnlineChangedAsync(session, true);
-            await guilds.SceneGuildIdAsync(session);
+            // The role's id, not its record: a job change replaces the record without making the load stale.
+            bool Current() => session.Role is { } now && now.Id == loadedRole?.Id && ReferenceEquals(session.Attachment, loadedAttachment)
+                && session.SceneGeneration == sceneGeneration;
+            bool member;
+            using (session.Owners is { } loadedOwners ? await RoleSessionService.EnterSceneOwnAsync(loadedOwners, session) : null)
+            {
+                if (!Current()) return;
+                await teams.OnEnteredAsync(session);
+                session.GuildOnlinePublished = true; // undo even if the publication throws after saving
+                member = guilds.Own(session) != null;
+                if (!member) await guilds.SceneGuildIdAsync(session);
+            }
+            if (member) await guilds.PublishSceneLoadedAsync(session, Current);
         }, runtimeOrigin: OwnedContinuation);
         routes.Map(MsgId.Heartbeat, "daily", RouteAdmission.Runtime, async session =>
         {
