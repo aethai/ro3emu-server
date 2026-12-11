@@ -325,7 +325,8 @@ public sealed partial class StallsService
         using (var scope = _loop.Owners is { } owners
             ? await owners.EnterAsync("stall projection", Ownership.ReservationKey.Realm) : null)
         {
-            using var capture = scope == null ? null : notices = new(scope.Context);
+            // Under a world request the scope already captures into the request's batch.
+            using var capture = scope is not { Context.Notices: null } ? null : notices = new(scope.Context);
             row = _market.ReadCurrent<StallRow>(Kind, row.Key)
                 ?? throw new InvalidOperationException("Committed stall is missing before actor publication.");
             Pin(row);

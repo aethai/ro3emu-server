@@ -214,7 +214,10 @@ public sealed class LoopShards
     }
 
     private readonly AsyncLocal<int?> _commitFrom = new();
-    private long _worldCommits;
+    private long _worldCommits, _heldHops;
+
+    /// <summary>A hop to a session's loop under another loop's keys (<see cref="GameLoop.OnSessionAsync"/>).</summary>
+    internal void CountHeldHop() => Interlocked.Increment(ref _heldHops);
 
     private readonly AsyncLocal<bool> _family = new();
 
@@ -297,6 +300,7 @@ public sealed class LoopShards
                 enabled = Enabled, mapLoops = MapLoops, touches = Interlocked.Read(ref _touches),
                 violations = Interlocked.Read(ref _violations), underRealm = Interlocked.Read(ref _underRealm),
                 remote = Interlocked.Read(ref _remote), worldCommits = Interlocked.Read(ref _worldCommits),
+                heldHops = Interlocked.Read(ref _heldHops),
                 mapsPerShard = _mapsPerShard.Skip(1).ToArray(), sampleEvery = StackSampleEvery,
                 byOrigin = _byOrigin.OrderByDescending(x => x.Value).Take(top).ToDictionary(x => x.Key, x => x.Value),
                 bySite = _bySite.OrderByDescending(x => x.Value).Take(top).ToDictionary(x => x.Key, x => x.Value),
@@ -311,6 +315,7 @@ public sealed class LoopShards
             Interlocked.Exchange(ref _violations, 0);
             Interlocked.Exchange(ref _underRealm, 0);
             Interlocked.Exchange(ref _worldCommits, 0);
+            Interlocked.Exchange(ref _heldHops, 0);
             Interlocked.Exchange(ref _remote, 0);
             _byOrigin.Clear();
             _bySite.Clear();

@@ -124,83 +124,20 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
             .Select(key => long.Parse(key.Id, System.Globalization.CultureInfo.InvariantCulture))
             .Select(id => owners.Cached(id)?.Detaching).FirstOrDefault(task => task != null);
 
-    private sealed class GuildGateScope : IDisposable
+    private sealed class GuildGateScope(SemaphoreSlim gate, LegacyOwnerScope owner,
+        SemaphoreSlim? characterGate = null) : IDisposable
     {
-        private readonly SemaphoreSlim _gate;
-        private readonly LegacyOwnerScope _owner;
-        private readonly SemaphoreSlim? _characterGate;
-        private readonly WorldNoticeCapture? _notices;
-        public GuildGateScope(SemaphoreSlim gate, LegacyOwnerScope owner, SemaphoreSlim? characterGate = null)
-        {
-            (_gate, _owner, _characterGate) = (gate, owner, characterGate);
-            _notices = WorldNoticeCapture.Begin(owner.Context);
-        }
-        public OwnerContext Context => _owner.Context;
-        public bool CharacterLocked => _characterGate != null;
-        public void Dispose()
-        {
-            try { _notices?.Dispose(); }
-            finally { _characterGate?.Release(); _gate.Release(); _owner.Dispose(); }
-        }
+        public OwnerContext Context => owner.Context;
+        public bool CharacterLocked => characterGate != null;
+        public void Dispose() { characterGate?.Release(); gate.Release(); owner.Dispose(); }
     }
 
-    /// <summary>A caravan sub-scope (a notice, a task refresh): its sends join the request's like a gate scope's.</summary>
-    private sealed class CapturedScope(LegacyOwnerScope owner) : IDisposable
-    {
-        private readonly WorldNoticeCapture? _notices = WorldNoticeCapture.Begin(owner.Context);
-        public void Dispose()
-        {
-            try { _notices?.Dispose(); }
-            finally { owner.Dispose(); }
-        }
-    }
+    private async Task<LegacyOwnerScope?> EnterAsync(string origin, params ReservationKey[] keys) =>
+        _loop.Owners is { } owners ? await owners.EnterAsync(origin, keys) : null;
 
-    private async Task<CapturedScope?> EnterAsync(string origin, params ReservationKey[] keys) =>
-        _loop.Owners is { } owners ? new CapturedScope(await owners.EnterAsync(origin, keys)) : null;
-
-    private static readonly AsyncLocal<OwnerNotices?> WorldNotices = new();
-
-    /// <summary>On the world's loop a scope's sends and member syncs wait for the request's end and go out on each
-    /// session's loop, in the order they were made (<see cref="OnWorldAsync"/>).</summary>
-    private sealed class WorldNoticeCapture : IDisposable
-    {
-        private readonly OwnerNotices _notices;
-        private readonly OwnerNotices _request;
-        private WorldNoticeCapture(OwnerContext context, OwnerNotices request) => (_notices, _request) = (new(context), request);
-        public static WorldNoticeCapture? Begin(OwnerContext context) =>
-            WorldNotices.Value is { } request && context.Notices == null ? new(context, request) : null;
-        public void Dispose()
-        {
-            try { _notices.Dispose(); }
-            finally { _notices.MoveTo(_request); }
-        }
-    }
-
-    /// <summary>
-    /// A caravan is its guild's (stage E1.5, Q167): a member's request runs on the world's loop, which reserves the
-    /// guild, its members' roles and the caravan rows there. Its sends, under the guild's keys or after them, are held
-    /// in order and go out on each session's loop once the request is done. Under an inherited scope (the role select's
-    /// login) it runs in place.
-    /// </summary>
-    internal Task OnWorldAsync(Func<Task> work)
-    {
-        if (_loop.Owners is not { } owners || owners.Current is not { RuntimeOnly: true, Notices: null } request
-            || _loop.Shards is not { } shards) return work();
-        return _loop.OnWorldAsync(() => shards.RunWorldFamilyAsync(async () =>
-        {
-            var notices = new OwnerNotices(request);
-            WorldNotices.Value = notices;
-            try { await work(); }
-            finally
-            {
-                // Nothing the delivery sets off joins this batch.
-                WorldNotices.Value = null;
-                try { notices.Dispose(); }
-                // Also when the request threw after its commit: what it captured has happened.
-                finally { await notices.FlushAsync(); }
-            }
-        }));
-    }
+    /// <summary>A caravan is its guild's (stage E1.5, Q167): a member's request runs on the world's loop, which reserves
+    /// the guild, its members' roles and the caravan rows there (<see cref="GameLoop.OnWorldRequestAsync"/>).</summary>
+    internal Task OnWorldAsync(Func<Task> work) => _loop.OnWorldRequestAsync(work);
 
     // The member set can change while an intent waits. Admit the guild gate and all role/entity
     // reservations together, then restage before reading or changing any order.
@@ -1147,7 +1084,7 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
                                     {
                                         tx.Add(new CaravanVersionPlan(guild.Id, state.Day));
                                         if (staged != null) tx.RoleBlob(s.Role!.Id, "tasks", staged.ToByteArray());
-                                    }, stateLockHeld: operation.CharacterLocked,
+                                    }, stateLockHeld: operation.CharacterLocked, deferResourceRefresh: true,
                                         sourceKey: $"guild-caravan:depart:{s.Role!.Id}:{state.Day}:{state.CurRound}");
                                     if (reward != null && staged != null) s.Tasks = staged;
                                 }
@@ -1155,6 +1092,9 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
                             if (reward == null) resp.Result = ErrorCodes.Unknown;
                             else
                             {
+                                // The guild's funds and every member's view of them are the guild's: back on its loop.
+                                if (reward.Rewards.Any(item => item.ItemEntry is 102 or 104))
+                                    await _guildService.RefreshCaravanResourcesAsync(guild.Id);
                                 resp.AwardId = group; resp.Award = reward;
                                 if (!state.IsAwardGot) { state.Skus = Generate(s, state.Day, state.CurRound); await SaveAsync(s.Role!.Id, state); }
                                 await PublishAsync(s, state);

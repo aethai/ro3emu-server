@@ -84,13 +84,11 @@ public sealed partial class SiegeService
             await Send(s, 30400, new EnterDungeonRsp());
             // DungeonConfig's default camp relation is client-side. The crystal is camp 2;
             // attackers use 1 and defenders 2 so opposite guilds can be targeted (inferred).
-            s.Instances.EventFaction = guild == record.Attack ? 1 : 2;
-            bool entered;
-            try { entered = await _instances.EnterAsync(battle.Room, s, 0); }
-            catch { s.Instances.EventFaction = 0; throw; }
+            int faction = guild == record.Attack ? 1 : 2;
+            bool entered = await _territory.EnterRoomAsync(s, battle.Room, () => s.Instances.EventFaction = faction,
+                ok => { if (ok) s.Instances.SiegeBattle = battle; else s.Instances.EventFaction = 0; });
             if (!entered)
-            { s.Instances.EventFaction = 0; if (added) { record.Players.Remove(s.Role.Id); await SaveAsync(state); } return true; }
-            s.Instances.SiegeBattle = battle;
+            { if (added) { record.Players.Remove(s.Role.Id); await SaveAsync(state); } return true; }
             // The entry's caller ran on the loop of the map the player left; the castle is the room map's (stage E1).
             // A closed room has dropped its map: asking for its loop would place it again.
             if (!battle.Room.Closed)

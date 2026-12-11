@@ -68,7 +68,8 @@ public sealed partial class TerritoryWarsService : IGameTicker, ICombatRule, ISt
     public Task WorldLoadedAsync(GameSession s) => FactionWorld.WorldLoadedAsync(s);
     public Task WorldDiedAsync(GameSession s) => FactionWorld.WorldDiedAsync(s);
     public Task<bool> WorldSharedAsync(GameSession s, uint id, ReadOnlyMemory<byte> body) => FactionWorld.WorldSharedAsync(s, id, body);
-    public Task<string> ScenePointGmAsync(GameSession s, string[] args) => FactionWorld.ScenePointGmAsync(s, args);
+    public Task<string> ScenePointGmAsync(GameSession s, string[] args) =>
+        _loop.OnWorldRequestAsync(() => FactionWorld.ScenePointGmAsync(s, args));
     public long GuildWarPoints(GameSession s) => FactionWorld.GuildWarPoints(s);
     public long SiegeTrackerValue(GameSession s, int target) => FactionWorld.SiegeTrackerValue(s, target);
     public long GloryPoints(GameSession s) => FactionWorld.GloryPoints(s);
@@ -136,8 +137,10 @@ public sealed partial class TerritoryWarsService : IGameTicker, ICombatRule, ISt
 
     internal const long SiegeScene = SiegeService.SiegeScene;
     internal const int SiegeGateStage = SiegeService.SiegeGateStage;
-    public Task<string> SiegeGmAsync(string[] args) => Siege.SiegeGmAsync(args);
-    public Task<bool> SiegeEnterAsync(GameSession s, EnterDungeonReq req) => Siege.SiegeEnterAsync(s, req);
+    // The siege's operator commands and entry take the territories' keys: on the world's loop (OnWorldRequestAsync).
+    public Task<string> SiegeGmAsync(string[] args) => _loop.OnWorldRequestAsync(() => Siege.SiegeGmAsync(args));
+    public Task<bool> SiegeEnterAsync(GameSession s, EnterDungeonReq req) =>
+        req.SceneEntry != SiegeScene ? Task.FromResult(false) : _loop.OnWorldRequestAsync(() => Siege.SiegeEnterAsync(s, req));
     public Task<bool> SiegeSharedAsync(GameSession s, uint id, ReadOnlyMemory<byte> body) => Siege.SiegeSharedAsync(s, id, body);
     public Task<bool> SiegeBagSharedAsync(GameSession s, uint id, ReadOnlyMemory<byte> body) => Siege.SiegeBagSharedAsync(s, id, body);
     internal Task SettleSiegeForTestAsync(string key, long winner) => Siege.SettleSiegeForTestAsync(key, winner);
@@ -520,6 +523,11 @@ public sealed partial class TerritoryWarsService : IGameTicker, ICombatRule, ISt
             (session.Instances.TerritoryBattle != null || session.Instances.SiegeBattle != null);
     }
 
+    /// <summary>A member's territory request is the territories' (stage E1.5, Q167): it runs on the world's loop, which
+    /// holds the season, its guilds and their rows (<see cref="GameLoop.OnWorldRequestAsync"/>).</summary>
+    public Task<bool> HandleOnWorldAsync(GameSession s, uint id, ReadOnlyMemory<byte> body) =>
+        IsOwnerRequest(id) ? _loop.OnWorldRequestAsync(() => HandleAsync(s, id, body)) : Task.FromResult(false);
+
     /// <summary>Only declared requests mutate state; inbound notification IDs cannot author results or ownership.</summary>
     public async Task<bool> HandleAsync(GameSession s, uint id, ReadOnlyMemory<byte> body)
     {
@@ -536,7 +544,9 @@ public sealed partial class TerritoryWarsService : IGameTicker, ICombatRule, ISt
                 case MapQuery: await Send(s, id, new TerritoryWarsGetMapDataResp { Data = MapData(TerritoryWarsGetMapDataReq.Parser.ParseFrom(body.Span)) }); break;
                 case GuildQuery: await Send(s, id, new TerritoryWarsGetGuildDataResp { GuildData = GuildData(Own(s)?.Id ?? 0) }); break;
                 case StageQuery: await Send(s, id, StageData()); break;
-                case Camp: await SetCampAsync(s, PvpSetRoleCampReq.Parser.ParseFrom(body.Span)); break;
+                // A member's own camp, its teleport in the battle room and its glory claims are its loop's; the
+                // territories' keys stay held by the world's scope meanwhile.
+                case Camp: await _loop.OnSessionAsync(s, () => SetCampAsync(s, PvpSetRoleCampReq.Parser.ParseFrom(body.Span))); break;
                 case LegacyBid: await LegacyBidAsync(s, TerritoryWarsAuctionReq.Parser.ParseFrom(body.Span)); break;
                 case LegacyQuery: await LegacyQueryAsync(s, GetTerritoryWarsAuctionInfoReq.Parser.ParseFrom(body.Span)); break;
                 case Bid: await BidAsync(s, TerritoryAuctionBidReq.Parser.ParseFrom(body.Span)); break;
@@ -546,20 +556,24 @@ public sealed partial class TerritoryWarsService : IGameTicker, ICombatRule, ISt
                 case AutoQuery: await SendAutoAsync(s); break;
                 case History: await HistoryAsync(s, GetTerritoryWarsHistoryStatisticsReq.Parser.ParseFrom(body.Span)); break;
                 case Minimap:
-                    s.Instances.TerritoryMinimapOpen = TerritoryWarsMapOpenMinimapStatus.Parser.ParseFrom(body.Span).IsOpen;
-                    if (s.Instances.TerritoryMinimapOpen) await SendMarkersAsync(s);
+                    await _loop.OnSessionAsync(s, async () =>
+                    {
+                        s.Instances.TerritoryMinimapOpen = TerritoryWarsMapOpenMinimapStatus.Parser.ParseFrom(body.Span).IsOpen;
+                        if (s.Instances.TerritoryMinimapOpen) await SendMarkersAsync(s);
+                    });
                     break;
                 case QueueCancel: await CancelQueueAsync(s, TerritoryWarQueueExitReason.Cancel); await Send(s, id, new TerritoryWarQueueCancelRes()); break;
-                case SubmitDrop: await SubmitDropAsync(s); break;
+                case SubmitDrop: await _loop.OnSessionAsync(s, () => SubmitDropAsync(s)); break;
                 case WarHall: await WarHallAsync(s); break;
                 case SiegeBaseQuery: await SiegeBaseAsync(s, GetSiegeBaseInfoReq.Parser.ParseFrom(body.Span)); break;
                 case SiegeHistoryQuery: await SiegeHistoryAsync(s, SiegeCityHistoryInfoReq.Parser.ParseFrom(body.Span)); break;
                 case SiegeToolAdd: await Send(s, id, new GuildWartimeStoreItemAddResp { Result = ErrorCodes.FeatureUnavailable }); break;
-                case SetMark: await SetMarkAsync(s, DungeonSetMarkPosReq.Parser.ParseFrom(body.Span)); break;
-                case GatherMark: await GatherAsync(s, DungeonGatherMarkPosReq.Parser.ParseFrom(body.Span)); break;
-                case CommandMark: await CommandMarkAsync(s, GvgWarUpdateCommandMarkReq.Parser.ParseFrom(body.Span)); break;
-                case TeleportResponse: await TeleportResponseAsync(s, DungeonTeleportResponseReq.Parser.ParseFrom(body.Span)); break;
-                case GloryRankReward: await GloryRewardAsync(s, BattleGloryRankRewardReq.Parser.ParseFrom(body.Span)); break;
+                // The marks are the battle room's board: its map's loop, the member's own while it is in the room.
+                case SetMark: await _loop.OnSessionAsync(s, () => SetMarkAsync(s, DungeonSetMarkPosReq.Parser.ParseFrom(body.Span))); break;
+                case GatherMark: await _loop.OnSessionAsync(s, () => GatherAsync(s, DungeonGatherMarkPosReq.Parser.ParseFrom(body.Span))); break;
+                case CommandMark: await _loop.OnSessionAsync(s, () => CommandMarkAsync(s, GvgWarUpdateCommandMarkReq.Parser.ParseFrom(body.Span))); break;
+                case TeleportResponse: await _loop.OnSessionAsync(s, () => TeleportResponseAsync(s, DungeonTeleportResponseReq.Parser.ParseFrom(body.Span))); break;
+                case GloryRankReward: await _loop.OnSessionAsync(s, () => GloryRewardAsync(s, BattleGloryRankRewardReq.Parser.ParseFrom(body.Span))); break;
             }
         }
         finally { stagedTerritoryState.Dispose(); _gate.Release(); reservation?.Dispose(); }

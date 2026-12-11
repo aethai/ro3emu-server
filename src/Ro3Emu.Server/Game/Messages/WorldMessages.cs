@@ -80,7 +80,7 @@ public sealed class WorldMessages(
         // territory pickups are NPCs behind the ordinary interaction.
         static bool DungeonStatistics(uint id) => id is 30106 or 30110 or 30114 or 30116 or 30117;
         static bool NpcInteraction(uint id) => id == SceneService.NpcInteraction;
-        routes.Intercept("territory", TerritoryWarsService.IsOwnerRequest, territory.HandleAsync);
+        routes.Intercept("territory", TerritoryWarsService.IsOwnerRequest, territory.HandleOnWorldAsync);
         routes.Intercept("escort", TerritoryEscortService.IsOwnerRequest, escort.HandleAsync);
         routes.Intercept("territory/siege", DungeonStatistics, territory.SiegeSharedAsync);
         routes.Intercept("guildLeague", DungeonStatistics, league.StatisticsAsync);

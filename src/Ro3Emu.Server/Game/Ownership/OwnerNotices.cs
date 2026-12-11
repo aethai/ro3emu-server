@@ -6,6 +6,9 @@ internal sealed class OwnerNotices : IDisposable
 {
     private readonly OwnerContext _context;
     private readonly List<Func<Task>> _notices = [];
+    /// <summary>A world request's batch (<see cref="GameLoop.OnWorldRequestAsync"/>): every scope entered under it
+    /// captures its own sends and hands them here when released, so nothing it sets off is sent from the world's loop.</summary>
+    internal bool CaptureNested { get; init; }
     internal OwnerNotices(OwnerContext context)
     {
         context.Registry.AssertCurrent(context);
@@ -29,17 +32,34 @@ internal sealed class OwnerNotices : IDisposable
         _context.Registry.AssertCurrent(_context);
         if (ReferenceEquals(_context.Notices, this)) _context.Notices = null;
     }
+    /// <summary>Ends the capture whatever is current (a request whose work leaked a scope): its batch still goes out.</summary>
+    internal void Detach()
+    {
+        if (ReferenceEquals(_context.Notices, this)) _context.Notices = null;
+    }
     /// <summary>Hands this released batch to <paramref name="target"/>, after what it already holds: a nested scope's
     /// notices go out with its request's, in the order they were made.</summary>
     internal void MoveTo(OwnerNotices target)
     {
         if (ReferenceEquals(_context.Notices, this)) throw new InvalidOperationException("Release notice capture before transport.");
+        // A batch handed on goes where it went (a scope released out of order after its outer one).
+        while (target._movedTo is { } next) target = next;
+        // A batch already sent (a scope outliving its request) delivers on its own, never into a cleared list.
+        if (target._flushing)
+        {
+            _ = FlushAsync().ContinueWith(static failed => _ = failed.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            return;
+        }
         target._notices.AddRange(_notices);
         _notices.Clear();
+        _movedTo = target;
     }
+    private bool _flushing;
+    private OwnerNotices? _movedTo;
     internal async Task FlushAsync(Func<Func<Task>, Task>? dispatch = null)
     {
         if (ReferenceEquals(_context.Notices, this)) throw new InvalidOperationException("Release notice capture before transport.");
+        _flushing = true;
         // Submit this committed batch in one loop turn so another operation cannot enqueue a
         // newer delta between two frozen packets merely because the first socket is backpressured.
         var pending = _notices.Select(notice => dispatch == null ? notice() : dispatch(notice)).ToArray();

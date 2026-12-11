@@ -370,7 +370,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         LegacyOwnerScope? localScope = socialScope == null && _loop.Owners != null
             ? await EnterLocalWithGateAsync(session, "activity/common", req) : null;
         if (socialScope == null && localScope == null) await session.ActivityGate.WaitAsync();
-        OwnerNotices? notices = socialScope == null ? null : new OwnerNotices(socialScope.Context);
+        OwnerNotices? notices = socialScope is { Context.Notices: null } ? new OwnerNotices(socialScope.Context) : null;
         try
         {
             if (!_deadlines.IsCurrent(session, lease)) return;

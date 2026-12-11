@@ -96,12 +96,16 @@ public sealed class LegacyOwnerScope : IDisposable
     private readonly GameLoop.WorkPermit _permit;
     private readonly OwnerContext? _previous;
     private readonly bool _owns;
+    private readonly OwnerNotices? _captured, _request;
     private bool _disposed;
     public OwnerContext Context { get; }
     internal LegacyOwnerScope(OwnerRegistry registry, GameLoop.WorkPermit permit, OwnerContext context, bool owns)
     {
         _registry = registry; _permit = permit; Context = context; _owns = owns;
         _previous = permit.Ownership; permit.Ownership = context;
+        // Under a world request its sends join the request's batch (OwnerNotices.CaptureNested).
+        if (_previous?.Notices is { CaptureNested: true } request && context.Notices == null && context.Active)
+            (_captured, _request) = (new OwnerNotices(context) { CaptureNested = true }, request);
     }
     public void Dispose()
     {
@@ -111,6 +115,12 @@ public sealed class LegacyOwnerScope : IDisposable
         // A scope disposed out of order still releases its keys: a leaked reservation (Realm above all) would stall
         // every later admission. The misuse is reported after the cleanup.
         bool current = Context.Active && Context.Registry == _registry && ReferenceEquals(_registry.Current, Context);
+        if (_captured != null)
+        {
+            if (current) _captured.Dispose();
+            else if (ReferenceEquals(Context.Notices, _captured)) Context.Notices = null;
+            _captured.MoveTo(_request!);
+        }
         if (current) _permit.Ownership = _previous;
         if (_owns && Context.Active)
         {

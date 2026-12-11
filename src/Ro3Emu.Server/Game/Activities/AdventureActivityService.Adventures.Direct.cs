@@ -232,16 +232,18 @@ public sealed partial class AdventureActivityService
             return;
         }
         var scope = await EnterSocialWithGateAsync(session, req.ToUserID, "activity/fragment-send", req.AskID);
-        var notices = new OwnerNotices(scope.Context);
+        // Under a world request the scope already captures its sends into the request's batch.
+        var notices = scope.Context.Notices == null ? new OwnerNotices(scope.Context) : null;
         int error;
         try { error = await FragmentSendCoreAsync(session, 105, req); }
         finally
         {
-            notices.Dispose();
+            notices?.Dispose();
             session.ActivityGate.Release();
             scope.Dispose();
-            try { await notices.FlushAsync(); }
-            catch (Exception e) { _log.LogWarning(e, "Committed fragment notice failed for {Role}", session.Role?.Id); }
+            if (notices != null)
+                try { await notices.FlushAsync(); }
+                catch (Exception e) { _log.LogWarning(e, "Committed fragment notice failed for {Role}", session.Role?.Id); }
         }
         if (error != 0) await session.SendGameAsync(MsgId.CommonError, new CommonErrorNtf { ErrorCode = error });
         await session.SendGameAsync(NewActivityService.FragmentSend, new NewActivityFragmentGatherSendResp());
