@@ -262,26 +262,30 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
 
     public async Task BetAsync(GameSession session, CommonDailyActivityReq req)
     {
-        var scope = await EnterRoundWithGateAsync("festival/bet", session.Role?.Id ?? 0,
-            req.RainbowKoiBet?.TargetPlayerId ?? 0);
-        int result;
-        try
+        int result = 0;
+        // The round is realm state (stage E1.5): a bet is its request, on the world's loop.
+        await _loop.OnWorldRequestAsync(async () =>
         {
-            await EnsureRoundAsync();
-            result = req.ActivityId != ActivityId || req.RainbowKoiBet == null || session.Role == null ? ErrorCodes.Parameter
-                : !session.Activities.ActivitiesReady ? ErrorCodes.FeatureUnavailable
-                : !_functions.IsOpen(session, Function) ? ErrorCodes.FunctionLocked
-                : !_schedule.IsOpen(ActivityId) || Segment?.State != "Ready" || _current == null || _current.Complete ? ErrorCodes.ActivityPeriod
-                : !_current.Candidates.TryGetValue(req.RainbowKoiBet.TargetPlayerId, out var target) || target.GiveUp ? ErrorCodes.Parameter
-                : _current.Bets.ContainsKey(session.Role.Id) ? ErrorCodes.RewardClaimed : 0;
-            if (result == 0)
+            var scope = await EnterRoundWithGateAsync("festival/bet", session.Role?.Id ?? 0,
+                req.RainbowKoiBet?.TargetPlayerId ?? 0);
+            try
             {
-                var next = Clone(_current!);
-                next.Bets[session.Role!.Id] = req.RainbowKoiBet!.TargetPlayerId;
-                await SaveAsync(next);
+                await EnsureRoundAsync();
+                result = req.ActivityId != ActivityId || req.RainbowKoiBet == null || session.Role == null ? ErrorCodes.Parameter
+                    : !session.Activities.ActivitiesReady ? ErrorCodes.FeatureUnavailable
+                    : !_functions.IsOpen(session, Function) ? ErrorCodes.FunctionLocked
+                    : !_schedule.IsOpen(ActivityId) || Segment?.State != "Ready" || _current == null || _current.Complete ? ErrorCodes.ActivityPeriod
+                    : !_current.Candidates.TryGetValue(req.RainbowKoiBet.TargetPlayerId, out var target) || target.GiveUp ? ErrorCodes.Parameter
+                    : _current.Bets.ContainsKey(session.Role.Id) ? ErrorCodes.RewardClaimed : 0;
+                if (result == 0)
+                {
+                    var next = Clone(_current!);
+                    next.Bets[session.Role!.Id] = req.RainbowKoiBet!.TargetPlayerId;
+                    await SaveAsync(next);
+                }
             }
-        }
-        finally { _gate.Release(); scope?.Dispose(); }
+            finally { _gate.Release(); scope?.Dispose(); }
+        });
         if (session.Role is { } role && _loop.Owners is { } dailyOwners)
             await dailyOwners.RunSessionAsync("festival/bet daily projection",
                 [ReservationKey.Role(role.Id), ReservationKey.Lifecycle(role.Id)], session,
@@ -297,33 +301,43 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
     public async Task<bool> TryEnterAsync(GameSession session, EnterDungeonReq req)
     {
         if (req.SceneEntry != Dungeon) return false;
-        var scope = await EnterRoundWithGateAsync("festival/enter", session.Role?.Id ?? 0);
-        try
+        // The round is realm state (stage E1.5): its keys are the world's request; the entry is the member's scene
+        // change, on its loop and sent as it happens.
+        await _loop.OnWorldRequestAsync(async () =>
         {
-            await EnsureRoundAsync();
-            int error = !session.Activities.ActivitiesReady ? ErrorCodes.FeatureUnavailable
-                : session.Role == null || !_functions.IsOpen(session, Function) ? ErrorCodes.FunctionLocked
-                : session.SceneLoading ? ErrorCodes.SwitchingScenes
-                : session.InstanceId != 0 ? ErrorCodes.DungeonBusy
-                : session.Dead || !_schedule.IsOpen(ActivityId) || Segment?.State is not ("Candidate" or "Ready")
-                    || _current == null || _current.Complete ? ErrorCodes.ActivityPeriod
-                : !_current.Candidates.TryGetValue(session.Role.Id, out var c) || c.GiveUp ? ErrorCodes.NoPermission
-                : _zones.Count != 2 || req.InitData?.RainbowKoiInitData != null ? ErrorCodes.Parameter : 0;
-            if (error == 0)
+            var scope = await EnterRoundWithGateAsync("festival/enter", session.Role?.Id ?? 0);
+            try
             {
-                if (_room == null || _room.Closed) _room = _instances.Create(Dungeon, [session]);
-                else if (!_instances.AddParticipant(_room, session)) error = ErrorCodes.DungeonBusy;
+                await EnsureRoundAsync();
+                await _loop.SendNowOnSessionAsync(session, () => EnterRoundAsync(session, req));
             }
-            await session.SendGameAsync(DungeonService.Enter, new EnterDungeonRsp { Result = error });
-            if (error == 0 && await _instances.EnterAsync(_room!, session, 3))
-            {
-                var next = Clone(_current!);
-                next.Candidates[session.Role!.Id].Entered = true;
-                await SaveAsync(next);
-            }
-        }
-        finally { _gate.Release(); scope?.Dispose(); }
+            finally { _gate.Release(); scope?.Dispose(); }
+        });
         return true;
+    }
+
+    private async Task EnterRoundAsync(GameSession session, EnterDungeonReq req)
+    {
+        int error = !session.Activities.ActivitiesReady ? ErrorCodes.FeatureUnavailable
+            : session.Role == null || !_functions.IsOpen(session, Function) ? ErrorCodes.FunctionLocked
+            : session.SceneLoading ? ErrorCodes.SwitchingScenes
+            : session.InstanceId != 0 ? ErrorCodes.DungeonBusy
+            : session.Dead || !_schedule.IsOpen(ActivityId) || Segment?.State is not ("Candidate" or "Ready")
+                || _current == null || _current.Complete ? ErrorCodes.ActivityPeriod
+            : !_current.Candidates.TryGetValue(session.Role.Id, out var c) || c.GiveUp ? ErrorCodes.NoPermission
+            : _zones.Count != 2 || req.InitData?.RainbowKoiInitData != null ? ErrorCodes.Parameter : 0;
+        if (error == 0)
+        {
+            if (_room == null || _room.Closed) _room = _instances.Create(Dungeon, [session]);
+            else if (!_instances.AddParticipant(_room, session)) error = ErrorCodes.DungeonBusy;
+        }
+        await session.SendGameAsync(DungeonService.Enter, new EnterDungeonRsp { Result = error });
+        if (error == 0 && await _instances.EnterAsync(_room!, session, 3))
+        {
+            var next = Clone(_current!);
+            next.Candidates[session.Role!.Id].Entered = true;
+            await SaveAsync(next);
+        }
     }
 
     private Task LoadedAsync(GameSession session) => _room != null && session.InstanceId == _room.Id

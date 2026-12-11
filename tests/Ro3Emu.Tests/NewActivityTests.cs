@@ -34,6 +34,8 @@ public sealed partial class NewActivityTests : IAsyncLifetime
         public void AdvanceSeconds(int count) => Interlocked.Add(ref _seconds, count);
     }
 
+    private int _mapLoops;
+
     public async Task InitializeAsync()
     {
         var (httpPort, microPort, gamePort) = TestPorts.FreePorts();
@@ -41,7 +43,7 @@ public sealed partial class NewActivityTests : IAsyncLifetime
         {
             o.DataDir = _dataDir; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
             o.HttpPort = httpPort; o.MicroGatePort = microPort; o.GameGatePort = gamePort;
-            o.PlayBook = 101; o.SeasonStart = "2026-10-05";
+            o.PlayBook = 101; o.SeasonStart = "2026-10-05"; o.Loops.MapLoops = _mapLoops;
         }, _clock);
         SureHitRolls.Install(_app);
         await _app.StartAsync();
