@@ -4,14 +4,7 @@ using Microsoft.Data.Sqlite;
 namespace Ro3Emu.Server.Accounts.Persistence;
 
 internal readonly record struct RoleRevisionKey(long RoleId, string Part);
-internal readonly record struct OwnerRevisionKey(string Kind, string Id, string Part)
-{
-    /// <summary>The one role the entity belongs to (a payout obligation row), or 0. Not part of the key's identity:
-    /// stage E1 counts the write against the role's loop instead of the world's (<see cref="Game.Ownership.ReservationKey.OwnerRole"/>).</summary>
-    internal long OwnerRole { get; init; }
-    public bool Equals(OwnerRevisionKey other) => Kind == other.Kind && Id == other.Id && Part == other.Part;
-    public override int GetHashCode() => HashCode.Combine(Kind, Id, Part);
-}
+internal readonly record struct OwnerRevisionKey(string Kind, string Id, string Part);
 internal readonly record struct OwnerRevisionValue(OwnerRevisionKey Key, long Revision, bool Exists);
 
 /// <summary>A detached, durable snapshot captured before a role mutation is staged.</summary>

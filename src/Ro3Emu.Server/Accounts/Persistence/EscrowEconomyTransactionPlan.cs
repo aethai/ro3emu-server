@@ -20,6 +20,7 @@ internal sealed class EscrowEconomyTransactionPlan(RoleItemPlan child, EscrowEco
     internal override IReadOnlyList<long> RolePins => intent.ActorRoleId > 0
         ? [.. child.RolePins.Append(intent.ActorRoleId).Distinct()] : child.RolePins;
     internal override IReadOnlyList<OwnerRevisionKey> EntityWrites => child.EntityWrites;
+    internal override IReadOnlyList<(OwnerRevisionKey Key, long Role)> RoleEntityWrites => child.RoleEntityWrites;
     internal override IReadOnlyList<OwnerRevisionKey> EntityDeltaWrites => child.EntityDeltaWrites;
     internal override IReadOnlyList<RoleRevisionKey> MutatedRoleWrites(object? result) => child.MutatedRoleWrites(result);
     internal override IReadOnlyList<OwnerRevisionKey> MutatedEntityWrites(object? result) => child.MutatedEntityWrites(result);

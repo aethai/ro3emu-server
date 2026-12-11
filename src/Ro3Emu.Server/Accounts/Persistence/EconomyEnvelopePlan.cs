@@ -26,6 +26,7 @@ internal sealed class EconomyEnvelopePlan(RoleItemPlan child, EconomyEnvelope en
     internal override IReadOnlyList<RoleRevisionKey> RoleWrites => child.RoleWrites;
     internal override IReadOnlyList<long> RolePins => child.RolePins;
     internal override IReadOnlyList<OwnerRevisionKey> EntityWrites => child.EntityWrites;
+    internal override IReadOnlyList<(OwnerRevisionKey Key, long Role)> RoleEntityWrites => child.RoleEntityWrites;
     internal override IReadOnlyList<OwnerRevisionKey> EntityDeltaWrites => child.EntityDeltaWrites;
     internal override IReadOnlyList<RoleRevisionKey> MutatedRoleWrites(object? result) => child.MutatedRoleWrites(result);
     internal override IReadOnlyList<OwnerRevisionKey> MutatedEntityWrites(object? result) => child.MutatedEntityWrites(result);

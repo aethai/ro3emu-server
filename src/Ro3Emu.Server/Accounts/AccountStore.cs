@@ -538,10 +538,11 @@ public sealed partial class AccountStore : IDisposable
         if (_loop?.IsOnLoop == true && _loop.Shards is { } shards)
         {
             // Stage E1 accounting: a shared entity's write belongs to the world loop, a role's (and an entity of one
-            // role's, OwnerRevisionKey.OwnerRole) to its session's loop.
-            var written = plan.EntityWrites;
-            if (written.Any(key => key.OwnerRole == 0) || plan.EntityDeltaWrites.Count != 0) shards.TouchWorld("db-entity");
-            foreach (long role in roles.Concat(written.Where(key => key.OwnerRole != 0).Select(key => key.OwnerRole)).Distinct())
+            // role's, DbPlan.RoleEntityWrites) to its session's loop.
+            var owned = plan.RoleEntityWrites;
+            if (plan.EntityDeltaWrites.Count != 0 || plan.EntityWrites.Any(key => !owned.Any(item => item.Key == key)))
+                shards.TouchWorld("db-entity");
+            foreach (long role in roles.Concat(owned.Select(item => item.Role)).Distinct())
                 shards.ReserveRole(role, "db-role");
         }
         if (_loop?.IsOnLoop == true && _loop.Owners?.Current is { } context)
