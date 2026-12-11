@@ -458,6 +458,20 @@ public sealed class TerritoryEscortTests : IAsyncLifetime
         Assert.DoesNotContain(origins, o => o.StartsWith("reserve-world M->W", StringComparison.Ordinal)
             || o.StartsWith("lock W->M", StringComparison.Ordinal) || o.StartsWith("sync W->M", StringComparison.Ordinal)
             || o.StartsWith("world W->M", StringComparison.Ordinal) || o.Contains("escort/", StringComparison.Ordinal));
+
+        // A new playbook is a new escort epoch: the world's tick realigns every online escort role under the realm and
+        // republishes the scene's guild counts to each player on its own loop.
+        await OnLoop(() => { shards.Reset(); return Task.CompletedTask; });
+        // The new epoch forgets the published counts, so the reconciliation's republish is the sign it ran.
+        using var republished = raider.Inbox.Expect(e => e.IsGame(TerritoryEscortService.SceneCountNtf));
+        Assert.StartsWith("Playbook 102", await Service<SeasonService>().SetPlayBookAsync(102));
+        await republished.WaitAsync(Wait);
+        Assert.Equal(102, Session(raider).Instances.TerritoryEscort?.PlayBook);
+        await OnLoop(() => Task.CompletedTask);
+        // The escort's own work only: the playbook's territory war reconciliation is its own family.
+        Assert.DoesNotContain(System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin")
+            .EnumerateObject().Select(o => $"{o.Name}={o.Value}"),
+            o => o.Contains("escort/", StringComparison.Ordinal));
     }
 
     [ClientDataFact]
