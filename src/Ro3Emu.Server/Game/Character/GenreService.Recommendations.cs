@@ -172,19 +172,23 @@ public sealed partial class GenreService
     }
 
     /// <summary>
-    /// 82803. The plan may describe only the responder's own items, skills and stats: checked on the responder's loop
-    /// under its character lock first. The pair of records (both roles) is then written as the world's
-    /// (<see cref="RunOwnedAsync"/>); the seeker revalidates everything on apply.
+    /// 82803. The pair of records (both roles) is written as the world's (<see cref="RunOwnedAsync"/>). The plan may
+    /// describe only the responder's own items, skills and stats: checked on the responder's loop under its character
+    /// lock, inside the same reservation; the seeker revalidates everything on apply.
     /// </summary>
-    internal async Task SaveRecommendationRouteAsync(GameSession s, GenreResponserSaveReq req)
+    internal Task SaveRecommendationRouteAsync(GameSession s, GenreResponserSaveReq req) => RunOwnedAsync(s, async () =>
+    {
+        int own = 0;
+        await character.Loop.OnSessionAsync(s, async () => own = await OwnPlanCheckAsync(s, req.Plan));
+        await SaveRecommendationAsync(s, req, own);
+    }, req.SeekUserId);
+
+    private async Task<int> OwnPlanCheckAsync(GameSession s, GenrePlanConcrete? plan)
     {
         int own = Gate(s);
-        if (own == 0 && req.Plan != null)
-        {
-            using var held = await CharacterService.Lock(s);
-            own = !OwnsConcrete(s, req.Plan) ? ErrorCodes.Parameter : ValidateOwnConcrete(s, req.Plan);
-        }
-        await RunOwnedAsync(s, () => SaveRecommendationAsync(s, req, own), req.SeekUserId);
+        if (own != 0 || plan == null) return own;
+        using var held = await CharacterService.Lock(s);
+        return !OwnsConcrete(s, plan) ? ErrorCodes.Parameter : ValidateOwnConcrete(s, plan);
     }
 
     private async Task SaveRecommendationAsync(GameSession s, GenreResponserSaveReq req, int own)
@@ -434,12 +438,12 @@ public sealed partial class GenreService
         await s.SendGameAsync(Concrete, response);
     }
 
-    /// <summary>82813: import only checked child systems, resolving donor instances to owned items before publishing.</summary>
     /// <summary>82813 as routed: the donor's role is reserved by the world's loop (its items stay a snapshot through
     /// the apply), and the apply itself, the seeker's own state, runs on the seeker's loop under those keys.</summary>
     internal Task ApplyRecommendationOnOwnLoopAsync(GameSession s, GenreSeekerApplyPlanReq req) =>
         character.Loop.OnSessionAsync(s, () => ApplyRecommendationAsync(s, req));
 
+    /// <summary>82813: import only checked child systems, resolving donor instances to owned items before publishing.</summary>
     internal async Task ApplyRecommendationAsync(GameSession s, GenreSeekerApplyPlanReq req)
     {
         bool skillChanged = false;

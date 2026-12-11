@@ -63,7 +63,9 @@ public sealed partial class GenreService(
     private static bool ValidName(string name) => !string.IsNullOrWhiteSpace(name) && !name.Any(char.IsControl)
         && name.EnumerateRunes().Count() <= NameMax;
 
-    private Task SyncAsync(GameSession s) => CharacterService.SyncAsync(s, GenreSync, s.Profile.Genre!.Clone());
+    /// <summary>5008 to a session: its sync view and versions are its own loop's, also from a command on the world's.</summary>
+    private Task SyncAsync(GameSession s) =>
+        character.Loop.OnSessionAsync(s, () => CharacterService.SyncAsync(s, GenreSync, s.Profile.Genre!.Clone()));
 
     private int Gate(GameSession s) => !functions.IsOpen(s, FunctionGenre) ? ErrorCodes.FeatureUnavailable : 0;
 

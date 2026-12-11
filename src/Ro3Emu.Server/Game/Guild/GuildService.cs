@@ -209,7 +209,10 @@ public sealed partial class GuildService(GameData data, GuildStore store, RoleSt
         MultiApplicationTime = prior.MultiApplicationTime,
     };
 
-    internal Task SyncRole(GameSession session)
+    /// <summary>The role's guild view and its sync versions are its own loop's, also from a command on the world's.</summary>
+    internal Task SyncRole(GameSession session) => loop.OnSessionAsync(session, () => SyncRoleHere(session));
+
+    private Task SyncRoleHere(GameSession session)
     {
         var info = session.Guild ?? new DBRoleGuildInfo();
         // Last week's chests expired with the week (UITips 17019); the client shows any key as received.
@@ -892,7 +895,7 @@ public sealed partial class GuildService(GameData data, GuildStore store, RoleSt
                 await PushMember(g, view.Member, GuildMemberInfoChangeNtf.Types.ChangeType.Kick);
                 if (view.Session != null)
                 {
-                    await CharacterService.SyncAsync(view.Session, GuildSync, view.Personal);
+                    await loop.OnSessionAsync(view.Session, s => CharacterService.SyncAsync(s, GuildSync, view.Personal));
                     await SendMemberClear(view.Session, g);
                 }
             }

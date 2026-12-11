@@ -19,9 +19,17 @@ public sealed partial class GenreService
         if (session.Owners is not { } owners) return command();
         return OnWorldIfSharedAsync(session, other, codes, async () =>
         {
-            using var scope = await owners.EnterAsync("genre/command", Keys(session.Role!.Id, other, codes));
-            PinParticipants(session, other, scope.Context);
-            await WithNoticesAsync(scope.Context, command);
+            OwnerNotices? notices = null;
+            try
+            {
+                using var scope = await owners.EnterAsync("genre/command", Keys(session.Role!.Id, other, codes));
+                PinParticipants(session, other, scope.Context);
+                notices = NoticesOnWorld(scope.Context);
+                try { await command(); }
+                finally { notices?.Dispose(); }
+            }
+            // After the keys are released, and also when the command threw after its commit.
+            finally { if (notices != null) await notices.FlushAsync(); }
         });
     }
 
@@ -38,15 +46,10 @@ public sealed partial class GenreService
         return loop.OnWorldAsync(() => shards.RunWorldFamilyAsync(work));
     }
 
-    /// <summary>On the world's loop the command's sends are deferred to each session's loop (<see cref="OwnerNotices"/>).</summary>
-    private async Task WithNoticesAsync(OwnerContext context, Func<Task> command)
-    {
-        if (character.Loop.Shards is not { Current: LoopShards.World } || context.Notices != null) { await command(); return; }
-        var notices = new OwnerNotices(context);
-        try { await command(); }
-        finally { notices.Dispose(); }
-        await notices.FlushAsync();
-    }
+    /// <summary>On the world's loop the command's sends are deferred to each session's loop (<see cref="OwnerNotices"/>),
+    /// flushed by the caller once the keys are released; elsewhere (or nested in a scope with notices) none.</summary>
+    private OwnerNotices? NoticesOnWorld(OwnerContext context) =>
+        character.Loop.Shards is { Current: LoopShards.World } && context.Notices == null ? new OwnerNotices(context) : null;
 
     private void PinParticipants(GameSession session, long other, OwnerContext context)
     {
@@ -68,14 +71,21 @@ public sealed partial class GenreService
     {
         while (true)
         {
-            long other = roles.FindGenreCode(request.Code, Now()) ?? 0;
-            using var scope = await owners.EnterAsync("genre/code-response", Keys(session.Role!.Id, other, codes: true));
-            // A different role may have acquired/replaced the code while the complete set was waiting.
-            // Dispose and restage; never expand a held set to the newly discovered role.
-            if ((roles.FindGenreCode(request.Code, Now()) ?? 0) != other) continue;
-            PinParticipants(session, other, scope.Context);
-            await WithNoticesAsync(scope.Context, () => RespondCodeAsync(session, request));
-            return;
+            OwnerNotices? notices = null;
+            try
+            {
+                long other = roles.FindGenreCode(request.Code, Now()) ?? 0;
+                using var scope = await owners.EnterAsync("genre/code-response", Keys(session.Role!.Id, other, codes: true));
+                // A different role may have acquired/replaced the code while the complete set was waiting.
+                // Dispose and restage; never expand a held set to the newly discovered role.
+                if ((roles.FindGenreCode(request.Code, Now()) ?? 0) != other) continue;
+                PinParticipants(session, other, scope.Context);
+                notices = NoticesOnWorld(scope.Context);
+                try { await RespondCodeAsync(session, request); }
+                finally { notices?.Dispose(); }
+                return;
+            }
+            finally { if (notices != null) await notices.FlushAsync(); }
         }
     }
 
