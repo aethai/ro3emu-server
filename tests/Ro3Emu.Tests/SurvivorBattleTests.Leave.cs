@@ -5,11 +5,7 @@ namespace Ro3Emu.Tests;
 
 public sealed partial class SurvivorBattleTests
 {
-    /// <summary>
-    /// 30012 to the main city is allowed from any map (SceneService.TravelAllowed), so a player can leave a running
-    /// match with it. Leaving runs the match's own leave, which reserves the match and every participant: the
-    /// teleport must take those keys instead of failing inside the sender's role scope and dropping the player.
-    /// </summary>
+    /// <summary>The match's tick, its key and its stage change all belong to the room's map loop (Q167 E1.3 and item 6).</summary>
     [ClientDataFact]
     public async Task TheMatchTickRunsOnTheRoomsMapLoop()
     {
@@ -30,13 +26,18 @@ public sealed partial class SurvivorBattleTests
 
         string snapshot = "";
         await OnLoop(() => { snapshot = System.Text.Json.JsonSerializer.Serialize(shards.Snapshot()); return Task.CompletedTask; });
-        var origins = System.Text.Json.JsonDocument.Parse(snapshot).RootElement.GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
-        // The match's own key (Entity timed_match) is still counted as the world's: where a room's entity keys belong is
-        // the open accounting point of Q167 (6), so only the tick's touches of the room's sessions and map are checked.
-        Assert.DoesNotContain(origins, o => o.Contains("W->M", StringComparison.Ordinal)
-            && (o.Contains("ChickenTickAsync", StringComparison.Ordinal) || o.Contains("chicken tick", StringComparison.Ordinal)));
+        var origins = System.Text.Json.JsonDocument.Parse(snapshot).RootElement.GetProperty("byOrigin").EnumerateObject()
+            .Select(o => $"{o.Name}={o.Value}").ToList();
+        // The match's own key (Entity timed_match) belongs to the room's map (Q167 item 6), so the tick touches nothing
+        // of another loop.
+        Assert.Empty(origins);
     }
 
+    /// <summary>
+    /// 30012 to the main city is allowed from any map (SceneService.TravelAllowed), so a player can leave a running
+    /// match with it. Leaving runs the match's own leave, which reserves the match and every participant: the
+    /// teleport must take those keys instead of failing inside the sender's role scope and dropping the player.
+    /// </summary>
     [ClientDataFact]
     public async Task TeleportingToTheCityOutOfARunningMatchLeavesItCleanly()
     {

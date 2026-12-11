@@ -45,4 +45,22 @@ public sealed class ReservationIndexTests
             else reservations.Abandon(operation);
         }
     }
+
+    /// <summary>A map entity's scene only says which loop's it is (Q167 item 6): reserved with or without it, the entity is
+    /// the same key and its holds exclude each other.</summary>
+    [Fact]
+    public void AMapEntitysSceneIsNotPartOfTheKey()
+    {
+        var onMap = ReservationKey.MapEntity("timed_match", "42", worldScene: 7);
+        var plain = ReservationKey.Entity("timed_match", "42");
+        Assert.Equal(plain, onMap);
+        Assert.Equal(plain.GetHashCode(), onMap.GetHashCode());
+        Assert.True(onMap.Covers(plain));
+        var reservations = new ReservationCoordinator(new FrozenClock());
+        Assert.True(reservations.TryReserve(1, [onMap]));
+        Assert.False(reservations.TryReserve(2, [plain]));
+        reservations.Abandon(2);
+        reservations.Release(1);
+        Assert.True(reservations.TryReserve(3, [plain]));
+    }
 }

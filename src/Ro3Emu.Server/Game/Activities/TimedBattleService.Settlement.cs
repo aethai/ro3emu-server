@@ -36,7 +36,8 @@ public sealed partial class TimedBattleService
 
     /// <summary>Freeze every admitted result and its payment before any participant sees terminal success.</summary>
     private static ReservationKey[] SettlementKeys(Match match, long matchId) =>
-        [.. new[] { ReservationKey.Entity("timed_match", matchId.ToString(CultureInfo.InvariantCulture)) }
+        [.. new[] { match.Room?.Id == matchId ? MatchReservation(match)
+                : ReservationKey.Entity("timed_match", matchId.ToString(CultureInfo.InvariantCulture)) }
             .Concat(match.Participants.Values.Select(participant => ReservationKey.Role(participant.Id)))
             .Concat(match.Participants.Values.Select(participant => Obligations.Key(
                 $"timed_battle/{matchId}/{participant.Id}"))).Distinct()];

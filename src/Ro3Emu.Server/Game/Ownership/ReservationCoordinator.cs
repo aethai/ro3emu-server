@@ -4,12 +4,23 @@ public enum ReservationKind { AccountAttachment, RoleLifecycle, RolePart, Realm,
 
 public readonly record struct ReservationKey(ReservationKind Kind, string Id, string Part = "")
 {
+    /// <summary>
+    /// The runtime map an entity lives on (a gathering node, a match room), or 0 for an entity of the world's. Not part of
+    /// the key's identity: the same entity reserved with or without it is the same key. Stage E1 (Q167 item 6) counts
+    /// the reservation against the map's loop instead of the world's.
+    /// </summary>
+    internal long Scene { get; init; }
+    public bool Equals(ReservationKey other) => Kind == other.Kind && Id == other.Id && Part == other.Part;
+    public override int GetHashCode() => HashCode.Combine(Kind, Id, Part);
     public static ReservationKey Role(long id, string part = "WholeRole") => new(ReservationKind.RolePart, id.ToString(System.Globalization.CultureInfo.InvariantCulture), part);
     public static ReservationKey Lifecycle(long id) => new(ReservationKind.RoleLifecycle, id.ToString(System.Globalization.CultureInfo.InvariantCulture));
     public static ReservationKey Account(string id) => new(ReservationKind.AccountAttachment, id.ToUpperInvariant());
     public static ReservationKey Realm => new(ReservationKind.Realm, "legacy");
     public static ReservationKey Entity(string kind, string id, string part = "state") =>
         new(ReservationKind.Entity, kind + ":" + id, part);
+    /// <summary>An entity that lives on one runtime map (<see cref="Scene"/>).</summary>
+    internal static ReservationKey MapEntity(string kind, string id, long worldScene) =>
+        Entity(kind, id) with { Scene = worldScene };
     /// <summary>A reader's hold on an entity: shared holds coexist, any exclusive part of the entity excludes them,
     /// and an exclusive hold covers a nested shared request.</summary>
     public static ReservationKey SharedEntity(string kind, string id) => new(ReservationKind.Entity, kind + ":" + id, SharedPart);
