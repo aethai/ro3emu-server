@@ -186,6 +186,9 @@ public sealed partial class SiegeTests : IAsyncLifetime
         // The realm passes the entry runs (siege publication, GuildTech sync) still fan out from the entrant's loop.
         Assert.DoesNotContain(origins, o => o.StartsWith("unit-slot M->M territory/siege entry", StringComparison.Ordinal)
             || o.StartsWith("world M->M territory/siege entry", StringComparison.Ordinal));
+        // The siege room's loaded hooks (participant loaded flag) hold the territories' keys on the world's loop.
+        Assert.DoesNotContain(origins, o => o.StartsWith("reserve-world M->W", StringComparison.Ordinal)
+            && (o.Contains("owned continuation", StringComparison.Ordinal) || o.Contains("scene loaded", StringComparison.Ordinal)));
         Assert.NotNull(Session(gm).Instances.SiegeBattle?.Crystal);
     }
 

@@ -12,7 +12,8 @@ namespace Ro3Emu.Server.Game;
 /// </summary>
 public sealed partial class SceneService(
     IOptions<ServerOptions> options, World world, WorldData worldData, MonsterService monsters, BuffService buffs,
-    Data.GameData data, ILogger<SceneService> log, PublicLineManager lines, TimeProvider clock, CheatMonitor cheats)
+    Data.GameData data, ILogger<SceneService> log, PublicLineManager lines, TimeProvider clock, CheatMonitor cheats,
+    GameLoop loop)
     : Messaging.INpcInteractionHandler
 {
     int Messaging.INpcInteractionHandler.Order => 1000;
@@ -319,42 +320,12 @@ public sealed partial class SceneService(
             }
             // Revive/death completion above must remain free to resolve or be superseded. Loaded hooks below include
             // persistent world/activity updates: they run under the role's keys plus the keys the hooks declare (HookKeys).
-            using (var ownerScope = s.Owners is { } owners
-                ? await EnterHooksAsync(owners, "scene loaded hooks", s, HookKeys) : null)
-            {
-                if (!CurrentScene() || s.SceneLoading) return true;
-                // Must follow the client's 30005: the ShowBattleUI listener lives in the freshly loaded scene logic.
-                await s.SendGameAsync(MsgId.EntitySelf, new EntitySelf { Base = RoleSessionService.PlayerEntity(s) });
-                s.WorldState.SelfPending = false;
-                if (!CurrentScene() || s.SceneLoading) return true;
-                await s.SendGameAsync(MsgId.SelfInfoEndFrameNotify, new SelfInfoEndFrameNotify());
-                if (!CurrentScene() || s.SceneLoading) return true;
-                if (s.Buffs.Count > 0) await buffs.ResendAsync(s);
-                if (!CurrentScene() || s.SceneLoading) return true;
-                bool reconnectAoi = s.ReconnectAoiPending;
-                s.ReconnectAoiPending = false;
-                if (s.ReceivesMessages && worldData.Map(s.SceneEntry) is { Npcs.Count: > 0 } map)
-                {
-                    var view = new AoIViewChangeData();
-                    foreach (var npc in map.Npcs) view.Bases.Add(NpcEntity(npc));
-                    await s.SendGameAsync(GameAoiSink.SyncAoiView, view);
-                    if (!CurrentScene() || s.SceneLoading) return true;
-                }
-                else if (reconnectAoi)
-                {
-                    // The reconnect resync of the client completes only on a 31037/31044.
-                    await s.SendGameAsync(GameAoiSink.SyncAoiView, new AoIViewChangeData());
-                    if (!CurrentScene() || s.SceneLoading) return true;
-                }
-                foreach (var handler in Loaded.Handlers)
-                {
-                    await handler(s);
-                    if (!CurrentScene() || s.SceneLoading) return true;
-                }
-                await world.JoinAsync(s, () => CurrentScene() && !s.SceneLoading);
-                if (!CurrentScene() || s.SceneLoading) return true;
-                if (handoff!.Reservation is { } loadedReservation) lines.Release(s, loadedReservation);
-            }
+            // Loaded hooks that write a world family's state (the territories', LoadedKeys) admit that family's keys on the
+            // world's loop; the hooks themselves stay the session's (stage E1.5).
+            if (!await loop.InScopeAsync(s, s.Owners != null && LoadedKeys.Handlers.Any(keys => keys(s).Length > 0),
+                    async () => s.Owners is { } owners ? await EnterHooksAsync(owners, "scene loaded hooks", s, HookKeys) : null,
+                    LoadedHooksAsync))
+                return true;
             foreach (var handler in AfterLoaded.Handlers)
             {
                 using var hookScope = !_ownedAfterLoaded.Contains(handler) && s.Owners is { } hookOwners
@@ -372,6 +343,46 @@ public sealed partial class SceneService(
             throw;
         }
         return true;
+
+        // The player's arrival and the loaded hooks: false when the load was superseded on the way.
+        async Task<bool> LoadedHooksAsync()
+        {
+            if (!CurrentScene() || s.SceneLoading) return false;
+            // Must follow the client's 30005: the ShowBattleUI listener lives in the freshly loaded scene logic. It leaves
+            // past a world request's batch: the player's own updates are held only while SelfPending (GameSession.HoldsOwn).
+            await loop.SendNowOnSessionAsync(s, () =>
+                s.SendGameAsync(MsgId.EntitySelf, new EntitySelf { Base = RoleSessionService.PlayerEntity(s) }));
+            s.WorldState.SelfPending = false;
+            if (!CurrentScene() || s.SceneLoading) return false;
+            await loop.SendNowOnSessionAsync(s, () => s.SendGameAsync(MsgId.SelfInfoEndFrameNotify, new SelfInfoEndFrameNotify()));
+            if (!CurrentScene() || s.SceneLoading) return false;
+            if (s.Buffs.Count > 0) await buffs.ResendAsync(s);
+            if (!CurrentScene() || s.SceneLoading) return false;
+            bool reconnectAoi = s.ReconnectAoiPending;
+            s.ReconnectAoiPending = false;
+            if (s.ReceivesMessages && worldData.Map(s.SceneEntry) is { Npcs.Count: > 0 } map)
+            {
+                var view = new AoIViewChangeData();
+                foreach (var npc in map.Npcs) view.Bases.Add(NpcEntity(npc));
+                await s.SendGameAsync(GameAoiSink.SyncAoiView, view);
+                if (!CurrentScene() || s.SceneLoading) return false;
+            }
+            else if (reconnectAoi)
+            {
+                // The reconnect resync of the client completes only on a 31037/31044.
+                await s.SendGameAsync(GameAoiSink.SyncAoiView, new AoIViewChangeData());
+                if (!CurrentScene() || s.SceneLoading) return false;
+            }
+            foreach (var handler in Loaded.Handlers)
+            {
+                await handler(s);
+                if (!CurrentScene() || s.SceneLoading) return false;
+            }
+            await world.JoinAsync(s, () => CurrentScene() && !s.SceneLoading);
+            if (!CurrentScene() || s.SceneLoading) return false;
+            if (handoff!.Reservation is { } loadedReservation) lines.Release(s, loadedReservation);
+            return true;
+        }
     }
 
     /// <summary>Presentation-only replays after a silent reconnect (map-scoped views a service pushes in
