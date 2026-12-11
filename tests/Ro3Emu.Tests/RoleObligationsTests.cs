@@ -211,7 +211,7 @@ public sealed class RoleObligationsTests : IAsyncLifetime
             _online.Clear();
             var fresh = Obligations<CasualBattleObligationRow>();
             var keys = await OnLoop(() => fresh.LoginKeysAsync(1));
-            Assert.Equal(restart == 0 ? [RoleObligations<CasualBattleObligationRow>.Key(row.SourceKey)]
+            Assert.Equal(restart == 0 ? [RoleObligations<CasualBattleObligationRow>.Key(row.SourceKey, row.RoleId)]
                 : [], keys);
             var session = Online(1);
             await OnLoop(() => fresh.DeliverPendingAsync(session, 1, () => true));
@@ -304,7 +304,7 @@ public sealed class RoleObligationsTests : IAsyncLifetime
         var obligations = Obligations<TRow>(typeof(TRow) == typeof(MvpObligationRow)
             ? ObligationRetry.NextRecovery : ObligationRetry.TickWithBackoff);
         var keys = await OnLoop(() => obligations.LoginKeysAsync(1));
-        Assert.Equal(pending ? [RoleObligations<TRow>.Key(source)] : [], keys);
+        Assert.Equal(pending ? [RoleObligations<TRow>.Key(source, 1)] : [], keys);
         var row = (await OnLoop(() => obligations.PendingAsync(1))).SingleOrDefault();
         Assert.Equal(pending, row != null);
         if (row != null) Assert.Equal(source, row.SourceKey);

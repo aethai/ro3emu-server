@@ -718,7 +718,7 @@ public sealed partial class MvpService : IShardTicker
             .ToDictionary(s => s.Role!.Id);
         await RoleFanout.EachAsync(online.Values, _tasks.PrepareProgressAsync);
         var keys = online.Keys.Select(id => ReservationKey.Role(id))
-            .Concat(online.Keys.Select(id => RoleObligations<MvpObligationRow>.Key(parentSource + "/" + id)))
+            .Concat(online.Keys.Select(id => RoleObligations<MvpObligationRow>.Key(parentSource + "/" + id, id)))
             .Append(ReservationKey.Entity("mvp_settlement", parentSource))
             .Append(ReservationKey.Entity("mvp_cooldown", st.Def.CfgId.ToString(CultureInfo.InvariantCulture)));
         if (st.Runtime.LineNumber == 1)
@@ -1156,7 +1156,7 @@ public sealed partial class MvpService : IShardTicker
     private async Task<bool> PayAsync(GameSession session, MvpObligationRow row)
     {
         var attachment = session.Attachment;
-        using (var held = await CharacterService.Lock(session, [RoleObligations<MvpObligationRow>.Key(row.SourceKey)]))
+        using (var held = await CharacterService.Lock(session, [RoleObligations<MvpObligationRow>.Key(row.SourceKey, row.RoleId)]))
         {
             if (session.Role?.Id != row.PlayerId) return false;
             var grants = JsonSerializer.Deserialize<AwardGrant[]>(row.Awards)

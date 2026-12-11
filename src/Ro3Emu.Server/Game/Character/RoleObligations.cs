@@ -66,8 +66,9 @@ internal sealed class RoleObligations<TRow> where TRow : class, IRoleObligationR
 
     private long Now => _time.GetUtcNow().ToUnixTimeSeconds();
 
-    /// <summary>The reservation of one row: payments and the role select hold it.</summary>
-    internal static ReservationKey Key(string source) => ReservationKey.Entity(TRow.Table.RevisionKind, source);
+    /// <summary>The reservation of one row of <paramref name="role"/>'s: payments and the role select hold it.</summary>
+    internal static ReservationKey Key(string source, long role) =>
+        ReservationKey.Entity(TRow.Table.RevisionKind, source) with { OwnerRole = role };
     /// <summary>Seconds before the next attempt after <paramref name="failures"/> failures: 5, 10, 20 ... 300.</summary>
     internal static long Backoff(int failures) => Math.Min(300, 5L << Math.Clamp(failures - 1, 0, 6));
     /// <summary>Inserts a settlement's rows, for an activity whose settlement commit writes more than its rows.</summary>
@@ -81,7 +82,7 @@ internal sealed class RoleObligations<TRow> where TRow : class, IRoleObligationR
 
     /// <summary>The role's pending rows, read before the role select admits so it can reserve them.</summary>
     internal static async Task<ReservationKey[]> LoginKeysAsync(AccountStore accounts, long role) =>
-        [.. (await PendingAsync(accounts, role)).Select(row => Key(row.SourceKey)).Distinct()];
+        [.. (await PendingAsync(accounts, role)).Select(row => Key(row.SourceKey, row.RoleId)).Distinct()];
 
     internal Task<List<TRow>> PendingAsync(long role) => PendingAsync(_accounts, role);
     internal Task<ReservationKey[]> LoginKeysAsync(long role) => LoginKeysAsync(_accounts, role);
@@ -205,7 +206,7 @@ internal sealed class RoleObligations<TRow> where TRow : class, IRoleObligationR
         foreach (var row in await PendingAsync(role))
         {
             if (!current()) return;
-            if (_loop.Owners is { } owners && !owners.CurrentCovers(Key(row.SourceKey)))
+            if (_loop.Owners is { } owners && !owners.CurrentCovers(Key(row.SourceKey, row.RoleId)))
             {
                 if (_retry == ObligationRetry.TickWithBackoff && !_pending.ContainsKey(row.SourceKey))
                     _pending[row.SourceKey] = new Entry { Row = row, NextAttempt = Now + Backoff(1) };

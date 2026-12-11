@@ -10,6 +10,11 @@ public readonly record struct ReservationKey(ReservationKind Kind, string Id, st
     /// the reservation against the map's loop instead of the world's.
     /// </summary>
     internal long Scene { get; init; }
+    /// <summary>
+    /// The one role an entity belongs to (a payout obligation row), or 0. Not part of the key's identity, like
+    /// <see cref="Scene"/>: stage E1 counts the reservation against the role's loop instead of the world's.
+    /// </summary>
+    internal long OwnerRole { get; init; }
     public bool Equals(ReservationKey other) => Kind == other.Kind && Id == other.Id && Part == other.Part;
     public override int GetHashCode() => HashCode.Combine(Kind, Id, Part);
     public static ReservationKey Role(long id, string part = "WholeRole") => new(ReservationKind.RolePart, id.ToString(System.Globalization.CultureInfo.InvariantCulture), part);

@@ -36,7 +36,7 @@ public sealed partial class SurvivorBattleTests
     /// <summary>
     /// The end of a match runs on the room's map loop like the match's other work (Q167 item 6), and what it does to a
     /// player that already left the room (its battle slot, faction, stats) runs on that player's new loop (stage E1.4).
-    /// The settlement's obligation rows are counted as the world's until their ownership is settled (next step).
+    /// The settlement's obligation rows are each one role's: reserved and written on that role's loop.
     /// </summary>
     [ClientDataFact]
     public async Task TheMatchEndRunsOnTheRoomsMapLoop()
@@ -60,8 +60,7 @@ public sealed partial class SurvivorBattleTests
         string snapshot = "";
         await OnLoop(() => { snapshot = System.Text.Json.JsonSerializer.Serialize(shards.Snapshot(top: 1000)); return Task.CompletedTask; });
         var origins = System.Text.Json.JsonDocument.Parse(snapshot).RootElement.GetProperty("byOrigin").EnumerateObject()
-            .Where(o => o.Name is not ("reserve-world M->W runtime/PostEndCheck" or "db-entity M->W timed battle recipient"
-                or "db-entity M->W timed battle settlement")).Select(o => $"{o.Name}={o.Value}").ToList();
+            .Select(o => $"{o.Name}={o.Value}").ToList();
         Assert.Empty(origins);
     }
 

@@ -65,7 +65,7 @@ internal sealed class RoleObligationCreatePlan<TRow> : DbPlan where TRow : class
     }));
     internal override string Label => TRow.Table.LabelPrefix + "/create-obligations";
     internal override IReadOnlyList<OwnerRevisionKey> EntityWrites =>
-        [.. rows.Select(row => RevisionStore.Entity(TRow.Table.RevisionKind, row.SourceKey))];
+        [.. rows.Select(row => RevisionStore.Entity(TRow.Table.RevisionKind, row.SourceKey) with { OwnerRole = row.RoleId })];
     internal override object Execute(SqliteConnection db, SqliteTransaction tx)
     {
         var table = TRow.Table;
@@ -93,7 +93,8 @@ internal sealed class RoleObligationDeliverPlan<TRow>(string source, long role) 
 {
     internal override int Bytes => 128 + source.Length * 2;
     internal override string Label => TRow.Table.LabelPrefix + "/deliver-obligation";
-    internal override IReadOnlyList<OwnerRevisionKey> EntityWrites => [RevisionStore.Entity(TRow.Table.RevisionKind, source)];
+    internal override IReadOnlyList<OwnerRevisionKey> EntityWrites =>
+        [RevisionStore.Entity(TRow.Table.RevisionKind, source) with { OwnerRole = role }];
     internal override object Execute(SqliteConnection db, SqliteTransaction tx)
     {
         var table = TRow.Table;
