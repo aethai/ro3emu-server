@@ -104,7 +104,14 @@ public sealed partial class WarMachineService
     /// 1021003) besides their damage. (inferred) All damage dealt to the other side's cannons and vehicles, as the
     /// counter's name says; the client only displays it.
     /// </summary>
-    private async Task MachineDamageRecordedAsync(GameSession s, MonsterUnit m, long amount)
+    // A combat hook of the territories (stage E1.5): it settles on the world's loop, which holds their keys.
+    private Task MachineDamageRecordedAsync(GameSession s, MonsterUnit m, long amount)
+    {
+        if (amount <= 0 || MachineGuild(m) == null || MachineFighter(s, m) == null) return Task.CompletedTask;
+        return _loop.OnWorldRequestAsync(() => MachineDamageRecordedCoreAsync(s, m, amount));
+    }
+
+    private async Task MachineDamageRecordedCoreAsync(GameSession s, MonsterUnit m, long amount)
     {
         if (amount <= 0 || MachineGuild(m) == null || MachineFighter(s, m) == null) return;
         using var reservation = await EnterGateAsync("territory/machine damage", s);
@@ -120,7 +127,14 @@ public sealed partial class WarMachineService
 
     /// <summary>CombatService.Killed: a destroyed war machine counts as its last hitter's DestroyMachinery (statistics
     /// 1021002; inferred: the last hit, as the battle's other kill counters).</summary>
-    private async Task MachineKilledAsync(GameSession s, MonsterUnit m)
+    // A combat hook of the territories (stage E1.5): it settles on the world's loop, which holds their keys.
+    private Task MachineKilledAsync(GameSession s, MonsterUnit m)
+    {
+        if (MachineGuild(m) == null || MachineFighter(s, m) == null) return Task.CompletedTask;
+        return _loop.OnWorldRequestAsync(() => MachineKilledCoreAsync(s, m));
+    }
+
+    private async Task MachineKilledCoreAsync(GameSession s, MonsterUnit m)
     {
         if (MachineGuild(m) == null || MachineFighter(s, m) == null) return;
         using var reservation = await EnterGateAsync("territory/machine kill", s);

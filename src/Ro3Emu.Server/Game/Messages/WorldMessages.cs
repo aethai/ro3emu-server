@@ -81,11 +81,11 @@ public sealed class WorldMessages(
         static bool DungeonStatistics(uint id) => id is 30106 or 30110 or 30114 or 30116 or 30117;
         static bool NpcInteraction(uint id) => id == SceneService.NpcInteraction;
         routes.Intercept("territory", TerritoryWarsService.IsOwnerRequest, territory.HandleOnWorldAsync);
-        routes.Intercept("escort", TerritoryEscortService.IsOwnerRequest, escort.HandleAsync);
+        routes.Intercept("escort", TerritoryEscortService.IsOwnerRequest, escort.HandleOnWorldAsync);
         routes.Intercept("territory/siege", DungeonStatistics, territory.SiegeSharedAsync);
         routes.Intercept("guildLeague", DungeonStatistics, league.StatisticsAsync);
         routes.Intercept("territory/battle", DungeonStatistics, territory.SharedAsync);
-        routes.Intercept("escort/actors", id => id is 32287 || NpcInteraction(id), escort.HandleSharedAsync); // guild goods, cargo NPCs
+        routes.Intercept("escort/actors", id => id is 32287 || NpcInteraction(id), escort.HandleSharedOnWorldAsync); // guild goods, cargo NPCs
         routes.Intercept("territory/world", NpcInteraction, territory.WorldSharedAsync);
         // A siege cannon is an NPC of the siege room; its operator's buttons are 32703.
         routes.Intercept("territory/cannon", id => NpcInteraction(id) || id == WorldInteractionService.Action,

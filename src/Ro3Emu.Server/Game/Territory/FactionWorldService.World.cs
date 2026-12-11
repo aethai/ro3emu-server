@@ -328,7 +328,8 @@ public sealed partial class FactionWorldService
         if (id != SceneService.NpcInteraction) return false;
         var req = NpcInteractionReq.Parser.ParseFrom(body.Span);
         if (req.NpcUid < WorldPickupUidBase || req.NpcUid >= WorldPickupUidEnd) return false;
-        int code = await CollectWorldPickupAsync(s, req);
+        // The territories' state is the world's (stage E1.5): the claim is their request, on the world's loop.
+        int code = await _loop.OnWorldRequestAsync(() => CollectWorldPickupAsync(s, req));
         await Send(s, id, new NpcInteractionRsp { Result = code, Req = req });
         return true;
     }
@@ -339,116 +340,124 @@ public sealed partial class FactionWorldService
         using var stagedTerritoryState = StageState();
         try
         {
-            using var held = await CharacterService.Lock(s);
-            await _worldGate.WaitAsync();
-            try
-            {
-                if (!_worldPickups.TryGetValue(req.NpcUid, out var unit) || unit.Taken) return ErrorCodes.NpcMissing;
-                if (s.Role == null || s.Progress == null || s.Dead || s.SceneLoading || s.InstanceId != 0
-                    || s.LineNumber != 1 || s.WorldScene != unit.WorldScene
-                    || !IsWorldTerritory(s.SceneEntry)) return ErrorCodes.FeatureUnavailable;
-                if (req.InteractionId != unit.InteractionId) return ErrorCodes.NpcParameter;
-                if (MonsterService.Distance(s.Position.X, s.Position.Z, unit.X, unit.Z) > 5) return ErrorCodes.NpcTooFar;
-                long limit = WorldCarryLimit();
-                long carried = s.Progress.Currency.GetValueOrDefault(SupplyCurrency);
-                if (unit.Amount <= 0 || carried < 0 || carried > limit - unit.Amount) return ErrorCodes.BagFull;
-                WorldState? next = null;
-                if (unit.DropId != 0)
-                {
-                    if (!state.WorldDrops.TryGetValue(unit.DropId, out var drop) || drop.Amount != unit.Amount) return ErrorCodes.NpcMissing;
-                    next = Copy(state); next.WorldDrops.Remove(unit.DropId);
-                }
-                else
-                {
-                    var occurrence = state.WorldPickupOccurrences.GetValueOrDefault(unit.Slot);
-                    if ((occurrence?.Ordinal ?? 0) != unit.Ordinal || occurrence?.NextEligible > _clock.Now)
-                        return ErrorCodes.NpcMissing;
-                    next = Copy(state);
-                    next.WorldPickupOccurrences[unit.Slot] = new WorldPickupOccurrence
-                    {
-                        Ordinal = checked(unit.Ordinal + 1),
-                        NextEligible = checked(_clock.Now + unit.RespawnSeconds),
-                    };
-                }
-                unit.Taken = true;
-                try
-                {
-                    var asset = new EconomyAsset(EconomyAssetKind.Currency, SupplyCurrency);
-                    var beneficiary = new EconomyOwner(EconomyOwnerKind.Role,
-                        s.Role.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                    var escrow = new EconomyOwner(EconomyOwnerKind.Escrow, "territory-drop:" + state.Epoch);
-                    string source = unit.DropId != 0
-                        ? $"territory-drop:{state.Epoch}:{unit.DropId}:claim"
-                        : $"territory-world-pickup:{state.Epoch}:{unit.Slot}:{unit.Ordinal}";
-                    var movement = new EventEconomyMutation(EventEconomy.Catalog(_data), Guid.NewGuid().ToString("N"),
-                        s.Account!, s.Role.Id, "event/territory-world-pickup", source,
-                        _loop.NowMs, [],
-                        unit.DropId == 0 ? [new EconomyQuantity(asset, unit.Amount)] : [],
-                        unit.DropId == 0 ? [new EventEconomyOwnerDelta(beneficiary, asset, unit.Amount)] :
-                            [new(escrow, asset, -unit.Amount), new(beneficiary, asset, unit.Amount)],
-                        JsonSerializer.SerializeToUtf8Bytes(new { unit.Uid, unit.DropId, unit.Amount, Role = s.Role.Id }));
-                    if (await _character.ExchangeLockedAsync(s, new ExchangeRequest
-                    {
-                        Goods = [(SupplyCurrency, unit.Amount)],
-                        Sync = false,
-                        Popup = false,
-                        Persist = tx =>
-                        {
-                            tx.Add(new Ro3Emu.Server.Accounts.Persistence.RealmStatePlan(
-                                Ro3Emu.Server.Accounts.Persistence.RealmStateKind.TerritoryWars,
-                                JsonSerializer.SerializeToUtf8Bytes(next)));
-                            tx.WithEventEconomy(movement);
-                        },
-                        AsyncCommit = true,
-                        AppliedBeforeNotify = () =>
-                        {
-                            BeforeWorldPickupApplyForTest?.Invoke();
-                            PublishCommitted(next);
-                        },
-                    }) == null)
-                    { unit.Taken = false; return ErrorCodes.BagFull; }
-                }
-                catch
-                {
-                    // A post-commit publication fault must not reopen a consumed live actor. Read the
-                    // durable occurrence while still holding the realm gate, then retire/schedule it.
-                    var bytes = await _accounts.ReadAsync<byte[]?>(new Ro3Emu.Server.Accounts.Persistence.TerritoryRealmReadPlan(
-                        Ro3Emu.Server.Accounts.Persistence.RealmStateKind.TerritoryWars));
-                    var durable = bytes == null ? null : JsonSerializer.Deserialize<WorldState>(bytes);
-                    var committed = unit.Slot.Length > 0
-                        ? durable?.WorldPickupOccurrences.GetValueOrDefault(unit.Slot) : null;
-                    bool staticClaimCommitted = committed != null && committed.Ordinal > unit.Ordinal;
-                    bool droppedClaimCommitted = unit.DropId > 0 && durable != null
-                        && !durable.WorldDrops.ContainsKey(unit.DropId);
-                    if (durable != null && (staticClaimCommitted || droppedClaimCommitted))
-                    {
-                        PublishCommitted(durable);
-                        _worldPickups.Remove(unit.Uid);
-                        await _world.RemoveUnitAsync(unit);
-                        if (staticClaimCommitted)
-                        {
-                            long generation = _worldGeneration;
-                            _loop.ScheduleRuntimeOnWorld(TimeSpan.FromSeconds(Math.Max(0, committed!.NextEligible - _clock.Now)),
-                                () => RespawnWorldPickupAsync(unit, generation));
-                        }
-                    }
-                    else unit.Taken = false;
-                    throw;
-                }
-                _worldPickups.Remove(unit.Uid);
-                await _world.RemoveUnitAsync(unit);
-                if (unit.Slot.Length > 0 && unit.RespawnSeconds > 0)
-                {
-                    long generation = _worldGeneration;
-                    _loop.ScheduleRuntimeOnWorld(TimeSpan.FromSeconds(unit.RespawnSeconds), () => RespawnWorldPickupAsync(unit, generation));
-                }
-                await _character.ItemsChangedAsync(s, false);
-                if (unit.DropId == 0) foreach (var handler in CrystalCollected.Handlers) handler(s);
-                return 0;
-            }
-            finally { _worldGate.Release(); }
+            // The claimant's lock and wallet are its session's: on its loop, under the territories' keys.
+            int code = 0;
+            await _loop.SendNowOnSessionAsync(s, async () => code = await CollectWorldPickupOnSessionAsync(s, req));
+            return code;
         }
         finally { stagedTerritoryState.Dispose(); _gate.Release(); reservation?.Dispose(); }
+    }
+
+    private async Task<int> CollectWorldPickupOnSessionAsync(GameSession s, NpcInteractionReq req)
+    {
+        using var held = await CharacterService.Lock(s);
+        await _worldGate.WaitAsync();
+        try
+        {
+            if (!_worldPickups.TryGetValue(req.NpcUid, out var unit) || unit.Taken) return ErrorCodes.NpcMissing;
+            if (s.Role == null || s.Progress == null || s.Dead || s.SceneLoading || s.InstanceId != 0
+                || s.LineNumber != 1 || s.WorldScene != unit.WorldScene
+                || !IsWorldTerritory(s.SceneEntry)) return ErrorCodes.FeatureUnavailable;
+            if (req.InteractionId != unit.InteractionId) return ErrorCodes.NpcParameter;
+            if (MonsterService.Distance(s.Position.X, s.Position.Z, unit.X, unit.Z) > 5) return ErrorCodes.NpcTooFar;
+            long limit = WorldCarryLimit();
+            long carried = s.Progress.Currency.GetValueOrDefault(SupplyCurrency);
+            if (unit.Amount <= 0 || carried < 0 || carried > limit - unit.Amount) return ErrorCodes.BagFull;
+            WorldState? next = null;
+            if (unit.DropId != 0)
+            {
+                if (!state.WorldDrops.TryGetValue(unit.DropId, out var drop) || drop.Amount != unit.Amount) return ErrorCodes.NpcMissing;
+                next = Copy(state); next.WorldDrops.Remove(unit.DropId);
+            }
+            else
+            {
+                var occurrence = state.WorldPickupOccurrences.GetValueOrDefault(unit.Slot);
+                if ((occurrence?.Ordinal ?? 0) != unit.Ordinal || occurrence?.NextEligible > _clock.Now)
+                    return ErrorCodes.NpcMissing;
+                next = Copy(state);
+                next.WorldPickupOccurrences[unit.Slot] = new WorldPickupOccurrence
+                {
+                    Ordinal = checked(unit.Ordinal + 1),
+                    NextEligible = checked(_clock.Now + unit.RespawnSeconds),
+                };
+            }
+            unit.Taken = true;
+            try
+            {
+                var asset = new EconomyAsset(EconomyAssetKind.Currency, SupplyCurrency);
+                var beneficiary = new EconomyOwner(EconomyOwnerKind.Role,
+                    s.Role.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                var escrow = new EconomyOwner(EconomyOwnerKind.Escrow, "territory-drop:" + state.Epoch);
+                string source = unit.DropId != 0
+                    ? $"territory-drop:{state.Epoch}:{unit.DropId}:claim"
+                    : $"territory-world-pickup:{state.Epoch}:{unit.Slot}:{unit.Ordinal}";
+                var movement = new EventEconomyMutation(EventEconomy.Catalog(_data), Guid.NewGuid().ToString("N"),
+                    s.Account!, s.Role.Id, "event/territory-world-pickup", source,
+                    _loop.NowMs, [],
+                    unit.DropId == 0 ? [new EconomyQuantity(asset, unit.Amount)] : [],
+                    unit.DropId == 0 ? [new EventEconomyOwnerDelta(beneficiary, asset, unit.Amount)] :
+                        [new(escrow, asset, -unit.Amount), new(beneficiary, asset, unit.Amount)],
+                    JsonSerializer.SerializeToUtf8Bytes(new { unit.Uid, unit.DropId, unit.Amount, Role = s.Role.Id }));
+                if (await _character.ExchangeLockedAsync(s, new ExchangeRequest
+                {
+                    Goods = [(SupplyCurrency, unit.Amount)],
+                    Sync = false,
+                    Popup = false,
+                    Persist = tx =>
+                    {
+                        tx.Add(new Ro3Emu.Server.Accounts.Persistence.RealmStatePlan(
+                            Ro3Emu.Server.Accounts.Persistence.RealmStateKind.TerritoryWars,
+                            JsonSerializer.SerializeToUtf8Bytes(next)));
+                        tx.WithEventEconomy(movement);
+                    },
+                    AsyncCommit = true,
+                    AppliedBeforeNotify = () =>
+                    {
+                        BeforeWorldPickupApplyForTest?.Invoke();
+                        PublishCommitted(next);
+                    },
+                }) == null)
+                { unit.Taken = false; return ErrorCodes.BagFull; }
+            }
+            catch
+            {
+                // A post-commit publication fault must not reopen a consumed live actor. Read the
+                // durable occurrence while still holding the realm gate, then retire/schedule it.
+                var bytes = await _accounts.ReadAsync<byte[]?>(new Ro3Emu.Server.Accounts.Persistence.TerritoryRealmReadPlan(
+                    Ro3Emu.Server.Accounts.Persistence.RealmStateKind.TerritoryWars));
+                var durable = bytes == null ? null : JsonSerializer.Deserialize<WorldState>(bytes);
+                var committed = unit.Slot.Length > 0
+                    ? durable?.WorldPickupOccurrences.GetValueOrDefault(unit.Slot) : null;
+                bool staticClaimCommitted = committed != null && committed.Ordinal > unit.Ordinal;
+                bool droppedClaimCommitted = unit.DropId > 0 && durable != null
+                    && !durable.WorldDrops.ContainsKey(unit.DropId);
+                if (durable != null && (staticClaimCommitted || droppedClaimCommitted))
+                {
+                    PublishCommitted(durable);
+                    _worldPickups.Remove(unit.Uid);
+                    await _world.RemoveUnitAsync(unit);
+                    if (staticClaimCommitted)
+                    {
+                        long generation = _worldGeneration;
+                        _loop.ScheduleRuntimeOnWorld(TimeSpan.FromSeconds(Math.Max(0, committed!.NextEligible - _clock.Now)),
+                            () => RespawnWorldPickupAsync(unit, generation));
+                    }
+                }
+                else unit.Taken = false;
+                throw;
+            }
+            _worldPickups.Remove(unit.Uid);
+            await _world.RemoveUnitAsync(unit);
+            if (unit.Slot.Length > 0 && unit.RespawnSeconds > 0)
+            {
+                long generation = _worldGeneration;
+                _loop.ScheduleRuntimeOnWorld(TimeSpan.FromSeconds(unit.RespawnSeconds), () => RespawnWorldPickupAsync(unit, generation));
+            }
+            await _character.ItemsChangedAsync(s, false);
+            if (unit.DropId == 0) foreach (var handler in CrystalCollected.Handlers) handler(s);
+            return 0;
+        }
+        finally { _worldGate.Release(); }
     }
 
     private async Task RespawnWorldPickupAsync(WorldPickupUnit old, long generation)
@@ -494,7 +503,15 @@ public sealed partial class FactionWorldService
     }
 
     /// <summary>Configured camp-indexed loss [Peace, Free, Guild]; index and rounded loss are inferred.</summary>
-    public async Task WorldDiedAsync(GameSession victim)
+    // A combat hook of the territories (stage E1.5): it settles on the world's loop, which holds their keys.
+    public Task WorldDiedAsync(GameSession victim)
+    {
+        if (victim.Role == null || victim.Progress == null || victim.InstanceId != 0 || victim.LineNumber != 1
+            || !IsWorldTerritory(victim.SceneEntry)) return Task.CompletedTask;
+        return _loop.OnWorldRequestAsync(() => WorldDiedCoreAsync(victim));
+    }
+
+    private async Task WorldDiedCoreAsync(GameSession victim)
     {
         if (victim.Role == null || victim.Progress == null || victim.InstanceId != 0 || victim.LineNumber != 1
             || !IsWorldTerritory(victim.SceneEntry)) return;
@@ -504,79 +521,94 @@ public sealed partial class FactionWorldService
         using var stagedTerritoryState = StageState();
         try
         {
-            if (!ReferenceEquals(victim.Role, role) || !ReferenceEquals(victim.Attachment, attachment)) return;
-            WorldDrop? committedDrop = null;
-            using (var held = await CharacterService.Lock(victim))
-            {
-                await _worldGate.WaitAsync();
-                try
-                {
-                    if (!victim.Dead || victim.SceneLoading || victim.InstanceId != 0 || victim.LineNumber != 1
-                        || !IsWorldTerritory(victim.SceneEntry)) return;
-                    int camp = victim.Instances.TerritoryWars?.Camp ?? LoadRole(victim.Role.Id).Camp;
-                    if (Data.Config.PublicParams.Of(_data).TerritoryWorldDeathDropRate is not { } rates
-                        || camp < 1 || camp > rates.Length) return;
-                    double rate = rates[camp - 1];
-                    long carried = victim.Progress.Currency.GetValueOrDefault(SupplyCurrency);
-                    int lost = (int)Math.Min(int.MaxValue, Math.Ceiling(carried * Math.Clamp(rate, 0, 1)));
-                    if (lost <= 0) return;
-                    var next = Copy(state);
-                    var drop = new WorldDrop
-                    {
-                        Id = next.NextWorldDropId++, Scene = victim.SceneEntry,
-                        X = victim.Position.X, Y = victim.Position.Y, Z = victim.Position.Z, Amount = lost
-                    };
-                    next.WorldDrops.Add(drop.Id, drop);
-                    var asset = new EconomyAsset(EconomyAssetKind.Currency, SupplyCurrency);
-                    var movement = new EventEconomyMutation(EventEconomy.Catalog(_data), Guid.NewGuid().ToString("N"),
-                        victim.Account!, victim.Role.Id, "event/territory-world-death",
-                        $"territory-drop:{state.Epoch}:{drop.Id}:create",
-                        _loop.NowMs, [], [],
-                        [new(new(EconomyOwnerKind.Role, victim.Role.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)), asset, -lost),
-                         new(new(EconomyOwnerKind.Escrow, "territory-drop:" + state.Epoch), asset, lost)],
-                        JsonSerializer.SerializeToUtf8Bytes(new { drop.Id, drop.Amount, Role = victim.Role.Id }));
-                    try
-                    {
-                        if (await _character.ExchangeLockedAsync(victim, new ExchangeRequest
-                        {
-                            Cost = [(SupplyCurrency, (long)lost)], Sync = false, Popup = false, AsyncCommit = true,
-                            Persist = tx =>
-                            {
-                                tx.Add(new Ro3Emu.Server.Accounts.Persistence.RealmStatePlan(
-                                    Ro3Emu.Server.Accounts.Persistence.RealmStateKind.TerritoryWars,
-                                    JsonSerializer.SerializeToUtf8Bytes(next)));
-                                tx.WithEventEconomy(movement);
-                            },
-                            AppliedBeforeNotify = () => { BeforeWorldDeathApplyForTest?.Invoke(); PublishCommitted(next); },
-                        }) == null) return;
-                    }
-                    catch
-                    {
-                        var bytes = await _accounts.ReadAsync<byte[]?>(new Ro3Emu.Server.Accounts.Persistence.TerritoryRealmReadPlan(
-                            Ro3Emu.Server.Accounts.Persistence.RealmStateKind.TerritoryWars));
-                        var durable = bytes == null ? null : JsonSerializer.Deserialize<WorldState>(bytes);
-                        if (durable?.WorldDrops.TryGetValue(drop.Id, out var recovered) == true
-                            && recovered.Amount == drop.Amount && recovered.Scene == drop.Scene)
-                        {
-                            PublishCommitted(durable);
-                            if (_worldMapsLoaded.Contains(recovered.Scene)
-                                && !_worldPickups.Values.Any(actor => actor.DropId == recovered.Id))
-                                await AddWorldDropActorAsync(recovered);
-                        }
-                        throw;
-                    }
-                    committedDrop = drop;
-                }
-                finally { _worldGate.Release(); }
-            }
-            if (committedDrop != null && _worldMapsLoaded.Contains(committedDrop.Scene)) await AddWorldDropActorAsync(committedDrop);
-            if (committedDrop != null) await _character.ItemsChangedAsync(victim, false);
+            // The victim's lock and wallet are its session's: on its loop, under the territories' keys.
+            await _loop.SendNowOnSessionAsync(victim, () => DropOnDeathOnSessionAsync(victim, role, attachment));
         }
         finally { stagedTerritoryState.Dispose(); _gate.Release(); reservation?.Dispose(); }
     }
 
+    private async Task DropOnDeathOnSessionAsync(GameSession victim, object role, object? attachment)
+    {
+        if (!ReferenceEquals(victim.Role, role) || !ReferenceEquals(victim.Attachment, attachment)
+            || victim.Role == null || victim.Progress == null) return;
+        WorldDrop? committedDrop = null;
+        using (var held = await CharacterService.Lock(victim))
+        {
+            await _worldGate.WaitAsync();
+            try
+            {
+                if (!victim.Dead || victim.SceneLoading || victim.InstanceId != 0 || victim.LineNumber != 1
+                    || !IsWorldTerritory(victim.SceneEntry)) return;
+                int camp = victim.Instances.TerritoryWars?.Camp ?? LoadRole(victim.Role.Id).Camp;
+                if (Data.Config.PublicParams.Of(_data).TerritoryWorldDeathDropRate is not { } rates
+                    || camp < 1 || camp > rates.Length) return;
+                double rate = rates[camp - 1];
+                long carried = victim.Progress.Currency.GetValueOrDefault(SupplyCurrency);
+                int lost = (int)Math.Min(int.MaxValue, Math.Ceiling(carried * Math.Clamp(rate, 0, 1)));
+                if (lost <= 0) return;
+                var next = Copy(state);
+                var drop = new WorldDrop
+                {
+                    Id = next.NextWorldDropId++, Scene = victim.SceneEntry,
+                    X = victim.Position.X, Y = victim.Position.Y, Z = victim.Position.Z, Amount = lost
+                };
+                next.WorldDrops.Add(drop.Id, drop);
+                var asset = new EconomyAsset(EconomyAssetKind.Currency, SupplyCurrency);
+                var movement = new EventEconomyMutation(EventEconomy.Catalog(_data), Guid.NewGuid().ToString("N"),
+                    victim.Account!, victim.Role.Id, "event/territory-world-death",
+                    $"territory-drop:{state.Epoch}:{drop.Id}:create",
+                    _loop.NowMs, [], [],
+                    [new(new(EconomyOwnerKind.Role, victim.Role.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)), asset, -lost),
+                     new(new(EconomyOwnerKind.Escrow, "territory-drop:" + state.Epoch), asset, lost)],
+                    JsonSerializer.SerializeToUtf8Bytes(new { drop.Id, drop.Amount, Role = victim.Role.Id }));
+                try
+                {
+                    if (await _character.ExchangeLockedAsync(victim, new ExchangeRequest
+                    {
+                        Cost = [(SupplyCurrency, (long)lost)], Sync = false, Popup = false, AsyncCommit = true,
+                        Persist = tx =>
+                        {
+                            tx.Add(new Ro3Emu.Server.Accounts.Persistence.RealmStatePlan(
+                                Ro3Emu.Server.Accounts.Persistence.RealmStateKind.TerritoryWars,
+                                JsonSerializer.SerializeToUtf8Bytes(next)));
+                            tx.WithEventEconomy(movement);
+                        },
+                        AppliedBeforeNotify = () => { BeforeWorldDeathApplyForTest?.Invoke(); PublishCommitted(next); },
+                    }) == null) return;
+                }
+                catch
+                {
+                    var bytes = await _accounts.ReadAsync<byte[]?>(new Ro3Emu.Server.Accounts.Persistence.TerritoryRealmReadPlan(
+                        Ro3Emu.Server.Accounts.Persistence.RealmStateKind.TerritoryWars));
+                    var durable = bytes == null ? null : JsonSerializer.Deserialize<WorldState>(bytes);
+                    if (durable?.WorldDrops.TryGetValue(drop.Id, out var recovered) == true
+                        && recovered.Amount == drop.Amount && recovered.Scene == drop.Scene)
+                    {
+                        PublishCommitted(durable);
+                        if (_worldMapsLoaded.Contains(recovered.Scene)
+                            && !_worldPickups.Values.Any(actor => actor.DropId == recovered.Id))
+                            await AddWorldDropActorAsync(recovered);
+                    }
+                    throw;
+                }
+                committedDrop = drop;
+            }
+            finally { _worldGate.Release(); }
+        }
+        if (committedDrop != null && _worldMapsLoaded.Contains(committedDrop.Scene)) await AddWorldDropActorAsync(committedDrop);
+        if (committedDrop != null) await _character.ItemsChangedAsync(victim, false);
+    }
+
     /// <summary>Only our spawned land actor can trigger the configured normal/owner extra awards.</summary>
-    public async Task WorldKilledAsync(GameSession killer, MonsterUnit monster)
+    // A combat hook of the territories (stage E1.5): it settles on the world's loop, which holds their keys.
+    public Task WorldKilledAsync(GameSession killer, MonsterUnit monster)
+    {
+        if (!monster.Dead || monster.Hp > 0 || monster.InstanceId != 0 || monster.LineNumber != 1
+            || !IsWorldTerritory(monster.SceneEntry)) return Task.CompletedTask;
+        return _loop.OnWorldRequestAsync(() => WorldKilledCoreAsync(killer, monster));
+    }
+
+    private async Task WorldKilledCoreAsync(GameSession killer, MonsterUnit monster)
     {
         if (!monster.Dead || monster.Hp > 0 || monster.InstanceId != 0 || monster.LineNumber != 1
             || !IsWorldTerritory(monster.SceneEntry)) return;
@@ -644,7 +676,7 @@ public sealed partial class FactionWorldService
             finally { _worldGate.Release(); }
         }
         finally { stagedTerritoryState.Dispose(); _gate.Release(); reservation?.Dispose(); }
-        if (deliverRole != 0 && killer.Role?.Id == deliverRole) await DeliverAsync(killer);
+        if (deliverRole != 0 && killer.Role?.Id == deliverRole) await _loop.SendNowOnSessionAsync(killer, () => DeliverAsync(killer));
     }
 
     private async Task RecoverWorldActivityAfterFaultAsync(int id, long occurrence)

@@ -502,6 +502,15 @@ public sealed partial class TerritoryEscortService : IGameTicker, ICombatRule, I
         return uid >= CargoUidBase && uid < CargoUidBase * 2;
     }
 
+    /// <summary>A member's escort request is the escort's (stage E1.5, Q167): it runs on the world's loop, which holds
+    /// the ledger, the guilds and their rows (<see cref="GameLoop.OnWorldRequestAsync"/>).</summary>
+    public Task<bool> HandleOnWorldAsync(GameSession s, uint id, ReadOnlyMemory<byte> body) =>
+        IsOwnerRequest(id) ? _loop.OnWorldRequestAsync(() => HandleAsync(s, id, body)) : Task.FromResult(false);
+
+    /// <inheritdoc cref="HandleOnWorldAsync"/>
+    public Task<bool> HandleSharedOnWorldAsync(GameSession s, uint id, ReadOnlyMemory<byte> body) =>
+        IsSharedOwnerRequest(s, id, body) ? _loop.OnWorldRequestAsync(() => HandleSharedAsync(s, id, body)) : Task.FromResult(false);
+
     public async Task<bool> HandleAsync(GameSession s, uint id, ReadOnlyMemory<byte> body)
     {
         if (!IsOwnerRequest(id)) return false;
@@ -532,7 +541,10 @@ public sealed partial class TerritoryEscortService : IGameTicker, ICombatRule, I
             case QueryOwner: await QueryOwnerAsync(s, EscortQueryGuildByOwnerReq.Parser.ParseFrom(body.Span)); break;
             case Mark: await MarkAsync(s, EscortSetMarkPosReq.Parser.ParseFrom(body.Span)); break;
             case Gather: await GatherAsync(s, EscortGatherReq.Parser.ParseFrom(body.Span)); break;
-            case GroupTransfer: await GroupTransferAsync(s, EscortGroupTransferReq.Parser.ParseFrom(body.Span)); break;
+            // The transfer is the member's scene change: on its loop (stage E1.5).
+            case GroupTransfer:
+                await _loop.SendNowOnSessionAsync(s, () => GroupTransferAsync(s, EscortGroupTransferReq.Parser.ParseFrom(body.Span)));
+                break;
             case UseNpcSkill: await UseNpcSkillAsync(s, EscortUseNpcSkillReq.Parser.ParseFrom(body.Span)); break;
             default: return false;
         }

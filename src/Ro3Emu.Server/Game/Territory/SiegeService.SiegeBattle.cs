@@ -243,7 +243,15 @@ public sealed partial class SiegeService
         return false;
     }
 
-    private async Task SiegeDamageRecordedAsync(GameSession s, MonsterUnit m, long amount)
+    // A combat hook of the territories (stage E1.5): it settles on the world's loop, which holds their keys.
+    private Task SiegeDamageRecordedAsync(GameSession s, MonsterUnit m, long amount)
+    {
+        if (s.Instances.SiegeBattle is not { } battle || !SiegeActive(battle) || !SiegeMember(s, battle)
+            || m.InstanceId != battle.Room.Id || s.Role == null) return Task.CompletedTask;
+        return _loop.OnWorldRequestAsync(() => SiegeDamageRecordedCoreAsync(s, m, amount));
+    }
+
+    private async Task SiegeDamageRecordedCoreAsync(GameSession s, MonsterUnit m, long amount)
     {
         if (s.Instances.SiegeBattle is not { } battle || !SiegeActive(battle) || !SiegeMember(s, battle)
             || m.InstanceId != battle.Room.Id || s.Role == null) return;
@@ -270,7 +278,15 @@ public sealed partial class SiegeService
         finally { stagedTerritoryState.Dispose(); _gate.Release(); reservation?.Dispose(); }
     }
 
-    private async Task SiegeHealRecordedAsync(GameSession s, long amount)
+    // A combat hook of the territories (stage E1.5): it settles on the world's loop, which holds their keys.
+    private Task SiegeHealRecordedAsync(GameSession s, long amount)
+    {
+        if (s.Instances.SiegeBattle is not { } battle || !SiegeActive(battle) || !SiegeMember(s, battle)
+            || s.Role == null) return Task.CompletedTask;
+        return _loop.OnWorldRequestAsync(() => SiegeHealRecordedCoreAsync(s, amount));
+    }
+
+    private async Task SiegeHealRecordedCoreAsync(GameSession s, long amount)
     {
         if (s.Instances.SiegeBattle is not { } battle || !SiegeActive(battle) || !SiegeMember(s, battle)
             || s.Role == null) return;
@@ -285,7 +301,14 @@ public sealed partial class SiegeService
         finally { stagedTerritoryState.Dispose(); _gate.Release(); reservation?.Dispose(); }
     }
 
-    private async Task SiegePvpRecordedAsync(GameSession s, GameSession victim, long amount, bool lethal)
+    // A combat hook of the territories (stage E1.5): it settles on the world's loop, which holds their keys.
+    private Task SiegePvpRecordedAsync(GameSession s, GameSession victim, long amount, bool lethal)
+    {
+        if (!SiegeHostile(s, victim)) return Task.CompletedTask;
+        return _loop.OnWorldRequestAsync(() => SiegePvpRecordedCoreAsync(s, victim, amount, lethal));
+    }
+
+    private async Task SiegePvpRecordedCoreAsync(GameSession s, GameSession victim, long amount, bool lethal)
     {
         if (!SiegeHostile(s, victim)) return;
         using var reservation = await EnterGateAsync("territory/siege pvp", s);
@@ -310,7 +333,11 @@ public sealed partial class SiegeService
         finally { stagedTerritoryState.Dispose(); _gate.Release(); reservation?.Dispose(); }
     }
 
-    private async Task SiegeKilledAsync(GameSession s, MonsterUnit m)
+    // A combat hook of the territories (stage E1.5): it settles on the world's loop, which holds their keys.
+    private Task SiegeKilledAsync(GameSession s, MonsterUnit m) =>
+        s.Instances.SiegeBattle is null ? Task.CompletedTask : _loop.OnWorldRequestAsync(() => SiegeKilledCoreAsync(s, m));
+
+    private async Task SiegeKilledCoreAsync(GameSession s, MonsterUnit m)
     {
         if (s.Instances.SiegeBattle is { } siege && m != siege.Crystal && SiegeObjectPoint(siege, m) is int point
             && m.InstanceId == siege.Room.Id)

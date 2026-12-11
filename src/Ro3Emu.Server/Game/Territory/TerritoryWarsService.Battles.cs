@@ -620,8 +620,9 @@ public sealed partial class TerritoryWarsService
         var attachment = s.Attachment;
         await CancelQueueAsync(s, TerritoryWarQueueExitReason.Dead);
         if (s.Instances.TerritoryBattle is not { } b || role == null) return;
-        using (var reservation = await EnterGateAsync("territory/battle death", s))
+        await _loop.OnWorldRequestAsync(async () => // the battle's record is the territories' (stage E1.5)
         {
+            using var reservation = await EnterGateAsync("territory/battle death", s);
             using var stagedTerritoryState = StageState();
             try
             {
@@ -631,9 +632,9 @@ public sealed partial class TerritoryWarsService
                 await SaveAsync(state);
             }
             finally { stagedTerritoryState.Dispose(); _gate.Release(); reservation?.Dispose(); }
-        }
-        var current = b.State.Players[role.Id];
-        await Send(s, 30112, new SyncClientPlayerReviveInfoNtf { BDead = true, ReviveTime = current.DeadUntil, SceneEntry = s.SceneEntry });
+            var current = b.State.Players[role.Id];
+            await Send(s, 30112, new SyncClientPlayerReviveInfoNtf { BDead = true, ReviveTime = current.DeadUntil, SceneEntry = s.SceneEntry });
+        });
     }
     public async Task<bool> ReviveAsync(GameSession s, EntityReliveReq req, CombatService combat)
     {

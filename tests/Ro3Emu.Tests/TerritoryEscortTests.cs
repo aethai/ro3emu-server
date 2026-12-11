@@ -228,7 +228,7 @@ public sealed class TerritoryEscortTests : IAsyncLifetime
         await escort.CreditGuildGoodsAsync(guild, 40, "test:escort:load:initial-stock");
         _clock.Set(1779190300); // configured escort playing window.
         await escort.ReconcileAsync();
-        // The first load of a territory world map spawns its supplies under the territory keys; later loads take none.
+        // The first load of a territory world map spawns its supplies on the world's loop; the loads take no keys.
         await Warp(owner, 30312, 273.29f, 392.25f);
         await Warp(owner, 30303, 294.86f, 258.95f);
         await owner.SendGameAsync(TerritoryEscortService.Cart, new TerritoryWarsEscortCartReq { CartType = 0, PointId = 3001 });
@@ -404,6 +404,60 @@ public sealed class TerritoryEscortTests : IAsyncLifetime
         Assert.StartsWith("Playbook 101", seasons.SetPlayBook(101));
         await escort.ReconcileAsync();
         Assert.Equal(12_005, escort.GetGuildGoods(id));
+    }
+
+    /// <summary>
+    /// The escort is a world family (stage E1.5): a cart's request, the raid's combat hooks (damage, kill) and the
+    /// cargo pickup from a map loop settle on the world's loop, which holds the ledger and the guilds.
+    /// </summary>
+    [ClientDataFact]
+    public async Task ACartRaidFromAMapLoopSettlesOnTheWorldsLoop()
+    {
+        _mapLoops = 2;
+        await _app.StopAsync(); await _app.DisposeAsync(); await StartAsync();
+        await using var owner = await InWorld("LoopOwner");
+        await using var raider = await InWorld("LoopRaider");
+        long ownerGuild = await Guild(owner, "LoopA");
+        await Guild(raider, "LoopB");
+        var escort = Service<TerritoryEscortService>();
+        await escort.CreditGuildGoodsAsync(ownerGuild, 3000, "test:escort:loops:initial-stock");
+        _clock.Set(1779190300);
+        await escort.ReconcileAsync();
+        await Warp(owner, 30303, 294.86f, 258.95f);
+        await Warp(raider, 30303, 294.86f, 258.95f);
+        var shards = Service<LoopShards>();
+        await OnLoop(() => { shards.Reset(); return Task.CompletedTask; });
+
+        await owner.SendGameAsync(TerritoryEscortService.Cart, new TerritoryWarsEscortCartReq { CartType = 0, PointId = 3001 });
+        var cart = await Next(owner, TerritoryEscortService.Cart, TerritoryWarsEscortCartRes.Parser);
+        Assert.Equal(0, cart.Result);
+        await Next(raider, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser, v => v.Bases.Any(e => e.EntityTemplateID == 4910001));
+        MonsterUnit unit = null!;
+        await OnLoop(() =>
+        {
+            unit = Service<World>().AllUnits().OfType<MonsterUnit>().Single(m => m.Uid == ((1L << 43) | cart.CartId));
+            unit.Hp = 1;
+            return Task.CompletedTask;
+        });
+        await raider.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = 1000001, TargetId = unit.Uid });
+        Assert.Equal(0, (await Next(raider, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
+        var cargoView = await Next(raider, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser,
+            v => v.Bases.Any(e => e.EntityTemplateID == 4910003));
+        await Next(raider, TerritoryEscortService.CartVarNtf, TerritoryWarsEscortCartInfoChange.Parser,
+            x => x.Uuid == cart.CartId && x.CartVarinfo.CurNum == 1200);
+        long cargoUid = (long)cargoView.Bases.First(e => e.EntityTemplateID == 4910003).Uuid;
+        await raider.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq
+        { NpcUid = cargoUid, InteractionId = 491000301, SceneConfigId = 30303 });
+        Assert.Equal(0, (await Next(raider, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
+        Assert.Equal(1, Service<CharacterService>().CountOf(Session(raider), 1258002));
+        await OnLoop(() => Task.CompletedTask);
+
+        var origins = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin")
+            .EnumerateObject().Select(o => o.Name).ToList();
+        // Neither the world's keys from a map loop nor a member's lock, bag or scene from the world's loop.
+        Assert.DoesNotContain(origins, o => o.StartsWith("reserve-world M->W", StringComparison.Ordinal)
+            || o.StartsWith("lock W->M", StringComparison.Ordinal) || o.StartsWith("sync W->M", StringComparison.Ordinal)
+            || o.StartsWith("world W->M", StringComparison.Ordinal) || o.Contains("escort/", StringComparison.Ordinal));
     }
 
     [ClientDataFact]

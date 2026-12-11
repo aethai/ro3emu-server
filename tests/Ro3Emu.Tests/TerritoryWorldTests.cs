@@ -25,6 +25,7 @@ public sealed partial class TerritoryWorldTests : IAsyncLifetime
     }
     private readonly TestClock _clock = new();
     private WebApplication _app = null!;
+    private int _mapLoops;
     private string _http = "";
     private T Service<T>() where T : notnull => _app.Services.GetRequiredService<T>();
     private Task OnLoop(Func<Task> work) => Service<GameLoop>().InvokeAsync(work);
@@ -40,6 +41,7 @@ public sealed partial class TerritoryWorldTests : IAsyncLifetime
             o.DataDir = _dataDir;
             o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
             o.HttpPort = web; o.MicroGatePort = micro; o.GameGatePort = game;
+            o.Loops.MapLoops = _mapLoops;
         }, _clock);
         await _app.StartAsync();
         _http = $"http://127.0.0.1:{web}";
@@ -249,6 +251,56 @@ public sealed partial class TerritoryWorldTests : IAsyncLifetime
         await bot.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq { NpcUid = dropped.Uid, InteractionId = 491000301 });
         Assert.Equal(0, (await Next(bot, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
         Assert.Equal(10, Session(bot).Progress!.Currency.GetValueOrDefault(133));
+    }
+
+    /// <summary>
+    /// The territories' world state is the world's (stage E1.5): a pickup request and a death on a map's loop settle
+    /// on the world's loop, and the member's lock and wallet stay on its own loop.
+    /// </summary>
+    [ClientDataFact]
+    public async Task APickupAndADeathDropFromAMapLoopSettleOnTheWorldsLoop()
+    {
+        _mapLoops = 2;
+        await _app.StopAsync(); await _app.DisposeAsync(); await StartAsync();
+        await using var bot = await InWorld("WorldLooper");
+        const long mapId = 30330;
+        await bot.SendGameAsync(SceneService.SceneTeleport, new SceneTeleportReq { TargetMapId = mapId });
+        Assert.Equal(0, (await Next(bot, SceneService.SceneTeleport, SceneTeleportRsp.Parser)).Result);
+        Assert.Equal(mapId, (await Next(bot, MsgId.SwitchSceneLine, SwitchSceneLineResp.Parser)).SceneEntry);
+        await bot.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = mapId });
+        Assert.Equal(0, (await Next(bot, MsgId.SceneLoaded, SceneLoadedResp.Parser)).Result);
+        await Next(bot, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser, view => view.Bases.Any(b => b.EntityTemplateID == 4910101));
+        await AwaitSceneReady(bot);
+        await bot.SendGameAsync(TerritoryWarsService.Camp, new PvpSetRoleCampReq { Type = EPvpRoleCampNum.Free });
+        Assert.Equal(0, (await Next(bot, TerritoryWarsService.Camp, PvpSetRoleCampResp.Parser)).Result);
+        var unit = (await Units()).First(u => u.SceneEntry == mapId && u.Entity().EntityTemplateID == 4910101);
+        await OnLoop(() => Service<SceneService>().TeleportInMapAsync(Session(bot), new MapPoint(unit.X, unit.Y, unit.Z, 0)));
+        var shards = Service<LoopShards>();
+        await OnLoop(() => { shards.Reset(); return Task.CompletedTask; });
+
+        await bot.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq { NpcUid = unit.Uid, InteractionId = 7000004 });
+        Assert.Equal(0, (await Next(bot, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
+        Assert.Equal(10, Session(bot).Progress!.Currency.GetValueOrDefault(133));
+        // A death as a monster's swing reports it: from the runtime of the victim's map.
+        var died = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await OnLoop(() =>
+        {
+            var session = Session(bot);
+            Service<GameLoop>().PostRuntime(session.WorldScene, async () =>
+            {
+                try { session.Dead = true; await Service<TerritoryWarsService>().WorldDiedAsync(session); died.TrySetResult(); }
+                catch (Exception error) { died.TrySetException(error); }
+            });
+            return Task.CompletedTask;
+        });
+        await died.Task.WaitAsync(Wait);
+        Assert.Equal(8, Session(bot).Progress!.Currency.GetValueOrDefault(133));
+        Assert.Contains(await Units(), u => u.SceneEntry == mapId && u.Entity().EntityTemplateID == 4910104);
+        await OnLoop(() => Task.CompletedTask);
+
+        var origins = JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("byOrigin").EnumerateObject().Select(o => o.Name).ToList();
+        Assert.DoesNotContain(origins, o => o.StartsWith("reserve-world M->W", StringComparison.Ordinal)
+            || o.StartsWith("lock W->M", StringComparison.Ordinal) || o.StartsWith("sync W->M", StringComparison.Ordinal));
     }
 
     [ClientDataFact]
