@@ -20,10 +20,12 @@ public sealed class WorldCoreTests : IAsyncLifetime
     private T Service<T>() where T : notnull => _app.Services.GetRequiredService<T>();
     private GameSession Player(string account) => Service<SessionRegistry>().All().Single(s => s.Account == account);
 
+    private int _mapLoops;
+
     public async Task InitializeAsync()
     {
         var (hp, mp, gp) = TestPorts.FreePorts();
-        _app = ServerHost.Create([], o => { o.DataDir = _directory; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data"); o.HttpPort = hp; o.MicroGatePort = mp; o.GameGatePort = gp; });
+        _app = ServerHost.Create([], o => { o.DataDir = _directory; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data"); o.HttpPort = hp; o.MicroGatePort = mp; o.GameGatePort = gp; o.Loops.MapLoops = _mapLoops; });
         await _app.StartAsync(); _http = $"http://127.0.0.1:{hp}";
     }
     public async Task DisposeAsync()
@@ -211,7 +213,26 @@ public sealed class WorldCoreTests : IAsyncLifetime
     }
 
     [ClientDataFact]
-    public async Task FullPublicMapQueuesCancelsAndAdmitsWithoutPrematureSceneChange()
+    public async Task FullPublicMapQueuesCancelsAndAdmitsWithoutPrematureSceneChange() => await QueuesCancelsAndAdmitsAsync();
+
+    /// <summary>
+    /// The queue and the lines are the world's, the admitted entry the player's: the world's tick admits a queued player
+    /// on the player's own loop (stage E1.4), touching nothing of a map's from the world's loop.
+    /// </summary>
+    [ClientDataFact]
+    public async Task AQueuedAdmissionEntersOnThePlayersLoop()
+    {
+        _mapLoops = 2;
+        await _app.StopAsync(); await _app.DisposeAsync(); await InitializeAsync();
+        await QueuesCancelsAndAdmitsAsync();
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(Service<LoopShards>().Snapshot(400));
+        Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+        var origins = snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}").ToList();
+        // The admission's tick touches nothing of another loop, in any direction.
+        Assert.DoesNotContain(origins, o => o.Contains(" runtime/Tick=", StringComparison.Ordinal));
+    }
+
+    private async Task QueuesCancelsAndAdmitsAsync()
     {
         await using var alice = await InWorld("Alice"); await using var bob = await InWorld("Bob");
         var a = Player("alice"); var b = Player("bob");

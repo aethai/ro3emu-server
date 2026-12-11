@@ -76,10 +76,15 @@ public sealed partial class WorldCoreService
             if (_lines.TryReserve(s, a.Scene, follow: PreferredLine(s, a.Scene)) == null) continue;
             _admissions.Remove(s); s.WorldState.QueueScene = 0;
 
+            // The queue's order and the line reservation are the tick's; the entry is the player's scene change, on its
+            // loop (stage E1.4).
             try
             {
-                await s.SendGameAsync(SceneQueue, new SceneQueuingRes { SceneId = a.Scene, SceneEntryId = a.Scene, LineOrder = 0 });
-                await _scene.EnterSceneAsync(s, a.Scene, a.At, a.Reason, transfer: a.Transfer);
+                await _loop.OnSessionAsync(s, async () =>
+                {
+                    await s.SendGameAsync(SceneQueue, new SceneQueuingRes { SceneId = a.Scene, SceneEntryId = a.Scene, LineOrder = 0 });
+                    await _scene.EnterSceneAsync(s, a.Scene, a.At, a.Reason, transfer: a.Transfer);
+                });
             }
             finally { if (s.Handoff == null) _lines.Release(s); }
         }
