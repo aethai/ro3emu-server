@@ -10,7 +10,7 @@ namespace Ro3Emu.Server.Game;
 /// </summary>
 public sealed partial class RoleSessionService(
     RoleStore roles, Data.GameData data, BuffService buffs, SceneService scene, Micro.FriendService friends,
-    SeasonService seasons, GuildService guilds, WildAfkService afk, TimeProvider clock, Deadlines deadlines,
+    SeasonService seasons, WildAfkService afk, TimeProvider clock, Deadlines deadlines,
     Ownership.RoleHandover handover, SessionRegistry sessions, Persistence.PositionPersistence positions,
     Persistence.SettingsPersistence settings, ReconnectService reconnects, RoleSystems systems,
     ILogger<RoleSessionService> log, Microsoft.Extensions.Options.IOptions<ServerOptions> options)
@@ -202,18 +202,15 @@ public sealed partial class RoleSessionService(
         }
     }
 
-    /// <summary>Team entry, guild online state and the scene guild id publish together under the role's own guild
-    /// keys (not Realm, which starves behind sustained owned work). A membership change while waiting re-admits.</summary>
-    internal async Task<Ownership.LegacyOwnerScope> EnterScenePublicationAsync(Ownership.OwnerRegistry owners, GameSession session)
-    {
-        while (true)
-        {
-            var scope = await owners.EnterAsync("scene online publication",
-                [.. GuildPublication.Keys(guilds, session), .. session.Role is { } role ? new[] { Ownership.ReservationKey.Lifecycle(role.Id) } : []]);
-            if (owners.Reservations.Covers(scope.Context.Operation, GuildPublication.Keys(guilds, session))) return scope;
-            scope.Dispose();
-        }
-    }
+    /// <summary>
+    /// A scene load's own part (team entry; the scene guild id of a role without a guild, which a join cannot change
+    /// while the role is held) under the role's own keys on its map loop. A guild member's online state and scene guild
+    /// id are the guild's: published from the world's loop once these keys are released
+    /// (<see cref="GuildService.PublishSceneLoadedAsync"/>, E-design §12).
+    /// </summary>
+    internal static Task<Ownership.LegacyOwnerScope> EnterSceneOwnAsync(Ownership.OwnerRegistry owners, GameSession session) =>
+        owners.EnterAsync("scene online publication", session.Role is { } role
+            ? [Ownership.ReservationKey.Role(role.Id), Ownership.ReservationKey.Lifecycle(role.Id)] : []);
 
     private async Task<Ownership.ReservationKey[]> LoginReservationAsync(long roleId, string account) =>
         [Ownership.ReservationKey.Role(roleId), Ownership.ReservationKey.Account(account), Ownership.ReservationKey.Lifecycle(roleId),

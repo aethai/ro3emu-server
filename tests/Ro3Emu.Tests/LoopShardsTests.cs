@@ -910,6 +910,39 @@ public sealed class LoopShardsTests
         Assert.DoesNotContain(origins, o => o.Contains("team", StringComparison.OrdinalIgnoreCase) || o.Contains("dispatcher/economic", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// A guild member's scene load: its own part (team entry) on its map loop under its own keys, the guild's part
+    /// (online state, scene guild id) on the world's loop once those are released (E-design §12).
+    /// </summary>
+    [ClientDataFact]
+    public async Task AGuildMembersSceneLoadPublishesToTheGuildFromTheWorldsLoop()
+    {
+        await using var server = await TestServer.StartClientAsync(o => { o.Loops.MapLoops = 2; o.SeasonStart = "2026-10-05"; o.PlayBook = 101; });
+        var shards = server.Service<LoopShards>();
+        var scenes = server.Service<SceneService>();
+        await using var alice = await server.InWorldAsync("Alice");
+        await server.GmAsync("alice", "!lvl 40");
+        var a = server.Session(alice);
+        await alice.SendGameAsync(GuildService.Create, new Romsg.GuildCreateReq
+        {
+            Name = "Hearth", Icon = new Romsg.GuildHeadIcon { BackgroundType = 100101, IconType = 200101 },
+        });
+        Assert.Equal(0, (await TestServer.NextAsync(alice, GuildService.Create, Romsg.GuildCreateResp.Parser)).Result);
+        long guild = (await TestServer.NextAsync(alice, GuildService.Full, Romsg.GuildFullInfoNtf.Parser, x => x.Guid > 0)).Guid;
+        long away = await server.OnLoopAsync(() => Task.FromResult(OtherLoopsMap(shards, a.SceneEntry)));
+        await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(a), async () => Assert.True(await scenes.EnterSceneAsync(a, away))));
+        await TestServer.NextAsync(alice, MsgId.SwitchSceneLine, Romsg.SwitchSceneLineResp.Parser, r => r.SceneEntry == away);
+        await server.OnLoopAsync(() => shards.Reset());
+
+        await alice.SendGameAsync(MsgId.SceneLoaded, new Romsg.SceneLoadedReq { SceneId = away });
+        await TestServer.NextAsync(alice, GuildService.SceneGuildId, Romsg.SwitchSceneSyncGuildId.Parser, x => x.Guildid == guild);
+        await server.OnLoopAsync(() => Task.CompletedTask);
+
+        var snapshot = JsonSerializer.SerializeToElement(shards.Snapshot(top: 1000));
+        Assert.True(snapshot.GetProperty("remote").GetInt64() > 0);
+        Assert.Empty(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"));
+    }
+
     [ClientDataFact]
     public async Task AGuildOfTwoMapLoopsIsRunOnTheWorldsLoop()
     {
