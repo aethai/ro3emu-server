@@ -11,7 +11,6 @@ internal readonly record struct OwnerRevisionKey(string Kind, string Id, string 
     internal long OwnerRole { get; init; }
     public bool Equals(OwnerRevisionKey other) => Kind == other.Kind && Id == other.Id && Part == other.Part;
     public override int GetHashCode() => HashCode.Combine(Kind, Id, Part);
-    public override string ToString() => $"OwnerRevisionKey {{ Kind = {Kind}, Id = {Id}, Part = {Part} }}";
 }
 internal readonly record struct OwnerRevisionValue(OwnerRevisionKey Key, long Revision, bool Exists);
 
