@@ -71,23 +71,26 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
     }
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
+    // Each lot's step of the sweep is its own world request (stage E1.5).
     private async Task SweepAsync()
     {
-        try
-        {
-            foreach (long id in _pendingReady.Keys)
-            {
-                try { await MarkDungeonRunReadyAsync(id); }
-                catch (Exception e) { log.LogWarning(e, "Dungeon auction ready marker retry deferred for {Run}", id); }
-            }
-            foreach (var run in (await store.PendingRunsAsync()).Where(r => r.Ready)) await FinalizeDungeonRunAsync(run.Id);
-            await ProcessPrebuysAsync();
-            foreach (var row in (await store.OpenItemsAsync()).Where(r => r.End <= Now
-                && (r.SettlementRecoveryReason.Length == 0 || SettlesPastDeletedRoles(r))))
-                await SettleAsync(row.Id);
-        }
+        try { await SweepCoreAsync(); }
         catch (Exception e) { log.LogError(e, "Auction recovery sweep failed"); }
         finally { loop.ScheduleRuntime(TimeSpan.FromSeconds(1), SweepAsync); }
+    }
+
+    private async Task SweepCoreAsync()
+    {
+        foreach (long id in _pendingReady.Keys)
+        {
+            try { await MarkDungeonRunReadyAsync(id); }
+            catch (Exception e) { log.LogWarning(e, "Dungeon auction ready marker retry deferred for {Run}", id); }
+        }
+        foreach (var run in (await store.PendingRunsAsync()).Where(r => r.Ready)) await FinalizeDungeonRunAsync(run.Id);
+        await ProcessPrebuysAsync();
+        foreach (var row in (await store.OpenItemsAsync()).Where(r => r.End <= Now
+            && (r.SettlementRecoveryReason.Length == 0 || SettlesPastDeletedRoles(r))))
+            await SettleAsync(row.Id);
     }
 
     public async Task LoginAsync(GameSession s)
@@ -144,7 +147,9 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
         row is { Type: AuctionType.Dungeon, State: AuctionState.Bidding or AuctionState.Public, GiveUp.Count: > 0 } && row.End > Now;
 
     /// <summary>A reservation that paused, was refunded or went to another lot may have been the last thing holding a lot open.</summary>
-    private async Task EndIfReservationReleasedAsync(long lot)
+    private Task EndIfReservationReleasedAsync(long lot) => loop.OnWorldRequestAsync(() => EndIfReservationReleasedOnWorldAsync(lot));
+
+    private async Task EndIfReservationReleasedOnWorldAsync(long lot)
     {
         AuctionStore.Item? ended = null;
         Ownership.LegacyOwnerScope admitted;
@@ -178,12 +183,16 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
         roles.LoadAuction(role) is { } saved
             ? DBAuction.Parser.ParseFrom(saved) : new DBAuction();
 
+    // The role's auction view is its session's state: written and sent on its loop.
     private async Task SyncPersonalAsync(long role)
     {
         if (Online(role) is not { } s) return;
-        var next = Personal(roles, role);
-        s.Social.Auction = next;
-        await CharacterService.SyncAsync(s, Sync, next.Clone());
+        await loop.OnSessionAsync(s, async () =>
+        {
+            var next = Personal(roles, role);
+            s.Social.Auction = next;
+            await CharacterService.SyncAsync(s, Sync, next.Clone());
+        });
     }
 
     /// <summary>
@@ -215,7 +224,10 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
         _pendingReady.TryRemove(runId, out _);
     }
 
-    public async Task MarkDungeonRunReadyAsync(long runId)
+    /// <summary>A run's lot journal is the world's: its marker and its publication run on the world's loop.</summary>
+    public Task MarkDungeonRunReadyAsync(long runId) => loop.OnWorldRequestAsync(() => MarkDungeonRunReadyCoreAsync(runId));
+
+    private async Task MarkDungeonRunReadyCoreAsync(long runId)
     {
         // Record the producer handoff before waiting for the durable-write reservation so a
         // later sweep can retry it if the original continuation is interrupted.
@@ -238,6 +250,11 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
     public async Task FinalizeDungeonRunAsync(long runId)
     {
         if (!loop.IsOnLoop) { await loop.InvokeAsync(() => FinalizeDungeonRunAsync(runId)); return; }
+        await loop.OnWorldRequestAsync(() => FinalizeDungeonRunCoreAsync(runId));
+    }
+
+    private async Task FinalizeDungeonRunCoreAsync(long runId)
+    {
         long[] notify = [];
         bool created = false;
         while (true)

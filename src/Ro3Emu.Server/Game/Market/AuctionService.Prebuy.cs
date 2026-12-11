@@ -15,7 +15,10 @@ public sealed partial class AuctionService
     /// on each row; PreBuyNum is the durable UI count only. Public reservations activate when Start arrives.
     /// The original server's exact public conflict ordering is unrecovered; existing proxy priority is (inferred).
     /// </summary>
-    private async Task<int> SetPrebuyAsync(GameSession s, AuctionType type, int src, int entry, long target)
+    private Task<int> SetPrebuyAsync(GameSession s, AuctionType type, int src, int entry, long target) =>
+        loop.OnWorldRequestAsync(() => SetPrebuyOnWorldAsync(s, type, src, entry, target));
+
+    private async Task<int> SetPrebuyOnWorldAsync(GameSession s, AuctionType type, int src, int entry, long target)
     {
         if (s.Role == null || entry <= 0 || target < 0 || target > Math.Max(1, (Data.Config.PublicParams.Of(data).AUCTIONBATCHNUM ?? 100)))
             return ErrorCodes.AuctionParameter;
@@ -42,9 +45,12 @@ public sealed partial class AuctionService
                 await roles.CommitAsync(transaction, "auction/prebuy-count");
                 committedResult = actual == target ? 0 : ErrorCodes.AuctionPriceChanged;
             }
-            if (s.Role?.Id == requestRole && ReferenceEquals(s.Attachment, requestLease)
-                && requestLease?.Cancelled != true)
-                await CharacterService.SyncAsync(s, Sync, personal.Clone());
+            await loop.OnSessionAsync(s, async () =>
+            {
+                if (s.Role?.Id == requestRole && ReferenceEquals(s.Attachment, requestLease)
+                    && requestLease?.Cancelled != true)
+                    await CharacterService.SyncAsync(s, Sync, personal.Clone());
+            });
             return committedResult.Value;
         }
         catch (Exception e)
@@ -77,7 +83,9 @@ public sealed partial class AuctionService
         }
     }
 
-    private async Task OpenPublicAsync(long id)
+    private Task OpenPublicAsync(long id) => loop.OnWorldRequestAsync(() => OpenPublicOnWorldAsync(id));
+
+    private async Task OpenPublicOnWorldAsync(long id)
     {
         AuctionStore.Item? opened = null;
         using (var scope = await EnterAuctionAsync("auction/public-open", () => RowKeys(store.Get(id))))
@@ -116,7 +124,9 @@ public sealed partial class AuctionService
         return (order, row, false);
     }
 
-    private async Task ProcessPrebuyAsync(long id)
+    private Task ProcessPrebuyAsync(long id) => loop.OnWorldRequestAsync(() => ProcessPrebuyOnWorldAsync(id));
+
+    private async Task ProcessPrebuyOnWorldAsync(long id)
     {
         long released = await ProcessPrebuyCoreAsync(id);
         if (released != 0) await EndIfReservationReleasedAsync(released);

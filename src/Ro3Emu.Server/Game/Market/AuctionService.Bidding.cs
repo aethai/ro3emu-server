@@ -69,10 +69,18 @@ public sealed partial class AuctionService
         bool guildLot = store.Get(req.AuctionId)?.Type == AuctionType.Guild;
         var result = await BidCoreAsync(s, req.AuctionId, req.Price, req.OpType, req.GuildId, req.CheckOnly, req.ExtraPrice);
         await SendSessionAuctionAsync(s, requestRole, requestLease, Bid, result);
-        if (guildLot && !req.CheckOnly && result.Result == 0) foreach (var handler in GuildBid.Handlers) handler(s);
+        // The bidder's quests are its loop's.
+        if (guildLot && !req.CheckOnly && result.Result == 0)
+            await loop.OnSessionAsync(s, () => { foreach (var handler in GuildBid.Handlers) handler(s); return Task.CompletedTask; });
     }
 
-    private async Task<BiddingAuctionRes> BidCoreAsync(GameSession s, long id, int price, BiddingType op, long guildId,
+    // One lot's step is its own world request (stage E1.5): what it sends goes out when the step is done, not
+    // after a whole batch or sweep, so a later step's notice of the same lot can never overtake it.
+    private Task<BiddingAuctionRes> BidCoreAsync(GameSession s, long id, int price, BiddingType op, long guildId,
+        bool checkOnly, int extra) =>
+        loop.OnWorldRequestAsync(() => BidOnWorldAsync(s, id, price, op, guildId, checkOnly, extra));
+
+    private async Task<BiddingAuctionRes> BidOnWorldAsync(GameSession s, long id, int price, BiddingType op, long guildId,
         bool checkOnly, int extra)
     {
         if (s.Role == null || s.Progress == null) return new BiddingAuctionRes { Result = ErrorCodes.Parameter, AuctionId = id };
@@ -84,55 +92,53 @@ public sealed partial class AuctionService
         long[] mailRecipients = [];
         bool syncPersonal = false, paidItems = false;
         Func<Task>? itemsNotice = null;
-        long progressRevision = 0, inventoryRevision = 0, fieldGains = 0;
         BiddingAuctionRes response;
         try
         {
             using (var scope = await EnterSessionAuctionAsync(s, "auction/bid", role =>
                 RowKeys(store.Get(id), [role], store.Prebuys().Where(p => p.Role == role && p.RequestedId == id))))
-            using (var state = await CharacterService.Lock(s, scope.Context))
             {
-                var row = store.Get(id);
-                int error = BidError(s, row, price, op, guildId);
-                if (error != 0) return BidResponse(s, row, op, extra, error);
-                if (checkOnly) return BidResponse(s, row, op, extra, 0);
-                if (row!.State == AuctionState.Public)
+                BiddingAuctionRes? early = null, done = null;
+                // The bidder's bag and progress are its loop's: there, under the lot's keys the world's loop holds.
+                await loop.OnSessionAsync(s, async () =>
                 {
-                    var publicBid = await QueuePublicBidLockedAsync(s, row, price, op, extra, scope, () => committed = true);
-                    if (publicBid.Response.Result != 0 || !publicBid.Paid) return publicBid.Response;
-                    response = publicBid.Response;
-                    committed = paidItems = syncPersonal = true;
-                    if (publicBid.Refund) mailRecipients = [s.Role.Id];
-                }
-                else
-                {
-                    long role = s.Role.Id;
-                    if (row.Owner == role && row.Reserve == price && row.Auto == (op == BiddingType.Auto))
-                        return BidResponse(s, row, op, extra, 0);
-                    var live = await CommitActiveBidLockedAsync(s, row, role, price, op, scope, () => committed = true);
-                    if (live.Error != 0) return BidResponse(s, row, op, extra, live.Error);
-                    changed = live.Changed;
-                    outbid = live.Outbid;
-                    mailRecipients = live.MailRecipients;
-                    paidItems = live.PaidItems;
-                    response = BidResponse(s, changed, op, extra, 0);
-                }
-                if (paidItems)
-                {
-                    itemsNotice = character.CaptureEconomicItemsNotice(s);
-                    progressRevision = s.Owner?.Revisions.GetValueOrDefault(RevisionStore.Progress) ?? 0;
-                    inventoryRevision = s.Owner?.Revisions.GetValueOrDefault(RevisionStore.Inventory) ?? 0;
-                    // A deferred field kill changes the bag without moving a revision (stage C3).
-                    fieldGains = s.FieldGains?.Version ?? 0;
-                }
+                    using var state = await CharacterService.Lock(s, scope.Context);
+                    var row = store.Get(id);
+                    int error = BidError(s, row, price, op, guildId);
+                    if (error != 0) { early = BidResponse(s, row, op, extra, error); return; }
+                    if (checkOnly) { early = BidResponse(s, row, op, extra, 0); return; }
+                    if (row!.State == AuctionState.Public)
+                    {
+                        var publicBid = await QueuePublicBidLockedAsync(s, row, price, op, extra, scope, () => committed = true);
+                        if (publicBid.Response.Result != 0 || !publicBid.Paid) { early = publicBid.Response; return; }
+                        done = publicBid.Response;
+                        committed = paidItems = syncPersonal = true;
+                        if (publicBid.Refund) mailRecipients = [s.Role.Id];
+                    }
+                    else
+                    {
+                        long role = s.Role.Id;
+                        if (row.Owner == role && row.Reserve == price && row.Auto == (op == BiddingType.Auto))
+                        {
+                            early = BidResponse(s, row, op, extra, 0);
+                            return;
+                        }
+                        var live = await CommitActiveBidLockedAsync(s, row, role, price, op, scope, () => committed = true);
+                        if (live.Error != 0) { early = BidResponse(s, row, op, extra, live.Error); return; }
+                        changed = live.Changed;
+                        outbid = live.Outbid;
+                        mailRecipients = live.MailRecipients;
+                        paidItems = live.PaidItems;
+                        done = BidResponse(s, changed, op, extra, 0);
+                    }
+                    if (paidItems) itemsNotice = UnchangedItemsNotice(s, character.CaptureEconomicItemsNotice(s));
+                });
+                if (early != null) return early;
+                response = done!;
             }
             if (committed && BeforeNoticeForTest is { } beforeNotice) await beforeNotice();
-            if (itemsNotice != null && s.Role?.Id == requestRole && ReferenceEquals(s.Attachment, requestLease)
-                && requestLease?.Cancelled != true
-                && (s.Owner?.Revisions.GetValueOrDefault(RevisionStore.Progress) ?? 0) == progressRevision
-                && (s.Owner?.Revisions.GetValueOrDefault(RevisionStore.Inventory) ?? 0) == inventoryRevision
-                && (s.FieldGains?.Version ?? 0) == fieldGains)
-                await itemsNotice();
+            // Its increment is already the session's synced view: it leaves now, not with the request's batch.
+            if (itemsNotice != null) await loop.SendNowOnSessionAsync(s, itemsNotice);
             foreach (long recipient in mailRecipients) await mail.NotifyRecipientAsync(recipient);
             if (changed != null) await ChangedAsync(changed, outbid);
             if (changed?.State == AuctionState.Settled) await SettlementNoticesAsync(changed);
@@ -145,6 +151,22 @@ public sealed partial class AuctionService
             log.LogError(e, "Auction bid for {Auction} failed (committed before the failure: {Committed})", id, committed);
             return BidResponse(s, store.Get(id), op, extra, committed ? 0 : ErrorCodes.Unknown);
         }
+    }
+
+    /// <summary>The bid's items notice, sent only while the same attachment's bag and progress are as it saw them (a
+    /// newer notice carries any later change).</summary>
+    private static Func<Task> UnchangedItemsNotice(GameSession s, Func<Task> notice)
+    {
+        long role = s.Role?.Id ?? 0;
+        var lease = s.Attachment;
+        long progress = s.Owner?.Revisions.GetValueOrDefault(RevisionStore.Progress) ?? 0;
+        long inventory = s.Owner?.Revisions.GetValueOrDefault(RevisionStore.Inventory) ?? 0;
+        // A deferred field kill changes the bag without moving a revision (stage C3).
+        long gains = s.FieldGains?.Version ?? 0;
+        return () => s.Role?.Id == role && ReferenceEquals(s.Attachment, lease) && lease?.Cancelled != true
+            && (s.Owner?.Revisions.GetValueOrDefault(RevisionStore.Progress) ?? 0) == progress
+            && (s.Owner?.Revisions.GetValueOrDefault(RevisionStore.Inventory) ?? 0) == inventory
+            && (s.FieldGains?.Version ?? 0) == gains ? notice() : Task.CompletedTask;
     }
 
     private async Task<(int Error, AuctionStore.Item? Changed, long Outbid, long[] MailRecipients, bool PaidItems)>
