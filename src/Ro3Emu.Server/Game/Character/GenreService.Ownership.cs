@@ -6,19 +6,46 @@ namespace Ro3Emu.Server.Game;
 
 public sealed partial class GenreService
 {
+    // A role's whole-role key already excludes every other reservation of its genre state (its seeker list rides on it).
     private static ReservationKey[] Keys(long role, long other, bool codes) =>
-        [.. new[] { ReservationKey.Role(role), ReservationKey.Entity("genre-seeker", role.ToString()) }
-            .Concat(other > 0 ? [ReservationKey.Role(other), ReservationKey.Entity("genre-seeker", other.ToString())] : [])
+        [.. new[] { ReservationKey.Role(role) }
+            .Concat(other > 0 ? [ReservationKey.Role(other)] : [])
             .Concat(codes ? [ReservationKey.Entity("genre-codes", "registry")] : []).Distinct()];
 
     /// <summary>13b: acquire the seeker, responder/donor snapshot and code index together. No gate callback
     /// may carry a detached whole-blob snapshot across another owner's reservation.</summary>
-    internal async Task RunOwnedAsync(GameSession session, Func<Task> command, long other = 0, bool codes = false)
+    internal Task RunOwnedAsync(GameSession session, Func<Task> command, long other = 0, bool codes = false)
     {
-        if (session.Owners is not { } owners) { await command(); return; }
-        using var scope = await owners.EnterAsync("genre/command", Keys(session.Role!.Id, other, codes));
-        PinParticipants(session, other, scope.Context);
-        await command();
+        if (session.Owners is not { } owners) return command();
+        return OnWorldIfSharedAsync(session, other, codes, async () =>
+        {
+            using var scope = await owners.EnterAsync("genre/command", Keys(session.Role!.Id, other, codes));
+            PinParticipants(session, other, scope.Context);
+            await WithNoticesAsync(scope.Context, command);
+        });
+    }
+
+    /// <summary>
+    /// A command on the role's own genre stays on its loop. One that reaches another role or the code registry is the
+    /// world's (stage E1.5, Q167): it runs on the world's loop, the roles' reservations and rows counted as remote, and
+    /// its sends go out on each session's loop after the keys are released. Under an inherited scope it runs in place.
+    /// </summary>
+    private Task OnWorldIfSharedAsync(GameSession session, long other, bool codes, Func<Task> work)
+    {
+        var loop = character.Loop;
+        if (!codes && (other <= 0 || other == session.Role?.Id) || session.Owners?.Current is { RuntimeOnly: false }
+            || loop.Shards is not { } shards) return work();
+        return loop.OnWorldAsync(() => shards.RunWorldFamilyAsync(work));
+    }
+
+    /// <summary>On the world's loop the command's sends are deferred to each session's loop (<see cref="OwnerNotices"/>).</summary>
+    private async Task WithNoticesAsync(OwnerContext context, Func<Task> command)
+    {
+        if (character.Loop.Shards is not { Current: LoopShards.World } || context.Notices != null) { await command(); return; }
+        var notices = new OwnerNotices(context);
+        try { await command(); }
+        finally { notices.Dispose(); }
+        await notices.FlushAsync();
     }
 
     private void PinParticipants(GameSession session, long other, OwnerContext context)
@@ -31,9 +58,14 @@ public sealed partial class GenreService
         if (Online(other) is { Attachment: not null } target) context.BindPresentation(target);
     }
 
-    internal async Task RespondCodeRequestAsync(GameSession session, GenreResponseCodeReq request)
+    internal Task RespondCodeRequestAsync(GameSession session, GenreResponseCodeReq request)
     {
-        if (session.Owners is not { } owners) { await RespondCodeAsync(session, request); return; }
+        if (session.Owners is not { } owners) return RespondCodeAsync(session, request);
+        return OnWorldIfSharedAsync(session, 0, codes: true, () => RespondCodeOwnedAsync(session, owners, request));
+    }
+
+    private async Task RespondCodeOwnedAsync(GameSession session, OwnerRegistry owners, GenreResponseCodeReq request)
+    {
         while (true)
         {
             long other = roles.FindGenreCode(request.Code, Now()) ?? 0;
@@ -42,7 +74,7 @@ public sealed partial class GenreService
             // Dispose and restage; never expand a held set to the newly discovered role.
             if ((roles.FindGenreCode(request.Code, Now()) ?? 0) != other) continue;
             PinParticipants(session, other, scope.Context);
-            await RespondCodeAsync(session, request);
+            await WithNoticesAsync(scope.Context, () => RespondCodeAsync(session, request));
             return;
         }
     }

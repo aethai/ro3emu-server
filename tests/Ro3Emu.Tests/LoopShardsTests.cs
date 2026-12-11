@@ -931,6 +931,53 @@ public sealed class LoopShardsTests
         Assert.Empty(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"));
     }
 
+    [ClientDataFact]
+    public async Task AGenreRecommendationAcrossTwoMapLoopsIsRunOnTheWorldsLoop()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        var scenes = server.Service<SceneService>();
+        await using var alice = await server.InWorldAsync("Alice");
+        await using var bob = await server.InWorldAsync("Bob");
+        await server.GmAsync("alice", "!lvl 40");
+        await server.GmAsync("bob", "!lvl 40");
+        var (a, b) = (server.Session(alice), server.Session(bob));
+        long away = await server.OnLoopAsync(() => Task.FromResult(OtherLoopsMap(shards, a.SceneEntry)));
+        await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(b), async () => Assert.True(await scenes.EnterSceneAsync(b, away))));
+        await TestServer.NextAsync(bob, MsgId.SwitchSceneLine, Romsg.SwitchSceneLineResp.Parser, r => r.SceneEntry == away);
+        await bob.SendGameAsync(MsgId.SceneLoaded, new Romsg.SceneLoadedReq { SceneId = away });
+        await server.UntilAsync(() => !b.SceneLoading, "Bob in the town");
+        await server.OnLoopAsync(() => shards.Reset());
+
+        // Bob asks for a recommendation code; Alice, on the other map loop, answers it and sends a plan; Bob applies it.
+        await bob.SendGameAsync(GenreService.Code, new Romsg.GenreSeekerCodeReq());
+        string code = (await TestServer.NextAsync(bob, GenreService.Code, Romsg.GenreSeekerCodeResp.Parser)).Code;
+        await alice.SendGameAsync(GenreService.RespondCode, new Romsg.GenreResponseCodeReq { Code = code });
+        var response = await TestServer.NextAsync(alice, GenreService.RespondCode, Romsg.GenreResponseCodeResp.Parser);
+        Assert.Equal(0, response.Result);
+        var totem = new Romsg.TotemPlan();
+        for (int slot = 1; slot <= 3; slot++) totem.SetUpTotem[slot] = 0;
+        await alice.SendGameAsync(GenreService.SaveRec, new Romsg.GenreResponserSaveReq
+        {
+            SeekUserId = response.SeekUserId, ResponseId = response.ResponseId,
+            Plan = new Romsg.GenrePlanConcrete { EquipPlan = new Romsg.DBEquipPlan(), TotemPlan = totem },
+        });
+        Assert.Equal(0, (await TestServer.NextAsync(alice, GenreService.SaveRec, Romsg.GenreResponserSaveResp.Parser)).Result);
+        await alice.SendGameAsync(GenreService.SendPlan, new Romsg.GenreResponserSendPlanReq { SeekUserId = response.SeekUserId, ResponseId = response.ResponseId });
+        Assert.Equal(0, (await TestServer.NextAsync(alice, GenreService.SendPlan, Romsg.GenreResponserSendPlanResp.Parser)).Result);
+        await bob.SendGameAsync(GenreService.ApplyRec, new Romsg.GenreSeekerApplyPlanReq
+        {
+            PlanId = 1, ResponseId = response.ResponseId, ResponseUserId = a.Role!.Id, SystemType = { [3] = 1, [5] = 0 },
+        });
+        Assert.Equal(0, (await TestServer.NextAsync(bob, GenreService.ApplyRec, Romsg.GenreSeekerApplyPlanResp.Parser)).Result);
+        await server.OnLoopAsync(() => Task.CompletedTask);
+
+        // The code registry and the pair of records were the world's (remote); applying the plan stayed Bob's.
+        var snapshot = JsonSerializer.SerializeToElement(shards.Snapshot(top: 1000));
+        Assert.True(snapshot.GetProperty("remote").GetInt64() > 0);
+        Assert.Empty(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"));
+    }
+
     private static long OtherLoopsMap(LoopShards shards, long scene)
     {
         foreach (long candidate in (long[])[10100, 10200, 10300, 10400, 10500, 10600, 10700])
