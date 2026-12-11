@@ -11,8 +11,18 @@ public sealed partial class GuildService
 {
     // Membership/name admission is serial within this family; guild resources still overlap the
     // exact guild key used by the already-converted market. Unrelated role work remains independent.
-    internal async Task RunGuildAsync(GameSession? actor, IEnumerable<long> guildIds,
+    internal Task RunGuildAsync(GameSession? actor, IEnumerable<long> guildIds,
         IEnumerable<long> roleIds, Func<Task> command, bool maintenance = false, bool disband = false, bool characterGate = false)
+    {
+        Task Run() => RunGuildCoreAsync(actor, guildIds, roleIds, command, maintenance, disband, characterGate);
+        // A guild is the world's (stage E1.5, Q167): its operations run on the world's loop. Under an inherited scope
+        // (a role select's login, a handover's offline publication) it still runs in place, borrowing that scope.
+        if (ownerRegistry.Current is { RuntimeOnly: false } || loop.Shards is not { } shards) return Run();
+        return loop.OnWorldAsync(() => shards.RunWorldFamilyAsync(Run));
+    }
+
+    private async Task RunGuildCoreAsync(GameSession? actor, IEnumerable<long> guildIds,
+        IEnumerable<long> roleIds, Func<Task> command, bool maintenance, bool disband, bool characterGate)
     {
         var owners = ownerRegistry;
         long[] requestedGuilds = [.. guildIds.Where(id => id > 0).Distinct()];
@@ -155,16 +165,30 @@ public sealed partial class GuildService
                 {
                     long previous = online.Guild?.GuildId ?? 0, previousOfficial = online.Guild?.Official ?? 0;
                     online.Guild = view;
-                    if (previous != view.GuildId)
+                    // What follows from it (chat channels, guild tech, quests, achievements) is the member's own state:
+                    // it runs on the member's loop after the commit (E-design §3 phase 3).
+                    OnMember(online, () =>
                     {
-                        chat.GuildMembershipChanged(online, previous);
-                        foreach (var handler in GuildIdChanged.Handlers) handler(online);
-                    }
-                    if (previous != view.GuildId || previousOfficial != view.Official)
-                        foreach (var handler in MembershipChanged.Handlers) handler(online);
+                        if (previous != view.GuildId)
+                        {
+                            chat.GuildMembershipChanged(online, previous);
+                            foreach (var handler in GuildIdChanged.Handlers) handler(online);
+                        }
+                        if (previous != view.GuildId || previousOfficial != view.Official)
+                            foreach (var handler in MembershipChanged.Handlers) handler(online);
+                    });
                 }
             });
         }
+    }
+
+    /// <summary>Work on a member's own state from the guild's operation: on the member's loop, delivered with the
+    /// operation's notices when the operation runs on another loop (the world's), in place otherwise.</summary>
+    private void OnMember(GameSession member, Action work)
+    {
+        if (loop.Shards is { } shards && shards.Current != shards.ShardOf(member) && ownerRegistry.Current?.Notices is { } notices)
+            notices.Add(member, () => { work(); return Task.CompletedTask; });
+        else work();
     }
 
     internal async Task<bool> SaveGuildAsync(GuildStore.State guild, IEnumerable<long>? removed = null, EconomyEnvelope? economy = null)
