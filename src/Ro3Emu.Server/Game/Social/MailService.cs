@@ -713,7 +713,7 @@ public sealed partial class MailService(AccountStore accounts, RoleStore roles, 
         }
         using (await CharacterService.Lock(session))
         {
-            using var capture = session.Owners?.Current is { } context ? notices = new(context) : null;
+            using var capture = session.Owners?.Current is { Notices: null } context ? notices = new(context) : null;
             long role = session.Role.Id;
             using (await EnterMailboxAsync(role))
             {

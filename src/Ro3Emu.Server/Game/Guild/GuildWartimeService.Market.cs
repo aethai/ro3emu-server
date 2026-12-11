@@ -92,7 +92,9 @@ public sealed partial class GuildWartimeService
                 continue;
             }
             if (queuedAt is { } started) { owners.RecordQueueAge(started); queuedAt = null; }
-            var notices = new OwnerNotices(scope.Context);
+            // Under a world request the scope already captures into the request's batch, which goes out after it.
+            bool ownNotices = scope.Context.Notices == null;
+            var notices = scope.Context.Notices ?? new OwnerNotices(scope.Context);
             Func<Task>? reply = null;
             bool restage = false;
             try
@@ -113,8 +115,8 @@ public sealed partial class GuildWartimeService
                     else reply = await MarketCoreAsync(s, id, body, market, guild, now, notices);
                 }
             }
-            finally { notices.Dispose(); scope.Dispose(); }
-            await notices.FlushAsync(SendMarketNoticeAsync);
+            finally { if (ownNotices) notices.Dispose(); scope.Dispose(); }
+            if (ownNotices) await notices.FlushAsync(SendMarketNoticeAsync);
             if (restage) continue;
             if (reply != null && Attached()) await reply();
             return;

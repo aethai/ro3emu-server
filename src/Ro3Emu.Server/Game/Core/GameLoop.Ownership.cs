@@ -131,8 +131,47 @@ public sealed partial class GameLoop
         return shards.RunAsync(LoopShards.World, work);
     }
 
-    public Task OnSessionAsync(GameSession session, Func<Task> work) =>
-        Shards is { } shards ? shards.RunAsync(shards.ShardOf(session), work) : work();
+    /// <summary>
+    /// A session's request to a world family (a guild's caravan, the territories, an auction; stage E1.5, Q167): it runs
+    /// on the world's loop as that family's work, and what it sends, under the scopes it enters or after them, is held in
+    /// one batch that goes out on each session's loop, in order, once the request is done (also when it threw after a
+    /// commit). Under an inherited scope (a role select's login) it runs in place.
+    /// </summary>
+    public async Task<T> OnWorldRequestAsync<T>(Func<Task<T>> work)
+    {
+        T result = default!;
+        await OnWorldRequestAsync(async () => { result = await work(); });
+        return result;
+    }
+
+    /// <inheritdoc cref="OnWorldRequestAsync{T}"/>
+    public Task OnWorldRequestAsync(Func<Task> work)
+    {
+        if (Owners is not { } owners || owners.Current is not { RuntimeOnly: true, Notices: null } request
+            || Shards is not { } shards) return work();
+        return OnWorldAsync(() => shards.RunWorldFamilyAsync(async () =>
+        {
+            var notices = new OwnerNotices(request) { CaptureNested = true };
+            try { await work(); }
+            finally
+            {
+                // Also when the work threw after its commit, or leaked a scope: what it captured has happened.
+                notices.Detach();
+                try { await notices.FlushAsync(); }
+                catch (Exception e) { _log.LogWarning(e, "Committed world request notices failed for {Origin}", request.Origin); }
+            }
+        }));
+    }
+
+    public Task OnSessionAsync(GameSession session, Func<Task> work)
+    {
+        if (Shards is not { } shards) return work();
+        int target = shards.ShardOf(session);
+        // A hop that keeps another loop's keys (the world's request on its member, MarketStore's participant): its
+        // nested scopes borrow that context. E2 must carry it across or enter there on its own (heldHops).
+        if (target != shards.Current && Owners?.Current is { RuntimeOnly: false }) shards.CountHeldHop();
+        return shards.RunAsync(target, work);
+    }
 
     /// <summary>
     /// A ticker's synchronous step for one session (its slot state, the posts it queues) on the loop that would own the

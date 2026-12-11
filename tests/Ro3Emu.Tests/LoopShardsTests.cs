@@ -1169,6 +1169,48 @@ public sealed class LoopShardsTests
     }
 
     [ClientDataFact]
+    public async Task ATerritoryRequestFromAMapLoopIsRunOnTheWorldsLoop()
+    {
+        await using var server = await TestServer.StartClientAsync(o => { o.Loops.MapLoops = 2; o.PlayBook = 101; o.SeasonStart = "2026-05-19"; });
+        var shards = server.Service<LoopShards>();
+        var scenes = server.Service<SceneService>();
+        await using var alice = await server.InWorldAsync("Alice");
+        await using var bob = await server.InWorldAsync("Bob");
+        await server.GmAsync("alice", "!lvl 99");
+        var (a, b) = (server.Session(alice), server.Session(bob));
+        long away = await server.OnLoopAsync(() => Task.FromResult(OtherLoopsMap(shards, a.SceneEntry)));
+        await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(b), async () => Assert.True(await scenes.EnterSceneAsync(b, away))));
+        await TestServer.NextAsync(bob, MsgId.SwitchSceneLine, Romsg.SwitchSceneLineResp.Parser, r => r.SceneEntry == away);
+        await bob.SendGameAsync(MsgId.SceneLoaded, new Romsg.SceneLoadedReq { SceneId = away });
+        await server.UntilAsync(() => !b.SceneLoading, "Bob in the town");
+        await alice.SendGameAsync(GuildService.Create, new Romsg.GuildCreateReq
+        {
+            Name = "Banners", Icon = new Romsg.GuildHeadIcon { BackgroundType = 100101, IconType = 200101 },
+        });
+        Assert.Equal(0, (await TestServer.NextAsync(alice, GuildService.Create, Romsg.GuildCreateResp.Parser)).Result);
+        await server.OnLoopAsync(() => shards.Reset());
+
+        // Territory requests from both map loops: the season, its guilds and their rows are the world's (E1.5, Q167).
+        foreach (var bot in new[] { alice, bob })
+        {
+            await bot.SendGameAsync(TerritoryWarsService.MapQuery, new Romsg.TerritoryWarsGetMapDataReq());
+            await TestServer.NextAsync(bot, TerritoryWarsService.MapQuery, Romsg.TerritoryWarsGetMapDataResp.Parser);
+            await bot.SendGameAsync(TerritoryWarsService.AuctionQuery, new Romsg.TerritoryAuctionQueryReq());
+            await TestServer.NextAsync(bot, TerritoryWarsService.RankNotify, Romsg.TerritoryAuctionRankDataNtf.Parser);
+            // The member's own camp and minimap are its loop's, under the territories' keys held by the world's loop.
+            await bot.SendGameAsync(TerritoryWarsService.Camp, new Romsg.PvpSetRoleCampReq { Type = (Romsg.EPvpRoleCampNum)1 });
+            await TestServer.NextAsync(bot, TerritoryWarsService.Camp, Romsg.PvpSetRoleCampResp.Parser);
+            await bot.SendGameAsync(TerritoryWarsService.Minimap, new Romsg.TerritoryWarsMapOpenMinimapStatus { IsOpen = true });
+        }
+        await server.OnLoopAsync(() => Task.CompletedTask);
+
+        var snapshot = JsonSerializer.SerializeToElement(shards.Snapshot(top: 1000));
+        Assert.True(snapshot.GetProperty("remote").GetInt64() > 0);
+        Assert.Equal(0, snapshot.GetProperty("underRealm").GetInt64());
+        Assert.Empty(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"));
+    }
+
+    [ClientDataFact]
     public async Task AMarketPurchaseAcrossTwoMapLoopsIsRunOnTheWorldsLoop()
     {
         await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
