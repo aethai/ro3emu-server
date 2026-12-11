@@ -697,7 +697,10 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
             _praise.Remember(match.Room.Id, sceneEntry, match.Participants.Values.Select(p => p.Id)); // the result screens' likes
             if (match.Entry == ChickenEntry) match.Chicken = NewRun(match);
             else if (match.Entry == DragonEntry) { match.Open = _time.GetUtcNow().ToUnixTimeSeconds(); match.Deadline = match.Open + 300; match.Dragon = NewDragonRun(match); }
-            await RoleFanout.EachAsync(match.Players, async player =>
+            // Each player's slot and faction on its own loop: the players may stand on other maps than the one that
+            // readied last, and one that entered is the room's (stage E1.4).
+            var started = new List<GameSession>();
+            await RoleFanout.EachOnSessionAsync(match.Players, async player =>
             {
                 _active[player] = match;
                 player.Instances.EventFaction = match.Faction[player];
@@ -707,10 +710,17 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
                 {
                     if (!entered) { _active.Remove(player); player.Instances.EventFaction = 0; }
                 }
+                started.Add(player);
             });
-            await RoleFanout.EachOnSessionAsync(match.Players.Where(_active.ContainsKey), player =>
-                player.SendGameAsync(MatchStartNotify, new StartMatchNotify { MatchEntryId = match.Entry }));
-            if (match.Players.Any(p => !_active.ContainsKey(p))) settle = match;
+            bool missing = started.Count != match.Players.Length;
+            await RoleFanout.EachOnSessionAsync(started, player =>
+            {
+                if (_active.ContainsKey(player))
+                    return player.SendGameAsync(MatchStartNotify, new StartMatchNotify { MatchEntryId = match.Entry });
+                missing = true;
+                return Task.CompletedTask;
+            });
+            if (missing) settle = match;
         }
         if (settle != null) await SettleMatchAsync(settle);
     }
