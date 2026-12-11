@@ -620,20 +620,23 @@ public sealed partial class TerritoryWarsService
         var attachment = s.Attachment;
         await CancelQueueAsync(s, TerritoryWarQueueExitReason.Dead);
         if (s.Instances.TerritoryBattle is not { } b || role == null) return;
-        using (var reservation = await EnterGateAsync("territory/battle death", s))
+        await _loop.OnWorldRequestAsync(async () => // the battle's record is the territories' (stage E1.5)
         {
-            using var stagedTerritoryState = StageState();
-            try
+            using (var reservation = await EnterGateAsync("territory/battle death", s))
             {
-                if (!ReferenceEquals(s.Role, role) || !ReferenceEquals(s.Attachment, attachment)
-                    || !b.State.Players.TryGetValue(role.Id, out var p)) return;
-                p.Deaths++; p.DeadUntil = _clock.Now + (Data.Config.GvgConstants.Of(_data).GVGReviveCountDown ?? 15);
-                await SaveAsync(state);
+                using var stagedTerritoryState = StageState();
+                try
+                {
+                    if (!ReferenceEquals(s.Role, role) || !ReferenceEquals(s.Attachment, attachment)
+                        || !b.State.Players.TryGetValue(role.Id, out var p)) return;
+                    p.Deaths++; p.DeadUntil = _clock.Now + (Data.Config.GvgConstants.Of(_data).GVGReviveCountDown ?? 15);
+                    await SaveAsync(state);
+                }
+                finally { stagedTerritoryState.Dispose(); _gate.Release(); reservation?.Dispose(); }
             }
-            finally { stagedTerritoryState.Dispose(); _gate.Release(); reservation?.Dispose(); }
-        }
-        var current = b.State.Players[role.Id];
-        await Send(s, 30112, new SyncClientPlayerReviveInfoNtf { BDead = true, ReviveTime = current.DeadUntil, SceneEntry = s.SceneEntry });
+            var current = b.State.Players[role.Id];
+            await Send(s, 30112, new SyncClientPlayerReviveInfoNtf { BDead = true, ReviveTime = current.DeadUntil, SceneEntry = s.SceneEntry });
+        });
     }
     public async Task<bool> ReviveAsync(GameSession s, EntityReliveReq req, CombatService combat)
     {

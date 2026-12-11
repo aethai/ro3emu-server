@@ -74,73 +74,81 @@ public sealed partial class TerritoryEscortService
         using var reservation = await EnterGateAsync("escort/cargo pickup", session);
         try
         {
-            using var held = await CharacterService.Lock(session);
-            using var stagedEscortLedger = StageLedger();
-            long id = req.NpcUid & ~CargoUidBase;
-            if (!ledger.Cargo.TryGetValue(id, out var cargo) || cargo.Picked || cargo.Expires <= _clock.Now)
-                return ErrorCodes.NpcMissing;
-            if (!Playing || session.Dead || session.SceneLoading || cargo.Scene != session.SceneEntry || !EscortLine(session))
-                return ErrorCodes.FeatureUnavailable;
-            if (_clock.Now < cargo.FreeAfter && Own(session)?.Id != cargo.LooterGuild)
-                return ErrorCodes.GuildPermission;
-            var point = new Vec3 { X = cargo.X, Y = cargo.Y, Z = cargo.Z };
-            if (!Near(session.Position, point, 5)) return ErrorCodes.NpcTooFar;
-            cargo.Picked = true;
-            try
-            {
-                var item = new EconomyAsset(EconomyAssetKind.Item, 1258002);
-                var source = $"escort-cargo:{Epoch}:{id}:claim";
-                var mutation = new EventEconomyMutation(EventEconomy.Catalog(_data), Guid.NewGuid().ToString("N"),
-                    session.Account!, session.Role!.Id, "event/escort-cargo-pickup", source,
-                    _loop.NowMs, [], [],
-                    [new(new(EconomyOwnerKind.Escrow, "escort-cargo:" + id), item, -1),
-                     new(new(EconomyOwnerKind.Role, session.Role.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)), item, 1)],
-                    JsonSerializer.SerializeToUtf8Bytes(new { Cargo = id, Role = session.Role.Id }));
-                var granted = await _character.ExchangeLockedAsync(session, new ExchangeRequest
-                {
-                    Goods = [(1258002, 1)],
-                    Persist = tx =>
-                    {
-                        tx.Add(new Ro3Emu.Server.Accounts.Persistence.RealmStatePlan(
-                            Ro3Emu.Server.Accounts.Persistence.RealmStateKind.TerritoryEscort,
-                            JsonSerializer.SerializeToUtf8Bytes(ledger)));
-                        tx.WithEventEconomy(mutation);
-                    },
-                    AsyncCommit = true,
-                    AppliedBeforeNotify = () =>
-                    {
-                        BeforeCargoApplyForTest?.Invoke();
-                        _committedLedger = CopyLedger(ledger);
-                        PublishSnapshots();
-                    },
-                });
-                if (granted == null) { cargo.Picked = false; return ErrorCodes.BagFull; }
-            }
-            catch
-            {
-                var bytes = await _accounts.ReadAsync<byte[]?>(new Ro3Emu.Server.Accounts.Persistence.TerritoryRealmReadPlan(
-                    Ro3Emu.Server.Accounts.Persistence.RealmStateKind.TerritoryEscort));
-                var durable = bytes == null ? null : JsonSerializer.Deserialize<Ledger>(bytes);
-                if (durable?.Cargo.TryGetValue(id, out var recovered) == true && recovered.Picked)
-                {
-                    _committedLedger = CopyLedger(durable);
-                    ledger = CopyLedger(durable);
-                    PublishSnapshots();
-                    // The committed realm owner is quarantined after an apply fault. Retire this
-                    // claimed actor under the original admission; a second realm admission fails.
-                    await _actorGate.WaitAsync();
-                    try
-                    {
-                        long uid = CargoUidBase | id;
-                        if (_liveCargo.TryRemove(uid, out var actor)) await _world.RemoveUnitAsync(actor);
-                    }
-                    finally { _actorGate.Release(); }
-                }
-                else cargo.Picked = false;
-                throw;
-            }
+            // The pickup's bag and the role's lock are the session's (stage E1.5): on its loop, under the ledger's keys.
+            int code = 0;
+            await _loop.SendNowOnSessionAsync(session, async () => code = await CollectCargoOnSessionAsync(session, req));
+            return code;
         }
         finally { _gate.Release(); }
+    }
+
+    private async Task<int> CollectCargoOnSessionAsync(GameSession session, NpcInteractionReq req)
+    {
+        using var held = await CharacterService.Lock(session);
+        using var stagedEscortLedger = StageLedger();
+        long id = req.NpcUid & ~CargoUidBase;
+        if (!ledger.Cargo.TryGetValue(id, out var cargo) || cargo.Picked || cargo.Expires <= _clock.Now)
+            return ErrorCodes.NpcMissing;
+        if (!Playing || session.Dead || session.SceneLoading || cargo.Scene != session.SceneEntry || !EscortLine(session))
+            return ErrorCodes.FeatureUnavailable;
+        if (_clock.Now < cargo.FreeAfter && Own(session)?.Id != cargo.LooterGuild)
+            return ErrorCodes.GuildPermission;
+        var point = new Vec3 { X = cargo.X, Y = cargo.Y, Z = cargo.Z };
+        if (!Near(session.Position, point, 5)) return ErrorCodes.NpcTooFar;
+        cargo.Picked = true;
+        try
+        {
+            var item = new EconomyAsset(EconomyAssetKind.Item, 1258002);
+            var source = $"escort-cargo:{Epoch}:{id}:claim";
+            var mutation = new EventEconomyMutation(EventEconomy.Catalog(_data), Guid.NewGuid().ToString("N"),
+                session.Account!, session.Role!.Id, "event/escort-cargo-pickup", source,
+                _loop.NowMs, [], [],
+                [new(new(EconomyOwnerKind.Escrow, "escort-cargo:" + id), item, -1),
+                 new(new(EconomyOwnerKind.Role, session.Role.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)), item, 1)],
+                JsonSerializer.SerializeToUtf8Bytes(new { Cargo = id, Role = session.Role.Id }));
+            var granted = await _character.ExchangeLockedAsync(session, new ExchangeRequest
+            {
+                Goods = [(1258002, 1)],
+                Persist = tx =>
+                {
+                    tx.Add(new Ro3Emu.Server.Accounts.Persistence.RealmStatePlan(
+                        Ro3Emu.Server.Accounts.Persistence.RealmStateKind.TerritoryEscort,
+                        JsonSerializer.SerializeToUtf8Bytes(ledger)));
+                    tx.WithEventEconomy(mutation);
+                },
+                AsyncCommit = true,
+                AppliedBeforeNotify = () =>
+                {
+                    BeforeCargoApplyForTest?.Invoke();
+                    _committedLedger = CopyLedger(ledger);
+                    PublishSnapshots();
+                },
+            });
+            if (granted == null) { cargo.Picked = false; return ErrorCodes.BagFull; }
+        }
+        catch
+        {
+            var bytes = await _accounts.ReadAsync<byte[]?>(new Ro3Emu.Server.Accounts.Persistence.TerritoryRealmReadPlan(
+                Ro3Emu.Server.Accounts.Persistence.RealmStateKind.TerritoryEscort));
+            var durable = bytes == null ? null : JsonSerializer.Deserialize<Ledger>(bytes);
+            if (durable?.Cargo.TryGetValue(id, out var recovered) == true && recovered.Picked)
+            {
+                _committedLedger = CopyLedger(durable);
+                ledger = CopyLedger(durable);
+                PublishSnapshots();
+                // The committed realm owner is quarantined after an apply fault. Retire this
+                // claimed actor under the original admission; a second realm admission fails.
+                await _actorGate.WaitAsync();
+                try
+                {
+                    long uid = CargoUidBase | id;
+                    if (_liveCargo.TryRemove(uid, out var actor)) await _world.RemoveUnitAsync(actor);
+                }
+                finally { _actorGate.Release(); }
+            }
+            else cargo.Picked = false;
+            throw;
+        }
         return 0;
     }
 
@@ -363,8 +371,8 @@ public sealed partial class TerritoryEscortService
         // The awaited damage callback already committed the terminal goods debit, cargo and score.
         await BroadcastCartDestroyedAsync(destroyed, monster.SceneEntry);
         await SendScoreAsync(killer);
-        await RefreshCartActorsAsync();
-        await RefreshCargoActorsAsync();
+        // The ledger's actors are refreshed under its keys, on the world's loop (stage E1.5).
+        await _loop.OnWorldRequestAsync(RefreshActorsAsync);
     }
 
     private void DeferCartRespawn(MonsterUnit monster)
@@ -388,10 +396,15 @@ public sealed partial class TerritoryEscortService
     /// releases only its incremental cargo, and awards the robber 20% of those lost goods.
     /// The hook runs after HP mutation and before death; tier/HP/cargo/score commit together.
     /// </summary>
-    private async Task CartDamagedAsync(GameSession attacker, MonsterUnit monster, long effectiveDamage)
+    private Task CartDamagedAsync(GameSession attacker, MonsterUnit monster, long effectiveDamage) =>
+        effectiveDamage <= 0 || !Playing || !_liveCarts.TryGetValue(monster.Uid, out var live)
+            || Own(attacker) is not { } guild || guild.Id == live.Guild ? Task.CompletedTask
+            // The ledger and the guilds are the world's (stage E1.5): a hit on a cart settles on the world's loop.
+            : _loop.OnWorldRequestAsync(() => CartDamagedCoreAsync(attacker, monster, guild, live.Owner));
+
+    private async Task CartDamagedCoreAsync(GameSession attacker, MonsterUnit monster, Ro3Emu.Server.Accounts.GuildStore.State guild,
+        long follower)
     {
-        if (effectiveDamage <= 0 || !Playing || !_liveCarts.TryGetValue(monster.Uid, out var live)
-            || Own(attacker) is not { } guild || guild.Id == live.Guild) return;
         long attackerRole = attacker.Role?.Id ?? 0;
         var attackerAttachment = attacker.Attachment;
         long attackerScene = attacker.SceneEntry;
@@ -493,7 +506,9 @@ public sealed partial class TerritoryEscortService
                         && ledger.Carts.TryGetValue(monster.Uid & ~CartUidBase, out var saved))
                     {
                         monster.Hp = saved.CurrentHp > 0 ? saved.CurrentHp : monster.Template.MaxHp;
-                        _loop.PostRuntime(() => _world.ToUnitViewersAsync(monster, CombatService.AoiAttrChange, MonsterService.Hp(monster)));
+                        // Its viewers are its map's: shown from the map's loop.
+                        _loop.PostRuntime(monster.WorldScene,
+                            () => _world.ToUnitViewersAsync(monster, CombatService.AoiAttrChange, MonsterService.Hp(monster)));
                     }
                 }
                 throw;
@@ -505,7 +520,7 @@ public sealed partial class TerritoryEscortService
             peer => peer.SendGameAsync(CartVarNtf, new TerritoryWarsEscortCartInfoChange
             {
                 Uuid = monster.Uid & ~CartUidBase, CartVarinfo = new EscortCartVarInfo
-                { CurNum = remaining, FollowPlayer = live.Owner }
+                { CurNum = remaining, FollowPlayer = follower }
             }));
         await SendScoreAsync(attacker);
         await RefreshCargoActorsAsync();
@@ -517,7 +532,11 @@ public sealed partial class TerritoryEscortService
         _pvpHits.GetOrAdd(victim.Role!.Id, _ => new())[attacker.Role!.Id] = _clock.Now;
     }
 
-    private async Task PlayerKilledAsync(GameSession killer, GameSession victim)
+    // The escort's scores are the world's (stage E1.5): a kill in the escort settles on the world's loop.
+    private Task PlayerKilledAsync(GameSession killer, GameSession victim) =>
+        Hostile(killer, victim) ? _loop.OnWorldRequestAsync(() => PlayerKilledCoreAsync(killer, victim)) : Task.CompletedTask;
+
+    private async Task PlayerKilledCoreAsync(GameSession killer, GameSession victim)
     {
         if (!Hostile(killer, victim)) return;
         var recent = _pvpHits.TryRemove(victim.Role!.Id, out var hits) ? hits : new();

@@ -138,39 +138,46 @@ public sealed partial class FactionWorldService
         if (s.Role is not { } role) return;
         var attachment = s.Attachment;
         bool paid = false;
-        using var reservation = await EnterGateAsync("territory/battle glory", s);
-        using var stagedTerritoryState = StageState();
-        try
+        // The territories' gate is the world's (stage E1.5); the earner's lock and wallet are its session's.
+        await _loop.OnWorldRequestAsync(async () =>
         {
-            using var held = await CharacterService.Lock(s);
-            if (!ReferenceEquals(s.Role, role) || !ReferenceEquals(s.Attachment, attachment) || s.Progress == null
-                || !_functions.IsOpen(s, GloryFunction)) return;
-            var next = Copy(s.Instances.TerritoryWars ?? LoadRole(role.Id));
-            var glory = Glory(next);
-            string key = $"{(int)kind}:{other}";
-            int count = glory.Counts[key] = glory.Counts.GetValueOrDefault(key) + 1;
-            long points = BattleGloryRules.Cap(GloryRules.Points(kind, basePoints, count, powerDifference), glory.DayGain,
-                (Data.Config.PublicParams.Of(_data).BattleGloryDailyLimit ?? 0));
-            if (points == 0)
+            using var reservation = await EnterGateAsync("territory/battle glory", s);
+            using var stagedTerritoryState = StageState();
+            try
             {
-                s.Instances.TerritoryWars = next;
-                return;
-            }
-            glory.Points += points; glory.DayGain += points;
-            glory.Rank = Math.Max(glory.Rank, GloryRules.RankFor(glory.Points));
-            var grants = new List<AwardGrant> { new(GloryCurrency, (int)points, 0) };
-            string source = $"battle-glory:{Epoch}:{role.Id}:{kind}:{other}:{Guid.NewGuid():N}";
-            if (!await _character.ApplyAwardAsync(s, new AwardPlan(0, 0, grants), persist: tx =>
+                await _loop.SendNowOnSessionAsync(s, async () =>
                 {
-                    SaveRole(role.Id, next, tx);
-                    tx.WithEventEconomy(EventEconomy.ForRole(_data, s, "battle-glory", source, [], grants,
-                        new { Kind = kind.ToString(), Other = other, Points = points, glory.Rank }));
-                }, stateLockHeld: true, committed: () => s.Instances.TerritoryWars = next))
-                return;
-            paid = true;
-            LogGloryEarned(_log, role.Id, points, (int)kind, other, glory.Rank);
-        }
-        finally { stagedTerritoryState.Dispose(); _gate.Release(); reservation?.Dispose(); }
+                    using var held = await CharacterService.Lock(s);
+                    if (!ReferenceEquals(s.Role, role) || !ReferenceEquals(s.Attachment, attachment) || s.Progress == null
+                        || !_functions.IsOpen(s, GloryFunction)) return;
+                    var next = Copy(s.Instances.TerritoryWars ?? LoadRole(role.Id));
+                    var glory = Glory(next);
+                    string key = $"{(int)kind}:{other}";
+                    int count = glory.Counts[key] = glory.Counts.GetValueOrDefault(key) + 1;
+                    long points = BattleGloryRules.Cap(GloryRules.Points(kind, basePoints, count, powerDifference), glory.DayGain,
+                        (Data.Config.PublicParams.Of(_data).BattleGloryDailyLimit ?? 0));
+                    if (points == 0)
+                    {
+                        s.Instances.TerritoryWars = next;
+                        return;
+                    }
+                    glory.Points += points; glory.DayGain += points;
+                    glory.Rank = Math.Max(glory.Rank, GloryRules.RankFor(glory.Points));
+                    var grants = new List<AwardGrant> { new(GloryCurrency, (int)points, 0) };
+                    string source = $"battle-glory:{Epoch}:{role.Id}:{kind}:{other}:{Guid.NewGuid():N}";
+                    if (!await _character.ApplyAwardAsync(s, new AwardPlan(0, 0, grants), persist: tx =>
+                        {
+                            SaveRole(role.Id, next, tx);
+                            tx.WithEventEconomy(EventEconomy.ForRole(_data, s, "battle-glory", source, [], grants,
+                                new { Kind = kind.ToString(), Other = other, Points = points, glory.Rank }));
+                        }, stateLockHeld: true, committed: () => s.Instances.TerritoryWars = next))
+                        return;
+                    paid = true;
+                    LogGloryEarned(_log, role.Id, points, (int)kind, other, glory.Rank);
+                });
+            }
+            finally { stagedTerritoryState.Dispose(); _gate.Release(); reservation?.Dispose(); }
+        });
         if (paid) await SyncGloryAsync(s);
     }
 

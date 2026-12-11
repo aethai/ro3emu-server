@@ -326,21 +326,21 @@ public sealed partial class TerritoryWarsService : IGameTicker, ICombatRule, ISt
         this._data = data; this._accounts = accounts; this._roles = roles; this._guildStore = guildStore;
         this._guilds = guilds; this._character = character; this._functions = functions; this._clock = clock;
         this._sessions = sessions; this._instances = instances; this._scene = scene; this._maps = maps;
-        this._buffs = buffs; this._combat = combat; this._rewards = rewards;
-        this._activities = activities;
-        activities.TerritoryWarState = BuildActivityState;
-        this._loop = loop; this._log = log;
+        this._buffs = buffs; this._combat = combat; this._rewards = rewards; this._activities = activities;
+        this._loop = loop; this._log = log; activities.TerritoryWarState = BuildActivityState;
         scene.Loaded.Subscribe(LoadedAsync);
         scene.LoadedKeys.Subscribe(SceneKeys);
         scene.Leaving.Subscribe(LeavingAsync);
-        combat.Killed.Subscribe(KilledAsync);
+        // A battle's combat hooks are the territories': settled on the world's loop, which holds their keys (stage E1.5).
+        combat.Killed.Subscribe((s, m) => InBattle(s, () => KilledAsync(s, m)));
         combat.PlayerDied.Subscribe(DiedAsync);
         // DiedAsync publishes the battle's own countdown for a recorded participant.
         combat.ReviveInfoOwners.Subscribe(s => s.Instances.TerritoryBattle is { } battle && s.Role is { } role && battle.State.Players.ContainsKey(role.Id));
-        combat.EventDamageRecorded.Subscribe(DamageRecordedAsync);
-        combat.PvpDealtAsync.Subscribe(PvpRecordedAsync);
-        combat.HealedAsync.Subscribe(BattleHealRecordedAsync);
+        combat.EventDamageRecorded.Subscribe((s, m, amount) => InBattle(s, () => DamageRecordedAsync(s, m, amount)));
+        combat.PvpDealtAsync.Subscribe((s, victim, amount, lethal) => InBattle(s, () => PvpRecordedAsync(s, victim, amount, lethal)));
+        combat.HealedAsync.Subscribe((s, amount) => InBattle(s, () => BattleHealRecordedAsync(s, amount)));
     }
+    private Task InBattle(GameSession s, Func<Task> f) => s.Instances.TerritoryBattle is null ? Task.CompletedTask : _loop.OnWorldRequestAsync(f);
 
     public sealed class RoleState
     {

@@ -460,35 +460,39 @@ public sealed partial class TerritoryEscortService
         // The configured pack converts to 1000 guild resource 126 in the item exchange transaction.
         long guildId = guild.Id, roleId = RoleId(s);
         using var reservation = await EnterGateAsync("escort/drop submit", s);
-        List<InvItem>? granted;
+        List<InvItem>? granted = null;
         try
         {
-            using var held = await CharacterService.Lock(s);
-            if (s.Dead || s.SceneLoading || !Playing || !EscortLine(s) || Own(s)?.Id != guildId || s.SceneEntry != 30312
-                || !(NearPoint(s.Position, 30312, 12001, 6) || NearPoint(s.Position, 30312, 12002, 6))) return;
-            long count = _character.CountOf(s, 1258002);
-            if (count <= 0 || count > long.MaxValue / 1000) return;
-            long materialCount = checked(count * 1000);
-            var item = new EconomyAsset(EconomyAssetKind.Item, 1258002);
-            var materials = new EconomyAsset(EconomyAssetKind.GuildResource, 3);
-            string operationId = Guid.NewGuid().ToString("N");
-            var mutation = new EventEconomyMutation(EventEconomy.Catalog(_data), operationId,
-                s.Account!, roleId, "event/escort-drop-submit",
-                $"escort-drop-submit:{Epoch}:{roleId}:{operationId}",
-                _loop.NowMs, [new(item, count)], [new(materials, materialCount)],
-                [new(new(EconomyOwnerKind.Role, roleId.ToString(System.Globalization.CultureInfo.InvariantCulture)), item, -count),
-                 new(new(EconomyOwnerKind.Guild, guildId.ToString(System.Globalization.CultureInfo.InvariantCulture)), materials, materialCount)],
-                JsonSerializer.SerializeToUtf8Bytes(new { Role = roleId, Guild = guildId, Count = count }));
-            granted = await _character.ExchangeLockedAsync(s, new ExchangeRequest
+            // The member's bag and lock are its session's (stage E1.5): on its loop, under the escort's keys.
+            await _loop.SendNowOnSessionAsync(s, async () =>
             {
-                Cost = [(1258002, count)],
-                Persist = tx =>
-            {
-                if (s.Dead || s.SceneLoading || !Playing) throw new InvalidOperationException("Escort submitter unavailable");
-                _guilds.EnlistMaterialContribution(roleId, guildId, materialCount, tx);
-                tx.WithEventEconomy(mutation);
-            },
-                AsyncCommit = true,
+                using var held = await CharacterService.Lock(s);
+                if (s.Dead || s.SceneLoading || !Playing || !EscortLine(s) || Own(s)?.Id != guildId || s.SceneEntry != 30312
+                    || !(NearPoint(s.Position, 30312, 12001, 6) || NearPoint(s.Position, 30312, 12002, 6))) return;
+                long count = _character.CountOf(s, 1258002);
+                if (count <= 0 || count > long.MaxValue / 1000) return;
+                long materialCount = checked(count * 1000);
+                var item = new EconomyAsset(EconomyAssetKind.Item, 1258002);
+                var materials = new EconomyAsset(EconomyAssetKind.GuildResource, 3);
+                string operationId = Guid.NewGuid().ToString("N");
+                var mutation = new EventEconomyMutation(EventEconomy.Catalog(_data), operationId,
+                    s.Account!, roleId, "event/escort-drop-submit",
+                    $"escort-drop-submit:{Epoch}:{roleId}:{operationId}",
+                    _loop.NowMs, [new(item, count)], [new(materials, materialCount)],
+                    [new(new(EconomyOwnerKind.Role, roleId.ToString(System.Globalization.CultureInfo.InvariantCulture)), item, -count),
+                     new(new(EconomyOwnerKind.Guild, guildId.ToString(System.Globalization.CultureInfo.InvariantCulture)), materials, materialCount)],
+                    JsonSerializer.SerializeToUtf8Bytes(new { Role = roleId, Guild = guildId, Count = count }));
+                granted = await _character.ExchangeLockedAsync(s, new ExchangeRequest
+                {
+                    Cost = [(1258002, count)],
+                    Persist = tx =>
+                {
+                    if (s.Dead || s.SceneLoading || !Playing) throw new InvalidOperationException("Escort submitter unavailable");
+                    _guilds.EnlistMaterialContribution(roleId, guildId, materialCount, tx);
+                    tx.WithEventEconomy(mutation);
+                },
+                    AsyncCommit = true,
+                });
             });
         }
         finally { _gate.Release(); reservation?.Dispose(); }
@@ -505,38 +509,42 @@ public sealed partial class TerritoryEscortService
         bool accepted = false;
         try
         {
-            using var held = await CharacterService.Lock(s);
-            roleState = s.Instances.TerritoryEscort;
-            if (roleState == null || roleState.ScoreByRound.GetValueOrDefault(Round) < ScoreThresholds[index]
-                || roleState.ClaimedByRound.GetValueOrDefault(Round)?.Contains(index) == true) return;
-            var plan = _awards.Resolve(s, 1001);
-            var grants = plan.Grants.Select(g => (g.Entry, g.Count)).ToArray();
-            var stagedRoleState = JsonSerializer.Deserialize<RoleState>(JsonSerializer.SerializeToUtf8Bytes(roleState))!;
-            int round = Round;
-            long roleId = s.Role!.Id;
-            var attachment = s.Attachment;
-            if (!stagedRoleState.ClaimedByRound.TryGetValue(round, out var claims))
-                stagedRoleState.ClaimedByRound[round] = claims = [];
-            claims.Add(index);
-            var mutation = EventEconomy.ForRole(_data, s, "escort-claim",
-                $"escort-claim:{Epoch}:{round}:{roleId}:{index}", [], plan.Grants,
-                new { Round = round, Role = roleId, Index = index });
-            var granted = await _character.ExchangeLockedAsync(s, new ExchangeRequest
+            // The member's bag and lock are its session's (stage E1.5): on its loop, under the escort's keys.
+            await _loop.SendNowOnSessionAsync(s, async () =>
             {
-                Goods = grants,
-                Persist = tx =>
-            {
-                tx.RoleBlob(roleId, "territory_escort", JsonSerializer.SerializeToUtf8Bytes(stagedRoleState));
-                tx.WithEventEconomy(mutation);
-            },
-                AsyncCommit = true,
-                AppliedBeforeNotify = () =>
-            {
-                if (s.Role?.Id == roleId && ReferenceEquals(s.Attachment, attachment))
-                    s.Instances.TerritoryEscort = stagedRoleState;
-            },
+                using var held = await CharacterService.Lock(s);
+                roleState = s.Instances.TerritoryEscort;
+                if (roleState == null || roleState.ScoreByRound.GetValueOrDefault(Round) < ScoreThresholds[index]
+                    || roleState.ClaimedByRound.GetValueOrDefault(Round)?.Contains(index) == true) return;
+                var plan = _awards.Resolve(s, 1001);
+                var grants = plan.Grants.Select(g => (g.Entry, g.Count)).ToArray();
+                var stagedRoleState = JsonSerializer.Deserialize<RoleState>(JsonSerializer.SerializeToUtf8Bytes(roleState))!;
+                int round = Round;
+                long roleId = s.Role!.Id;
+                var attachment = s.Attachment;
+                if (!stagedRoleState.ClaimedByRound.TryGetValue(round, out var claims))
+                    stagedRoleState.ClaimedByRound[round] = claims = [];
+                claims.Add(index);
+                var mutation = EventEconomy.ForRole(_data, s, "escort-claim",
+                    $"escort-claim:{Epoch}:{round}:{roleId}:{index}", [], plan.Grants,
+                    new { Round = round, Role = roleId, Index = index });
+                var granted = await _character.ExchangeLockedAsync(s, new ExchangeRequest
+                {
+                    Goods = grants,
+                    Persist = tx =>
+                {
+                    tx.RoleBlob(roleId, "territory_escort", JsonSerializer.SerializeToUtf8Bytes(stagedRoleState));
+                    tx.WithEventEconomy(mutation);
+                },
+                    AsyncCommit = true,
+                    AppliedBeforeNotify = () =>
+                {
+                    if (s.Role?.Id == roleId && ReferenceEquals(s.Attachment, attachment))
+                        s.Instances.TerritoryEscort = stagedRoleState;
+                },
+                });
+                accepted = granted != null && s.Role?.Id == roleId && ReferenceEquals(s.Attachment, attachment);
             });
-            accepted = granted != null && s.Role?.Id == roleId && ReferenceEquals(s.Attachment, attachment);
         }
         finally { _gate.Release(); reservation?.Dispose(); }
         if (accepted) await SendScoreAsync(s);
