@@ -294,18 +294,18 @@ public sealed partial class AdventureActivityService
         var attachment = owner.Attachment;
         long assist = 0;
         bool paid = false;
-        using (var scope = owner.Owners is { } owners
-            ? await owners.EnterWithGateAsync("treasure monster award", owner.ActivityGate,
-                [Ownership.ReservationKey.Realm]) : null)
-        {
-            if (scope == null) await owner.ActivityGate.WaitAsync();
-            try
+        bool stale = false;
+        // The award reserves the realm (its mail): the world's request (stage E1.5), the owner's activity on its loop.
+        await _activities.AdmittedAsync(owner, true, async () => owner.Owners is { } owners
+            ? await owners.EnterWithGateAsync("treasure monster award", owner.ActivityGate, [Ownership.ReservationKey.Realm]) : null,
+            async () =>
             {
                 var cursor = owner.Activities.ActivityRuntime.AdventureTreasure;
                 if (!ReferenceEquals(owner.Role, role) || !ReferenceEquals(owner.Attachment, attachment)
                     || cursor.PendingMonsterUid != dead.Uid || cursor.PendingMonsterAward <= 0)
                 {
                     _treasureHelpers.TryRemove(dead.Uid, out _);
+                    stale = true;
                     return;
                 }
                 // A field checkpoint may hold activity_runtime: it is written before the copy below.
@@ -324,9 +324,8 @@ public sealed partial class AdventureActivityService
                     await owner.SendGameAsync(NewActivityService.TreasureNotice, new TreasureEventNotify { Type = ETreasureEventNum.ContinueDig });
                     await SendTreasureCursorAsync(owner);
                 }
-            }
-            finally { owner.ActivityGate.Release(); }
-        }
+            });
+        if (stale) return;
         // The finder's award commits first, under its own gate; helpers settle afterwards, one gate at a time.
         if (assist > 0 && role != null) await AwardTreasureHelpersAsync(role.Id, dead.Uid, assist);
         else _treasureHelpers.TryRemove(dead.Uid, out _); // no award, so nobody settles the helpers of this dead monster
@@ -360,17 +359,14 @@ public sealed partial class AdventureActivityService
             if (helper == null) continue;
             var role = helper.Role;
             var attachment = helper.Attachment;
-            using var scope = helper.Owners is { } owners
-                ? await owners.EnterWithGateAsync("treasure assist award", helper.ActivityGate,
-                    [Ownership.ReservationKey.Realm]) : null;
-            if (scope == null) await helper.ActivityGate.WaitAsync();
-            try
-            {
-                if (!ReferenceEquals(helper.Role, role) || !ReferenceEquals(helper.Attachment, attachment)
-                    || helper.Activities.NewActivities is not { } activities) continue;
-                await MailTreasureAwardAsync(helper, TreasureAssistMail, assistAward, runtime: null);
-            }
-            finally { helper.ActivityGate.Release(); }
+            await _activities.AdmittedAsync(helper, true, async () => helper.Owners is { } owners
+                ? await owners.EnterWithGateAsync("treasure assist award", helper.ActivityGate, [Ownership.ReservationKey.Realm]) : null,
+                async () =>
+                {
+                    if (!ReferenceEquals(helper.Role, role) || !ReferenceEquals(helper.Attachment, attachment)
+                        || helper.Activities.NewActivities is null) return;
+                    await MailTreasureAwardAsync(helper, TreasureAssistMail, assistAward, runtime: null);
+                });
         }
     }
 

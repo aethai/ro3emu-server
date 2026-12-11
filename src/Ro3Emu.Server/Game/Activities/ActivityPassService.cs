@@ -50,9 +50,6 @@ public sealed partial class ActivityPassService
     private static ActivityRuntimeState CloneRuntime(GameSession session) => NewActivityService.CloneRuntime(session);
     private Task ReconcileAsync(GameSession session) => _activities.ReconcileAsync(session);
     private Task SyncAsync(GameSession session) => _activities.SyncAsync(session);
-    private Task<LegacyOwnerScope> EnterLocalWithGateAsync(GameSession session, string origin,
-        CommonActivityReq? request = null, long? loadedEveCycle = null, bool? loadedEveEnded = null) =>
-        _activities.EnterLocalWithGateAsync(session, origin, request, loadedEveCycle, loadedEveEnded);
     private GameSession? AttachedSocialSession(RoleOwner owner) => _activities.AttachedSocialSession(owner);
     private Task<RoleOwner?> PinSocialRecipientAsync(long roleId) => _activities.PinSocialRecipientAsync(roleId);
     private EconomyAsset AdventureAsset(int entry) => _activities.Adventures.AdventureAsset(entry);

@@ -38,26 +38,20 @@ public sealed partial class NewActivityService
     /// <summary>Compatibility endpoints in msgtable; the current sender uses the result-bearing 82976 envelope.</summary>
     public async Task LevelAwardAsync(GameSession session, GetThreeDayLevelAwardReq req)
     {
-        var ownerScope = _loop.Owners != null ? await EnterLocalWithGateAsync(session, "activity/level-award") : null;
-        if (ownerScope == null) await session.ActivityGate.WaitAsync();
-        try
+        await AdmittedLocalAsync(session, "activity/level-award", async () =>
         {
             int result = await ClaimSimpleAsync(session, 103, req.LevelAwardCfgId, false);
             // (inferred) The legacy placeholder is the only status scalar. Modern clients use outer Common.result.
             await session.SendGameAsync(LevelAward, new GetThreeDayLevelAwardRsp { Placeholder = result });
-        }
-        finally { session.ActivityGate.Release(); ownerScope?.Dispose(); }
+        });
     }
 
     public async Task FunctionPreviewAsync(GameSession session, GetThreeDayFunctionPreviewAwardReq req)
     {
-        var ownerScope = _loop.Owners != null ? await EnterLocalWithGateAsync(session, "activity/function-preview") : null;
-        if (ownerScope == null) await session.ActivityGate.WaitAsync();
-        try
+        await AdmittedLocalAsync(session, "activity/function-preview", async () =>
         {
             int result = await ClaimSimpleAsync(session, 104, req.FunctionPreviewCfgId, true);
             await session.SendGameAsync(FunctionPreviewAward, new GetThreeDayFunctionPreviewAwardRsp { Placeholder = result });
-        }
-        finally { session.ActivityGate.Release(); ownerScope?.Dispose(); }
+        });
     }
 }

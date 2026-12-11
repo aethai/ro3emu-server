@@ -219,18 +219,15 @@ public sealed partial class ActivityPassService
         long mvps, long quest)
     {
         if (!session.Activities.ActivitiesReady || session.Role == null || session.Activities.NewActivities == null || session.Activities.ActivityRuntime == null) return;
-        // Like ReconcileAsync: the owner scope takes the activity gate with it, and the caller releases the gate.
-        var scope = _loop.Owners != null ? await EnterLocalWithGateAsync(session, "activity/pass-progress") : null;
-        if (scope == null) await session.ActivityGate.WaitAsync();
-        try
+        // Like ReconcileAsync: the owner scope takes the activity gate with it (stage E1.5: on the world's loop with a world key).
+        await _activities.AdmittedLocalAsync(session, "activity/pass-progress", async () =>
         {
             if (!session.Activities.ActivitiesReady || session.Role == null || session.Activities.NewActivities == null || session.Activities.ActivityRuntime == null) return;
             await PassProgressCoreAsync(session, progress, kills, dungeons, mvps, quest);
             // The challenges in the season task panel: only rows the panel asked for (PassTasks yields none before 77014),
             // so a kill outside it no longer clones and diffs the whole quest set a second time.
             if (session.Activities.PassChallengeRows && !session.Profile.DeferTaskSync) await _tasks.SyncTasksAsync(session);
-        }
-        finally { session.ActivityGate.Release(); scope?.Dispose(); }
+        });
     }
 
     private async Task PassProgressCoreAsync(GameSession session, (PassGoal Goal, long Count)[] progress, long kills,

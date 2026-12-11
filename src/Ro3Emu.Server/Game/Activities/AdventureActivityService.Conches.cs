@@ -306,25 +306,26 @@ public sealed partial class AdventureActivityService
 
     private async Task FinishConchAsync(GameSession session, DateTimeOffset due, DeadlineLease lease, CancellationToken cancellation)
     {
-        using var scope = _loop.Owners == null ? null : await EnterLocalWithGateAsync(session, "activity/exploration-conch");
-        if (scope == null) await session.ActivityGate.WaitAsync(cancellation);
         bool success = false;
-        try
-        {
-            if (!_deadlines.IsCurrent(session, lease) || CheckConch(session, session.PendingConch, out var point) != 0) return;
-            var next = session.Activities.NewActivities!.Clone();
-            var activity = next.ActivityInfo[ExplorationActivity];
-            if (activity.CycleStartTime != session.ConchCycle || !RecordConch(activity.ActivityParam.WorldExploration, session.SceneEntry, point!.Id)) return;
-            long award = NPCConfig.Get(_data, point.ConfigId)!.Value.CAward;
-            int result = await _activities.CommitAsync(session, next, [award],
-                source: $"conch/{activity.CycleStartTime}/{session.SceneEntry}/{point.Id}");
-            success = result == 0;
-            if (!success) await WorldCoreService.ErrorAsync(session, SceneService.NpcInteraction, result);
-        }
-        finally
-        {
-            session.ActivityGate.Release();
-            if (_deadlines.IsCurrent(session, lease)) await EndConchAsync(session, !success);
-        }
+        await _activities.AdmittedLocalAsync(session, "activity/exploration-conch",
+            async () =>
+            {
+                try
+                {
+                    if (!_deadlines.IsCurrent(session, lease) || CheckConch(session, session.PendingConch, out var point) != 0) return;
+                    var next = session.Activities.NewActivities!.Clone();
+                    var activity = next.ActivityInfo[ExplorationActivity];
+                    if (activity.CycleStartTime != session.ConchCycle || !RecordConch(activity.ActivityParam.WorldExploration, session.SceneEntry, point!.Id)) return;
+                    long award = NPCConfig.Get(_data, point.ConfigId)!.Value.CAward;
+                    int result = await _activities.CommitAsync(session, next, [award],
+                        source: $"conch/{activity.CycleStartTime}/{session.SceneEntry}/{point.Id}");
+                    success = result == 0;
+                    if (!success) await WorldCoreService.ErrorAsync(session, SceneService.NpcInteraction, result);
+                }
+                finally
+                {
+                    if (_deadlines.IsCurrent(session, lease)) await EndConchAsync(session, !success);
+                }
+            }, cancellation: cancellation);
     }
 }
