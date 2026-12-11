@@ -143,6 +143,11 @@ public sealed partial class AuctionService
     public async Task SettleAsync(long id)
     {
         if (!loop.IsOnLoop) { await loop.InvokeAsync(() => SettleAsync(id)); return; }
+        await loop.OnWorldRequestAsync(() => SettleOnWorldAsync(id));
+    }
+
+    private async Task SettleOnWorldAsync(long id)
+    {
         AuctionStore.Item? settled = null, moved = null;
         long[] dividendRoles = [];
         long winner = 0;

@@ -10,7 +10,8 @@ public sealed class EconomyMessages(
     AuctionService auctions,
     TradeService trade,
     StallsService stalls,
-    TimedBattleService timedBattles) : IMessageModule
+    TimedBattleService timedBattles,
+    GameLoop loop) : IMessageModule
 {
     public void Map(MessageRoutes routes)
     {
@@ -44,21 +45,27 @@ public sealed class EconomyMessages(
         routes.Map<ClaimMailReq>(MailService.ClaimMail, "mail", RouteAdmission.Economic, mail.ClaimAsync);
     }
 
+    // The auction house is a world family (stage E1.5): its lots are the world's, so a request runs on the world's loop.
+    // A batch is not one request: each of its lots is (AuctionService.BidCoreAsync, CancelCoreAsync).
+    private Func<GameSession, T, Task> OnWorld<T>(Func<GameSession, T, Task> handler) =>
+        (session, request) => loop.OnWorldRequestAsync(() => handler(session, request));
+
     private void MapAuctions(MessageRoutes routes)
     {
-        routes.Map<QueryAuctionReq>(AuctionService.Query, "auctions", RouteAdmission.Economic, auctions.QueryAsync);
-        routes.Map<BiddingAuctionReq>(AuctionService.Bid, "auctions", RouteAdmission.Economic, auctions.BidAsync);
-        routes.Map<QueryHistoryAuctionReq>(AuctionService.History, "auctions", RouteAdmission.Economic, auctions.HistoryAsync);
-        routes.Map<QuerySelfAuctionReq>(AuctionService.Self, "auctions", RouteAdmission.Economic, auctions.SelfAsync);
-        routes.Map<QueryAuctionBonusReq>(AuctionService.QueryBonus, "auctions", RouteAdmission.Economic, auctions.QueryBonusAsync);
-        routes.Map<GetAuctionBonusReq>(AuctionService.GetBonus, "auctions", RouteAdmission.Economic, auctions.GetBonusAsync);
-        routes.Map<GetAuctionReq>(AuctionService.Get, "auctions", RouteAdmission.Economic, auctions.GetAsync);
-        routes.Map<CancelBiddingAuctionReq>(AuctionService.Cancel, "auctions", RouteAdmission.Economic, auctions.CancelAsync);
-        routes.Map<QuitAuctionReq>(AuctionService.Quit, "auctions", RouteAdmission.Economic, auctions.QuitAsync);
+        routes.Map(AuctionService.Query, "auctions", RouteAdmission.Economic, OnWorld<QueryAuctionReq>(auctions.QueryAsync));
+        routes.Map(AuctionService.Bid, "auctions", RouteAdmission.Economic, OnWorld<BiddingAuctionReq>(auctions.BidAsync));
+        routes.Map(AuctionService.History, "auctions", RouteAdmission.Economic, OnWorld<QueryHistoryAuctionReq>(auctions.HistoryAsync));
+        routes.Map(AuctionService.Self, "auctions", RouteAdmission.Economic, OnWorld<QuerySelfAuctionReq>(auctions.SelfAsync));
+        routes.Map(AuctionService.QueryBonus, "auctions", RouteAdmission.Economic, OnWorld<QueryAuctionBonusReq>(auctions.QueryBonusAsync));
+        routes.Map(AuctionService.GetBonus, "auctions", RouteAdmission.Economic, OnWorld<GetAuctionBonusReq>(auctions.GetBonusAsync));
+        routes.Map(AuctionService.Get, "auctions", RouteAdmission.Economic, OnWorld<GetAuctionReq>(auctions.GetAsync));
+        routes.Map(AuctionService.Cancel, "auctions", RouteAdmission.Economic, OnWorld<CancelBiddingAuctionReq>(auctions.CancelAsync));
+        routes.Map(AuctionService.Quit, "auctions", RouteAdmission.Economic, OnWorld<QuitAuctionReq>(auctions.QuitAsync));
         routes.Map<BatchBiddingAuctionReq>(AuctionService.BatchBid, "auctions", RouteAdmission.Economic, auctions.BatchBidAsync);
-        routes.Map(AuctionService.Resume, "auctions", RouteAdmission.Economic, auctions.ResumeAsync);
-        routes.Map<PreAuctionItemStackQueryReq>(AuctionService.PreStack, "auctions", RouteAdmission.Economic, auctions.PreStackAsync);
+        routes.Map(AuctionService.Resume, "auctions", RouteAdmission.Economic,
+            session => loop.OnWorldRequestAsync(() => auctions.ResumeAsync(session)));
+        routes.Map(AuctionService.PreStack, "auctions", RouteAdmission.Economic, OnWorld<PreAuctionItemStackQueryReq>(auctions.PreStackAsync));
         routes.Map<BatchCancelBiddingAuctionReq>(AuctionService.BatchCancel, "auctions", RouteAdmission.Economic, auctions.BatchCancelAsync);
-        routes.Map<QueryAuctionCountReq>(AuctionService.Count, "auctions", RouteAdmission.Economic, auctions.CountAsync);
+        routes.Map(AuctionService.Count, "auctions", RouteAdmission.Economic, OnWorld<QueryAuctionCountReq>(auctions.CountAsync));
     }
 }

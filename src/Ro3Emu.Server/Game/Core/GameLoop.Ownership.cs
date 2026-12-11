@@ -163,6 +163,18 @@ public sealed partial class GameLoop
         }));
     }
 
+    /// <summary>
+    /// Sends on the session's loop now, past a world request's batch: a notice whose increment was captured against
+    /// the session's synced view (an economic items notice) must leave before anything its loop computes after it.
+    /// </summary>
+    internal Task SendNowOnSessionAsync(GameSession session, Func<Task> send) => OnSessionAsync(session, async () =>
+    {
+        if (Owners?.Current is not { Notices: { CaptureNested: true } batch } request) { await send(); return; }
+        request.Notices = null;
+        try { await send(); }
+        finally { request.Notices = batch; }
+    });
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Committed world request notices failed for {Origin}")]
     private static partial void LogWorldRequestNoticesFailed(ILogger logger, Exception error, string origin);
 

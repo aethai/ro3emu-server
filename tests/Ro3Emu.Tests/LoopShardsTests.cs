@@ -1211,6 +1211,66 @@ public sealed class LoopShardsTests
     }
 
     [ClientDataFact]
+    public async Task AnAuctionBidFromTwoMapLoopsIsRunOnTheWorldsLoop()
+    {
+        await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);
+        var shards = server.Service<LoopShards>();
+        var scenes = server.Service<SceneService>();
+        await using var alice = await server.InWorldAsync("Alice");
+        await using var bob = await server.InWorldAsync("Bob");
+        var (a, b) = (server.Session(alice), server.Session(bob));
+        long away = await server.OnLoopAsync(() => Task.FromResult(OtherLoopsMap(shards, a.SceneEntry)));
+        await server.OnLoopAsync(() => shards.RunAsync(shards.ShardOf(b), async () => Assert.True(await scenes.EnterSceneAsync(b, away))));
+        await TestServer.NextAsync(bob, MsgId.SwitchSceneLine, Romsg.SwitchSceneLineResp.Parser, r => r.SceneEntry == away);
+        await bob.SendGameAsync(MsgId.SceneLoaded, new Romsg.SceneLoadedReq { SceneId = away });
+        await server.UntilAsync(() => !b.SceneLoading, "Bob in the town");
+        foreach (var bot in new[] { alice, bob }) await server.GmAsync(bot, "!zeny 10000");
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        Ro3Emu.Server.Accounts.AuctionStore.Item Lot(string key, long end) => new()
+        {
+            SourceKey = key, Type = Romsg.AuctionType.Dungeon, SrcType = 5001, RunId = 999,
+            Entry = 1200000, State = Romsg.AuctionState.Bidding, Start = now - 10, End = end, Price = 500, Raise = 100,
+            FixedPrice = 2000, MaxPrice = 2000, Currency = 1, Eligible = [a.Role!.Id, b.Role!.Id],
+        };
+        var (row, fixedLot, ending) = (Lot("test:loops", now + 600), Lot("test:fixed", now + 600), Lot("test:ending", now + 4));
+        var accounts = server.Service<Ro3Emu.Server.Accounts.AccountStore>();
+        var lots = server.Service<Ro3Emu.Server.Accounts.AuctionStore>();
+        var plan = accounts.NewTransaction();
+        foreach (var lot in new[] { row, fixedLot, ending }) lots.EnlistSave(lot, plan);
+        plan.Commit(accounts, "test/auction-seed");
+        await server.OnLoopAsync(() => shards.Reset());
+
+        // The lot and its bidders' escrow are the world's (E1.5, Q167); each bidder's bag is paid on its own loop.
+        int price = 1000;
+        foreach (var bot in new[] { alice, bob, alice })
+        {
+            await bot.SendGameAsync(AuctionService.Self, new Romsg.QuerySelfAuctionReq { AuctionType = Romsg.AuctionType.Dungeon });
+            await TestServer.NextAsync(bot, AuctionService.Self, Romsg.QuerySelfAuctionRes.Parser);
+            await bot.SendGameAsync(AuctionService.Bid, new Romsg.BiddingAuctionReq { AuctionId = row.Id, Price = price, OpType = Romsg.BiddingType.Auto });
+            Assert.Equal(0, (await TestServer.NextAsync(bot, AuctionService.Bid, Romsg.BiddingAuctionRes.Parser)).Result);
+            price += 200;
+        }
+        // A fixed buy settles in the bid; a lot both joined ends under the world's sweep.
+        await bob.SendGameAsync(AuctionService.Bid, new Romsg.BiddingAuctionReq { AuctionId = fixedLot.Id, Price = 2000, OpType = Romsg.BiddingType.Fixed });
+        Assert.Equal(0, (await TestServer.NextAsync(bob, AuctionService.Bid, Romsg.BiddingAuctionRes.Parser)).Result);
+        foreach (var (bot, bid) in new[] { (alice, 600), (bob, 800) })
+        {
+            await bot.SendGameAsync(AuctionService.Bid, new Romsg.BiddingAuctionReq { AuctionId = ending.Id, Price = bid, OpType = Romsg.BiddingType.Auto });
+            Assert.Equal(0, (await TestServer.NextAsync(bot, AuctionService.Bid, Romsg.BiddingAuctionRes.Parser)).Result);
+        }
+        await server.UntilAsync(() => lots.Get(ending.Id)?.State == Romsg.AuctionState.Settled, "the ending lot settled", TimeSpan.FromSeconds(20));
+        await server.OnLoopAsync(() => Task.CompletedTask);
+
+        Assert.Equal(a.Role!.Id, lots.Get(row.Id)!.Owner);
+        Assert.Equal(Romsg.AuctionState.Settled, lots.Get(fixedLot.Id)!.State);
+        Assert.Equal(b.Role!.Id, lots.Get(ending.Id)!.Winner);
+        var snapshot = JsonSerializer.SerializeToElement(shards.Snapshot(top: 1000));
+        Assert.True(snapshot.GetProperty("remote").GetInt64() > 0);
+        Assert.Equal(0, snapshot.GetProperty("underRealm").GetInt64());
+        Assert.Empty(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"));
+    }
+
+    [ClientDataFact]
     public async Task AMarketPurchaseAcrossTwoMapLoopsIsRunOnTheWorldsLoop()
     {
         await using var server = await TestServer.StartClientAsync(o => o.Loops.MapLoops = 2);

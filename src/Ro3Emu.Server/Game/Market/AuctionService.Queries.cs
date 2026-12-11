@@ -172,7 +172,10 @@ public sealed partial class AuctionService
             row.Type == AuctionType.Dungeon ? "_iDungeonPrice" : "_iAuctionPrice");
     }
 
-    private async Task<(int Code, int Entry)> CancelCoreAsync(GameSession s, long id, long guildId, bool quit)
+    private Task<(int Code, int Entry)> CancelCoreAsync(GameSession s, long id, long guildId, bool quit) =>
+        loop.OnWorldRequestAsync(() => CancelOnWorldAsync(s, id, guildId, quit));
+
+    private async Task<(int Code, int Entry)> CancelOnWorldAsync(GameSession s, long id, long guildId, bool quit)
     {
         if (s.Role == null) return (ErrorCodes.Parameter, 0);
         long requestRole = s.Role.Id;
