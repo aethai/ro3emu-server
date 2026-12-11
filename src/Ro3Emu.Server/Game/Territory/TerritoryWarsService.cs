@@ -331,15 +331,17 @@ public sealed partial class TerritoryWarsService : IGameTicker, ICombatRule, ISt
         scene.Loaded.Subscribe(LoadedAsync);
         scene.LoadedKeys.Subscribe(SceneKeys);
         scene.Leaving.Subscribe(LeavingAsync);
-        // A battle's combat hooks are the territories': settled on the world's loop, which holds their keys (stage E1.5).
-        combat.Killed.Subscribe((s, m) => InBattle(s, () => KilledAsync(s, m)));
+        combat.Killed.Subscribe((s, m) => InBattle(s, () => KilledAsync(s, m)), name: Hook + nameof(KilledAsync));
         combat.PlayerDied.Subscribe(DiedAsync);
         // DiedAsync publishes the battle's own countdown for a recorded participant.
         combat.ReviveInfoOwners.Subscribe(s => s.Instances.TerritoryBattle is { } battle && s.Role is { } role && battle.State.Players.ContainsKey(role.Id));
-        combat.EventDamageRecorded.Subscribe((s, m, amount) => InBattle(s, () => DamageRecordedAsync(s, m, amount)));
-        combat.PvpDealtAsync.Subscribe((s, victim, amount, lethal) => InBattle(s, () => PvpRecordedAsync(s, victim, amount, lethal)));
-        combat.HealedAsync.Subscribe((s, amount) => InBattle(s, () => BattleHealRecordedAsync(s, amount)));
+        combat.EventDamageRecorded.Subscribe((s, m, n) => InBattle(s, () => DamageRecordedAsync(s, m, n)),
+            name: Hook + nameof(DamageRecordedAsync));
+        combat.PvpDealtAsync.Subscribe((s, victim, n, lethal) => InBattle(s, () => PvpRecordedAsync(s, victim, n, lethal)),
+            name: Hook + nameof(PvpRecordedAsync));
+        combat.HealedAsync.Subscribe((s, n) => InBattle(s, () => BattleHealRecordedAsync(s, n)), name: Hook + nameof(BattleHealRecordedAsync));
     }
+    private const string Hook = nameof(TerritoryWarsService) + "."; // a battle's hooks settle on the world's loop (E1.5)
     private Task InBattle(GameSession s, Func<Task> f) => s.Instances.TerritoryBattle is null ? Task.CompletedTask : _loop.OnWorldRequestAsync(f);
 
     public sealed class RoleState
