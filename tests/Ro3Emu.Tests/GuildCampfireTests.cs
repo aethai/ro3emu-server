@@ -19,6 +19,7 @@ public sealed class GuildCampfireTests : IAsyncLifetime
     private readonly TestClock _clock = new();
     private WebApplication _app = null!;
     private string _http = "";
+    private int _mapLoops;
 
     private sealed class TestClock : TimeProvider
     {
@@ -36,6 +37,7 @@ public sealed class GuildCampfireTests : IAsyncLifetime
             o.DataDir = _dir; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
             o.HttpPort = web; o.MicroGatePort = micro; o.GameGatePort = game;
             o.SeasonStart = "2026-10-05"; o.PlayBook = 101;
+            o.Loops.MapLoops = _mapLoops;
         }, _clock);
         SureHitRolls.Install(_app); // lethal hits are prepared; a FLEE miss would only be noise
         await _app.StartAsync();
@@ -93,6 +95,53 @@ public sealed class GuildCampfireTests : IAsyncLifetime
         Session(bot).Position = position.Clone();
         return Task.CompletedTask;
     });
+
+    /// <summary>
+    /// The campfire is its guild home room's (stage E1.5): seeds, fuel, coal and the fruit and boss kills reserve its
+    /// row on the room's map, never a world key from the room's map loop.
+    /// </summary>
+    [ClientDataFact]
+    public async Task TheCampfireRunsOnItsRoomsLoop()
+    {
+        await _app.StopAsync(); await _app.DisposeAsync();
+        _mapLoops = 2;
+        await InitializeAsync();
+        var shards = _app.Services.GetRequiredService<LoopShards>();
+        await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() => { shards.Reset(); return Task.CompletedTask; });
+        await GuildRoomSeedAndOwnedFuelAreScopedPersistedAndTimeGated();
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot(400));
+        Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+        Assert.True(snapshot.GetProperty("touches").GetInt64() > 0);
+        // The campfire's own work (its runtime labels, its fuel request) crosses no loop.
+        Assert.DoesNotContain(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"),
+            o => o.Contains("campfire", StringComparison.Ordinal) || o.Contains("economic request", StringComparison.Ordinal)
+                || o.Contains("reserve-world M->W runtime/ScheduleRuntime", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A guild's first visit during stage 2 initializes its room as the stage timer would (draw, fruit): not inside the
+    /// visitor's scene-loaded hook, whose role scope does not hold the room's campfire.
+    /// </summary>
+    [ClientDataFact]
+    public async Task AFirstVisitDuringTheSecondStageInitializesTheRoom()
+    {
+        var alice = await InWorld("Alice");
+        await Gm(alice, "!lvl 40");
+        await alice.SendGameAsync(GuildService.Create, new GuildCreateReq
+        {
+            Name = "Campers", Icon = new GuildHeadIcon { BackgroundType = 100101, IconType = 200101 },
+        });
+        Assert.Equal(0, (await Next(alice, GuildService.Create, GuildCreateResp.Parser)).Result);
+        // 20:05:05, stage 2: the event's tick takes this second before the home room exists, and the clock then stands.
+        _clock.Advance(315);
+        await alice.SendGameAsync(DungeonService.Enter, new EnterDungeonReq { SceneEntry = GuildCampfireService.Dungeon });
+        Assert.Equal(0, (await Next(alice, DungeonService.Enter, EnterDungeonRsp.Parser)).Result);
+        await Next(alice, MsgId.SwitchSceneLine, SwitchSceneLineResp.Parser, r => r.SceneEntry == GuildCampfireService.Dungeon);
+        await alice.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = GuildCampfireService.Dungeon });
+        Assert.Equal(0, (await Next(alice, MsgId.SceneLoaded, SceneLoadedResp.Parser)).Result);
+        Assert.Equal(2, (await Next(alice, GuildCampfireService.Stage, GuildCampFireStageInfo.Parser)).NowStage);
+        await Next(alice, GuildCampfireService.PlayerInfo, CampFirePlayerInfo.Parser);
+    }
 
     [ClientDataFact]
     public async Task GuildRoomSeedAndOwnedFuelAreScopedPersistedAndTimeGated()
