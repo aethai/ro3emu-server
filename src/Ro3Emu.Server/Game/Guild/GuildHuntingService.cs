@@ -511,14 +511,14 @@ public sealed partial class GuildHuntingService : IGameTicker, IStartupInitializ
         }
         if (rolled.Count > 0) _loop.TrackRuntimeDetached("guild hunt skills", async () =>
         {
-            foreach (var (session, id, message) in rolled) await session.SendGameAsync(id, message);
+            foreach (var (session, id, message) in rolled) await SendOnLoopAsync(session, id, message);
         });
         // 43511 every second (brief: live rank every 1-2 s); one batch at a time, a busy second is skipped.
         if (sends.Count == 0 || _broadcasting) return;
         _broadcasting = true;
         _loop.TrackRuntimeDetached("guild hunt live rank", async () =>
         {
-            try { foreach (var (session, id, message) in sends) await session.SendGameAsync(id, message); }
+            try { foreach (var (session, id, message) in sends) await SendOnLoopAsync(session, id, message); }
             finally { _broadcasting = false; }
         });
     }
@@ -623,9 +623,13 @@ public sealed partial class GuildHuntingService : IGameTicker, IStartupInitializ
             var notice = MatchedNotify(week, group);
             foreach (long guild in group.GuildIds)
                 foreach (var session in byGuild.GetValueOrDefault(guild) ?? [])
-                    await session.SendGameAsync(Matched, notice);
+                    await SendOnLoopAsync(session, Matched, notice);
         }
     }
+
+    /// <summary>The hunt's clock runs on the world's loop; a member's notice leaves on the member's loop (stage E1.5).</summary>
+    private Task SendOnLoopAsync(GameSession session, uint id, IMessage message) =>
+        _loop.OnSessionAsync(session, () => session.SendGameAsync(id, message));
 
     private Dictionary<long, List<GameSession>> OnlineByGuild()
     {
@@ -711,7 +715,7 @@ public sealed partial class GuildHuntingService : IGameTicker, IStartupInitializ
             {
                 var notice = ResultOf(week, guild);
                 foreach (var session in byGuild.GetValueOrDefault(guild) ?? [])
-                    await session.SendGameAsync(MatchResult, notice);
+                    await SendOnLoopAsync(session, MatchResult, notice);
             }
             if (!_mailing)
             {
@@ -739,7 +743,12 @@ public sealed partial class GuildHuntingService : IGameTicker, IStartupInitializ
     /// the reward table the Hunt panel shows (UI_Sys_ActivityEvening_HuntPanelCtrl, inferred). (inferred) Only guilds that
     /// scored are rewarded, and only their members who took part; group 3 (85601-85604) has no consumer and is unused.
     /// </summary>
-    private async Task MailAsync(Week week)
+    private Task MailAsync(Week week) =>
+        _loop.Shards is { } shards ? shards.RunWorldFamilyAsync(() => MailCoreAsync(week)) : MailCoreAsync(week);
+
+    /// <summary>The hunt is the world's family: its reward letters reserve and write each participant's role from the
+    /// world's loop (stage E1.5).</summary>
+    private async Task MailCoreAsync(Week week)
     {
         try
         {
