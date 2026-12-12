@@ -29,7 +29,7 @@ public sealed class RewardService
     private readonly TeamService _teams;
     private readonly GameData _data;
     private readonly ILogger<RewardService> _log;
-    private Random _random = new();
+    private Random _random = Random.Shared; // thread-safe (E2); tests seed their own
     private Dictionary<int, long>? _expCorrection;
     private readonly Dictionary<long, long> _statueFieldExp;
     private readonly DropAttenuation _attenuation;

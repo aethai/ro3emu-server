@@ -27,7 +27,7 @@ public sealed partial class MonsterService
     private readonly int _ro1MaxLevelGap;
 
     /// <summary>Per public scene: the listed monsters its field pools spawn that the level gate keeps passive there.</summary>
-    private readonly Dictionary<long, HashSet<int>> _ro1PassiveOn = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, HashSet<int>> _ro1PassiveOn = []; // shared by the map loops
 
     /// <summary>
     /// Whether an idle monster takes a player in view: AIConfig 20000004 or the RO1 list, except a listed monster on a

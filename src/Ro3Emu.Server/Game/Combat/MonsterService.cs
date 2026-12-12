@@ -71,7 +71,8 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
     /// <summary>The chase stops this share of the attack range away from the target.</summary>
     private const float ApproachShare = 0.8f;
 
-    private readonly Dictionary<int, MonsterTemplate?> _templates = [];
+    // Data caches every map loop reads (stage E2: from its own thread); one template per NPC.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, MonsterTemplate?> _templates = [];
     private sealed class SpawnState
     {
         public bool InitialSpawned;
@@ -88,8 +89,8 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
     private readonly ShardLocal<Dictionary<RuntimeMapKey, SpawnState>> _spawns;
 
     private Dictionary<RuntimeMapKey, SpawnState> SpawnsOf(RuntimeMapKey runtime) => _spawns.ForMap(runtime.WorldScene);
-    private readonly Random _random = new();
-    private long _serial;
+    private readonly Random _random = Random.Shared; // thread-safe: map loops roll on their own threads (E2)
+    private long _serial; // the map loops spawn from their own threads (E2)
 
     /// <summary>Set by CombatService: a monster's attack on its target (the brain decides when).</summary>
     public Func<MonsterUnit, GameSession, Task>? Attack { get; set; }
@@ -99,11 +100,10 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
 
     public MonsterTemplate? Template(int npcId)
     {
-        if (!_templates.TryGetValue(npcId, out var t)) _templates[npcId] = t = Build(npcId, machine: false);
-        return t;
+        return _templates.TryGetValue(npcId, out var t) ? t : _templates.GetOrAdd(npcId, Build(npcId, machine: false));
     }
 
-    private readonly Dictionary<int, MonsterTemplate?> _machineTemplates = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, MonsterTemplate?> _machineTemplates = [];
 
     /// <summary>
     /// A siege war machine's stats: the cannons and vehicles are NPCConfig _iNPCType 2 rows (sub types 102 and 103), whose
@@ -112,8 +112,7 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
     /// </summary>
     public MonsterTemplate? MachineTemplate(int npcId)
     {
-        if (!_machineTemplates.TryGetValue(npcId, out var t)) _machineTemplates[npcId] = t = Build(npcId, machine: true);
-        return t;
+        return _machineTemplates.TryGetValue(npcId, out var t) ? t : _machineTemplates.GetOrAdd(npcId, Build(npcId, machine: true));
     }
 
     /// <summary>
@@ -289,7 +288,7 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
         var pos = map.Standable(map.Grounded(new MapPoint(point.X, point.Y, point.Z, point.Face)));
         var monster = new MonsterUnit
         {
-            Uid = UidBase | ++_serial,
+            Uid = UidBase | Interlocked.Increment(ref _serial),
             SceneEntry = runtime.SceneEntry, RuntimeMap = runtime,
             X = pos.X, Y = pos.Y, Z = pos.Z, Face = point.Face,
             Template = template,
@@ -418,7 +417,7 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
             var pos = grounded ? map.Grounded(at) : at;
             var monster = new MonsterUnit
             {
-                Uid = UidBase | ++_serial, SceneEntry = runtime.SceneEntry, RuntimeMap = runtime,
+                Uid = UidBase | Interlocked.Increment(ref _serial), SceneEntry = runtime.SceneEntry, RuntimeMap = runtime,
                 InstanceId = runtime.Kind == RuntimeMapKind.PublicLine ? 0 : runtime.Id,
                 X = pos.X, Y = pos.Y, Z = pos.Z, Face = at.Face, Template = template,
                 Group = new SpawnGroup(-1, false, 1, 0, [], [point]), Home = point, Hp = template.MaxHp, BornTimeMs = NowMs,

@@ -83,7 +83,7 @@ public sealed partial class TaskService
     private readonly MountService _mounts;
     private readonly SceneService _scene;
     private readonly TimeProvider _clock;
-    private Dictionary<long, TaskDef>? _defs;
+    private Dictionary<long, TaskDef>? _defs; private readonly Lock _defsSync = new();
     private Dictionary<long, List<long>>? _children;
 
     public Func<GameSession, Task>? BeforeProgress { get; set; }
@@ -885,25 +885,13 @@ public sealed partial class TaskService
     internal bool Derived(GameSession session, TaskDef def, long[] t) =>
         !Supported(t) || TavernStay(session, def, t) >= 0 || PassiveValue(session, t) >= 0;
 
-    internal Dictionary<long, TaskDef> Defs()
+    internal Dictionary<long, TaskDef> Defs() // map loops ask from their own threads (E2): children go out before the defs
     {
+        if (Volatile.Read(ref _defs) is { } ready) return ready;
+        using var load = _defsSync.EnterScope();
         if (_defs != null) return _defs;
-        var defs = new Dictionary<long, TaskDef>();
-        foreach (var row in _data.Table("TaskConfig").Values)
-        {
-            long id = GameData.Int(row, "_iTaskID");
-            if (id == 0) continue;
-            defs[id] = new TaskDef(id, (int)GameData.Int(row, "_iTaskType"), Longs(row, "_kPreTask"), GameData.Int(row, "_iCondition"),
-                (int)First(row, "_kAcceptTask"), (int)First(row, "_kDeliverTask"), Targets(row), GameData.Int(row, "_iAward"),
-                Longs(row, "_kEXP") is [1, var exp, ..] ? exp : 0,
-                Longs(row, "_kAcceptTask"), Longs(row, "_kDeliverTask"), Actions(row, "_kAcceptAction"), Actions(row, "_kEXECAction"), Actions(row, "_kTrack"));
-        }
-        var children = new Dictionary<long, List<long>>();
-        foreach (var def in defs.Values)
-            foreach (var pre in def.Pre)
-                (children.TryGetValue(pre, out var list) ? list : children[pre] = []).Add(def.Id);
-        _children = children;
-        _defs = defs;
+        (var defs, _children) = TaskTable.Load(_data);
+        Volatile.Write(ref _defs, defs);
         _log.LogInformation("Tasks: {Count} TaskConfig rows", defs.Count);
         return defs;
     }
@@ -911,13 +899,6 @@ public sealed partial class TaskService
     internal static long[] Longs(JsonElement row, string field) =>
         row.TryGetProperty(field, out var a) && a.ValueKind == JsonValueKind.Array
             ? [.. a.EnumerateArray().Select(e => (long)(GameData.Number(e) ?? 0))] : [];
-
-    private static long First(JsonElement row, string field) => Longs(row, field) is [var first, ..] ? first : 0;
-
-    private static long[][] Targets(JsonElement row) =>
-        row.TryGetProperty("_kProgressTarget", out var a) && a.ValueKind == JsonValueKind.Array
-            ? [.. a.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.Array && t.GetArrayLength() > 0).Select(t => t.EnumerateArray().Select(e => (long)(GameData.Number(e) ?? 0)).ToArray())]
-            : [];
 
     // ---- subsystem facades (TaskDomainService) ----
 

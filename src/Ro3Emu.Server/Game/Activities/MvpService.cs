@@ -88,7 +88,7 @@ public sealed partial class MvpService : IShardTicker
     private readonly GameLoop _loop;
     private readonly CombatService _combat;
     private readonly BuffService _buffs;
-    private readonly Random _random = new();
+    private readonly Random _random = Random.Shared; // thread-safe: map loops roll on their own threads (E2)
     private const int LordsMane = 1009015;
 
     /// <summary>(inferred) Chance in percent that an MVP kill drops a Lord's Mane (ServerOptions.LordsManePercent).</summary>
@@ -1054,9 +1054,18 @@ public sealed partial class MvpService : IShardTicker
             p => p.SendGameAsync(SystemBroadcast, ntf));
     }
 
+    /// <summary>The field MVP catalog, loaded once (it places each MVP on its map's loop): a map loop may ask first.</summary>
     private Dictionary<int, State> States()
     {
-        if (_states != null) return _states;
+        if (Volatile.Read(ref _states) is { } ready) return ready;
+        lock (_statesSync)
+            return _states ?? LoadStates();
+    }
+
+    private readonly Lock _statesSync = new();
+
+    private Dictionary<int, State> LoadStates()
+    {
         var states = new Dictionary<int, State>();
         foreach (var row in _data.Table("MVPConfig").Values)
         {
@@ -1081,7 +1090,7 @@ public sealed partial class MvpService : IShardTicker
         // Each field MVP is stepped by the loop of its map (placed here, not counted: a catalog load, not a map access).
         // Line 1 never retires (PublicLineManager.RetireEmptyAsync), so its map is never unplaced and keeps that loop.
         foreach (var st in states.Values) _loops[_loop.Shards?.ShardOf(st.Runtime.WorldScene) ?? LoopShards.World].Field.Add(st);
-        _states = states;
+        Volatile.Write(ref _states, states);
         _log.LogInformation("MVP: {Count} field MVPs", states.Count);
         return states;
     }
