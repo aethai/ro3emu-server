@@ -18,6 +18,7 @@ public sealed partial class MapTests : IAsyncLifetime
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
     private WebApplication _app = null!;
     private string _http = "";
+    private int _mapLoops;
 
     private const long Prontera = 10100, SouthGate = 10111;
 
@@ -32,6 +33,7 @@ public sealed partial class MapTests : IAsyncLifetime
             o.HttpPort = httpPort;
             o.MicroGatePort = microPort;
             o.GameGatePort = gamePort;
+            o.Loops.MapLoops = _mapLoops;
         });
         await _app.StartAsync();
         _http = $"http://127.0.0.1:{httpPort}";

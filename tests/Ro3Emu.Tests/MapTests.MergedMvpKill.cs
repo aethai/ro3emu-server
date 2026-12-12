@@ -42,6 +42,39 @@ public sealed partial class MapTests
         }
     }
 
+    /// <summary>
+    /// Stage E1.5: an MVP's kill settles on its map's loop. Its keys (the line, the settlement, line 1's catalog row) are
+    /// that map's; the cooldown every line raises is a commutative maximum without a world key.
+    /// </summary>
+    [ClientDataFact]
+    public async Task AnMvpKillSettlesOnItsMapsLoop()
+    {
+        await _app.StopAsync(); await _app.DisposeAsync();
+        _mapLoops = 2;
+        await InitializeAsync();
+        var (alice, uid) = await ReadySoloMvpAsync();
+        await using (alice)
+        {
+            var loop = _app.Services.GetRequiredService<GameLoop>();
+            var shards = _app.Services.GetRequiredService<LoopShards>();
+            var session = _app.Services.GetRequiredService<SessionRegistry>().All().Single(s => s.Account == alice.Account && s.Role != null);
+            Assert.NotEqual(LoopShards.World, await loop.InvokeAsync(() => Task.FromResult(shards.ShardOf(session))));
+            await SwingWait.UntilDoneAsync(loop, session, uid);
+            await loop.InvokeAsync(() => { shards.Reset(); return Task.CompletedTask; });
+            await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = 1000001, TargetId = uid });
+            Assert.Equal(0, (await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
+            await Next(alice, MvpService.DeadNotify, MVPDeadNotify.Parser);
+            await WaitMergedBossAsync(uid, m => m.Dead);
+            Assert.Equal(1, MergedMvpSourceCount());
+            var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot(400));
+            Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+            Assert.True(snapshot.GetProperty("touches").GetInt64() > 0);
+            // A key on the wrong scene counts as reserve-map, one without a (placed) scene as reserve-world.
+            Assert.DoesNotContain(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"),
+                o => o.StartsWith("reserve-world", StringComparison.Ordinal) || o.StartsWith("reserve-map", StringComparison.Ordinal));
+        }
+    }
+
     [ClientDataFact]
     public async Task MergedMvpDeathCommitsEventAndOrdinaryRewardOnce()
     {

@@ -47,6 +47,9 @@ public sealed class KillEconomyTests : IAsyncLifetime
         long role = create ? (await bot.CreateRoleAsync("KillTest")).RoleBaseInfo.Id : bot.Roles.Single().Id;
         await bot.EnterWorldAsync(role);
         await bot.Inbox.WaitAsync(e => e.IsGame(ShopService.ShopSync), TimeSpan.FromSeconds(10));
+        // The scene's first visit refreshes its stalls on the world's loop (a market receipt): settled before a test's
+        // opening cut, or the ledger window sees it.
+        await WorldSettle.StallsAsync(_app.Services);
         await OnLoop(() =>
         {
             Service<RewardService>().QualifiesForBonus = null;
