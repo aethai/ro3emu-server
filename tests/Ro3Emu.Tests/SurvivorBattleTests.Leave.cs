@@ -89,6 +89,58 @@ public sealed partial class SurvivorBattleTests
     }
 
     /// <summary>
+    /// The queue's clock is the world's too (stage E1.5): the queue's expiry check and a lapsed ready check reserve their
+    /// players as the queue's requests on the world's loop, not as stray reservations of players on map loops.
+    /// </summary>
+    [ClientDataFact]
+    public async Task TheQueuesClockReservesItsPlayersAsTheQueuesRequests()
+    {
+        await HostAsync(2, 1, mapLoops: 2);
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        await alice.SendGameAsync(TimedBattleService.StartMatch, new StartMatchReq { MatchEntryId = 2 });
+        Assert.Equal(0, (await Next(alice, TimedBattleService.StartMatch, StartMatchResp.Parser)).Result);
+        var shards = Service<LoopShards>();
+        await OnLoop(() => { shards.Reset(); return Task.CompletedTask; });
+        async Task<long> RemoteAsync()
+        {
+            long remote = 0;
+            await OnLoop(() =>
+            {
+                remote = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot()).GetProperty("remote").GetInt64();
+                return Task.CompletedTask;
+            });
+            return remote;
+        }
+
+        // Alice waits alone: the second's expiry check reserves her as the queue's.
+        long before = await RemoteAsync();
+        await Tick(_clock.GetUtcNow().ToUnixTimeSeconds() + 1);
+        await OnLoop(() => Task.CompletedTask);
+        await OnLoop(() => Task.CompletedTask);
+        Assert.True(await RemoteAsync() - before >= 1);
+        // Bob completes the match; nobody confirms and the ready check lapses.
+        await bob.SendGameAsync(TimedBattleService.StartMatch, new StartMatchReq { MatchEntryId = 2 });
+        Assert.Equal(0, (await Next(bob, TimedBattleService.StartMatch, StartMatchResp.Parser)).Result);
+        foreach (var player in new[] { alice, bob })
+            await Next(player, TimedBattleService.ReadyNotify, MatchReadyNotify.Parser);
+        before = await RemoteAsync();
+        await Tick(_clock.GetUtcNow().ToUnixTimeSeconds() + 31);
+        foreach (var player in new[] { alice, bob })
+            Assert.Equal(Id(alice), (await Next(player, DungeonMatchService.FailNotify, FailMatchNtf.Parser)).FailPlayer);
+        Assert.True(await RemoteAsync() - before >= 2); // both participants, as the queue's
+
+        string snapshot = "";
+        await OnLoop(() => { snapshot = System.Text.Json.JsonSerializer.Serialize(shards.Snapshot(top: 1000)); return Task.CompletedTask; });
+        var root = System.Text.Json.JsonDocument.Parse(snapshot).RootElement;
+        Assert.Equal(2, root.GetProperty("mapLoops").GetInt32());
+        var origins = root.GetProperty("byOrigin").EnumerateObject()
+            .Where(o => o.Name.Contains("timed match", StringComparison.Ordinal) || o.Name.Contains("runtime/Tick", StringComparison.Ordinal))
+            .Select(o => $"{o.Name}={o.Value}").ToList();
+        Assert.Empty(origins);
+    }
+
+    /// <summary>
     /// The end of a match runs on the room's map loop like the match's other work (Q167 item 6), and what it does to a
     /// player that already left the room (its battle slot, faction, stats) runs on that player's new loop (stage E1.4).
     /// The settlement's obligation rows are each one role's: reserved and written on that role's loop.

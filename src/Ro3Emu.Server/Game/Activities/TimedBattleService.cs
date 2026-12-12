@@ -1120,31 +1120,51 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
         await work();
     }
 
+    /// <summary>A lapsed ready check, as the queue's request; one that ended (or became a room) meanwhile is left alone,
+    /// so the world never reserves a room's key.</summary>
+    private Task ReadyTimeoutAsync(Match match, Func<Task> work) => _loop.OnWorldRequestAsync(() =>
+        match.Room != null || !match.Players.Any(_preparing.ContainsKey) ? Task.CompletedTask
+            : RunMatchTransitionAsync(match, "timed match ready timeout", work));
+
+    /// <summary>The queue's key and its entrants' roles; re-admitted until the entrants did not change meanwhile.</summary>
+    private async Task<LegacyOwnerScope?> EnterQueueAsync(int entry, string origin)
+    {
+        if (_loop.Owners is not { } owners) return null;
+        ReservationKey[] Keys() => [.. new[] { ReservationKey.Entity("timed_match_queue", entry.ToString(System.Globalization.CultureInfo.InvariantCulture)) }
+            .Concat(_queue.GetValueOrDefault(entry)?.Where(p => p.Role != null)
+                .Select(p => ReservationKey.Role(p.Role!.Id)) ?? []).Distinct()];
+        while (true)
+        {
+            var keys = Keys();
+            var scope = await owners.EnterAsync(origin, keys);
+            if (keys.SequenceEqual(Keys())) return scope;
+            scope.Dispose();
+        }
+    }
+
     public void Tick(GameTime time)
     {
         long now = _time.GetUtcNow().ToUnixTimeSeconds();
         if (now == _lastSecond) return;
         _lastSecond = now;
+        // The queue and the ready checks are the world's (stage E1.5): their clock's work is the queue's request on the
+        // world's loop, as a matchmaking command is, reserving its players from there.
         foreach (var match in _preparing.Values.Distinct().ToArray())
             if (!_schedule.IsOpen(match.Entry == ChickenEntry ? 114 : 126) || match.Players.Any(p => p.Role == null))
-                _loop.PostRuntime(() => RunMatchTransitionAsync(match, "timed match ready timeout",
-                    () => CancelReadyAsync(match, false)));
+                _loop.PostRuntime(() => ReadyTimeoutAsync(match, () => CancelReadyAsync(match, false)));
             else if (now >= match.Open + 30)
-                _loop.PostRuntime(() => RunMatchTransitionAsync(match, "timed match ready timeout",
+                _loop.PostRuntime(() => ReadyTimeoutAsync(match,
                     () => match.Players.FirstOrDefault(p => !match.Ready.Contains(p)) is { } late
                         ? FailReadyAsync(match, late) : CancelReadyAsync(match, false)));
         foreach (int entry in _queue.Keys.ToArray())
-            _loop.PostRuntime(async () =>
+            _loop.PostRuntime(() => _loop.OnWorldRequestAsync(async () =>
             {
-                var keys = new[] { ReservationKey.Entity("timed_match_queue", entry.ToString(System.Globalization.CultureInfo.InvariantCulture)) }
-                    .Concat(_queue.GetValueOrDefault(entry)?.Where(p => p.Role != null)
-                        .Select(p => ReservationKey.Role(p.Role!.Id)) ?? []).Distinct().ToArray();
-                using var scope = _loop.Owners is { } owners ? await owners.EnterAsync("timed match queue expiry", keys) : null;
+                using var scope = await EnterQueueAsync(entry, "timed match queue expiry");
                 if (!_queue.ContainsKey(entry)) return;
                 var stale = await UnadmittedAsync(entry);
                 if (await DropQueuedAsync(entry, stale.Contains, manual: false))
                     await SendQueueCountAsync(entry);
-            });
+            }));
         // A match's work runs on its room's map loop (stage E1.3, Q167), where its key (MatchReservation) is counted.
         foreach (var match in _matches.Values.Distinct().ToArray())
             if (!match.Settled && match.Chicken != null && now < match.Deadline)
