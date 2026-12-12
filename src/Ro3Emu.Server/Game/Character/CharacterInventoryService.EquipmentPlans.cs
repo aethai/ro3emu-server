@@ -162,7 +162,7 @@ public sealed partial class CharacterInventoryService
         if (result == 0)
         {
             await EquipmentAppearanceChangedAsync(session);
-            foreach (var handler in StateChanged.Handlers) handler(session);
+            character.PublishStateChanged(session);
         }
     }
 

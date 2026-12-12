@@ -142,7 +142,7 @@ public sealed partial class PetService
             await _character.RefreshStatsAsync(s);
             await _follower.RefreshAsync(s);
             // A committed lineup change: quest targets read it (growth-manual 103034 CheckSetUpPetCount).
-            if (!items) foreach (var handler in _character.StateChanged.Handlers) handler(s);
+            if (!items) _character.PublishStateChanged(s);
         }
     }
 

@@ -232,11 +232,11 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
             && ReferenceEquals(lifeUse.Session, session))
         {
             lifeUse.PendingStateChanged = null;
-            foreach (var handler in pending) handler(session);
+            this.PublishStateChanged(session, pending);
         }
         await SyncItemsAsync(session);
         if (stats) await SendStatsAsync(session);
-        foreach (var handler in StateChanged.Handlers) handler(session);
+        this.PublishStateChanged(session);
     }
 
     internal ItemBaseInfo ItemInfoOf(InvItem item) => _inventory.ItemInfo(item);

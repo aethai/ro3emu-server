@@ -31,7 +31,7 @@ public sealed partial class CharacterInventoryService
                 costs: previous > next ? [(entry, previous - next)] : [],
                 goods: next > previous ? [(entry, checked((int)(next - previous)))] : []);
             await SyncItemsAsync(session);
-            if (next != previous) foreach (var handler in StateChanged.Handlers) handler(session);
+            if (next != previous) character.PublishStateChanged(session);
             return previous > next
                 ? $"Removed {(previous - next).ToString("N0", CultureInfo.InvariantCulture)} {data.ItemName(entry)}; {next.ToString("N0", CultureInfo.InvariantCulture)} left."
                 : $"{data.ItemName(entry)}: {next}";
@@ -52,7 +52,7 @@ public sealed partial class CharacterInventoryService
         await CommitCharacterAsync(session, "gm-remove", nextItems: staged,
             costs: consumed > 0 ? [(entry, consumed)] : []);
         await SyncItemsAsync(session);
-        if (stacks > 0) foreach (var handler in StateChanged.Handlers) handler(session);
+        if (stacks > 0) character.PublishStateChanged(session);
         return consumed > 0 ? $"Removed {consumed.ToString("N0", CultureInfo.InvariantCulture)} {data.ItemName(entry)}." : $"No {data.ItemName(entry)} to remove.";
     }
 
@@ -503,10 +503,10 @@ public sealed partial class CharacterInventoryService
         // LifeJob publishes its committed life/restriction state after Exchange returns. Its ItemsChangedAsync
         // runs this first notification once those fields agree with the already committed bag and cooldown.
         if (s.LifeUse != null) s.LifeUse.PendingStateChanged = [.. StateChanged.Handlers];
-        else if (!QuietKillReward(s, out var only)) foreach (var handler in StateChanged.Handlers) handler(session);
+        else if (!QuietKillReward(s, out var only)) character.PublishStateChanged(session);
         else
         {
-            foreach (var handler in StateChanged.Handlers) if (only?.Contains(handler) == true) handler(session);
+            character.PublishStateChanged(session, character.StateChangedOnly(only));
             if (s.LiveProgress.ParagonLevel != s.BeforeProgress.ParagonLevel || s.LiveProgress.ParagonExp != s.BeforeProgress.ParagonExp)
                 foreach (var handler in character.AstralChanged.Handlers) handler(session);
         }

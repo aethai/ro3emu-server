@@ -24,7 +24,7 @@ public sealed partial class CharacterInventoryService
         await CommitCharacterAsync(session, "gm-clear", nextItems: next,
             costs: [.. removed.Select(i => (i.Entry, (long)i.Stack))]);
         await SyncItemsAsync(session);
-        if (removed.Count > 0) foreach (var handler in StateChanged.Handlers) handler(session);
+        if (removed.Count > 0) character.PublishStateChanged(session);
         return $"Removed {removed.Count} item(s).";
     }
 
@@ -173,7 +173,7 @@ public sealed partial class CharacterInventoryService
         }
         var move = specialized == null ? await ApplyUseEffectsAsync(session, row.Value, count, req) : TakeItemActionFollowUp(session);
         foreach (var handler in ItemUsed.Handlers) handler(session, entry, count);
-        foreach (var handler in StateChanged.Handlers) handler(session);
+        character.PublishStateChanged(session);
         return (0, move);
     }
 

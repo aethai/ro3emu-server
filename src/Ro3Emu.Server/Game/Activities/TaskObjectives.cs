@@ -173,8 +173,9 @@ public sealed partial class TaskService
     /// Hooks fire on any loop (a guild war settles on the world's): the mark is set on the role's own loop.</summary>
     internal void QueueRefresh(GameSession session)
     {
-        // A refresh already queued reads everything this one would.
-        if (session.Tasks == null || RefreshPosted.IsSet(session) || session.Role is not { } role) return;
+        if (session.Tasks == null || session.Role is not { } role) return;
+        // The posted mark is the session's slot: read on its loop (stage E1.5), where a queued refresh already reads
+        // everything this one would.
         if (_loop.OffOwnerLoop(session))
         {
             // By id: a career change in between replaces the Role record of the same character.

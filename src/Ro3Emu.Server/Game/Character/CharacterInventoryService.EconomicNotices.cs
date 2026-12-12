@@ -18,7 +18,7 @@ public sealed partial class CharacterInventoryService
             roles.SaveEquipPlans(session.Role!.Id, session.Profile.EquipmentPlans.ToByteArray());
             notices.Add(CaptureEconomicSync(session, EquipSync, BuildEquip(session)));
         }
-        if (publishStateChanged) foreach (var handler in StateChanged.Handlers) handler(session);
+        if (publishStateChanged) character.PublishStateChanged(session);
         return () => Task.WhenAll(notices.Select(notice => notice()));
     }
 

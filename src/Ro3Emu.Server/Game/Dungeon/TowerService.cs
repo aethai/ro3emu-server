@@ -642,7 +642,7 @@ public sealed partial class TowerService
         {
             await SyncAsync(s);
             // A new cleared floor: quest targets read it (growth-manual 101014 CheckClimbTowerLayer).
-            foreach (var handler in _character.StateChanged.Handlers) handler(s);
+            _character.PublishStateChanged(s);
         }
         _log.LogInformation("{Name} tower floor {Floor}: {Won}, {Duration}s", s.Role!.Name, floor, won, duration);
         if (result == 0)

@@ -182,7 +182,7 @@ public sealed partial class CharacterService
             await handler(session);
             if (stillOwner?.Invoke() == false) return;
         }
-        foreach (var handler in StateChanged.Handlers) handler(session);
+        this.PublishStateChanged(session);
     }
 
     public async Task<string> AddStatPointsAsync(GameSession session, int points)
@@ -192,7 +192,7 @@ public sealed partial class CharacterService
         p.BonusPoints = Math.Max(-StartingStatPoints, p.BonusPoints + points);
         await CommitCharacterAsync(session, "gm-stat-points", progress: p);
         await SendStatPlanAsync(session);
-        foreach (var handler in StateChanged.Handlers) handler(session);
+        this.PublishStateChanged(session);
         return $"{TotalPoints(p) - UsedPoints(p)} free stat points.";
     }
 
@@ -233,7 +233,7 @@ public sealed partial class CharacterService
         await SendStatPlanAsync(session);
         if (req.PlanIndex == plans.CurPlanIndex) await SendStatsAsync(session, showChange: true);
         foreach (var handler in ProgressHandlers.Handlers) await handler(session);
-        foreach (var handler in StateChanged.Handlers) handler(session);
+        this.PublishStateChanged(session);
     }
 
     /// <summary>31501: reset the addressed plan; if selected, also refresh the role's effective stats.</summary>
@@ -258,7 +258,7 @@ public sealed partial class CharacterService
         await SendStatPlanAsync(session);
         if (index == plans.CurPlanIndex) await SendStatsAsync(session, showChange: true);
         foreach (var handler in ProgressHandlers.Handlers) await handler(session);
-        foreach (var handler in StateChanged.Handlers) handler(session);
+        this.PublishStateChanged(session);
     }
 
     /// <summary>
