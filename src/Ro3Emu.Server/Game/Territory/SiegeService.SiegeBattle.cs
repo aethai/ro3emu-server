@@ -474,7 +474,7 @@ public sealed partial class SiegeService
             try { await _mail.NotifyRecipientAsync(p.Id); }
             catch (Exception e) { _log.LogWarning(e, "Siege mail notification deferred for role {Role}", p.Id); }
         var activeRoom = _siegeBattles.GetValueOrDefault(key);
-        await RoleFanout.EachAsync(_sessions.All().Where(s => s.Role != null && run.Players.ContainsKey(s.Role.Id)), async s =>
+        await RoleFanout.EachOnSessionAsync(_sessions.All().Where(s => s.Role != null && run.Players.ContainsKey(s.Role.Id)), async s =>
         {
             s.Instances.TerritoryWars = LoadRole(s.Role!.Id);
             // 44404 drives the client's current dungeon settlement UI. A historical participant

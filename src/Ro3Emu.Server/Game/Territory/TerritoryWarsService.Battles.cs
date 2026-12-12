@@ -714,7 +714,7 @@ public sealed partial class TerritoryWarsService
     }
     internal Task SyncSiegeAsync(GameSession s, RoleState? committedRole = null)
     {
-        var r = s.Instances.TerritoryWars = committedRole ?? LoadRole(s.Role!.Id);
+        var (r, role) = (committedRole ?? LoadRole(s.Role!.Id), s.Role); // the session's part below runs on its loop (E1.5)
         var info = new DBRoleSiegeData
         {
             HonorPoints = r.Honor, ValorPoints = r.Valor, HistoryHonor = new(),
@@ -730,7 +730,7 @@ public sealed partial class TerritoryWarsService
             }
         };
         if (Own(s) is { } guild) info.GuildValorPoints[guild.Id] = r.Valor;
-        return CharacterService.SyncAsync(s, 5020, info);
+        return _loop.OnSessionAsync(s, () => { if (!ReferenceEquals(s.Role, role)) return Task.CompletedTask; s.Instances.TerritoryWars = r; return CharacterService.SyncAsync(s, 5020, info); });
     }
     private async Task FatigueAsync(GameSession s, Battle b)
     {

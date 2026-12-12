@@ -192,6 +192,46 @@ public sealed partial class SiegeTests : IAsyncLifetime
         Assert.NotNull(Session(gm).Instances.SiegeBattle?.Crystal);
     }
 
+    /// <summary>
+    /// The siege's settlement is the world's pass (stage E1.5); what it shows each player (the result, the role's
+    /// siege data) reaches the player on the player's loop.
+    /// </summary>
+    [ClientDataFact]
+    public async Task TheSiegeSettlementReachesItsPlayersOnTheirLoops()
+    {
+        _mapLoops = 2;
+        await _app.StopAsync(); await _app.DisposeAsync(); await StartAsync();
+        var shards = Service<LoopShards>();
+        await using var gm = await Bot("SiegeGm");
+        await using var defense = await Bot("SiegeEndDef");
+        long ga = await Guild(gm, "SgEndA"), gd = await Guild(defense, "SgEndD");
+        await gm.JoinChatAsync("4_1");
+        _clock.Set(_siege.Start + 25);
+        await gm.SendChatAsync("4_1", 2, $"!siege seed 1001 {ga} {gd}", channelIndex: 4);
+        await Next(gm, GmCommands.BroadcastNotify, BroadCastNotify.Parser);
+        await Enter(gm, 1); await Enter(defense, 2);
+        await OnLoop(() =>
+        {
+            Assert.NotEqual(LoopShards.World, shards.ShardOf(Session(gm)));
+            shards.Reset();
+            return Task.CompletedTask;
+        });
+
+        // The hour ends with the crystal standing: the defender holds, and the world's pass settles the siege.
+        var run = Session(gm).Instances.SiegeBattle!;
+        _clock.Set(_siege.End);
+        await OnLoop(Service<TerritoryWarsService>().ReconcileAsync);
+        Assert.True(run.State.Settled);
+        Assert.Equal(gd, run.State.Winner);
+        await Next(gm, TerritoryWarsService.SiegeResultNotify, SiegeDungeonResultNtf.Parser);
+        await Next(defense, 5020, DBRoleSiegeDataIncrement.Parser);
+
+        var origins = JsonSerializer.SerializeToElement(shards.Snapshot(400)).GetProperty("byOrigin").EnumerateObject()
+            .Select(o => $"{o.Name}={o.Value}").ToList();
+        Assert.DoesNotContain(origins, o => o.StartsWith("sync W->M", StringComparison.Ordinal)); // the role's siege data (5020)
+        Assert.DoesNotContain(origins, o => o.StartsWith("send W->M", StringComparison.Ordinal));
+    }
+
     [ClientDataFact]
     public async Task GmOverrideIsAuthorizedIdempotentAndCloseDeniesEntry()
     {
