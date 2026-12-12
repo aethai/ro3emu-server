@@ -18,6 +18,7 @@ public sealed class GuildActivityTests : IAsyncLifetime
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), "ro3emu-guildact-" + Guid.NewGuid().ToString("N"));
     private readonly Clock _clock = new();
+    private int _mapLoops;
     private WebApplication _app = null!;
     private string _http = "";
 
@@ -40,6 +41,7 @@ public sealed class GuildActivityTests : IAsyncLifetime
         {
             o.DataDir = _dataDir; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
             o.HttpPort = web; o.MicroGatePort = micro; o.GameGatePort = gate;
+            o.Loops.MapLoops = _mapLoops;
         }, _clock);
         await _app.StartAsync();
         _http = $"http://127.0.0.1:{web}";
@@ -98,6 +100,37 @@ public sealed class GuildActivityTests : IAsyncLifetime
     {
         await bot.SendGameAsync(GuildService.TakeActivityBonus, new TakeActivityBonusReq());
         return await Next(bot, GuildService.TakeActivityBonus, TakeActivityBonusRes.Parser);
+    }
+
+    /// <summary>
+    /// A guild command runs on the world's loop holding the guild and its member (stage E1.5); the award it pays its
+    /// actor (a weekly chest) is the actor's bag and presentation, on the actor's loop.
+    /// </summary>
+    [ClientDataFact]
+    public async Task AGuildChestPaysTheMemberOnItsOwnLoop()
+    {
+        await _app.StopAsync(); await _app.DisposeAsync();
+        _mapLoops = 2;
+        await InitializeAsync();
+        await using var alice = await InWorld("Alice");
+        await Gm(alice, "!lvl 35");
+        long guildId = await CreateGuild(alice, "Astra");
+        var s = Session(alice);
+        var shards = Service<LoopShards>();
+        Assert.NotEqual(LoopShards.World, await Read(() => shards.ShardOf(s)));
+        await Read(() => { shards.Reset(); return 0; });
+        await Gm(alice, "!item 106 12000");
+        await Until(async () => await Read(() => Service<GuildStore>().Get(guildId)!.CurActivity) == 12000, "the deposit into the guild");
+
+        long items = await Read(() => s.Items.Sum(i => (long)i.Stack));
+        Assert.Equal(0, await Chest(alice, 9001));
+        Assert.True(await Read(() => s.Items.Sum(i => (long)i.Stack)) > items, "the chest's Elunium arrived");
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot(400));
+        Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+        // The deposit and the chest go to the member's loop under the guild's held keys: E2 carries them (heldHops).
+        Assert.True(snapshot.GetProperty("heldHops").GetInt64() > 0);
+        Assert.DoesNotContain(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"),
+            o => o.Contains("guild/", StringComparison.Ordinal));
     }
 
     [ClientDataFact]
