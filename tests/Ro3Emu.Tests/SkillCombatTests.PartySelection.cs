@@ -9,7 +9,7 @@ namespace Ro3Emu.Tests;
 public sealed partial class SkillCombatTests
 {
     /// <summary>Does a cast's self buff land on a player standing next to the caster, in or out of the caster's party?</summary>
-    private async Task<bool> BobGetsAsync(int job, int group, int skill, int buff, bool sameParty)
+    private async Task<bool> BobGetsAsync(int job, int group, int skill, int buff, bool sameParty, bool lands)
     {
         await using var alice = await InWorld("Alice"); await using var bob = await InWorld("Bob");
         await Gm("alice", "!lvl 99"); await Gm("alice", "!job " + job); await Teach("alice", group);
@@ -23,7 +23,10 @@ public sealed partial class SkillCombatTests
         var deadline = DateTime.UtcNow + Wait;
         while (!a.Buffs.Any(x => x.ConfigId == buff) && DateTime.UtcNow < deadline) await Task.Delay(50);
         Assert.Contains(a.Buffs, x => x.ConfigId == buff);
-        await Task.Delay(200);
+        // Bob's share lands on a later hit frame than Alice's own (185-310 ms here): awaited when it should land, a
+        // short look when it should not.
+        var settled = DateTime.UtcNow + (lands ? Wait : TimeSpan.FromMilliseconds(400));
+        while (!b.Buffs.Any(x => x.ConfigId == buff) && DateTime.UtcNow < settled) await Task.Delay(50);
         return b.Buffs.Any(x => x.ConfigId == buff);
     }
 
@@ -31,21 +34,21 @@ public sealed partial class SkillCombatTests
     public async Task APartyTextSkipsAStranger()
     {
         int buff = (int)SkillConfig.Get(_app.Services.GetRequiredService<GameData>(), 1430401)!.Value.Buff1[0][0];
-        Assert.False(await BobGetsAsync(1430, 14304, 1430401, buff, sameParty: false));
+        Assert.False(await BobGetsAsync(1430, 14304, 1430401, buff, sameParty: false, lands: false));
     }
 
     [ClientDataFact]
     public async Task APartyTextReachesAMember()
     {
         int buff = (int)SkillConfig.Get(_app.Services.GetRequiredService<GameData>(), 1430401)!.Value.Buff1[0][0];
-        Assert.True(await BobGetsAsync(1430, 14304, 1430401, buff, sameParty: true));
+        Assert.True(await BobGetsAsync(1430, 14304, 1430401, buff, sameParty: true, lands: true));
     }
 
     [ClientDataFact] // Magnificat: "for you and up to ${2} allies", under a self-only selector
     public async Task MagnificatReachesAnAlly()
     {
         int buff = (int)SkillConfig.Get(_app.Services.GetRequiredService<GameData>(), 1410501)!.Value.Buff1[0][0];
-        Assert.True(await BobGetsAsync(1410, 14105, 1410501, buff, sameParty: false));
+        Assert.True(await BobGetsAsync(1410, 14105, 1410501, buff, sameParty: false, lands: true));
     }
 
     /// <summary>The SkillHit a buff cast by Alice sends while Bob stands next to her, in her party or not.</summary>
