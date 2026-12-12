@@ -25,7 +25,7 @@ internal sealed class OwnerNotices : IDisposable
             || lease?.Cancelled == true ? Task.CompletedTask : send();
         // A notice is published on its session's loop (E-design §3 phase 3): an operation of another loop, the
         // world's included, never sends to a session it does not own.
-        _notices.Add(() => session.Shards is { } shards ? shards.RunAsync(shards.ShardOf(session), Deliver) : Deliver());
+        _notices.Add(() => session.Shards is { } shards ? shards.RunOnSessionAsync(session, Deliver) : Deliver());
     }
     public void Dispose()
     {

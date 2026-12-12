@@ -659,10 +659,44 @@ public sealed class LoopShardsTests
         Assert.Equal(0, Snapshot(shards).GetProperty("violations").GetInt64());
     }
 
+    /// <summary>
+    /// Stage E2.2: work queued for a session's loop that lands after the session moved to another loop (here its handover
+    /// pinned it elsewhere while the hop was on its way) is forwarded to that loop instead of running on the one it left.
+    /// </summary>
     [Fact]
-    public async Task ARoleHandedOverWhileItsFirstSceneIsPreparedStaysTheWorlds()
+    public async Task WorkForASessionThatMovedWhileItsHopWasQueuedFollowsItToItsNewLoop()
     {
-        await using var server = await TestServer.StartSyntheticAsync(o => o.Loops.MapLoops = 2, TestServer.CreateFakeClock());
+        await using var server = await TestServer.StartSyntheticAsync(o => { o.Loops.MapLoops = 2; o.Loops.YieldHops = true; },
+            TestServer.CreateFakeClock());
+        await using var alice = await server.InWorldAsync("Alice");
+        var a = server.Session(alice);
+        var shards = server.Service<LoopShards>();
+        var loop = server.Service<GameLoop>();
+        int map = await server.OnLoopAsync(() => Task.FromResult(shards.ShardOf(a)));
+        Assert.NotEqual(LoopShards.World, map);
+        int other = map == 1 ? 2 : 1;
+        int ranOn = -1;
+        await server.OnLoopAsync(async () =>
+        {
+            Assert.Equal(LoopShards.World, shards.Current);
+            var hop = loop.OnSessionAsync(a, () => { ranOn = shards.Current; return Task.CompletedTask; });
+            Assert.Equal(-1, ranOn); // queued, not run
+            a.HandoverShard = other;
+            try { await hop; }
+            finally { a.HandoverShard = null; }
+        });
+        Assert.Equal(other, ranOn);
+    }
+
+    /// <remarks>With hops yielding (stage E2.0) the handover's cleanup starts later on the world's loop: the pin must
+    /// hold until it ends, not be dropped as if the loop had refused the cleanup.</remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARoleHandedOverWhileItsFirstSceneIsPreparedStaysTheWorlds(bool yieldHops)
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o => { o.Loops.MapLoops = 2; o.Loops.YieldHops = yieldHops; },
+            TestServer.CreateFakeClock());
         var shards = server.Service<LoopShards>();
         var handover = server.Service<Ro3Emu.Server.Game.Ownership.RoleHandover>();
         var sessions = server.Service<SessionRegistry>();

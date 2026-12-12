@@ -46,12 +46,16 @@ public sealed class LoopShards
     {
         _loop = loop;
         MapLoops = Math.Clamp(options.Value.Loops.MapLoops, 0, 64);
+        YieldHops = Enabled && options.Value.Loops.YieldHops;
         _mapsPerShard = new int[MapLoops + 1];
         if (Enabled) loop.Shards = this;
     }
 
     public int MapLoops { get; }
     public bool Enabled => MapLoops > 0;
+
+    /// <summary>Hops yield to the loop's queue (<see cref="LoopOptions.YieldHops"/>).</summary>
+    public bool YieldHops { get; }
 
     /// <summary>The shard the running work belongs to.</summary>
     public int Current => _current.Value ?? World;
@@ -102,15 +106,45 @@ public sealed class LoopShards
     /// <summary>Runs <paramref name="work"/> (and everything it awaits) on <paramref name="shard"/>.</summary>
     public async Task RunAsync(int shard, Func<Task> work)
     {
+        bool hop = YieldHops && shard != Current && _loop.IsOnLoop;
+        if (hop) await Task.Yield(); // the hop is a message: other work runs before it lands
         _current.Value = shard;
         await work();
+        if (hop) await Task.Yield(); // and so is the reply
     }
 
     /// <summary>Runs <paramref name="work"/> (and everything it awaits) on <paramref name="shard"/>.</summary>
     public async Task<T> RunAsync<T>(int shard, Func<Task<T>> work)
     {
+        bool hop = YieldHops && shard != Current && _loop.IsOnLoop;
+        if (hop) await Task.Yield();
         _current.Value = shard;
-        return await work();
+        var result = await work();
+        if (hop) await Task.Yield();
+        return result;
+    }
+
+    /// <summary>Hops a session's work may be forwarded before it runs where it landed (a session that keeps moving).</summary>
+    internal const int MaxForwards = 3;
+
+    /// <summary>
+    /// Runs <paramref name="work"/> on the loop that owns <paramref name="session"/> when it arrives there (stage E2.2): a
+    /// session that moved to another loop while the hop was queued has the work forwarded after it rather than run on the
+    /// loop it left. After <see cref="MaxForwards"/> forwards it runs where it is (and counts as touching another loop).
+    /// </summary>
+    public Task RunOnSessionAsync(GameSession session, Func<Task> work, int forwards = 0)
+    {
+        int target = ShardOf(session);
+        return RunAsync(target, () => forwards < MaxForwards && ShardOf(session) != target
+            ? RunOnSessionAsync(session, work, forwards + 1) : work());
+    }
+
+    /// <summary><see cref="RunOnSessionAsync(GameSession, Func{Task}, int)"/> with a result.</summary>
+    public Task<T> RunOnSessionAsync<T>(GameSession session, Func<Task<T>> work, int forwards = 0)
+    {
+        int target = ShardOf(session);
+        return RunAsync(target, () => forwards < MaxForwards && ShardOf(session) != target
+            ? RunOnSessionAsync(session, work, forwards + 1) : work());
     }
 
     /// <summary>Synchronous work (a map's tick) on <paramref name="shard"/> until the scope is disposed.</summary>

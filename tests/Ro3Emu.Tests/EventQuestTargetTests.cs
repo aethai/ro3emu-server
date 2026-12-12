@@ -184,14 +184,18 @@ public sealed class EventQuestTargetTests : IAsyncLifetime
         var s = Session(bot);
         var tasks = Service<TaskService>();
         tasks.GuildWarPoints = _ => 12000;
-        await OnLoop(() =>
+        // The activity login and its calendar refresh may still run after the world entry (their loads hop) and replace
+        // the calendar: the progress is written under the role's key, as the game writes it, once the login is done.
+        await Until(() => s.Activities.ActivitiesReady, "the activity login");
+        await OnLoop(async () =>
         {
+            using var owner = await Service<GameLoop>().Owners!.EnterAsync("test/world exploration",
+                Ro3Emu.Server.Game.Ownership.ReservationKey.Role(s.Role!.Id));
             s.Activities.NewActivities ??= new DBNewActivityInfo();
             var world = new DBWorldExploration();
             foreach (var (phase, rate) in new[] { (101L, 10000), (102L, 5050), (103L, 0) })
                 world.PhaseInfos[phase] = new DBWorldExplorationPhase { PhaseCfgId = phase, TotalRate = rate };
             s.Activities.NewActivities.ActivityInfo[111] = new PlayerActivityInfo { ActivityParam = new PlayerActivityParam { WorldExploration = world } };
-            return Task.CompletedTask;
         });
         await QuestProbe.GmAsync(_http, "eventseason", "!quest accept 120006");
         await QuestProbe.GmAsync(_http, "eventseason", "!quest accept 120008");
