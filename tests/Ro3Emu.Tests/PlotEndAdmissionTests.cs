@@ -5,8 +5,8 @@ using Ro3Emu.Server.Game;
 namespace Ro3Emu.Tests;
 
 /// <summary>
-/// 84011 and 84012 outside a scripted scene step hold only the sender's role. Inside a step they take the realm
-/// (DungeonTests.Scripted, LouiesGamePlaysItsStoriesAndOnlyKatiesBellWins, on client data).
+/// 84011 and 84012 hold only the sender's role, also inside a scripted scene step (DungeonTests.Scripted,
+/// LouiesGamePlaysItsStoriesAndOnlyKatiesBellWins, on client data).
 /// </summary>
 public sealed class PlotEndAdmissionTests
 {

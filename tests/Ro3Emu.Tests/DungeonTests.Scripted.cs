@@ -474,6 +474,55 @@ public sealed partial class DungeonTests
         Assert.Equal(0, LeaveDungeonRsp.Parser.ParseFrom(leave.Body).Result);
     }
 
+    /// <summary>
+    /// A dungeon is its room's map loop's (stage E1.5): a story's end that finishes the room's step, a death and its
+    /// revive take the sender's role there, never the realm from the map loop.
+    /// </summary>
+    [ClientDataFact]
+    public async Task AStoryAndAReviveInADungeonStayOnTheRoomsLoop()
+    {
+        await _app.StopAsync(); await _app.DisposeAsync();
+        _mapLoops = 2;
+        await InitializeAsync();
+        const long scene = 3120402;
+        // The room revives at once on a click (as 33 ordinary scenes export it), so the 31013 revives.
+        ChangeRow("DungeonConfig", scene.ToString(System.Globalization.CultureInfo.InvariantCulture), row =>
+        {
+            row["_iReviveTrigger"] = 0;
+            row["_kTriggerParm"] = System.Text.Json.Nodes.JsonNode.Parse("[[0]]");
+        });
+        await using var alice = await InWorld("Alice");
+        await Gm(alice, "!quest accept 10106270");
+        Assert.Equal(0, await Enter(alice, new EnterDungeonReq { SceneEntry = scene }));
+        await Load(alice, scene);
+        await Stage(alice, 1, quest: 1);
+        await Story(alice, 140010);
+        await ActorsIn(alice, 0);
+        var shards = Service<LoopShards>();
+        await OnLoop(() =>
+        {
+            Assert.NotEqual(LoopShards.World, shards.ShardOf(Session(alice)));
+            shards.Reset();
+            return Task.CompletedTask;
+        });
+        await PlotEnd(alice, 140010);
+        await Stage(alice, 2, quest: 1);
+        await OnLoop(async () =>
+        {
+            var dead = Session(alice);
+            dead.Dead = true;
+            await Service<CombatService>().PlayerDied.InvokeAsync(dead);
+        });
+        await Next(alice, DungeonService.ReviveInfo, SyncClientPlayerReviveInfoNtf.Parser, info => info.BDead);
+        await alice.SendGameAsync(CombatService.Relive, new EntityReliveReq());
+        Assert.Equal(0, (await Next(alice, CombatService.Relive, EntityReliveAck.Parser)).Result);
+        Assert.False(Session(alice).Dead);
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot(400));
+        Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+        Assert.DoesNotContain(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"),
+            o => o.Contains("dispatcher/", StringComparison.Ordinal));
+    }
+
     [ClientDataFact]
     public async Task LouiesGamePlaysItsStoriesAndOnlyKatiesBellWins()
     {
@@ -489,10 +538,10 @@ public sealed partial class DungeonTests
         await PlotEnd(alice, 140010);
 
         await Stage(alice, 2, quest: 1);
-        // A step waiting for its story finishes for the whole room: 84011 then runs under the realm (PlotEndAdmissionTests).
+        // A step waiting for its story finishes for the whole room, still under the sender's role (stage E1.5).
         var loop = Service<GameLoop>();
         var owners = System.Text.Json.JsonSerializer.SerializeToNode(await loop.InvokeAsync(() => Task.FromResult(loop.Owners!.Snapshot())))!;
-        Assert.True(owners["realmByOrigin"]!.AsObject().ContainsKey("dispatcher/84011"));
+        Assert.False(owners["realmByOrigin"]!.AsObject().ContainsKey("dispatcher/84011"));
         var actors = await ActorsIn(alice, 6);
         Assert.Equal(3, actors.Count(a => a.NpcId == 400137)); // the bells
         var katie = actors.Single(a => a.NpcId == 400134);

@@ -28,30 +28,18 @@ public sealed class WorldMessages(
     private const string ReliveOrigin = "dispatcher/31013";
 
     /// <summary>
-    /// 31013. A revive on an ordinary map changes only this role (HP/SP, its totem passives, a move in its own map), so
-    /// it takes the role's admission instead of the realm (#484). Every special branch needs an instance, a territory
-    /// battle or a dungeon attempt; those keep the realm. The test runs again under the role admission, because a
-    /// queued request can enter an instance meanwhile, and a role admission cannot grow into the realm.
+    /// 31013. A revive changes this role (HP/SP, its totem passives, a move in its own map) and, in a dungeon, its
+    /// attempt's revive count, which item and skill revives change under the role too (#484). The special branches
+    /// only read their room's or battle's death record, whose writers hold this role's key or the realm on the world's
+    /// loop, so the revive takes the role's admission on its map loop (stage E1.5). (E2: the territory battle's
+    /// DeadUntil is the world's state read here.)
     /// </summary>
     private async Task ReliveAsync(GameSession session, EntityReliveReq req)
     {
         if (session.Owners is not { } owners) { await ReliveCoreAsync(session, req); return; }
         if (session.Role is not { } role) return;
-        bool revived = false;
-        if (FieldRevive(session))
-            await owners.RunSessionAsync(ReliveOrigin, [Ownership.ReservationKey.Role(role.Id)], session, async () =>
-            {
-                if (!FieldRevive(session)) return;
-                revived = true;
-                await combat.ReviveAsync(session, req);
-            });
-        if (!revived) await owners.RunSessionAsync(ReliveOrigin, [Ownership.ReservationKey.Realm], session, () => ReliveCoreAsync(session, req));
+        await owners.RunSessionAsync(ReliveOrigin, [Ownership.ReservationKey.Role(role.Id)], session, () => ReliveCoreAsync(session, req));
     }
-
-    /// <summary>None of the special revive branches applies: timed battles, league and casual matches all require
-    /// the room's instance id (non-zero), the territory war its battle, a dungeon its attempt.</summary>
-    private static bool FieldRevive(GameSession session) =>
-        session.InstanceId == 0 && session.Instances.TerritoryBattle == null && session.DungeonAttempt == null;
 
     private async Task ReliveCoreAsync(GameSession session, EntityReliveReq req)
     {

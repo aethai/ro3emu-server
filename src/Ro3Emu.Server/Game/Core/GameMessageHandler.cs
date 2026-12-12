@@ -51,7 +51,7 @@ public sealed partial class GameMessageHandler(MsgCatalog catalog, IEnumerable<M
     /// A route admitted under Realm runs on the world's loop: only that loop may hold Realm after the split (E-design
     /// §3, stage E1.5, Q167). Every other route stays on its session's loop.
     /// </summary>
-    private static Task OnRealmsLoop(GameSession session, ReservationKey[] keys, Func<Task> work) =>
+    internal static Task OnRealmsLoop(GameSession session, ReservationKey[] keys, Func<Task> work) =>
         session.Shards is { } shards && shards.Current != LoopShards.World && keys.Any(k => k.Kind == ReservationKind.Realm)
             ? shards.RunAsync(LoopShards.World, work)
             : work();
