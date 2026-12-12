@@ -89,7 +89,15 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
 
     private SemaphoreSlim Gate(long guildId) => _gates.GetOrAdd(guildId, _ => new SemaphoreSlim(1, 1));
 
-    private ReservationKey[] Keys(long guildId, params long[] additionalRoles)
+    private ReservationKey[] Keys(long guildId, params long[] additionalRoles) => Keys(guildId, true, additionalRoles);
+
+    /// <summary>
+    /// The gate's keys. Without <paramref name="recipients"/> only the guild rows and the named roles: a login that
+    /// credits no treasury (<see cref="CreditsGuild"/>) writes no other member, and a guild member's login reserving
+    /// every member's role reached into their map loops (stage E1.5). A credit admitted without them defers the
+    /// projections of the members it does not hold (GuildService.RefreshCaravanResourcesAsync).
+    /// </summary>
+    private ReservationKey[] Keys(long guildId, bool recipients, params long[] additionalRoles)
     {
         // Historical/unbooked pending awards can credit their original guild after a
         // membership switch. Reserve each such treasury and its projection recipients
@@ -99,7 +107,7 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
             .Concat(orders.SelectMany(order => order.PendingAwards
                 .Where(p => !p.GuildBooked && p.GuildId > 0).Select(p => p.GuildId)))
             .Append(guildId).Distinct().ToArray();
-        var ids = guildIds.SelectMany(id => _guilds.Get(id)?.Members.Keys ?? Enumerable.Empty<long>())
+        var ids = (recipients ? guildIds.SelectMany(id => _guilds.Get(id)?.Members.Keys ?? Enumerable.Empty<long>()) : [])
             .Concat(additionalRoles).Where(id => id > 0).Distinct().ToArray();
         return [.. guildIds.SelectMany(id =>
             {
@@ -115,9 +123,19 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
     /// the caravan rows), reserved up front by the role select.</summary>
     internal ReservationKey[] LoginKeys(long roleId)
     {
-        long gateId = _guilds.ForRole(roleId)?.Id ?? Read(roleId)?.GuildId ?? 0;
-        return gateId == 0 ? [] : Keys(gateId, roleId);
+        var order = Read(roleId);
+        long gateId = _guilds.ForRole(roleId)?.Id ?? order?.GuildId ?? 0;
+        return gateId == 0 ? [] : Keys(gateId, CreditsGuild(order), roleId);
     }
+
+    /// <summary>Whether a login's caravan step credits a guild treasury (an unbooked pending award, or the
+    /// compensation of yesterday's loaded order), which rewrites every member's projection.</summary>
+    private bool CreditsGuild(State? order) => order != null
+        && (order.PendingAwards?.Any(p => !p.GuildBooked && p.GuildId > 0) == true || order.Day != Day && Loaded(order));
+
+    /// <summary>A day's order loaded enough to depart and not yet paid: the rollover compensates it.</summary>
+    private bool Loaded(State state) => !state.IsAwardGot && state.Skus != null
+        && state.Skus.Count(x => x.Status == 1) >= (Data.Config.GuildSettings.Of(_data).GuildTransportRequestItemTypeNum ?? 5);
 
     private static Task? Detaching(OwnerRegistry owners, IEnumerable<ReservationKey> keys) =>
         keys.Where(key => key.Kind == ReservationKind.RolePart)
@@ -149,7 +167,7 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
         EnterWithGuildGateAsync(origin, guildId, additionalRoles, characterSession);
 
     private async Task<GuildGateScope> EnterWithGuildGateAsync(string origin, long guildId,
-        long[] additionalRoles, GameSession? characterSession = null)
+        long[] additionalRoles, GameSession? characterSession = null, bool recipients = true)
     {
         var owners = _loop.Owners ?? throw new InvalidOperationException("Caravan owner registry is unavailable.");
         var gate = Gate(guildId);
@@ -167,7 +185,7 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
                 || !ReferenceEquals(characterSession.Attachment, initialAttachment)
                 || initialAttachment.Cancelled))
                 throw new OperationCanceledException("Caravan actor changed before character admission.");
-            var keys = Keys(guildId, additionalRoles);
+            var keys = Keys(guildId, recipients, additionalRoles);
             // Offline recipients may still be quiescing after their socket closed. Await the
             // handover outside every guild gate and reservation, then stage the member set again.
             if (!inherited && Detaching(owners, keys) is { } handover)
@@ -176,7 +194,7 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
             {
                 var scope = await owners.EnterWithGateAsync(origin, gate, keys);
                 var pendingHandover = !inherited ? Detaching(owners, keys) : null;
-                if (pendingHandover == null && keys.ToHashSet().SetEquals(Keys(guildId, additionalRoles)))
+                if (pendingHandover == null && keys.ToHashSet().SetEquals(Keys(guildId, recipients, additionalRoles)))
                 {
                     return new GuildGateScope(gate, scope);
                 }
@@ -206,7 +224,7 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
                 if (changed == null) admitted = owners.TryEnter(origin, keys);
                 if (changed == null && admitted == null) changed = owners.Reservations.Changed;
                 else if (changed == null && admitted != null
-                    && keys.ToHashSet().SetEquals(Keys(guildId, additionalRoles)))
+                    && keys.ToHashSet().SetEquals(Keys(guildId, recipients, additionalRoles)))
                 {
                     if (characterSession.Owner is { } owner) admitted.Context.Pin(owner);
                     // Stage C3 barrier: the character gate is held, so no kill defers meanwhile; field kills in memory are written first.
@@ -362,8 +380,7 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
             Day = Day, GuildId = state.GuildId, Revision = state.Revision,
             PendingAwards = [.. state.PendingAwards]
         };
-        long owed = !state.IsAwardGot && state.Skus.Count(x => x.Status == 1) >= (Data.Config.GuildSettings.Of(_data).GuildTransportRequestItemTypeNum ?? 5)
-            ? DepartureAward(state) : 0;
+        long owed = Loaded(state) ? DepartureAward(state) : 0;
         if (owed > 0)
         {
             // (inferred) MailConfig 1023 compensates a loaded caravan left unclaimed at daily 05:00.
@@ -534,7 +551,14 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
         // requester award remains role-owned and must be delivered even when guildless.
         long gateId = guild?.Id ?? Read(s.Role!.Id)?.GuildId ?? 0;
         if (gateId == 0) return;
-        using var operation = await EnterWithCharacterGateAsync("guild-caravan/login", gateId, s, s.Role!.Id);
+        // The select reserved these keys up front (LoginKeys): members only for a treasury credit. Under the select the
+        // members follow what it holds (a day that rolled since defers their projections), never a fresh prediction.
+        var owners = _loop.Owners;
+        long self = s.Role!.Id;
+        bool recipients = owners?.Current is { RuntimeOnly: false }
+            ? owners.CurrentCovers(Keys(gateId, true, self)) : CreditsGuild(Read(self));
+        using var operation = await EnterWithGuildGateAsync("guild-caravan/login", gateId, [self], s,
+            recipients: recipients);
         try
         {
             if (guild == null)
