@@ -19,6 +19,7 @@ public sealed class StoryBlockerTests : IAsyncLifetime
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
     private WebApplication _app = null!;
     private string _http = "";
+    private int _mapLoops;
     private T Service<T>() where T : notnull => _app.Services.GetRequiredService<T>();
 
     public async Task InitializeAsync()
@@ -28,6 +29,7 @@ public sealed class StoryBlockerTests : IAsyncLifetime
         {
             o.DataDir = _dataDir; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
             o.HttpPort = http; o.MicroGatePort = micro; o.GameGatePort = game;
+            o.Loops.MapLoops = _mapLoops;
         });
         await _app.StartAsync();
         _http = $"http://127.0.0.1:{http}";
@@ -99,6 +101,29 @@ public sealed class StoryBlockerTests : IAsyncLifetime
         using var sw = bot.Inbox.Expect(e => e.IsGame(MsgId.SwitchSceneLine) && SwitchSceneLineResp.Parser.ParseFrom(e.Body).SceneEntry == 1021301);
         await bot.SendGameAsync(SceneService.ClientEnterArea, new ClientEnterAreaReq { AreaId = region.Id });
         await sw.WaitAsync(Wait);
+    }
+
+    /// <summary>The realm is the world's loop's (stage E1.5): a hosted region's report from a map loop enters its
+    /// story dungeon from the world's loop, as 30400 does.</summary>
+    [ClientDataFact]
+    public async Task AHostedRegionsReportTakesTheRealmOnTheWorldsLoop()
+    {
+        await _app.StopAsync(); await _app.DisposeAsync();
+        _mapLoops = 2;
+        await InitializeAsync();
+        await using var bot = await InWorld();
+        var region = Service<WorldData>().Map(10213)!.Regions[1010209001];
+        await WarpAsync(bot, Gm, 10213, region.X, region.Z);
+        await Gm("!quest accept 10102100");
+        var shards = Service<LoopShards>();
+        await Service<GameLoop>().InvokeAsync(() => { shards.Reset(); return Task.CompletedTask; });
+        using var sw = bot.Inbox.Expect(e => e.IsGame(MsgId.SwitchSceneLine) && SwitchSceneLineResp.Parser.ParseFrom(e.Body).SceneEntry == 1021301);
+        await bot.SendGameAsync(SceneService.ClientEnterArea, new ClientEnterAreaReq { AreaId = region.Id });
+        await sw.WaitAsync(Wait);
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot(400));
+        Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+        Assert.DoesNotContain(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"),
+            o => o.Contains("reserve-world M->W", StringComparison.Ordinal));
     }
 
     [ClientDataFact]

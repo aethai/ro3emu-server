@@ -154,16 +154,17 @@ public sealed class CoreMessages(
                 handled = true;
                 await tasks.OnAreaAsync(session, area);
             });
+        // The realm is the world's loop's (stage E1.5): the hosted region's entry runs there, as 30400's does.
         if (!handled)
-            await owners.RunSessionAsync(EnterAreaOrigin, [Ownership.ReservationKey.Realm], session,
-                () => EnterAreaCoreAsync(session, area));
+            await GameMessageHandler.OnRealmsLoop(session, [Ownership.ReservationKey.Realm], () => owners.RunSessionAsync(
+                EnterAreaOrigin, [Ownership.ReservationKey.Realm], session, () => EnterAreaCoreAsync(session, area)));
     }
 
     /// <summary>
-    /// 84011 and 84012. A story's end outside a scripted scene step only advances this role's quests, so it takes the
-    /// role's admission. A step waiting for its story may finish the step for the whole room (teleport, next step,
-    /// settlement), so then quest progress and the step run together under the realm. As for 31209 the test runs again
-    /// under the role admission: a queued operation can start a step meanwhile.
+    /// 84011 and 84012. A story's end advances this role's quests and may finish a scripted scene's step for the room
+    /// (teleport of its present members, broadcast). That step is the room's, on its map loop: interactions and walks
+    /// already finish steps under the role alone, and the next step and settlement are posted to the realm. So the
+    /// report takes the role's admission (stage E1.5).
     /// </summary>
     private async Task PlotEndAsync(GameSession session, uint msgId, long plotId, Func<Task> quests)
     {
@@ -174,16 +175,7 @@ public sealed class CoreMessages(
         }
         if (session.Owners is not { } owners) { await CoreAsync(); return; }
         if (session.Role is not { } role) return;
-        string origin = $"dispatcher/{msgId}";
-        bool handled = false;
-        if (!dungeons.AwaitsPlot(session))
-            await owners.RunSessionAsync(origin, [Ownership.ReservationKey.Role(role.Id)], session, async () =>
-            {
-                if (dungeons.AwaitsPlot(session)) return;
-                handled = true;
-                await quests();
-            });
-        if (!handled) await owners.RunSessionAsync(origin, [Ownership.ReservationKey.Realm], session, CoreAsync);
+        await owners.RunSessionAsync($"dispatcher/{msgId}", [Ownership.ReservationKey.Role(role.Id)], session, CoreAsync);
     }
 
     private async Task EnterAreaCoreAsync(GameSession session, ClientEnterAreaReq area)
