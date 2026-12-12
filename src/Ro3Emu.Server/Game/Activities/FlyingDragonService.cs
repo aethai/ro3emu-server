@@ -92,7 +92,9 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
 
     /// <summary>
     /// The ritual is one per server: a request reserves it and the sender (plus <paramref name="other"/>, a role it mails)
-    /// instead of the whole realm. The timers stay on the realm, which covers both.
+    /// instead of the whole realm. The timers stay on the realm, which covers both. The ritual is the world's (stage
+    /// E1.5): a request runs on the world's loop, its replies and pushes leaving from the request's batch on each
+    /// player's loop, the sender's payment on the sender's (<see cref="OnPayerAsync"/>).
     /// </summary>
     private Task RitualAsync(GameSession s, string origin, Func<Task> work, long other = 0)
     {
@@ -101,7 +103,19 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
         Ownership.ReservationKey[] keys = other > 0 && other != role.Id
             ? [RitualKey, Ownership.ReservationKey.Role(role.Id), Ownership.ReservationKey.Role(other)]
             : [RitualKey, Ownership.ReservationKey.Role(role.Id)];
-        return owners.RunSessionAsync("flying dragon " + origin, keys, s, work);
+        return _loop.OnWorldRequestAsync(() => owners.RunSessionAsync("flying dragon " + origin, keys, s, work));
+    }
+
+    /// <summary>
+    /// The payer's part under its state lock, on its own loop: its position, mounts and bag are that loop's, and its
+    /// items notice leaves there at once, before anything that loop syncs next (GameLoop.SendNowOnSessionAsync). The
+    /// ritual's own commit goes to the world's loop (AccountStore), the reply and pushes with the request's batch.
+    /// </summary>
+    private async Task<int> OnPayerAsync(GameSession s, Func<Task<int>> locked)
+    {
+        int result = 0;
+        await _loop.SendNowOnSessionAsync(s, async () => { using (await CharacterService.Lock(s)) result = await locked(); });
+        return result;
     }
 
     private FlyingDragonProductStatus Status => State.ProductInfo != null ? FlyingDragonProductStatus.Product
@@ -189,7 +203,7 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
     private async Task StartCoreAsync(GameSession s, FlyingDragonStartProduceReq req)
     {
         int result;
-        using (await CharacterService.Lock(s)) result = await StartLockedAsync(s, req.ExtraRewardIndex, anywhere: false);
+        result = await OnPayerAsync(s, () => StartLockedAsync(s, req.ExtraRewardIndex, anywhere: false));
         await s.SendGameAsync(Start, new FlyingDragonStartProduceRes { Result = result });
         if (result == 0)
         {
@@ -241,7 +255,7 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
     private async Task AssistCoreAsync(GameSession s)
     {
         int result;
-        using (await CharacterService.Lock(s)) result = await AssistLockedAsync(s);
+        result = await OnPayerAsync(s, () => AssistLockedAsync(s));
         await s.SendGameAsync(Assist, new FlyingDragonAssistProduceRes { Result = result });
         if (result == 0) await PushAllAsync();
     }
@@ -284,7 +298,7 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
     private async Task AccelerateCoreAsync(GameSession s)
     {
         int result;
-        using (await CharacterService.Lock(s)) result = await AccelerateLockedAsync(s);
+        result = await OnPayerAsync(s, () => AccelerateLockedAsync(s));
         await s.SendGameAsync(Accelerate, new FlyingDragonSelfAccelerateRes { Result = result });
         if (result == 0) await PushAllAsync();
         // A panel left open past the full bar still offers Ritual Acceleration (its countdown stops at 10000 without a
@@ -354,7 +368,8 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
             : role == State.OwnerRoleId ? ErrorCodes.DragonSelf
             : c.ThumbsUpRoles.ContainsKey(role) ? ErrorCodes.DragonLiked
             : Now >= c.ThumbsUpEndTimeStamp ? ErrorCodes.DragonNoLike
-            : !Near(s, (Data.Config.PublicParams.Of(_data).DragonTaskVirtualNPC ?? []), (Data.Config.PublicParams.Of(_data).DragonCeremonyAround ?? 40)) ? ErrorCodes.DragonPlace : 0;
+            : !await _loop.OnSessionAsync(s, () => Task.FromResult(Near(s, (Data.Config.PublicParams.Of(_data).DragonTaskVirtualNPC ?? []),
+                (Data.Config.PublicParams.Of(_data).DragonCeremonyAround ?? 40)))) ? ErrorCodes.DragonPlace : 0;
         if (result == 0)
         {
             var next = State.Clone();
@@ -461,7 +476,7 @@ public sealed partial class FlyingDragonService : IGameTicker, IStartupInitializ
         {
             // The NPC talk without walking there: everything else is checked as 82968 does.
             int index = a.Length >= 2 && int.TryParse(a[1], out int i) ? i : 0, result;
-            using (await CharacterService.Lock(s)) result = await StartLockedAsync(s, index, anywhere: true);
+            result = await OnPayerAsync(s, () => StartLockedAsync(s, index, anywhere: true));
             if (result == 0)
             {
                 await MarqueeAsync((int)(Data.Config.PublicParams.Of(_data).DragonChatTask ?? 8001), s.Role!.Name);

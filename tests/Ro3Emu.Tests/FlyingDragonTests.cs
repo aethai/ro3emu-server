@@ -21,6 +21,7 @@ public sealed class FlyingDragonTests : IAsyncLifetime
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), "ro3emu-dragon-" + Guid.NewGuid().ToString("N"));
     private WebApplication _app = null!;
     private string _http = "";
+    private int _mapLoops;
 
     private T Service<T>() where T : notnull => _app.Services.GetRequiredService<T>();
 
@@ -31,6 +32,7 @@ public sealed class FlyingDragonTests : IAsyncLifetime
         {
             o.DataDir = _dataDir; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
             o.HttpPort = httpPort; o.MicroGatePort = microPort; o.GameGatePort = gamePort;
+            o.Loops.MapLoops = _mapLoops;
         });
         await _app.StartAsync();
         _http = $"http://127.0.0.1:{httpPort}";
@@ -168,6 +170,50 @@ public sealed class FlyingDragonTests : IAsyncLifetime
         Assert.Equal(0, await Ask(alice, FlyingDragonService.Complete, new FlyingDragonCompleteProduceReq()));
         await Next(bob, FlyingDragonService.Notify, FlyingDragonProductNotify.Parser,
             n => n.Info.Status == FlyingDragonProductStatus.Ceremony && n.Info.CeremonyInfo.CanThumbsUp);
+    }
+
+    /// <summary>
+    /// The ritual is the world's (stage E1.5): a start, an assist, the ceremony and a thumbs-up from players on map loops
+    /// run on the world's loop, each payment under its payer's lock on its payer's loop.
+    /// </summary>
+    [ClientDataFact]
+    public async Task ARitualsRequestsRunOnTheWorldsLoop()
+    {
+        await _app.StopAsync(); await _app.DisposeAsync();
+        _mapLoops = 2;
+        await InitializeAsync();
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        await Gm(alice, $"!item {LordsMane} 1");
+        await Beside(alice, 107);
+        var shards = Service<LoopShards>();
+        await Service<GameLoop>().InvokeAsync(() =>
+        {
+            Assert.NotEqual(LoopShards.World, shards.ShardOf(Session(alice)));
+            Assert.NotEqual(LoopShards.World, shards.ShardOf(Session(bob)));
+            shards.Reset();
+            return Task.CompletedTask;
+        });
+        Assert.Equal(0, await Ask(alice, FlyingDragonService.Start, new FlyingDragonStartProduceReq()));
+        Assert.Equal(0, Count(alice, LordsMane));
+        long coins = Count(bob, MintedCoin);
+        Assert.Equal(0, await Ask(bob, FlyingDragonService.Assist, new FlyingDragonAssistProduceReq()));
+        Assert.True(Count(bob, MintedCoin) > coins);
+        await Gm(alice, "!dragon progress 10000");
+        Assert.Equal(0, await Ask(alice, FlyingDragonService.Complete, new FlyingDragonCompleteProduceReq()));
+        await Beside(bob, 108);
+        await Service<GameLoop>().InvokeAsync(() =>
+        {
+            Assert.NotEqual(LoopShards.World, shards.ShardOf(Session(bob)));
+            return Task.CompletedTask;
+        });
+        Assert.Equal(0, await Ask(bob, FlyingDragonService.ThumbsUp, new FlyingDragonCeremonyThumbsUpReq()));
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot(400));
+        Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+        Assert.True(snapshot.GetProperty("worldCommits").GetInt64() > 0); // the ritual's rows commit on the world's loop
+        Assert.DoesNotContain(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"),
+            o => o.Contains("flying dragon", StringComparison.Ordinal) || o.Contains("economic request", StringComparison.Ordinal)
+                || o.StartsWith("lock W->M", StringComparison.Ordinal));
     }
 
     [ClientDataFact]
