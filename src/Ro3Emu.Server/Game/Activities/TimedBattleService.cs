@@ -729,6 +729,14 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
             match.Ready.Add(session);
             await BroadcastReadyAsync(match);
             if (match.Ready.Count != match.Players.Length) return null;
+            // A participant that left its role since it readied (its handover cancelled the attachment; leaving the
+            // ready check is the queue's request still to come) ends the check instead of entering a room.
+            if (match.Players.FirstOrDefault(p => match.Participants[p] is var them
+                && (!ReferenceEquals(p.Attachment, them.Lease) || them.Lease?.Cancelled == true)) is { } gone)
+            {
+                await CancelReadyAsync(match, false, gone);
+                return null;
+            }
             int sceneEntry = match.Entry == ChickenEntry ? 2240101 : 3010303;
             try { match.Room = _instances.Create(sceneEntry, match.Players); }
             catch (Exception e) { _log.LogWarning(e, "Timed battle room create failed"); await CancelReadyAsync(match, false); return null; }
@@ -1001,9 +1009,11 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
         var keys = new List<ReservationKey>();
         if (session.Role != null)
         { keys.Add(ReservationKey.Role(session.Role.Id)); keys.Add(ReservationKey.Lifecycle(session.Role.Id)); }
-        foreach (int entry in _queue.Keys.Where(entry => _queue[entry].Contains(session)))
-            keys.AddRange(CommandKeys(session, entry));
-        if (_preparing.TryGetValue(session, out var preparingMatch))
+        bool onWorld = LeavesMatchmakingOnWorld(session);
+        if (!onWorld)
+            foreach (int entry in _queue.Keys.Where(entry => _queue[entry].Contains(session)))
+                keys.AddRange(CommandKeys(session, entry));
+        if (!onWorld && _preparing.TryGetValue(session, out var preparingMatch))
         {
             keys.Add(MatchReservation(preparingMatch));
             keys.AddRange(preparingMatch.Participants.Values.Select(p => ReservationKey.Role(p.Id)));
@@ -1016,6 +1026,32 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
         Rift.AddLeaveKeys(session, keys);
         return [.. keys.Distinct().OrderBy(key => key.Kind).ThenBy(key => key.Id, StringComparer.Ordinal).ThenBy(key => key.Part, StringComparer.Ordinal)];
     }
+
+    /// <summary>
+    /// The queue and its ready checks are the world's (stage E1.5): a role leaving on a map's loop leaves them by the
+    /// queue's request on the world's loop, which reserves the queue and its other players there. Until it runs the
+    /// queue's admission and its clock pass the departing entrant over, and a ready check it was in cannot open a room.
+    /// The request leaves only what the departed attachment held: a role selected again on the same connection keeps
+    /// its own search.
+    /// </summary>
+    private bool LeavesMatchmakingOnWorld(GameSession session) =>
+        _loop.Shards is { } shards && shards.ShardOf(session) != LoopShards.World;
+
+    private Task LeaveMatchmakingAsync(GameSession session, AttachmentLease? lease) => _loop.OnWorldRequestAsync(async () =>
+    {
+        if (session.Attachment != null && !ReferenceEquals(session.Attachment, lease)) return;
+        foreach (int entry in _queue.Keys.ToArray())
+        {
+            if (_queue.GetValueOrDefault(entry)?.Contains(session) != true) continue;
+            using var scope = await EnterQueueAsync(entry, "timed battle leave matchmaking");
+            if (await DropQueuedAsync(entry, p => p == session, manual: false, departed: session))
+                await SendQueueCountAsync(entry);
+        }
+        if (_preparing.TryGetValue(session, out var waiting) && waiting.Room == null
+            && ReferenceEquals(waiting.Participants[session].Lease, lease))
+            await RunMatchTransitionAsync(waiting, "timed battle leave matchmaking",
+                () => _preparing.GetValueOrDefault(session) == waiting ? CancelReadyAsync(waiting, false, session) : Task.CompletedTask);
+    });
 
     private async Task<LegacyOwnerScope?> EnterLeaveAsync(GameSession session)
     {
@@ -1039,10 +1075,19 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
         Match? settle = null;
         using (var scope = await EnterLeaveAsync(session))
         {
-            foreach (int entry in _queue.Keys.ToArray())
-                if (await DropQueuedAsync(entry, p => p == session, manual: false, departed: session))
-                    await SendQueueCountAsync(entry);
-            if (_preparing.TryGetValue(session, out var waiting)) await CancelReadyAsync(waiting, false, session);
+            if (LeavesMatchmakingOnWorld(session))
+            {
+                // The queue's state is not read here: the request looks for the entrant on the world's loop.
+                var lease = session.Attachment;
+                _loop.PostRuntimeOnWorld(() => LeaveMatchmakingAsync(session, lease), "timed battle leave matchmaking");
+            }
+            else
+            {
+                foreach (int entry in _queue.Keys.ToArray())
+                    if (await DropQueuedAsync(entry, p => p == session, manual: false, departed: session))
+                        await SendQueueCountAsync(entry);
+                if (_preparing.TryGetValue(session, out var waiting)) await CancelReadyAsync(waiting, false, session);
+            }
             if (_active.TryGetValue(session, out var match) && !match.Settled)
             {
                 // Handover clears live role state after cleanup. Retain the final presentation of this
