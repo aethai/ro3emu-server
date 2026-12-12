@@ -313,7 +313,8 @@ public sealed class GuildVoiceService(GameData data, GuildStore store, GuildServ
         await s.SendGameAsync(KickMsg, new GuildVoiceChannelKickPlayerRsp { ErrorCode = code });
         if (code != 0) return;
         if (Online(req.TargetPlayerId) is { } target)
-            await target.SendGameAsync(KickedNotify, new GuildVoiceChannelKickedNotify { ChannelIndex = channel!.Index });
+            await ToMemberAsync(req.TargetPlayerId, target, _ =>
+                target.SendGameAsync(KickedNotify, new GuildVoiceChannelKickedNotify { ChannelIndex = channel!.Index }));
         await PushAsync(guild!, channel!);
     }
 
@@ -402,7 +403,8 @@ public sealed class GuildVoiceService(GameData data, GuildStore store, GuildServ
         // timeoutSeconds is read as milliseconds (OnGuildVoiceChannelInviteNotify divides it by 1000 for the tip's bar).
         // (inferred) The tip lasts as long as the cooldown, so the next invite of the same player never stacks on a live tip.
         var notify = new GuildVoiceChannelInviteNotify { ChannelIndex = req.ChannelIndex, InviterPlayerId = s.Role!.Id, TimeoutSeconds = (int)cooldown };
-        foreach (var to in invited) await to.SendGameAsync(InviteNotify, notify);
+        foreach (var to in invited)
+            if (to.Role is { } invitee) await ToMemberAsync(invitee.Id, to, _ => to.SendGameAsync(InviteNotify, notify));
     }
 
     /// <summary>
@@ -594,7 +596,8 @@ public sealed class GuildVoiceService(GameData data, GuildStore store, GuildServ
         return info;
     }
 
-    /// <summary>83709 with the whole channel to everybody in it (optionally but one, who just got it in a reply).</summary>
+    /// <summary>83709 with the whole channel to everybody in it (optionally but one, who just got it in a reply). A member
+    /// on another loop gets the channel as it is when the notice runs there, so a later change never arrives first.</summary>
     private async Task PushAsync(GuildStore.State guild, Channel channel, long except = 0)
     {
         GuildVoiceChannelUpdateNotify notify;
@@ -605,7 +608,27 @@ public sealed class GuildVoiceService(GameData data, GuildStore store, GuildServ
             members = [.. channel.Members.Where(m => m.Key != except).Select(m => (m.Key, m.Value.Session))];
         }
         foreach (var (role, session) in members)
-            if (ReferenceEquals(Online(role), session)) await session.SendGameAsync(UpdateNotify, notify);
+            await ToMemberAsync(role, session, posted =>
+            {
+                if (!posted) return session.SendGameAsync(UpdateNotify, notify);
+                GuildVoiceChannelUpdateNotify? now = null;
+                lock (_sync)
+                    if (channel.Members.ContainsKey(role) && store.Get(guild.Id) is { } current)
+                        now = new GuildVoiceChannelUpdateNotify { ChannelIndex = channel.Index, ChannelInfo = Info(current, channel) };
+                return now == null ? Task.CompletedTask : session.SendGameAsync(UpdateNotify, now);
+            });
+    }
+
+    /// <summary>
+    /// A notice to a member, on the member's loop (stage E1.5): sent now when this is that loop, otherwise posted there
+    /// (nothing the caller holds goes along), and sent if the member is still online with that role.
+    /// </summary>
+    private Task ToMemberAsync(long role, GameSession session, Func<bool, Task> send)
+    {
+        if (!ReferenceEquals(Online(role), session)) return Task.CompletedTask;
+        if (!loop.OffOwnerLoop(session)) return send(false);
+        loop.PostRuntimeOn(session, () => ReferenceEquals(Online(role), session) ? send(true) : Task.CompletedTask, "guild voice notice");
+        return Task.CompletedTask;
     }
 
     private GuildStore.State? Guild(GameSession s) => s.Role == null ? null : store.ForRole(s.Role.Id);

@@ -80,6 +80,52 @@ public sealed class GuildVoiceSessionTests
             new GuildVoiceChannelJoinReq { ChannelIndex = channel }, GuildVoiceChannelJoinRsp.Parser)).ErrorCode);
     }
 
+    /// <summary>
+    /// The channels are the guild's, refreshed from the world's loop (a rights edit, the sweep); the 83709 update reaches
+    /// each member on the member's loop (stage E1.5).
+    /// </summary>
+    [Fact]
+    public async Task ARightsEditReachesTheChannelsMembersOnTheirLoops()
+    {
+        await using var host = await SyntheticHost.StartAsync(o => o.Loops.MapLoops = 2);
+        await using var alice = await host.InWorldAsync("Alice");
+        await using var bob = await host.InWorldAsync("Bob");
+        await Seed(host, alice, bob);
+        Assert.Equal(0, (await Ask(alice, GuildVoiceService.JoinMsg, new GuildVoiceChannelJoinReq(),
+            GuildVoiceChannelJoinRsp.Parser)).ErrorCode);
+        Assert.Equal(0, (await Ask(bob, GuildVoiceService.JoinMsg, new GuildVoiceChannelJoinReq(),
+            GuildVoiceChannelJoinRsp.Parser)).ErrorCode);
+        // Order mode: Bob (official 2, right 23 held by official 1 only) may not speak until the edit grants it.
+        Assert.Equal(0, (await Ask(alice, GuildVoiceService.SetSpeakModeMsg,
+            new GuildVoiceChannelSetSpeakModeReq { SpeakMode = GuildSpeakAuthorityType.Order },
+            GuildVoiceChannelSetSpeakModeRsp.Parser)).ErrorCode);
+        var shards = host.Service<LoopShards>();
+        var sessions = host.Service<SessionRegistry>();
+        await host.Service<GameLoop>().InvokeAsync(() =>
+        {
+            Assert.NotEqual(LoopShards.World, shards.ShardOf(sessions.All().Single(s => s.Role?.Id == (long)bob.Self!.Uuid)));
+            shards.Reset();
+            return Task.CompletedTask;
+        });
+
+        using var updated = bob.Inbox.Expect(e => e.IsGame(GuildVoiceService.UpdateNotify)
+            && GuildVoiceChannelUpdateNotify.Parser.ParseFrom(e.Body).ChannelInfo.Members
+                .Single(m => m.PlayerId == (long)bob.Self!.Uuid).HasSpeakPermission);
+        var right = new OfficalRight { RightType = 23, AbledOfficial = { 1, 2 } };
+        Assert.Equal(0, (await Ask(alice, GuildService.Edit, new GuildEditReq
+        {
+            Tp = (GuildEditReq.Types.EditType)4,
+            Right = new GuildOfficalRight { Data = { right } },
+        }, GuildEditResp.Parser)).Result);
+        await updated.WaitAsync(Wait);
+
+        object snapshot = null!;
+        await host.Service<GameLoop>().InvokeAsync(() => { snapshot = shards.Snapshot(400); return Task.CompletedTask; });
+        var origins = System.Text.Json.JsonSerializer.SerializeToElement(snapshot).GetProperty("byOrigin").EnumerateObject()
+            .Select(o => $"{o.Name}={o.Value}").ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("GuildVoice", StringComparison.Ordinal) || o.Contains("guild voice", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
