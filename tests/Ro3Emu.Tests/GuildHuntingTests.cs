@@ -27,7 +27,7 @@ public abstract class GuildHuntingHost : IAsyncLifetime
     protected readonly HostClock clock = new();
     protected WebApplication app = null!;
     private string _http = "";
-    protected int mapLoops;
+    protected int MapLoops { get; set; }
 
     protected sealed class HostClock : TimeProvider
     {
@@ -52,7 +52,7 @@ public abstract class GuildHuntingHost : IAsyncLifetime
             o.DataDir = dataDir; o.GameDataDir = GameDataDir;
             o.HttpPort = web; o.MicroGatePort = micro; o.GameGatePort = gate;
             o.SeasonStart = "2026-10-05"; o.PlayBook = 101;
-            o.Loops.MapLoops = mapLoops;
+            o.Loops.MapLoops = MapLoops;
         }, clock);
         SureHitRolls.Install(app); // the felling hit is prepared; a FLEE miss would only be noise
         await app.StartAsync();
@@ -201,7 +201,7 @@ public sealed class GuildHuntingTests : GuildHuntingHost
     public async Task TheHuntsClockReachesMembersOnTheirLoops()
     {
         await StopAsync();
-        mapLoops = 2;
+        MapLoops = 2;
         await StartAsync();
         var shards = Service<LoopShards>();
         await Service<GameLoop>().InvokeAsync(() => { shards.Reset(); return Task.CompletedTask; });
@@ -341,7 +341,7 @@ public sealed class GuildHuntingPersistenceTests : GuildHuntingHost
     public async Task TheSettlementReachesAMemberOnTheirLoop()
     {
         await StopAsync();
-        mapLoops = 2;
+        MapLoops = 2;
         await StartAsync();
         var (alice, _) = await ScoredWeek();
         await using var _alice = alice;
