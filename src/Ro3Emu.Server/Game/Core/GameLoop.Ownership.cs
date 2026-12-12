@@ -68,7 +68,7 @@ public sealed partial class GameLoop
             for (int attempt = 1; ; attempt++)
                 try
                 {
-                    await shards.RunAsync(shards.ShardOf(session), () => RunRuntimeIntentAsync(name, () => FollowingAsync(session, work)));
+                    await shards.RunOnSessionAsync(session, () => RunRuntimeIntentAsync(name, () => FollowingAsync(session, work)));
                     return;
                 }
                 // A session that kept moving: this run is dropped (the next period serves it on its loop).
@@ -108,7 +108,7 @@ public sealed partial class GameLoop
     internal void PostOnWorld(Func<Task> work) => PostCore(work, bind: false);
 
     /// <summary><see cref="TrackDetached"/> on the loop that would own <paramref name="session"/> (its lazy writes).</summary>
-    public void TrackDetachedOn(GameSession session, string name, Func<Task> work) => TrackDetached(name, OnSession(session, work));
+    public bool TrackDetachedOn(GameSession session, string name, Func<Task> work) => TrackDetached(name, OnSession(session, work));
 
     /// <summary>Runtime work of one map (its monsters' timers, its units' buffs) on the loop that would own the map.</summary>
     public void TrackRuntimeDetached(long worldScene, string name, Func<Task> work)
@@ -213,7 +213,7 @@ public sealed partial class GameLoop
         // A hop that keeps another loop's keys (the world's request on its member, MarketStore's participant): its
         // nested scopes borrow that context. E2 must carry it across or enter there on its own (heldHops).
         if (target != shards.Current && Owners?.Current is { RuntimeOnly: false }) shards.CountHeldHop();
-        return shards.RunAsync(target, work);
+        return shards.RunOnSessionAsync(session, work);
     }
 
     /// <summary><see cref="OnSessionAsync(GameSession, Func{Task})"/> with a result.</summary>
@@ -222,7 +222,7 @@ public sealed partial class GameLoop
         if (Shards is not { } shards) return work();
         int target = shards.ShardOf(session);
         if (target != shards.Current && Owners?.Current is { RuntimeOnly: false }) shards.CountHeldHop();
-        return shards.RunAsync(target, work);
+        return shards.RunOnSessionAsync(session, work);
     }
 
     /// <summary>
@@ -242,14 +242,14 @@ public sealed partial class GameLoop
 
     /// <summary><see cref="OnSessionAsync(GameSession, Func{Task})"/> without a closure while the split is off (every tick).</summary>
     public Task OnSessionAsync(GameSession session, Func<GameSession, Task> work) =>
-        Shards is { } shards ? shards.RunAsync(shards.ShardOf(session), () => work(session)) : work(session);
+        Shards is { } shards ? shards.RunOnSessionAsync(session, () => work(session)) : work(session);
 
     /// <summary>
-    /// Stage E1 (<see cref="LoopShards"/>): role work runs on the loop of the session's map when it starts. Stage E2 must
-    /// forward work whose session moved to another loop meanwhile rather than run it where it was queued.
+    /// Stage E1 (<see cref="LoopShards"/>): role work runs on the loop of the session's map when it starts, forwarded
+    /// after a session that moved to another loop while it was queued (<see cref="LoopShards.RunOnSessionAsync(GameSession, Func{Task}, int)"/>).
     /// </summary>
     private Func<Task> OnSession(GameSession session, Func<Task> work) =>
-        Shards is { } shards ? () => shards.RunAsync(shards.ShardOf(session), work) : work;
+        Shards is { } shards ? () => shards.RunOnSessionAsync(session, work) : work;
 
     /// <summary>Work on one map's state from another loop (the world's line sweep), awaited: it runs on the map's loop.
     /// With the split off this is just <paramref name="work"/>. Held keys go along as in <see cref="OnSessionAsync(GameSession, Func{Task})"/>.</summary>

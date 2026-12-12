@@ -414,14 +414,15 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     public Task TrackAsync(string name, Func<Task> work) => TrackAsync(name, async () => { await work(); return true; });
 
     /// <summary>Starts detached ticker work in the current turn while retaining its async completion.</summary>
-    public void TrackDetached(string name, Func<Task> work)
+    /// <returns>Whether the loop admitted the work: once admitted it runs, though maybe later on another loop.</returns>
+    public bool TrackDetached(string name, Func<Task> work)
     {
         if (!IsOnLoop) throw new InvalidOperationException("Detached game work must start on the loop.");
         if (!TryAdmit(name, cleanup: false, out var permit))
         {
             ReportCleanupFailure($"detached work admission refused: {name}");
             _log.LogError("Detached game loop work {Name} was refused admission", name);
-            return;
+            return false;
         }
         permit.Work = work;
         _ = StartTracked(async () =>
@@ -430,6 +431,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
             catch (Exception e) { _log.LogError(e, "Detached game loop work {Name} failed", name); }
             return true;
         }, permit);
+        return true;
     }
 
     private Task<T> StartTracked<T>(Func<Task<T>> work, WorkPermit permit)

@@ -525,15 +525,23 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Service<GameLoop>().InvokeAsync(() => Task.FromResult(Service<World>().AllUnits().OfType<T>()
             .Where(u => u.InstanceId == instance && (match == null || match(u))).ToArray()));
 
-    private async Task<T[]> UntilInRoom<T>(long instance, Func<T, bool> match, int atLeast = 1) where T : WorldUnit
+    private async Task<T[]> UntilInRoom<T>(long instance, Func<T, bool> match, int atLeast = 1) where T : WorldUnit =>
+        await PollRoom(instance, match, found => found.Length >= atLeast) ?? throw new TimeoutException("The trial's objects did not appear");
+
+    /// <summary>Objects an outcome clears go after its hit reaches the players: wait for them to leave the room.</summary>
+    private async Task UntilGoneFromRoom<T>(long instance, Func<T, bool> match) where T : WorldUnit =>
+        Assert.Empty(await PollRoom(instance, match, found => found.Length == 0) ?? await InRoom(instance, match));
+
+    /// <summary>The room's matching units once <paramref name="done"/> holds for them, or null after 3 s.</summary>
+    private async Task<T[]?> PollRoom<T>(long instance, Func<T, bool> match, Func<T[], bool> done) where T : WorldUnit
     {
         for (int i = 0; i < 150; i++)
         {
             var found = await InRoom(instance, match);
-            if (found.Length >= atLeast) return found;
+            if (done(found)) return found;
             await Task.Delay(20);
         }
-        throw new TimeoutException("The trial's objects did not appear");
+        return null;
     }
 
     private Task<int> BuffOf(BotClient bot, IReadOnlyList<int> among) => Service<GameLoop>().InvokeAsync(() =>
@@ -585,7 +593,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
         var hit = await MechanicHit(alice, 14721101); // three bubbles reach the orb: 30%
         Assert.Equal(max * 30 / 100, hit.Dsts.Single().Damage);
         await UntilBuff(alice, 14721601); // Suffocation
-        Assert.Empty(await InRoom<SceneActorUnit>(instance, u => bubbles.Contains(u.NpcId)));
+        await UntilGoneFromRoom<SceneActorUnit>(instance, u => bubbles.Contains(u.NpcId));
         Assert.Equal(0, await BuffOf(alice, notes)); // the note ends with the concerto
     }
 
@@ -755,7 +763,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
         Assert.All(instruments, m => Assert.Equal(0, m.Template.SpeedCm)); // they stand
         var aoe = await MechanicHit(alice, 14783501);
         Assert.Equal(max * 40 / 100, aoe.Dsts.Single().Damage); // two left: 2 x 20%
-        Assert.Empty(await InRoom<MonsterUnit>(instance, m => m.Template.NpcId is 14780014 or 14780015 && !m.Dead));
+        await UntilGoneFromRoom<MonsterUnit>(instance, m => m.Template.NpcId is 14780014 or 14780015 && !m.Dead);
     }
 
     private static readonly long[] MirkoReverseReplay = [14780601, 14780501, 14780201, 14780101];

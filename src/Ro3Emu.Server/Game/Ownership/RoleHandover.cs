@@ -49,15 +49,14 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
         owner.Detaching = completion.Task;
         session.HandoverShard = shard;
         loop.Shards?.HandingOver(owner.RoleId, shard);
-        bool started = false;
-        // Fresh loop permit: the caller may still own Realm and must release it before awaiting this task.
-        loop.TrackDetachedOn(session, "role handover", async () =>
+        // Fresh loop permit: the caller may still own Realm and must release it before awaiting this task. Admitted,
+        // the cleanup may start later on the pinned loop (a hop), so only a refusal unpins here.
+        bool admitted = loop.TrackDetachedOn(session, "role handover", async () =>
         {
-            started = true;
             try { await FinishAsync(session, owner, lease); completion.TrySetResult(); }
             catch (Exception e) { completion.TrySetException(e); }
         });
-        if (!started)
+        if (!admitted)
         {
             session.HandoverShard = null; // a stopped loop refused it: FinishAsync will not clear the pin
             loop.Shards?.HandingOver(owner.RoleId, null);

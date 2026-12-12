@@ -25,5 +25,5 @@ internal static class RoleFanout
     /// </summary>
     internal static Task EachOnSessionAsync(IEnumerable<GameSession> sessions, Func<GameSession, Task> work) =>
         EachAsync(sessions, session => session.Shards is { } shards
-            ? shards.RunAsync(shards.ShardOf(session), () => work(session)) : work(session));
+            ? shards.RunOnSessionAsync(session, () => work(session)) : work(session));
 }
