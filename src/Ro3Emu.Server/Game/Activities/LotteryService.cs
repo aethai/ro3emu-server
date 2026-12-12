@@ -160,7 +160,8 @@ public sealed partial class LotteryService
     private void QueueRefresh(GameSession session)
     {
         if (!session.Activities.ActivitiesReady || session.Activities.Lottery == null) return;
-        if (!_loop.IsOnLoop)
+        // The deadline slot is the session's: a change on another loop (a world service's commit) refreshes on its loop.
+        if (_loop.OffOwnerLoop(session))
         {
             long? role = session.Role?.Id;
             int serial = session.AccountEntitySerial;
@@ -174,12 +175,12 @@ public sealed partial class LotteryService
         var attachment = _deadlines.Capture(session);
         if (attachment.AttachmentGeneration == 0) return;
         var key = (session, attachment.AttachmentGeneration);
-        if (!_queued.Add(key)) return;
+        lock (_queued) if (!_queued.Add(key)) return; // the session's loop: under E2 several map loops at once
         _loop.PostOwned(session, async () =>
         {
             try { if (_deadlines.IsCurrent(session, attachment)) await ReconcileAsync(session); }
-            finally { _queued.Remove(key); }
-        }, "lottery projection", discarded: () => _queued.Remove(key));
+            finally { lock (_queued) _queued.Remove(key); }
+        }, "lottery projection", discarded: () => { lock (_queued) _queued.Remove(key); });
     }
 
     /// <summary>Daily counters change at civil midnight; banners at their configured window boundaries.</summary>

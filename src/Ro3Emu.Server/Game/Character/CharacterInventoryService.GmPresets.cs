@@ -28,7 +28,7 @@ public sealed partial class CharacterInventoryService
         await SendStatPlanAsync(session);
         await SendStatsAsync(session, showChange: true);
         foreach (var handler in ProgressHandlers.Handlers) await handler(session);
-        foreach (var handler in StateChanged.Handlers) handler(session);
+        character.PublishStateChanged(session);
         return $"Stats {string.Join('/', stats)} (profession {profession}, level {build.BaseLv}), {TotalPoints(p) - UsedPoints(p)} points left.";
     }
 }

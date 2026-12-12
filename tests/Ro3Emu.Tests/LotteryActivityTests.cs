@@ -25,6 +25,8 @@ public sealed partial class LotteryActivityTests : IAsyncLifetime
         public void Set(DateTimeOffset value) => Interlocked.Exchange(ref _milliseconds, value.ToUnixTimeMilliseconds());
     }
 
+    private int _mapLoops;
+
     public async Task InitializeAsync()
     {
         var (httpPort, microPort, gamePort) = TestPorts.FreePorts();
@@ -37,6 +39,7 @@ public sealed partial class LotteryActivityTests : IAsyncLifetime
             options.GameGatePort = gamePort;
             options.PlayBook = 101;
             options.SeasonStart = "2026-10-05";
+            options.Loops.MapLoops = _mapLoops;
         }, _clock);
         await _app.StartAsync();
         _http = $"http://127.0.0.1:{httpPort}";
@@ -47,6 +50,43 @@ public sealed partial class LotteryActivityTests : IAsyncLifetime
         await _app.StopAsync();
         await _app.DisposeAsync();
         try { Directory.Delete(_dataDir, true); } catch (IOException) { }
+    }
+
+    /// <summary>
+    /// A change of the role's state from another loop (a world service's commit) reaches its handlers on the role's own
+    /// loop (stage E1.5): the lottery's and the activity projection's deadlines, the quest refresh mark, the probes.
+    /// </summary>
+    [ClientDataFact]
+    public async Task AStateChangeFromTheWorldRefreshesOnTheRolesLoop()
+    {
+        await DisposeAsync();
+        _mapLoops = 2;
+        await InitializeAsync();
+        await using var buyer = await InWorld(create: true);
+        var shards = _app.Services.GetRequiredService<LoopShards>();
+        var loop = _app.Services.GetRequiredService<GameLoop>();
+        var session = _app.Services.GetRequiredService<SessionRegistry>().All().Single(s => s.Role != null);
+        await loop.InvokeAsync(() =>
+        {
+            Assert.Equal(LoopShards.World, shards.Current);
+            Assert.NotEqual(LoopShards.World, shards.ShardOf(session));
+            Assert.True(session.Activities.ActivitiesReady);
+            Assert.NotNull(session.Activities.Lottery);
+            Assert.NotNull(session.Activities.Achievements);
+            Assert.NotNull(session.Tasks);
+            shards.Reset();
+            _app.Services.GetRequiredService<CharacterService>().PublishStateChanged(session);
+            return Task.CompletedTask;
+        });
+        for (int i = 0; i < 5; i++) await loop.InvokeAsync(() => Task.CompletedTask); // the refreshes it posted
+
+        object snapshot = null!;
+        await loop.InvokeAsync(() => { snapshot = shards.Snapshot(400); return Task.CompletedTask; });
+        var origins = System.Text.Json.JsonSerializer.SerializeToElement(snapshot).GetProperty("byOrigin").EnumerateObject()
+            .Select(o => $"{o.Name}={o.Value}").ToList();
+        // Lottery and activity deadlines, quest refresh mark, achievement probe: each on the role's loop.
+        Assert.DoesNotContain(origins, o => o.Contains("AStateChange", StringComparison.Ordinal)
+            || o.Contains("state changed", StringComparison.Ordinal));
     }
 
     private async Task<BotClient> InWorld(bool create)

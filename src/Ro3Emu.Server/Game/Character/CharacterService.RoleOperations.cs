@@ -105,7 +105,7 @@ public sealed partial class CharacterService
         await SendStatPlanAsync(session);
         await SendStatsAsync(session, showChange: true);
         foreach (var handler in ProgressHandlers.Handlers) await handler(session);
-        foreach (var handler in StateChanged.Handlers) handler(session);
+        this.PublishStateChanged(session);
     }
 
     /// <summary>31505 reply must echo the persisted name: the client writes it locally without checking result.</summary>

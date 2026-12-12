@@ -657,7 +657,8 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
     internal void QueueRefresh(GameSession session)
     {
         if (!session.Activities.ActivitiesReady) return;
-        if (!_loop.IsOnLoop)
+        // The deadline slot is the session's: a change on another loop (a world service's commit) refreshes on its loop.
+        if (_loop.OffOwnerLoop(session))
         {
             var role = session.Role;
             int serial = session.AccountEntitySerial;

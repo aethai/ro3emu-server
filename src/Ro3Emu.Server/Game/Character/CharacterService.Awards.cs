@@ -443,8 +443,8 @@ public sealed partial class CharacterService
             await session.SendGameAsync(EquipmentService.ItemAutoDecomposeNotice, s.Decomposed);
         foreach (var (entry, count) in s.Gained) foreach (var handler in ItemGained.Handlers) handler(session, entry, count);
         foreach (var handler in ItemsAwarded.Handlers) handler(session, s.Gained);
-        if (!QuietKillAward(s, out var only)) foreach (var handler in StateChanged.Handlers) handler(session);
-        else foreach (var handler in StateChanged.Handlers) if (only?.Contains(handler) == true) handler(session);
+        if (!QuietKillAward(s, out var only)) this.PublishStateChanged(session);
+        else this.PublishStateChanged(session, this.StateChangedOnly(only));
     }
 
     /// <summary>

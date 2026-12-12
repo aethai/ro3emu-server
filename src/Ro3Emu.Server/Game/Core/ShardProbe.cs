@@ -18,9 +18,15 @@ public sealed class ShardProbe(GameLoop loop, int sweepSlices)
 
     private readonly ShardLocal<State> _state = new(loop, () => new State());
 
-    /// <summary>A hook saw the role's state change: probe it at the next step of its loop.</summary>
+    /// <summary>A hook saw the role's state change: probe it at the next step of its loop. A hook on another loop (a world
+    /// service's commit) marks it there (stage E1.5).</summary>
     public void Mark(GameSession s)
     {
+        if (loop.OffOwnerLoop(s))
+        {
+            loop.PostRuntimeOn(s, () => { Mark(s); return Task.CompletedTask; }, "probe mark");
+            return;
+        }
         loop.Shards?.Touch(s, "dirty");
         _state.For(s).Dirty.Add(s);
     }
@@ -41,7 +47,7 @@ public sealed class ShardProbe(GameLoop loop, int sweepSlices)
         {
             int owner = loop.Shards?.ShardOf(s) ?? LoopShards.World;
             if (owner == shard.Shard) probe.Add(s);
-            else _state[owner].Dirty.Add(s); // moved to another loop since the mark: that loop probes it
+            else Mark(s); // moved to another loop since the mark: marked there, by that loop (stage E1.5)
         }
         state.Dirty.Clear();
         var all = shard.Players;

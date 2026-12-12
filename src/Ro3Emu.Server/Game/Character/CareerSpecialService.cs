@@ -239,7 +239,7 @@ public sealed partial class CareerSpecialService
         // A talent can depend on the leased pendant (Falcon's Might: SpecialEffect type 20 on the falcon's subtype).
         else await _character.RefreshStatsAsync(s);
         if (!shown.SequenceEqual(s.Profile.CareerPendants)) await PendantsAsync(s, shown);
-        foreach (var handler in _character.StateChanged.Handlers) handler(s);
+        _character.PublishStateChanged(s);
     }
 
     /// <summary>
