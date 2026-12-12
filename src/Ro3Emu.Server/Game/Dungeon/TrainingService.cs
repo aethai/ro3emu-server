@@ -85,7 +85,9 @@ public sealed partial class TrainingService : IShardTicker
         scene.Leaving.Subscribe(s => { _attempts.Remove(s); return Task.CompletedTask; });
         combat.EventDamageRecorded.Subscribe((s, m, amount) =>
         {
-            if (!_attempts.TryGetValue(s, out var a) || a.Dummy != m || s.InstanceId != a.Room.Id || s.SceneLoading)
+            // The dummy's map first: a caster who changed scenes mid-cast is another loop's, and so is the attempt.
+            if (s.WorldScene != m.WorldScene || s.SceneLoading || !_attempts.TryGetValue(s, out var a) || a.Dummy != m
+                || s.InstanceId != a.Room.Id)
                 return Task.CompletedTask;
             // Hits during the countdown do not count; the client's own DPS count opens at Begin too (LC_System_Piling).
             if (a.Running && Now >= a.Begin && Now < a.End && amount > 0) a.Damage = checked(a.Damage + amount);
@@ -144,12 +146,13 @@ public sealed partial class TrainingService : IShardTicker
     {
         var room = _instances.Create(map, [s]);
         var old = _attempts.GetValueOrDefault(s);
-        if (!await _instances.EnterAsync(room, s, 3)) return;
-        _attempts[s] = new Attempt
+        // The attempt is the session's: written as it arrives, on the room's loop (stage E1.5). Not before the entry:
+        // leaving the old scene clears it.
+        await _instances.EnterAsync(room, s, 3, arrived: entered => _attempts[entered] = new Attempt
         {
             Room = room, Challenge = map == 2100011,
             Race = old?.Race ?? 2, Element = old?.Element ?? 1, Size = old?.Size ?? 2
-        };
+        });
     }
 
     private async Task LoadedAsync(GameSession s)

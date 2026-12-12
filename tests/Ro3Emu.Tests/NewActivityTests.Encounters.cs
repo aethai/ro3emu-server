@@ -279,6 +279,38 @@ public sealed partial class NewActivityTests
     }
 
     /// <summary>
+    /// A training attempt is the session's: entering a training room, or switching its mode, writes it as the session
+    /// arrives, on the room's loop (stage E1.5), with no hop of its own.
+    /// </summary>
+    [ClientDataFact]
+    public async Task ATrainingAttemptIsWrittenOnItsSessionsLoop()
+    {
+        _mapLoops = 2;
+        await _app.StopAsync(); await _app.DisposeAsync(); await InitializeAsync();
+        var bot = await InWorld("TrainLoop");
+        await Gm(bot, "!lvl 99");
+        await Next(bot, TrainingService.Sync, DBTrainingGroundInfoIncrement.Parser);
+        var shards = Service<LoopShards>();
+        await OnLoop(() => { shards.Reset(); return Task.CompletedTask; });
+        await bot.SendGameAsync(DungeonService.Enter, new EnterDungeonReq { SceneEntry = 2100009 });
+        Assert.Equal(0, (await Next(bot, DungeonService.Enter, EnterDungeonRsp.Parser)).Result);
+        await LoadPrivate(bot, 2100009);
+        var shardOfFirst = await Service<GameLoop>().InvokeAsync(() => Task.FromResult(shards.ShardOf(Session(bot))));
+        await bot.SendGameAsync(84061, new NullArg());
+        Assert.Equal(0, (await Next(bot, 84061, TrainingChallengeModeResp.Parser)).Result);
+        await LoadPrivate(bot, 2100011);
+        // Both moves change loops (field -> room, room -> room), or the test would not see the writes it guards.
+        var shardOfSecond = await Service<GameLoop>().InvokeAsync(() => Task.FromResult(shards.ShardOf(Session(bot))));
+        Assert.NotEqual(shardOfFirst, shardOfSecond);
+
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(shards.Snapshot(400))));
+        Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+        var origins = snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}").ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("training/", StringComparison.Ordinal));
+        Assert.Equal(0, snapshot.GetProperty("heldHops").GetInt32());
+    }
+
+    /// <summary>
     /// The festival's round is realm state (stage E1.5): a bet and an entry from a map's loop take its keys on the
     /// world's loop, and the entry's scene change stays on the member's loop.
     /// </summary>
