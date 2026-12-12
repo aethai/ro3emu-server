@@ -13,8 +13,8 @@ public sealed class RoleOwner(long roleId, long lifecycleEpoch)
         get => _state;
         internal set
         {
-            var was = _state;
-            _state = value;
+            RoleOwnerState was;
+            lock (Sync) { was = _state; _state = value; } // two lanes entering recovery count it once; the callback runs outside
             if (was != value && (was == RoleOwnerState.RecoveryRequired || value == RoleOwnerState.RecoveryRequired))
                 RecoveryChanged?.Invoke(this, value == RoleOwnerState.RecoveryRequired);
         }
@@ -23,6 +23,10 @@ public sealed class RoleOwner(long roleId, long lifecycleEpoch)
     internal Action<RoleOwner, bool>? RecoveryChanged;
     public AttachmentLease? Attachment { get; internal set; }
     public IReadOnlyDictionary<string, long> Revisions { get; internal set; } = new Dictionary<string, long>();
+    /// <summary>Stage E2.3: operations on several loop threads pin and finish on one owner, and a handover on another
+    /// waits for them. Pinning (its admission check with the add), finishing, quiescing and the revision cache's
+    /// replace each run under this lock.</summary>
+    internal readonly Lock Sync = new();
     internal readonly HashSet<long> Operations = [];
     internal Task? Detaching;
     internal TaskCompletionSource OperationsChanged = NewSignal();
@@ -31,10 +35,20 @@ public sealed class RoleOwner(long roleId, long lifecycleEpoch)
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal void OperationFinished(long operation)
     {
-        if (!Operations.Remove(operation)) return;
-        var changed = OperationsChanged;
-        OperationsChanged = NewSignal();
+        TaskCompletionSource changed;
+        lock (Sync)
+        {
+            if (!Operations.Remove(operation)) return;
+            changed = OperationsChanged;
+            OperationsChanged = NewSignal();
+        }
         changed.TrySetResult();
+    }
+    /// <summary>What to await while operations are still pinned, or null when none is: one step, so a finish on another
+    /// lane between the count and the wait is not missed.</summary>
+    internal Task? OperationsPending()
+    {
+        lock (Sync) return Operations.Count == 0 ? null : OperationsChanged.Task;
     }
 }
 

@@ -97,11 +97,14 @@ public sealed partial class OwnerRegistry
         AssertLoop();
         if (!ReferenceEquals(owner.Attachment, lease))
             throw new InvalidOperationException("Only the current role attachment can quiesce its owner.");
-        if (owner.State is RoleOwnerState.Deleting or RoleOwnerState.Deleted or RoleOwnerState.RecoveryRequired)
-            throw new InvalidOperationException($"Role {owner.RoleId} cannot begin handover from {owner.State}.");
-        owner.State = RoleOwnerState.Quiescing;
-        owner.QuiesceAdmission = Interlocked.Read(ref _admissionSequence);
-        return owner.QuiesceAdmission;
+        lock (owner.Sync) // a pin on another lane checks these two together (LegacyOwnerScope.Pin)
+        {
+            if (owner.State is RoleOwnerState.Deleting or RoleOwnerState.Deleted or RoleOwnerState.RecoveryRequired)
+                throw new InvalidOperationException($"Role {owner.RoleId} cannot begin handover from {owner.State}.");
+            owner.State = RoleOwnerState.Quiescing;
+            owner.QuiesceAdmission = Interlocked.Read(ref _admissionSequence);
+            return owner.QuiesceAdmission;
+        }
     }
     internal void RoleDeleted(long roleId, long epoch)
     {
@@ -146,13 +149,18 @@ public sealed partial class OwnerRegistry
         AssertLoop();
         if (!_rolesById.TryGetValue(before.RoleId, out var owner)) return;
         if (owner.LifecycleEpoch != before.Epoch) throw new InvalidOperationException("Commit applied to another role lifecycle.");
-        var next = owner.Revisions.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
-        // Revisions only grow within a lifecycle. A lazy write's continuation can run after a later synchronous write of the
-        // same part already recorded a newer revision; taking its own "before + 1" then moved the cache back, and the next
-        // write expecting it failed its revision check (a field kill's reward, #484).
-        foreach (string part in parts.Distinct())
-            next[part] = Math.Max(next.GetValueOrDefault(part), checked(before.Revision(part) + 1));
-        owner.Revisions = next;
+        string[] written = [.. parts.Distinct()];
+        // Commits of different parts of one role can come from two lanes: the copy and the replace in one step.
+        lock (owner.Sync)
+        {
+            var next = owner.Revisions.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
+            // Revisions only grow within a lifecycle. A lazy write's continuation can run after a later synchronous write of the
+            // same part already recorded a newer revision; taking its own "before + 1" then moved the cache back, and the next
+            // write expecting it failed its revision check (a field kill's reward, #484).
+            foreach (string part in written)
+                next[part] = Math.Max(next.GetValueOrDefault(part), checked(before.Revision(part) + 1));
+            owner.Revisions = next;
+        }
     }
     internal OwnerContext? Current => _loop.CurrentWork?.Ownership is { Active: true } context ? context : null;
     internal void BindPresentation(OwnerContext context, GameSession session)
