@@ -232,6 +232,43 @@ public sealed partial class SiegeTests : IAsyncLifetime
         Assert.DoesNotContain(origins, o => o.StartsWith("send W->M", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// The siege's clock is the world's pass, its castle the room's (stage E1.5): past Prepare the gate loses its
+    /// protection, the castle and the siege units stand and act, all on the room's loop.
+    /// </summary>
+    [ClientDataFact]
+    public async Task TheSiegeClockWorksTheCastleOnTheRoomsLoop()
+    {
+        _mapLoops = 2;
+        await _app.StopAsync(); await _app.DisposeAsync(); await StartAsync();
+        var shards = Service<LoopShards>();
+        await using var gm = await Bot("SiegeGm");
+        await using var defense = await Bot("SiegeClkDef");
+        long ga = await Guild(gm, "SgClkA"), gd = await Guild(defense, "SgClkD");
+        await gm.JoinChatAsync("4_1");
+        _clock.Set(_siege.Start + 25);
+        await gm.SendChatAsync("4_1", 2, $"!siege seed 1001 {ga} {gd}", channelIndex: 4);
+        await Next(gm, GmCommands.BroadcastNotify, BroadCastNotify.Parser);
+        await Enter(gm, 1); await Enter(defense, 2);
+        var run = Session(gm).Instances.SiegeBattle!;
+        await OnLoop(() =>
+        {
+            Assert.NotEqual(LoopShards.World, shards.ShardOf(run.Room.WorldScene));
+            shards.Reset();
+            return Task.CompletedTask;
+        });
+
+        int prepare = run.State.Stage;
+        _clock.Set(_siege.Start + 900); // past Prepare: the gate's rules and the units' clock
+        for (int i = 0; i < 3; i++) await OnLoop(Service<TerritoryWarsService>().ReconcileAsync);
+        Assert.False(run.State.Settled);
+        Assert.True(run.State.Stage > prepare, "the castle's clock moved the stage on");
+
+        var origins = JsonSerializer.SerializeToElement(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(shards.Snapshot(400))))
+            .GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}").ToList();
+        Assert.DoesNotContain(origins, o => o.Contains("territory", StringComparison.Ordinal));
+    }
+
     [ClientDataFact]
     public async Task GmOverrideIsAuthorizedIdempotentAndCloseDeniesEntry()
     {

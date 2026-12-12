@@ -217,8 +217,12 @@ public sealed partial class PronteraDefenseService : IGameTicker
             roundChanged = round != _activeRound;
             if (roundChanged)
             {
-                foreach (var actor in _actors.Values.ToArray())
-                { actor.Dead = true; actor.Target = null; await _world.RemoveUnitAsync(actor); }
+                // The invaders are their lines' units: removed on each map's loop, as they were born (stage E1.5).
+                foreach (var line in _actors.Values.GroupBy(actor => actor.WorldScene).ToArray())
+                    await _loop.OnMapAsync(line.Key, async () =>
+                    {
+                        foreach (var actor in line) { actor.Dead = true; actor.Target = null; await _world.RemoveUnitAsync(actor); }
+                    });
                 _actors.Clear(); _restore.Clear(); _spawned.Clear(); _activeRound = round;
                 _lastDamageMinute = now / 60; // the first loss comes a full minute into the round
             }

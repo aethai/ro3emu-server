@@ -215,8 +215,7 @@ public sealed class PronteraDefenseInvaderTests : IAsyncLifetime
         var shards = Service<LoopShards>();
         await OnLoop(() => { Assert.NotEqual(LoopShards.World, shards.ShardOf(Session(bot))); shards.Reset(); return true; });
 
-        // A minute of erosion: every player hears of it on the player's loop. (The waves the round spawns and removes are
-        // the map's and still touched from the world: another step.)
+        // A minute of erosion: every player hears of it on the player's loop.
         long loss = 80000 / PronteraDefenseService.ErosionDivisor;
         _clock.AdvanceSeconds(60);
         await UntilAsync(async () => await Defense() == MaxDefense - loss, "one minute of erosion");
@@ -242,15 +241,16 @@ public sealed class PronteraDefenseInvaderTests : IAsyncLifetime
         AssertOwnLoops(await OnLoop(() => shards.Snapshot(400)));
     }
 
-    /// <summary>No touch of a player's slots, messages, role or rows from the world.</summary>
+    /// <summary>No touch of a player's slots, messages, role or rows from the world's tick, and nothing at all of the
+    /// defense's own (its waves are their lines' units).</summary>
     private static void AssertOwnLoops(object snapshot)
     {
         string[] kinds = ["slot ", "send ", "reserve-role ", "reserve-world ", "db-role ", "lock "];
         var json = System.Text.Json.JsonSerializer.SerializeToElement(snapshot);
         Assert.Equal(2, json.GetProperty("mapLoops").GetInt32());
         Assert.DoesNotContain(json.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"),
-            o => kinds.Any(k => o.StartsWith(k, StringComparison.Ordinal))
-                && (o.Contains("runtime/Tick", StringComparison.Ordinal) || o.Contains("defense/", StringComparison.Ordinal)));
+            o => o.Contains("defense/", StringComparison.Ordinal)
+                || o.Contains("runtime/Tick", StringComparison.Ordinal) && kinds.Any(k => o.StartsWith(k, StringComparison.Ordinal)));
     }
 
     /// <summary>!defense round 1 opens round 1 now; the clock then moves <paramref name="seconds"/> into it.</summary>
