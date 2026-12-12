@@ -134,8 +134,8 @@ public sealed partial class DungeonTests
         {
             try { await OnLoop(() => Service<WorldCoreService>().ItemReviveAsync(session)); }
             catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
+            await Until(() => aborted); // the state change is published on the session's loop, maybe after a hop
         }
-        Assert.True(aborted);
         Assert.False(session.Dead);
         Assert.Equal(before - 1, Items(alice, 1112001));
         await alice.DisposeAsync();
