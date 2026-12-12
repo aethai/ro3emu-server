@@ -3,7 +3,7 @@ namespace Ro3Emu.Server.Game;
 /// <summary>Uniform rolls used by <see cref="CombatService"/>; game-loop only, like the service.</summary>
 internal class CombatRolls
 {
-    private readonly Random _random = new();
+    private readonly Random _random = Random.Shared; // thread-safe: map loops roll on their own threads (E2)
     /// <summary>[0, 1); a roll below the hit rate hits.</summary>
     public virtual double Hit() => _random.NextDouble();
     /// <summary>[0, 1) across DamageFloat [9700, 10300].</summary>

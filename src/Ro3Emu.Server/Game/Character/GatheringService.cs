@@ -26,7 +26,7 @@ public sealed partial class GatheringService : IShardTicker, Messaging.INpcInter
     private static readonly SessionSlot<PendingGather> PendingSlot = new();
     private readonly SessionMap<PendingGather> _pending = new(PendingSlot);
     private readonly ShardLocal<Dictionary<RuntimeMapKey, GatherRuntime>> _runtimes;
-    private readonly Random _random = new();
+    private readonly Random _random = Random.Shared; // thread-safe: map loops roll on their own threads (E2)
     private readonly World _world;
     private readonly WorldData _worldData;
     private readonly GameData _data;

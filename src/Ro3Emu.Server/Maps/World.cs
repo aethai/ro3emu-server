@@ -83,7 +83,9 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     /// <summary>Each map's AOI (World.Dispatch.cs), under _sync. A session's own place in it is on the session
     /// (GameSession.AoiMember, AoiIndexed, AoiCell), so a move or a leave touches only its map.</summary>
     private readonly Dictionary<long, SceneAoi> _aoi = [];
-    private readonly Dictionary<long, MapInstance> _maps = [];
+    /// <summary>The runtime maps, created and dropped by the loops that own them (stage E2: on their own threads).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, MapInstance> _maps = [];
+    private readonly Lock _mapsSync = new();
     private readonly object _sync = new();
 
     /// <summary>Persistent per-unit presentation follows its 31037 base for each newly entering viewer.</summary>
@@ -111,8 +113,10 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     /// <summary>The simulation of a map, created and put on the game loop's tick on first use.</summary>
     public MapInstance Map(long sceneEntry)
     {
-        if (!_maps.TryGetValue(sceneEntry, out var map))
+        if (_maps.TryGetValue(sceneEntry, out var map)) return map;
+        lock (_mapsSync)
         {
+            if (_maps.TryGetValue(sceneEntry, out map)) return map;
             _maps[sceneEntry] = map = new MapInstance(sceneEntry, this);
             loop.Add(map);
         }
@@ -866,12 +870,13 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
         if (instanceId == 0) return false;
         lock (_sync)
             if (_aoi.TryGetValue(instanceId, out var aoi) && aoi.Members.Count != 0) return false;
-        if (_maps.TryGetValue(instanceId, out var map))
+        MapInstance? map;
+        lock (_mapsSync) // the check and the removal at once: a map loop may be opening the same instance (E2)
         {
-            if (map.Units.Count != 0) return false;
-            _maps.Remove(instanceId);
-            loop.Remove(map);
+            if (_maps.TryGetValue(instanceId, out map) && map.Units.Count != 0) return false;
+            if (map != null) _maps.TryRemove(instanceId, out _);
         }
+        if (map != null) loop.Remove(map);
         try { MapRemoved.Invoke(instanceId); }
         finally
         {

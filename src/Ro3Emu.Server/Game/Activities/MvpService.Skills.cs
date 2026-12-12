@@ -65,13 +65,12 @@ public sealed partial class MvpService
     private const int DefaultMinionLifeMs = 15_000;
     private const long FieldUidBase = 1L << 55;
     private long _fieldSerial;
-    private readonly Dictionary<int, IReadOnlyList<BossSkillPlan>> _plans = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, IReadOnlyList<BossSkillPlan>> _plans = []; // shared by the map loops
     private HashSet<int>? _frenzyNpcs;
 
     internal IReadOnlyList<BossSkillPlan> Plans(int bossNpc)
     {
-        if (!_plans.TryGetValue(bossNpc, out var plans)) _plans[bossNpc] = plans = ResolveBossSkills(_data, bossNpc);
-        return plans;
+        return _plans.TryGetValue(bossNpc, out var plans) ? plans : _plans.GetOrAdd(bossNpc, ResolveBossSkills(_data, bossNpc));
     }
 
     internal static List<BossSkillPlan> ResolveBossSkills(GameData data, int bossNpc)
@@ -280,7 +279,7 @@ public sealed partial class MvpService
         long now = _loop.NowMs;
         var field = new MvpFieldUnit
         {
-            Uid = FieldUidBase | ++_fieldSerial, SceneEntry = boss.SceneEntry, InstanceId = boss.InstanceId, RuntimeMap = boss.RuntimeMap,
+            Uid = FieldUidBase | Interlocked.Increment(ref _fieldSerial), SceneEntry = boss.SceneEntry, InstanceId = boss.InstanceId, RuntimeMap = boss.RuntimeMap,
             NpcId = spec.Npc, EntityType = (int)GameData.Int(npcRow, "_iNPCType"), Boss = boss, BornMs = now, EndMs = now + spec.LifeMs,
             X = at.X, Y = at.Y, Z = at.Z, Face = boss.Face,
         };

@@ -15,7 +15,9 @@ public sealed partial class MonsterService
     internal const int MarchGiveUp = 3;
 
     /// <summary>Routes already searched, by map and start/goal cell (a wave leaves one point together).</summary>
-    private readonly Dictionary<(long Scene, int FromX, int FromZ, int ToX, int ToZ), List<(float X, float Y, float Z)>?> _routes = [];
+    // Shared by the map loops (stage E2: their own threads).
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(long Scene, int FromX, int FromZ, int ToX, int ToZ), List<(float X, float Y, float Z)>?> _routes
+        = [];
 
     private const int RouteCacheSize = 512;
 

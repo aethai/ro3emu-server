@@ -43,6 +43,25 @@ public class WorldTests
 
     public WorldTests() => _world = new World(_sink, new GameLoop(NullLogger<GameLoop>.Instance), NullLogger<World>.Instance);
 
+    /// <summary>Stage E2: map loops on their own threads open their maps at once. Each runtime map is created (and put on
+    /// the tick) once, and every thread gets that one.</summary>
+    [Fact]
+    public void MapsOpenedFromSeveralThreadsAtOnceAreOneInstanceEach()
+    {
+        var seen = new System.Collections.Concurrent.ConcurrentDictionary<long, MapInstance>();
+        int split = 0;
+        Parallel.For(0, 8, new ParallelOptions { MaxDegreeOfParallelism = 8 }, _ =>
+        {
+            for (long scene = 9_000_001; scene <= 9_002_000; scene++)
+            {
+                var map = _world.Map(scene);
+                if (!ReferenceEquals(seen.GetOrAdd(scene, map), map)) Interlocked.Increment(ref split);
+            }
+        });
+        Assert.Equal(0, split);
+        Assert.All(seen, entry => Assert.Same(entry.Value, _world.TryMap(entry.Key)));
+    }
+
     private sealed class TestUnit : WorldUnit
     {
         public override EntityBase Entity() => new() { Uuid = (ulong)Uid, EntityType = 1 };

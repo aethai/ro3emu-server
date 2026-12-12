@@ -101,7 +101,7 @@ public sealed partial class CombatService
     private sealed record PassiveAttrs((long Id, double Value)[] Always, long[] MasteryWeapons, (long Id, double Value)[] Mastery,
         double? KatarCrit);
 
-    private readonly Dictionary<long, PassiveAttrs> _passiveAttrs = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, PassiveAttrs> _passiveAttrs = []; // shared by the map loops
 
     private PassiveAttrs PassiveAttrsOf(JsonElement row)
     {
