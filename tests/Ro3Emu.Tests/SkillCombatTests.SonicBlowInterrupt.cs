@@ -9,16 +9,18 @@ public sealed partial class SkillCombatTests
     {
         await using var alice = await InWorld("Alice");
         var (bot, a, dummy) = await ReadyAsync(alice, 5200, 15102, 1510201);
-        long before = dummy.Hp;
         await CastAtAsync(bot, 1510201, dummy);
-        Assert.Equal(0, (await Next(bot, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
+        var accepted = await Next(bot, CombatService.UseSkill, CastSkillRsp.Parser);
+        Assert.Equal(0, accepted.Result);
         if (interrupt != null)
         {
             await bot.SendGameAsync(CombatService.SkillInterrupt, interrupt);
             await Next(bot, CombatService.SkillInterrupt, SkillInterruptResp.Parser);
         }
-        await Task.Delay(1500);
-        return before - dummy.Hp;
+        // The hit at 0.333 s; a cut cast never sends it, and the wait times out.
+        var hit = await Next(bot, CombatService.SkillHit, SkillHitInfo.Parser,
+            h => h.SessionId == accepted.SessionId && h.Dsts.Any(d => d.DstID == dummy.Uid));
+        return hit.Dsts.Where(d => d.DstID == dummy.Uid).Sum(d => (long)d.Damage);
     }
 
     [ClientDataFact]
