@@ -577,12 +577,14 @@ public sealed partial class PetService
         foreach (var pair in attributes.Attri)
             if (pair is [var attr, var value] && !skip.Contains(attr))
             {
-                // The client's left-to-right order, so its floating-point result and ceiling match.
+                // The client's order (UI_Sys_Pet_GrowthPreviewPanelCtrl._processPetAttributes): camp on the value, then
+                // each factor as a fraction, so its floating-point result and ceiling match (an exact integer product
+                // rounds 1 lower in 2,845 of the exported combinations, e.g. 100 x 11200 shows 113).
                 double add = addition / 10000.0;
                 double camp = campScale?.Invoke(attr) ?? 1;
                 yield return (attr, Math.Ceiling(unscaled.Contains(attr)
-                    ? value * scale / 10000.0 * camp * add
-                    : value * star / 10000.0 * scale / 10000.0 * camp * add));
+                    ? value * camp * (scale / 10000.0) * add
+                    : value * camp * (star / 10000.0) * (scale / 10000.0) * add));
             }
     }
 

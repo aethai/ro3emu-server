@@ -139,6 +139,14 @@ internal sealed class TradeListingSellerCountGuardPlan(long sellerId, int expect
     }
 }
 
+/// <summary>A deleted seller's listings wait for a restore (TradeListingDueReadPlan): nobody browses or buys them, as a buy
+/// would mail the deleted seller and be refused.</summary>
+internal static class TradeListingSeller
+{
+    internal const string NotDeleted =
+        "NOT EXISTS (SELECT 1 FROM role_lifecycle l WHERE l.role_id=trade_listing.seller_id AND l.deleted=1)";
+}
+
 internal sealed class TradeListingBySpuReadPlan(string spu, int? unitPrice = null) : DbReadPlan
 {
     internal override int Bytes => 128 + spu.Length * 2;
@@ -146,8 +154,8 @@ internal sealed class TradeListingBySpuReadPlan(string spu, int? unitPrice = nul
     internal override object Execute(SqliteConnection db, SqliteTransaction tx)
     {
         using var cmd = DbSql.Command(db, tx, unitPrice.HasValue
-            ? "SELECT sku, data FROM trade_listing WHERE spu=$spu AND unit_price=$p AND quantity>0 ORDER BY sale_time_ms, sku"
-            : "SELECT sku, data FROM trade_listing WHERE spu=$spu AND quantity>0 ORDER BY unit_price, sale_time_ms, sku");
+            ? $"SELECT sku, data FROM trade_listing WHERE spu=$spu AND unit_price=$p AND quantity>0 AND {TradeListingSeller.NotDeleted} ORDER BY sale_time_ms, sku"
+            : $"SELECT sku, data FROM trade_listing WHERE spu=$spu AND quantity>0 AND {TradeListingSeller.NotDeleted} ORDER BY unit_price, sale_time_ms, sku");
         cmd.Parameters.AddWithValue("$spu", spu);
         if (unitPrice.HasValue) cmd.Parameters.AddWithValue("$p", unitPrice.Value);
         using var row = cmd.ExecuteReader();
@@ -190,6 +198,7 @@ internal sealed class TradeListingPageReadPlan(int? entry, int? specialType, lon
         [
             "quantity>0",
             publicity ? "public_until_ms>$now" : "public_until_ms<=$now",
+            TradeListingSeller.NotDeleted,
         ];
         if (entry is > 0) clauses.Add("entry=$entry");
         if (specialType is > 0) clauses.Add("special_type=$spec");
@@ -245,7 +254,7 @@ internal sealed class TradeListingInventoryReadPlan(int[] entries, int? specialT
             using var cmd = DbSql.Command(db, tx, $"""
                 SELECT entry, {(specialType is > 0 ? "special_type" : "0")}, SUM(quantity), MIN(unit_price), MAX(unit_price)
                 FROM trade_listing
-                WHERE entry IN ({placeholders}) AND quantity>0 AND {pubClause}{specClause}
+                WHERE entry IN ({placeholders}) AND quantity>0 AND {pubClause}{specClause} AND {TradeListingSeller.NotDeleted}
                 GROUP BY entry{(specialType is > 0 ? ", special_type" : "")}
                 """);
             cmd.Parameters.AddWithValue("$now", nowMs);

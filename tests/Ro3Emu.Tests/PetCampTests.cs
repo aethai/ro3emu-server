@@ -287,9 +287,13 @@ public sealed class PetCampTests : IDisposable
         parameters["PetNotImproveBaseAttr"] = JsonSerializer.SerializeToNode(MaxHpOnly);
         File.WriteAllText(Config("PublicParamConfig"), parameters.ToJsonString());
         AddRows("PetBaseConfig", Red1, new { _iID = Red1, _iCamp = RedCamp, _iMonster = PetMonster, _iQuality = 5 });
-        Write("PetStarConfig", new[] { new { _iPetID = Red1, _iStar = 2, _iStage = 1, _iBaseAttr = 15000 } });
+        Write("PetStarConfig", new[]
+        {
+            new { _iPetID = Red1, _iStar = 2, _iStage = 1, _iBaseAttr = 15000 }, new { _iPetID = Red1, _iStar = 3, _iStage = 0, _iBaseAttr = 11200 },
+        });
         AddRows("AttriMonsterConfig", PetVariation * 1000 + 30,
             new { _iID = PetVariation * 1000 + 30, _kAttri = new int[][] { [AttributeId.Atk, 21], [AttributeId.MaxHp, 333] } });
+        AddRows("AttriMonsterConfig", PetVariation * 1000 + 32, new { _iID = PetVariation * 1000 + 32, _kAttri = new int[][] { [AttributeId.Atk, 100] } });
         await using var host = await SyntheticHost.StartAsync(o => o.GameDataDir = root);
         var pets = host.Service<PetService>();
         Dictionary<long, double> Of(PetData pet, bool deployed, long addition) =>
@@ -306,6 +310,8 @@ public sealed class PetCampTests : IDisposable
         Assert.False(assist.ContainsKey(AttributeId.MaxHp));
         // Level 0 reads as level 1 (Atk 10); a star/stage with no row counts as 100%: ceil(10 * 1.2) = 12.
         Assert.Equal(12, Of(new PetData { PetId = Red1, Level = 0, Star = 1 }, true, 10000)[AttributeId.Atk]);
+        // The client's floating-point order: 100 * (11200 / 10000) is just above 112, so it shows 113 (an exact product: 112).
+        Assert.Equal(113, Of(new PetData { PetId = Red1, Level = 32, Star = 3 }, false, 10000)[AttributeId.Atk]);
         // A pet whose level has no AttriMonsterConfig row gives nothing.
         Assert.Empty(Of(new PetData { PetId = Red1, Level = 31, Star = 2, StarProgress = 1 }, true, 10000));
     }
