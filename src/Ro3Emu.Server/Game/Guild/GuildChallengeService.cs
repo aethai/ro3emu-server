@@ -50,9 +50,14 @@ public sealed partial class GuildChallengeService : IGameTicker
                 .Where(value => value > 0).Distinct().Select(value => ReservationKey.Role(value))];
     }
 
-    /// <summary>The login's cycle rollover writes its guild's challenge state; the role select reserves the
-    /// same keys as the challenge gate up front.</summary>
-    internal ReservationKey[] LoginKeys(long roleId) => _guilds.ForRole(roleId) is { } g ? Keys(g.Id, roleId) : [];
+    /// <summary>The login's cycle rollover writes only its guild's challenge state: the role select reserves the guild
+    /// rows and the role, not every member (a member's login reached into their map loops, stage E1.5).</summary>
+    internal ReservationKey[] LoginKeys(long roleId)
+    {
+        if (_guilds.ForRole(roleId) is not { } g) return [];
+        string id = g.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return [ReservationKey.Entity("guild", id), ReservationKey.Entity("guild_challenge", id), ReservationKey.Role(roleId)];
+    }
 
     private async Task<LegacyOwnerScope> EnterWithGateAsync(string origin, long guild, long role)
     {

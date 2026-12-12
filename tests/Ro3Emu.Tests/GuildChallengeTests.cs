@@ -374,6 +374,34 @@ public sealed class GuildChallengeTests : IAsyncLifetime
         Assert.Equal(0, snapshot.GetProperty("heldHops").GetInt64()); // nothing waits on a map loop under the realm
     }
 
+    /// <summary>
+    /// A member's login reserves its guild's rows and its own role (the challenge rollover and the caravan step write
+    /// no other member), not the role of a member in town on a map loop (stage E1.5).
+    /// </summary>
+    [ClientDataFact]
+    public async Task AMembersLoginLeavesTheOtherMembersOnTheirLoops()
+    {
+        await _app.StopAsync(); await _app.DisposeAsync();
+        _mapLoops = 2;
+        await InitializeAsync();
+        await using var alice = await InWorld("Alice");
+        var bob = await InWorld("Bob");
+        await Guild(alice, bob);
+        await bob.DisposeAsync();
+        await QuestProbe.OfflineAsync(_app, "bob");
+        var shards = Service<LoopShards>();
+        await OnLoop(() =>
+        {
+            Assert.NotEqual(LoopShards.World, shards.ShardOf(Session(alice)));
+            shards.Reset();
+            return Task.CompletedTask;
+        });
+        await using var again = await InWorld("Bob", create: false);
+        var snapshot = JsonSerializer.SerializeToElement(shards.Snapshot(400));
+        Assert.DoesNotContain(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"),
+            o => o.Contains(" W->M ", StringComparison.Ordinal));
+    }
+
     [ClientDataFact]
     public async Task ClosingTestWindowSettlesFailureAndCreatesNoEntitlementOrAuction()
     {

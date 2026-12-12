@@ -144,9 +144,10 @@ public sealed partial class GuildService
             // Resource refresh follows the committed caravan payment in a fresh scope. A
             // member may have started handover since that payment was admitted. Its durable
             // guild member remains authoritative; cleanup/login rebuilds this derived view.
-            // Ordinary membership commands must still admit every changed projection.
-            if (deferUnavailable && ownerRegistry.Current is { } context
-                && !context.CanPin(ownerRegistry.Get(id))) continue;
+            // Ordinary membership commands must still admit every changed projection. A credit admitted without the
+            // members' roles (a caravan login, stage E1.5) defers the projections it does not hold.
+            if (deferUnavailable && (ownerRegistry.Current is { } context && !context.CanPin(ownerRegistry.Get(id))
+                || !ownerRegistry.CurrentCovers(Ownership.ReservationKey.Role(id)))) continue;
             var online = Online(id);
             var prior = online?.Guild ?? Personal(id);
             var view = guild.Members.TryGetValue(id, out var member)

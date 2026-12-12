@@ -846,6 +846,39 @@ public sealed class GuildCaravanTests : IAsyncLifetime
         Assert.Equal(0, SourceLegs(source, bobId).Receipts);
     }
 
+    /// <summary>
+    /// A select reserves the other members' roles only for a login that credits the treasury (stage E1.5). When 05:00
+    /// passes between the select's keys and the caravan step, the compensation it did not foresee still pays: the login
+    /// keeps to what the select holds and defers the projections of the members it does not.
+    /// </summary>
+    [ClientDataFact]
+    public async Task ALoginOverTheDailyRolloverPaysTheLoadedOrderWithinTheSelectsKeys()
+    {
+        await using var alice = await InWorld("Alice");
+        long guild = await Guild(alice);
+        long bobId;
+        await using (var bob = await InWorld("Bob"))
+        {
+            bobId = (long)bob.Self!.Uuid;
+            await Join(alice, bob, guild);
+            await LoadFive(bob, "Bob", await Show(bob));
+        }
+        long fundsBefore = _app.Services.GetRequiredService<GuildStore>().Get(guild)!.Money;
+        var select = _app.Services.GetRequiredService<RoleSessionService>();
+        try
+        {
+            select.SelectionPhaseForTest = (phase, _) =>
+            {
+                if (phase == "AfterBindBeforeLoad") _clock.Advance(11 * 60);
+                return Task.CompletedTask;
+            };
+            await using var again = await InWorld("Bob", create: false);
+        }
+        finally { select.SelectionPhaseForTest = null; }
+        Assert.Single(Mailbox(bobId).Letters, x => x.TemplateId == 1023);
+        Assert.True(_app.Services.GetRequiredService<GuildStore>().Get(guild)!.Money > fundsBefore);
+    }
+
     [ClientDataFact]
     public async Task HeldOfflineRolloverCommitPrecedesLoginPendingDeliveryExactlyOnce()
     {
