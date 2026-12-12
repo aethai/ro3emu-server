@@ -132,8 +132,8 @@ public sealed class GuildCampfireTests : IAsyncLifetime
             Name = "Campers", Icon = new GuildHeadIcon { BackgroundType = 100101, IconType = 200101 },
         });
         Assert.Equal(0, (await Next(alice, GuildService.Create, GuildCreateResp.Parser)).Result);
-        _clock.Advance(315); // 20:05:05, stage 2, before the home room exists
-        await Task.Delay(1200); // the event's one-second tick sees no room
+        // 20:05:05, stage 2: the event's tick takes this second before the home room exists, and the clock then stands.
+        _clock.Advance(315);
         await alice.SendGameAsync(DungeonService.Enter, new EnterDungeonReq { SceneEntry = GuildCampfireService.Dungeon });
         Assert.Equal(0, (await Next(alice, DungeonService.Enter, EnterDungeonRsp.Parser)).Result);
         await Next(alice, MsgId.SwitchSceneLine, SwitchSceneLineResp.Parser, r => r.SceneEntry == GuildCampfireService.Dungeon);
