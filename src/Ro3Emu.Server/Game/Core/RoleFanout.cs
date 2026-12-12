@@ -19,8 +19,9 @@ internal static class RoleFanout
 
     /// <summary>
     /// <see cref="EachAsync"/> for a step that only reaches its own session: a message to it, its slots, its stats. The
-    /// step runs on the loop that owns the session (stage E1, <see cref="LoopShards"/>), wherever the pass started. A
-    /// step that reserves or writes shared state, or changes the caller's collections, stays on <see cref="EachAsync"/>.
+    /// step runs on the loop that owns the session (stage E1, <see cref="LoopShards"/>), wherever the pass started; it may
+    /// reserve and write the session's own role. A step that reserves or writes shared state, or changes the caller's
+    /// collections, stays on <see cref="EachAsync"/>.
     /// </summary>
     internal static Task EachOnSessionAsync(IEnumerable<GameSession> sessions, Func<GameSession, Task> work) =>
         EachAsync(sessions, session => session.Shards is { } shards
