@@ -120,10 +120,18 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
     private SemaphoreSlim Gate(long guildId) => _guildGates.TryGetValue(guildId, out var gate)
         ? gate : _guildGates[guildId] = new SemaphoreSlim(1, 1);
 
-    private static ReservationKey[] Keys(long guild, IEnumerable<long> roles) =>
-        [ReservationKey.Entity("guild", guild.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-         ReservationKey.Entity("guild_campfire", guild.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-         .. roles.Where(id => id > 0).Distinct().Select(id => ReservationKey.Role(id))];
+    /// <summary>
+    /// The guild's campfire row and the roles an op pays or charges. No campfire op writes a guild row, so it reserves
+    /// only its own row, placed on the guild home room's map (stage E1.5): the event runs in that room, on its map
+    /// loop. A closed or missing room leaves the key unplaced (the world's), as the row outlives the room.
+    /// </summary>
+    private ReservationKey[] Keys(long guild, IEnumerable<long> roles)
+    {
+        string id = guild.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var row = _home.RoomOf(guild) is { Closed: false } room
+            ? ReservationKey.MapEntity("guild_campfire", id, room.WorldScene) : ReservationKey.Entity("guild_campfire", id);
+        return [row, .. roles.Where(r => r > 0).Distinct().Select(r => ReservationKey.Role(r))];
+    }
 
     private async Task<LegacyOwnerScope> EnterWithGuildGateAsync(string origin, long guild,
         IEnumerable<long> roles)
@@ -375,10 +383,15 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
         if (seen == 0)
         {
             // First live visit for today's event: initialize the room through AdvanceAsync so Tick never misses
-            // later stage-1/bowl/Finish cleanups or sends a duplicate initial AOI + Stage push.
+            // later stage-1/bowl/Finish cleanups or sends a duplicate initial AOI + Stage push. It runs as Tick runs
+            // it, not inside the scene-loaded hook: from stage 2 on it draws and spawns for the whole room, which the
+            // hook's role scope does not hold.
             _sentStage[room.Id] = (day, stage);
-            await AdvanceAsync(guild, room, stage, 0, day);
-            if (RoomFor(session)?.Id == room.Id) await PlayerInfoAsync(session);
+            _loop.TrackLegacyDetached("campfire stage", async () =>
+            {
+                await AdvanceAsync(guild, room, stage, 0, day);
+                if (RoomFor(session)?.Id == room.Id) await PlayerInfoAsync(session);
+            });
             return;
         }
         MarkJoined(session);
