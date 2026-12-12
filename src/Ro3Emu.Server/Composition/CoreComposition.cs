@@ -54,7 +54,8 @@ internal static partial class CoreComposition
         // Starts before the loop: by then the host has built every hosted service and, through them, every ticker.
         services.AddHostedService<GameLoopTickers>();
         services.AddHostedService<Diagnostics.LoopProfileLog>();
-        services.AddHostedService(sp => sp.GetRequiredService<GameLoop>());
+        // The loop split is known before the loop starts: Loops:Threads gives it its lanes (LoopShards).
+        services.AddHostedService(sp => { sp.GetRequiredService<LoopShards>(); return sp.GetRequiredService<GameLoop>(); });
         services.AddSingleton<AccountStore>();
         services.AddSingleton<RoleStore>();
         services.AddSingleton<Game.Ownership.OwnerRegistry>();

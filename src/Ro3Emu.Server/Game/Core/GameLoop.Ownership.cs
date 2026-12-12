@@ -355,7 +355,9 @@ public sealed partial class GameLoop
     {
         if (Shards != null && ticker is Maps.MapInstance map)
         {
-            using var shard = Shards.Enter(Shards.ShardOf(map.SceneEntry));
+            // With a lane per loop a map ticks on its loop's lane, by where it was placed when added: placing it again
+            // here would put a map removed meanwhile back (World.TryRemoveInstance unplaces it as the removal is queued).
+            using var shard = Shards.Enter(Threaded ? CurrentLane!.Index : Shards.ShardOf(map.SceneEntry));
             TickOwnedCore(ticker, time);
             return;
         }

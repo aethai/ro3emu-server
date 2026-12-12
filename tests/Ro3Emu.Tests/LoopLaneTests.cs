@@ -1,0 +1,152 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Ro3Emu.Server;
+using Ro3Emu.Server.Game;
+
+namespace Ro3Emu.Tests;
+
+/// <summary>
+/// Stage E2.3 (Loops:Threads): each logical loop runs on a lane of its own. A hop is a message to the target's thread, work
+/// queued by a loop runs on that loop's thread, and the loop drains and stops with every lane.
+/// </summary>
+public sealed class LoopLaneTests
+{
+    private static LoopShards Shards(GameLoop loop, bool threads) =>
+        new(loop, Options.Create(new ServerOptions { Loops = { MapLoops = 2, Threads = threads } }));
+
+    private static string Here(LoopShards shards) => $"{Thread.CurrentThread.Name}@{shards.Current}";
+
+    [Theory]
+    [InlineData(false, "game-loop@1", "game-loop@1")]
+    [InlineData(true, "game-loop-1@1", "game-loop-1@1")]
+    public async Task AHopRunsOnTheTargetsThreadAndTheCallerResumesOnItsOwn(bool threads, string landed, string resumedThere)
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, threads);
+        await loop.StartAsync(default);
+        var (before, inside, after) = await loop.InvokeAsync(async () =>
+        {
+            string start = Here(shards);
+            string there = await shards.RunAsync(1, async () =>
+            {
+                string first = Here(shards);
+                await Task.Yield(); // an await inside the hop comes back to the target's lane
+                return first + " " + Here(shards);
+            });
+            return (start, there, Here(shards));
+        });
+        Assert.Equal("game-loop@0", before);
+        Assert.Equal($"{landed} {resumedThere}", inside);
+        Assert.Equal("game-loop@0", after);
+        await loop.StopAsync(default);
+        Assert.True(loop.DrainStatus.Clean);
+    }
+
+    /// <summary>Two hops of one caller to two loops run at once on two threads: each under a permit of its own (a permit's
+    /// state is one thread's), with work serials no other work shares.</summary>
+    [Fact]
+    public async Task HopsOfOneCallerToTwoLoopsRunUnderPermitsOfTheirOwn()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, threads: true);
+        await loop.StartAsync(default);
+        var (caller, first, second) = await loop.InvokeAsync(async () =>
+        {
+            var one = shards.RunAsync(1, () => Task.FromResult((loop.CurrentWork, loop.WorkSerial)));
+            var two = shards.RunAsync(2, () => Task.FromResult((loop.CurrentWork, loop.WorkSerial)));
+            return ((loop.CurrentWork, loop.WorkSerial), await one, await two);
+        });
+        Assert.NotNull(first.CurrentWork);
+        Assert.NotNull(second.CurrentWork);
+        Assert.Equal(3, new[] { caller.CurrentWork, first.CurrentWork, second.CurrentWork }.Distinct().Count());
+        Assert.Equal(3, new[] { caller.WorkSerial, first.WorkSerial, second.WorkSerial }.Distinct().Count());
+        await loop.StopAsync(default);
+        Assert.True(loop.DrainStatus.Clean);
+    }
+
+    [Fact]
+    public async Task PostsAndTimersQueuedByAMapLoopRunOnItsThread()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, threads: true);
+        await loop.StartAsync(default);
+        var posted = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var world = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await loop.InvokeAsync(() => shards.RunAsync(2, () =>
+        {
+            loop.Post(() => { posted.TrySetResult(Here(shards)); return Task.CompletedTask; });
+            loop.Schedule(TimeSpan.FromMilliseconds(10), () => { timed.TrySetResult(Here(shards)); return Task.CompletedTask; });
+            loop.PostOnWorld(() => { world.TrySetResult(Here(shards)); return Task.CompletedTask; });
+            return Task.CompletedTask;
+        }));
+        Assert.Equal("game-loop-2@2", await posted.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal("game-loop-2@2", await timed.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal("game-loop@0", await world.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        await loop.StopAsync(default);
+        Assert.True(loop.DrainStatus.Clean);
+    }
+
+    private sealed class LaneRecorder(GameLoop loop, LoopShards shards) : IShardTicker
+    {
+        public ConcurrentDictionary<int, string> Steps { get; } = [];
+        public TaskCompletionSource EveryLoop { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TimeSpan Interval => GameLoop.TickInterval;
+        public void Tick(GameTime time) => loop.TickShards(this, time);
+        public void Tick(GameTime time, ShardView shard)
+        {
+            Steps[shard.Shard] = $"{Here(shards)}:{string.Join(",", shard.Sessions.Select(s => s.Role!.Id))}";
+            if (Steps.Count == 3) EveryLoop.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task EachLaneStepsAShardTickerWithItsOwnLoopsSessions()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, threads: true);
+        static GameSession Online(long id, long scene) => new(null!, null!)
+        {
+            Role = new Ro3Emu.Server.Accounts.Role(id, "a" + id, 1, "role" + id, 1, 1000, 1, 1, 0, 0, scene, 0, 0, 0, 0),
+            SceneEntry = scene,
+        };
+        GameSession[] all = [Online(1, 10100), Online(2, 10200), Online(3, 0)];
+        loop.ShardSessions = () => all;
+        var recorder = new LaneRecorder(loop, shards);
+        loop.Add(recorder);
+        await loop.StartAsync(default);
+        int first = shards.ShardOf(10100), second = shards.ShardOf(10200);
+        await recorder.EveryLoop.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("game-loop@0:3", recorder.Steps[LoopShards.World]);
+        Assert.Equal($"game-loop-{first}@{first}:1", recorder.Steps[first]);
+        Assert.Equal($"game-loop-{second}@{second}:2", recorder.Steps[second]);
+        Assert.True(loop.TryRemove(recorder, null));
+        await loop.StopAsync(default);
+        Assert.True(loop.DrainStatus.Clean);
+    }
+
+    [Fact]
+    public async Task AdvancingTheClockRunsTheDueTimersOfEveryLane()
+    {
+        var clock = TestServer.CreateFakeClock();
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance, time: clock);
+        var shards = Shards(loop, threads: true);
+        await loop.StartAsync(default);
+        var fired = new ConcurrentBag<string>();
+        await loop.InvokeAsync(async () =>
+        {
+            foreach (int shard in new[] { 0, 1, 2 })
+                await shards.RunAsync(shard, () =>
+                {
+                    loop.Schedule(TimeSpan.FromSeconds(1), () => { fired.Add(Here(shards)); return Task.CompletedTask; });
+                    return Task.CompletedTask;
+                });
+        });
+        await loop.AdvanceAsync(TimeSpan.FromMilliseconds(900), clock.Advance);
+        Assert.Empty(fired);
+        await loop.AdvanceAsync(TimeSpan.FromMilliseconds(200), clock.Advance);
+        Assert.Equal(["game-loop-1@1", "game-loop-2@2", "game-loop@0"], fired.Order(StringComparer.Ordinal));
+        await loop.StopAsync(default);
+    }
+}
