@@ -126,6 +126,8 @@ public sealed class LoopLaneTests
         Assert.True(loop.DrainStatus.Clean);
     }
 
+    private static readonly string[] EveryLane = ["game-loop-1@1", "game-loop-2@2", "game-loop@0"];
+
     [Fact]
     public async Task AdvancingTheClockRunsTheDueTimersOfEveryLane()
     {
@@ -136,7 +138,7 @@ public sealed class LoopLaneTests
         var fired = new ConcurrentBag<string>();
         await loop.InvokeAsync(async () =>
         {
-            foreach (int shard in new[] { 0, 1, 2 })
+            for (int shard = 0; shard <= 2; shard++)
                 await shards.RunAsync(shard, () =>
                 {
                     loop.Schedule(TimeSpan.FromSeconds(1), () => { fired.Add(Here(shards)); return Task.CompletedTask; });
@@ -146,7 +148,7 @@ public sealed class LoopLaneTests
         await loop.AdvanceAsync(TimeSpan.FromMilliseconds(900), clock.Advance);
         Assert.Empty(fired);
         await loop.AdvanceAsync(TimeSpan.FromMilliseconds(200), clock.Advance);
-        Assert.Equal(["game-loop-1@1", "game-loop-2@2", "game-loop@0"], fired.Order(StringComparer.Ordinal));
+        Assert.Equal(EveryLane, fired.Order(StringComparer.Ordinal));
         await loop.StopAsync(default);
     }
 }
