@@ -444,6 +444,13 @@ public sealed class LoopOptions
     /// caller's continuation. Off (default) a hop runs inline. Only with <see cref="MapLoops"/> above 0.
     /// </summary>
     public bool YieldHops { get; set; }
+
+    /// <summary>
+    /// Stage E2.3: each map loop runs on a thread of its own besides the world's (GameLoop lanes); a hop to another loop is
+    /// a message to its thread. Off (default) one thread runs every logical loop. Only with <see cref="MapLoops"/> above 0.
+    /// Experimental until stage E2.3's gate (re/arch-review-2026-12-01/E2.3-threads.md).
+    /// </summary>
+    public bool Threads { get; set; }
 }
 
 /// <summary>

@@ -34,11 +34,12 @@ public sealed class ShardView(int shard)
 /// <summary>
 /// State a service keeps once per loop (a dirty set, a sweep cursor, a scratch list). Sized from the loop split when
 /// used, so a service may create it before <see cref="LoopShards"/> exists (a value made before keeps its place as
-/// the world's). One thread for now: E2 sizes it before the loops start.
+/// the world's). Lanes of the loop (Loops:Threads) size it under a lock.
 /// </summary>
 public sealed class ShardLocal<T>(GameLoop loop, Func<T> create)
 {
     private T[] _items = [];
+    private readonly Lock _grow = new();
 
     public T this[int shard] => Items()[shard];
 
@@ -55,9 +56,17 @@ public sealed class ShardLocal<T>(GameLoop loop, Func<T> create)
     private T[] Items()
     {
         int count = (loop.Shards?.MapLoops ?? 0) + 1;
-        if (_items.Length == count) return _items;
-        var items = new T[count];
-        for (int i = 0; i < count; i++) items[i] = i < _items.Length ? _items[i] : create();
-        return _items = items;
+        var current = Volatile.Read(ref _items);
+        if (current.Length == count) return current;
+        // Loops:Threads: lanes may size it at once; one of them builds it.
+        lock (_grow)
+        {
+            current = _items;
+            if (current.Length == count) return current;
+            var items = new T[count];
+            for (int i = 0; i < count; i++) items[i] = i < current.Length ? current[i] : create();
+            Volatile.Write(ref _items, items);
+            return items;
+        }
     }
 }

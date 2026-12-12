@@ -49,6 +49,7 @@ public sealed class LoopShards
         YieldHops = Enabled && options.Value.Loops.YieldHops;
         _mapsPerShard = new int[MapLoops + 1];
         if (Enabled) loop.Shards = this;
+        if (Enabled && options.Value.Loops.Threads) loop.UseLanes(MapLoops);
     }
 
     public int MapLoops { get; }
@@ -106,6 +107,13 @@ public sealed class LoopShards
     /// <summary>Runs <paramref name="work"/> (and everything it awaits) on <paramref name="shard"/>.</summary>
     public async Task RunAsync(int shard, Func<Task> work)
     {
+        // With a lane per loop (Loops:Threads) the hop is a message to the target's lane; the caller's own await comes
+        // back to its lane through its context.
+        if (_loop.OnOtherLane(shard))
+        {
+            await _loop.HopAsync(shard, async () => { _current.Value = shard; await work(); return true; });
+            return;
+        }
         bool hop = YieldHops && shard != Current && _loop.IsOnLoop;
         if (hop) await Task.Yield(); // the hop is a message: other work runs before it lands
         _current.Value = shard;
@@ -116,6 +124,7 @@ public sealed class LoopShards
     /// <summary>Runs <paramref name="work"/> (and everything it awaits) on <paramref name="shard"/>.</summary>
     public async Task<T> RunAsync<T>(int shard, Func<Task<T>> work)
     {
+        if (_loop.OnOtherLane(shard)) return await _loop.HopAsync(shard, () => { _current.Value = shard; return work(); });
         bool hop = YieldHops && shard != Current && _loop.IsOnLoop;
         if (hop) await Task.Yield();
         _current.Value = shard;
@@ -243,6 +252,7 @@ public sealed class LoopShards
     {
         Interlocked.Increment(ref _worldCommits);
         _commitFrom.Value = Current;
+        if (_loop.OnOtherLane(World)) return await _loop.HopAsync(World, () => { _current.Value = World; return work(); });
         _current.Value = World;
         return await work();
     }

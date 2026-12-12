@@ -2,24 +2,21 @@ namespace Ro3Emu.Server.Game;
 
 public sealed partial class GameLoop
 {
-    private readonly Dictionary<IShardTicker, TimeSpan> _shardTickerDue = new(ReferenceEqualityComparer.Instance);
-    private ShardView[] _shardViews = [];
-    /// <summary>The tick whose ticker pass built the views; other callers (tests stepping a ticker) always rebuild.</summary>
-    private long _shardViewsTick = -1;
-    private bool _inTickerPass;
-
     /// <summary>The registered sessions the shard views are built from (the session registry, wired at composition).</summary>
     internal Func<IReadOnlyList<GameSession>>? ShardSessions { get; set; }
 
     /// <summary>
     /// Steps <paramref name="ticker"/> once per loop when its <see cref="IShardTicker.Interval"/> is up, each step inside
-    /// that loop's shard with the sessions it owns. A step that throws does not stop the other loops' steps.
+    /// that loop's shard with the sessions it owns. A step that throws does not stop the other loops' steps. With a lane
+    /// per loop (Loops:Threads) each lane steps only its own loop's view.
     /// </summary>
     public void TickShards(IShardTicker ticker, GameTime time)
     {
-        if (_shardTickerDue.TryGetValue(ticker, out var due) ? time.Now < due : time.Now < ticker.Interval) return;
-        _shardTickerDue[ticker] = time.Now + ticker.Interval;
-        foreach (var view in ShardViews())
+        var lane = CurrentLane ?? W;
+        if (lane.ShardTickerDue.TryGetValue(ticker, out var due) ? time.Now < due : time.Now < ticker.Interval) return;
+        lane.ShardTickerDue[ticker] = time.Now + ticker.Interval;
+        var views = ShardViews(lane);
+        foreach (var view in Threaded ? [views[lane.Index]] : views)
         {
             using var shard = Shards is { } shards ? shards.Enter(view.Shard) : default;
             try { ticker.Tick(time, view); }
@@ -27,26 +24,27 @@ public sealed partial class GameLoop
         }
     }
 
-    /// <summary>The sessions with a role grouped by the loop that owns them, built once per tick.</summary>
-    private ShardView[] ShardViews()
+    /// <summary>The sessions with a role grouped by the loop that owns them, built once per tick of the lane.</summary>
+    /// <remarks>The tick whose ticker pass built the views is kept; other callers (tests stepping a ticker) always rebuild.</remarks>
+    private ShardView[] ShardViews(Lane lane)
     {
-        if (_inTickerPass && _shardViewsTick == TickSerial && _shardViews.Length > 0) return _shardViews;
-        _shardViewsTick = _inTickerPass ? TickSerial : -1;
+        if (lane.InTickerPass && lane.ShardViewsTick == lane.TickSerial && lane.ShardViews.Length > 0) return lane.ShardViews;
+        lane.ShardViewsTick = lane.InTickerPass ? lane.TickSerial : -1;
         int count = (Shards?.MapLoops ?? 0) + 1;
-        if (_shardViews.Length != count)
+        if (lane.ShardViews.Length != count)
         {
-            _shardViews = new ShardView[count];
-            for (int i = 0; i < count; i++) _shardViews[i] = new ShardView(i);
+            lane.ShardViews = new ShardView[count];
+            for (int i = 0; i < count; i++) lane.ShardViews[i] = new ShardView(i);
         }
-        foreach (var view in _shardViews) { view.SessionList.Clear(); view.PlayerList.Clear(); }
+        foreach (var view in lane.ShardViews) { view.SessionList.Clear(); view.PlayerList.Clear(); }
         foreach (var session in ShardSessions?.Invoke() ?? [])
         {
             if (session.Role == null) continue;
-            var view = _shardViews[Shards?.ShardOf(session) ?? LoopShards.World];
+            var view = lane.ShardViews[Shards?.ShardOf(session) ?? LoopShards.World];
             view.SessionList.Add(session);
             if (!session.IsBot) view.PlayerList.Add(session);
         }
-        return _shardViews;
+        return lane.ShardViews;
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Ticker {Ticker} failed on shard {Shard}")]
