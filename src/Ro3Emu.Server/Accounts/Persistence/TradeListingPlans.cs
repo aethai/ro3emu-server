@@ -8,8 +8,10 @@ internal sealed record TradeListingPage(List<string> Rows, int TotalCount);
 
 internal sealed record TradeListingSummary(int Entry, int SpecialType, long Quantity, int MinPrice, int MaxPrice);
 
+/// <summary>Due listings of sellers that are not deleted, and the deleted roles (read only when something is due), whose
+/// open preorders the pass leaves alone: a deleted role admits no mail.</summary>
 internal sealed record TradeListingDueSnapshot(List<(string Sku, string Data)> Matured,
-    List<(string Sku, string Data)> Expired, long NextDueMs);
+    List<(string Sku, string Data)> Expired, long NextDueMs, HashSet<long> DeletedRoles);
 
 internal static class TradeListingSql
 {
@@ -272,6 +274,7 @@ internal sealed class TradeListingDueReadPlan(long nowMs, int limit = 256) : DbR
         using (var cmd = DbSql.Command(db, tx, """
             SELECT sku, data FROM trade_listing
             WHERE public_until_ms>0 AND public_until_ms<=$now AND quantity>0
+              AND NOT EXISTS (SELECT 1 FROM role_lifecycle l WHERE l.role_id=trade_listing.seller_id AND l.deleted=1)
             ORDER BY public_until_ms, sku LIMIT $limit
             """))
         {
@@ -285,6 +288,7 @@ internal sealed class TradeListingDueReadPlan(long nowMs, int limit = 256) : DbR
         using (var cmd = DbSql.Command(db, tx, """
             SELECT sku, data FROM trade_listing
             WHERE expires_at_ms>0 AND expires_at_ms<=$now AND quantity>0
+              AND NOT EXISTS (SELECT 1 FROM role_lifecycle l WHERE l.role_id=trade_listing.seller_id AND l.deleted=1)
             ORDER BY expires_at_ms, sku LIMIT $limit
             """))
         {
@@ -296,19 +300,28 @@ internal sealed class TradeListingDueReadPlan(long nowMs, int limit = 256) : DbR
 
         long nextDue = long.MaxValue;
         using (var nextPub = DbSql.Command(db, tx,
-            "SELECT MIN(public_until_ms) FROM trade_listing WHERE public_until_ms>$now AND quantity>0"))
+            "SELECT MIN(public_until_ms) FROM trade_listing WHERE public_until_ms>$now AND quantity>0 " +
+            "AND NOT EXISTS (SELECT 1 FROM role_lifecycle l WHERE l.role_id=trade_listing.seller_id AND l.deleted=1)"))
         {
             nextPub.Parameters.AddWithValue("$now", nowMs);
             if (nextPub.ExecuteScalar() is long p && p > 0) nextDue = Math.Min(nextDue, p);
         }
         using (var nextExp = DbSql.Command(db, tx,
-            "SELECT MIN(expires_at_ms) FROM trade_listing WHERE expires_at_ms>$now AND quantity>0"))
+            "SELECT MIN(expires_at_ms) FROM trade_listing WHERE expires_at_ms>$now AND quantity>0 " +
+            "AND NOT EXISTS (SELECT 1 FROM role_lifecycle l WHERE l.role_id=trade_listing.seller_id AND l.deleted=1)"))
         {
             nextExp.Parameters.AddWithValue("$now", nowMs);
             if (nextExp.ExecuteScalar() is long e && e > 0) nextDue = Math.Min(nextDue, e);
         }
         if (matured.Count == limit || expired.Count == limit) nextDue = nowMs;
-        return new TradeListingDueSnapshot(matured, expired, nextDue);
+        var deleted = new HashSet<long>();
+        if (matured.Count > 0 || expired.Count > 0)
+        {
+            using var cmd = DbSql.Command(db, tx, "SELECT role_id FROM role_lifecycle WHERE deleted=1");
+            using var row = cmd.ExecuteReader();
+            while (row.Read()) deleted.Add(row.GetInt64(0));
+        }
+        return new TradeListingDueSnapshot(matured, expired, nextDue, deleted);
     }
 }
 

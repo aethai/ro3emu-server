@@ -173,14 +173,17 @@ public sealed partial class TradeService
             successfulPreorders.Clear();
             failedPreorders.Clear();
             long now = NowMs;
-            var (matured, expired, nextDue) = tx.QueryDueListings(now);
+            // A deleted role admits no mail, and one mail to it refused the whole pass: no listing of any seller matured or
+            // expired. A deleted seller's listings are not returned as due and a deleted buyer's open preorders are left
+            // as they are, so a panel restore of the role finds both.
+            var (matured, expired, nextDue, deleted) = tx.QueryDueListings(now);
             IReadOnlyList<PreorderRow> allOrders = matured.Count > 0 || expired.Count > 0
                 ? tx.All<PreorderRow>(Orders) : [];
             var removedSkus = new HashSet<string>(StringComparer.Ordinal);
             var updatedBySku = new Dictionary<string, Listing>(StringComparer.Ordinal);
             foreach (var listing in matured)
             {
-                foreach (var order in allOrders.Where(o => o.Sku == listing.Sku && o.Status == 0)
+                foreach (var order in allOrders.Where(o => o.Sku == listing.Sku && o.Status == 0 && !deleted.Contains(o.BuyerId))
                     .OrderBy(o => o.Sequence).ThenBy(o => o.TimeMs).ThenBy(o => o.Id))
                 {
                     int take = Math.Min(order.Quantity, listing.Quantity);
@@ -226,7 +229,7 @@ public sealed partial class TradeService
                 var back = listing.Item.Clone(); back.Guid = 0; back.Grid = 0; back.Stack = listing.Quantity;
                 tx.DeliverMail(listing.SellerId, 1067, [back], contentParams: [data.ItemName(back.Entry)]);
                 expiredCount[listing.SellerId] = expiredCount.GetValueOrDefault(listing.SellerId) + 1;
-                foreach (var order in allOrders.Where(o => o.Sku == listing.Sku && o.Status == 0))
+                foreach (var order in allOrders.Where(o => o.Sku == listing.Sku && o.Status == 0 && !deleted.Contains(o.BuyerId)))
                 {
                     tx.DeliverMail(order.BuyerId, 1065,
                         currency: new Dictionary<int, long> { [order.Currency] = (long)order.Quantity * order.Price },

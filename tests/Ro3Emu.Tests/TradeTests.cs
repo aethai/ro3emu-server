@@ -511,6 +511,60 @@ public sealed partial class TradeTests : IAsyncLifetime
     }
 
 
+    /// <summary>
+    /// A deleted seller's expired listing refused the whole expiry pass (its return mail cannot be admitted), so every
+    /// other seller's expired listing stayed up (live, 9 Dec 2026). The deleted seller's listing is now left untouched for
+    /// a panel restore, and the others are returned.
+    /// </summary>
+    [ClientDataFact]
+    public async Task ADeletedSellersListingDoesNotHoldBackOtherSellersExpiry()
+    {
+        await using var kept = await InWorld("Kept");
+        var gone = await InWorld("Gone");
+        long goneId = (long)gone.Self!.Uuid;
+        foreach (var (name, bot) in new[] { ("kept", kept), ("gone", gone) })
+        {
+            await Gm(name, "!lvl 30"); await Gm(name, "!item 1254013 1"); await Gm(name, "!item 2 700");
+            long guid = Assert.Single(Items(bot), i => i.Entry == 1254013).Guid;
+            await bot.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
+            { ItemGuid = guid, ItemPrice = 600, CurrencyType = 1, Quantity = 1 });
+            Assert.Equal(0, (await Next(bot, TradeService.PutOn, TradePutOnItemResp.Parser)).Result);
+        }
+        var session = _app.Services.GetRequiredService<SessionRegistry>().All().Single(s => s.Role?.Id == goneId);
+        var handover = _app.Services.GetRequiredService<Ro3Emu.Server.Game.Ownership.RoleHandover>();
+        var detached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        handover.PhaseForTest = (phase, leaving) =>
+        {
+            if (phase == "Detached" && ReferenceEquals(leaving, session)) detached.TrySetResult();
+        };
+        try
+        {
+            await gone.DisposeAsync();
+            await detached.Task.WaitAsync(Wait);
+        }
+        finally { handover.PhaseForTest = null; }
+        using (var http = new HttpClient())
+        using (var response = await http.PostAsync($"{_http}/ro3emu/account/delete-role", new FormUrlEncodedContent(
+            new Dictionary<string, string> { ["identity"] = "gone", ["credential"] = "pw", ["role"] = "Gone" })))
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal(0, json.RootElement.GetProperty("code").GetInt32());
+        }
+
+        _clock.Advance(TimeSpan.FromHours(24) + TimeSpan.FromSeconds(1));
+        var trade = _app.Services.GetRequiredService<TradeService>();
+        await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() => trade.TickMaintenanceAsync());
+
+        var returned = Assert.Single(await Mail(kept, (long)kept.Self!.Uuid), m => m.Template == 1067);
+        Assert.Equal(1254013, Assert.Single(returned.Goods.Items).ItemEntry);
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(_dataDir, "ro3emu.db")};Mode=ReadOnly");
+        db.Open();
+        using var count = db.CreateCommand();
+        count.CommandText = "SELECT COUNT(*) FROM trade_listing WHERE seller_id=$id";
+        count.Parameters.AddWithValue("$id", goneId);
+        Assert.Equal(1L, (long)count.ExecuteScalar()!); // kept for a restore, not mailed to a deleted role
+    }
+
     private sealed class MutableClock : TimeProvider
     {
         private DateTimeOffset _now = DateTimeOffset.UtcNow;
