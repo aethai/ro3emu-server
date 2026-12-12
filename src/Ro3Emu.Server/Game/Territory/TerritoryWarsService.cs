@@ -290,16 +290,16 @@ public sealed partial class TerritoryWarsService : IGameTicker, ICombatRule, ISt
         using var retry = owners.Retries();
         while (true)
         {
+            Task changed;
             await _gate.WaitAsync();
             try
             {
                 // A preceding pass may finish a season or quarantine one projection while this
                 // caller waits. Select participants under the gate, never retain that old key set.
-                if (owners.TryEnter(origin, MutationKeys(actor, additionalGuilds, includeParticipants), retry) is { } scope)
+                if (owners.TryEnter(origin, MutationKeys(actor, additionalGuilds, includeParticipants), retry, out changed) is { } scope)
                     return scope;
             }
             catch { _gate.Release(); throw; }
-            var changed = owners.Reservations.Changed;
             _gate.Release();
             await changed;
         }

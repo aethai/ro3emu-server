@@ -154,10 +154,10 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
                     // is busy, the capture conflict is real and must remain a refusal.
                     var discovered = tx.ReservationKeys.Concat(role == null ? [] : new[] { ReservationKey.Role(role.Id) })
                         .Distinct().ToArray();
-                    var probe = boundaryOwners.TryEnter("market", discovered);
+                    var probe = boundaryOwners.TryEnter("market", discovered, out var released);
                     if (probe != null) { probe.Dispose(); throw; }
                     if (queuedAt == 0) queuedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-                    await boundaryOwners.Reservations.Changed;
+                    await released;
                     continue;
                 }
                 // Stage C3 barrier: a live participant keeps its field kills from deferring for the rest of this operation,
@@ -176,11 +176,11 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
                 var keys = tx.ReservationKeys.Concat(role == null ? [] : new[] { ReservationKey.Role(role.Id) }).Distinct().ToArray();
                 if (boundaryOwners is { } currentOwners)
                 {
-                    scope = currentOwners.TryEnter("market", keys);
+                    scope = currentOwners.TryEnter("market", keys, out var released);
                     if (scope == null)
                     {
                         if (queuedAt == 0) queuedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-                        await currentOwners.Reservations.Changed;
+                        await released;
                         continue;
                     }
                     if (queuedAt != 0) currentOwners.RecordQueueAge(queuedAt);

@@ -84,11 +84,11 @@ public sealed partial class GuildWartimeService
                 .Concat(roleId is { } role ? [ReservationKey.Role(role)] : Array.Empty<ReservationKey>())
                 .Concat(s.Account is { } account ? [ReservationKey.Account(account)] : Array.Empty<ReservationKey>())
                 .ToArray();
-            var scope = owners.TryEnter("guild/market", keys);
+            var scope = owners.TryEnter("guild/market", keys, out var changed);
             if (scope == null)
             {
                 queuedAt ??= System.Diagnostics.Stopwatch.GetTimestamp();
-                await owners.Reservations.Changed;
+                await changed;
                 continue;
             }
             if (queuedAt is { } started) { owners.RecordQueueAge(started); queuedAt = null; }

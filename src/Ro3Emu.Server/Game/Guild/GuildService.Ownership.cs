@@ -53,11 +53,11 @@ public sealed partial class GuildService
                 }
             }
             LegacyOwnerScope? scope;
-            try { scope = owners.TryEnter("guild/ordinary", keys); }
+            Task changed;
+            try { scope = owners.TryEnter("guild/ordinary", keys, out changed); }
             catch { if (characterGate) actor!.StateLock.Release(); throw; }
             if (scope == null)
             {
-                var changed = owners.Reservations.Changed;
                 if (characterGate) actor!.StateLock.Release();
                 await changed;
                 continue;

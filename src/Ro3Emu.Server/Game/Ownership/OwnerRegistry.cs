@@ -340,14 +340,14 @@ public sealed partial class OwnerRegistry
         string? blockedBy = null;
         try
         {
-            while (!Reservations.TryReserve(operation, keys))
+            while (Reservations.TryReserveOrWait(operation, keys) is { } released)
             {
                 if (!deferred)
                 {
                     Deferred++; deferred = true; DeferredForTest?.Invoke(origin);
                     blockedBy = BlockerLabel(keys);
                 }
-                await Reservations.SignalFor(keys).WaitAsync(cancellation);
+                await released.WaitAsync(cancellation);
                 cancellation.ThrowIfCancellationRequested();
                 if (request?.RuntimeOnly == true) request.AssertRequest();
             }
@@ -374,10 +374,17 @@ public sealed partial class OwnerRegistry
         public void Dispose() => registry.Reservations.Abandon(operation);
     }
     internal AdmissionRetry Retries() { AssertLoop(); return new(this, ++_operation); }
-    internal LegacyOwnerScope? TryEnter(string origin, params ReservationKey[] keys) => TryEnter(origin, keys, null);
-    /// <summary>One attempt; with <paramref name="retry"/> the wait is recorded once, at admission.</summary>
-    internal LegacyOwnerScope? TryEnter(string origin, ReservationKey[] keys, AdmissionRetry? retry)
+    internal LegacyOwnerScope? TryEnter(string origin, params ReservationKey[] keys) => TryEnter(origin, keys, null, out _);
+    /// <summary>One attempt; <paramref name="released"/> is what to await before the next one when it is refused.</summary>
+    internal LegacyOwnerScope? TryEnter(string origin, ReservationKey[] keys, out Task released) =>
+        TryEnter(origin, keys, null, out released);
+    /// <summary>One attempt; with <paramref name="retry"/> the wait is recorded once, at admission. A refused attempt
+    /// sets <paramref name="released"/> to the signal of the next change, taken in the same step as the refusal: read
+    /// before the attempt it could already be complete (a refusal that drops its writer mark signals), read after it a
+    /// release on another lane in between could be missed.</summary>
+    internal LegacyOwnerScope? TryEnter(string origin, ReservationKey[] keys, AdmissionRetry? retry, out Task released)
     {
+        released = Task.CompletedTask;
         AssertLoop();
         // A retried admission counts its keys once, where it starts (stage E1): a wakeup may run after the role moved.
         if (retry is not { Touched: true }) TouchShards(keys);
@@ -393,11 +400,12 @@ public sealed partial class OwnerRegistry
             return new(this, permit, parent, owns: false);
         }
         long operation = retry?.Operation ?? ++_operation;
-        if (!Reservations.TryReserve(operation, keys))
+        var refused = retry == null ? Reservations.TryReserveOrAbandon(operation, keys) : Reservations.TryReserveOrWait(operation, keys);
+        if (refused != null)
         {
+            released = refused;
             if (retry == null)
             {
-                Reservations.Abandon(operation);
                 Deferred++; DeferredForTest?.Invoke(origin);
                 // A retry loop records its wait at admission (RecordQueueAge); note who blocked this attempt.
                 NoteBlocked(origin, BlockerLabel(keys));
@@ -444,14 +452,14 @@ public sealed partial class OwnerRegistry
         while (true)
         {
             await gate.WaitAsync(cancellation);
+            Task changed;
             try
             {
                 cancellation.ThrowIfCancellationRequested();
                 if (moved?.Invoke() == true) throw new SessionMovedException();
-                if (TryEnter(origin, keys, retry) is { } scope) return scope;
+                if (TryEnter(origin, keys, retry, out changed) is { } scope) return scope;
             }
             catch { gate.Release(); throw; }
-            var changed = Reservations.Changed;
             gate.Release();
             await changed.WaitAsync(cancellation);
         }
