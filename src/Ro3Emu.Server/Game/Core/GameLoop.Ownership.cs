@@ -216,6 +216,15 @@ public sealed partial class GameLoop
         return shards.RunAsync(target, work);
     }
 
+    /// <summary><see cref="OnSessionAsync(GameSession, Func{Task})"/> with a result.</summary>
+    public Task<T> OnSessionAsync<T>(GameSession session, Func<Task<T>> work)
+    {
+        if (Shards is not { } shards) return work();
+        int target = shards.ShardOf(session);
+        if (target != shards.Current && Owners?.Current is { RuntimeOnly: false }) shards.CountHeldHop();
+        return shards.RunAsync(target, work);
+    }
+
     /// <summary>
     /// A ticker's synchronous step for one session (its slot state, the posts it queues) on the loop that would own the
     /// session, until the scope is disposed. With the split off it does nothing.

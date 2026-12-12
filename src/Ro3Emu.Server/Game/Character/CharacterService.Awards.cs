@@ -104,9 +104,10 @@ public sealed partial class CharacterService
     {
         using var _ = stateLockHeld ? null : await LockAsync(session);
         var context = RequireOwnedRole(session);
-        return await ApplyAwardCoreAsync(session, context, plan, taskBaseExp, costs, deliveredTaskState,
+        Task<bool> Core() => ApplyAwardCoreAsync(session, context, plan, taskBaseExp, costs, deliveredTaskState,
             taskRuntimeState, manifestType, expectedDaily, nextDaily, expectedTasks, persist, committed,
             familyEconomy, ownedAward, suppressRewardNotice, rewardIndexes, holdKillBagSync);
+        return loop.Shards is { UnderRealm: false } ? await loop.OnSessionAsync(session, Core) : await Core();
     }
 
     private sealed class AwardStaging
