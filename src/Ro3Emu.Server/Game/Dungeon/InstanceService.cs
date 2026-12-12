@@ -250,8 +250,9 @@ public sealed partial class InstanceService
         return room;
     }
 
-    /// <summary>Use SceneService's normal handoff. On refusal or failure, detach this pending member.</summary>
-    public async Task<bool> EnterAsync(Room room, GameSession session, int reason)
+    /// <summary>Use SceneService's normal handoff. On refusal or failure, detach this pending member. <paramref name="arrived"/>
+    /// runs on the room's loop once the member is in it (<see cref="SceneService.TransferStart"/>).</summary>
+    public async Task<bool> EnterAsync(Room room, GameSession session, int reason, Action<GameSession>? arrived = null)
     {
         int entryGeneration;
         Member? member;
@@ -276,7 +277,7 @@ public sealed partial class InstanceService
         try
         {
             if (await _scene.EnterSceneAsync(session, room.SceneEntry, born, reason, room.Id,
-                transfer: new SceneService.TransferStart(Begin, _ => { }, Valid))) return true;
+                transfer: new SceneService.TransferStart(Begin, _ => { }, Valid, arrived))) return true;
         }
         catch
         {

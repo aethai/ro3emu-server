@@ -80,9 +80,10 @@ public sealed partial class SceneService(
     { AfterLoaded.Subscribe(handler); _ownedAfterLoaded.Add(handler); }
     public Func<GameSession, WorldNpc, NpcInteractionReq, int>? ValidateInteraction { get; set; }
     public Func<GameSession, WorldNpc, NpcInteractionReq, Task>? ApplyInteraction { get; set; }
-    /// <summary>Optional source-bound work begins only when capacity is granted for the actual handoff.</summary>
+    /// <summary>Optional source-bound work begins only when capacity is granted for the actual handoff. <c>Arrived</c> runs
+    /// once the transfer is current at the destination, on its loop (stage E1.5), before the client can report it loaded.</summary>
     public sealed record TransferStart(Func<GameSession, bool> Begin, Action<GameSession> Cancel,
-        Func<GameSession, bool>? Valid = null);
+        Func<GameSession, bool>? Valid = null, Action<GameSession>? Arrived = null);
     public Func<GameSession, long, MapPoint?, int, TransferStart?, Task<bool>>? QueuePublicAdmission { get; set; }
     public Func<GameSession, long, int>? PreferredLine { get; set; }
     public SyncHook<RuntimeMapKey> PublicLineOpened { get; } = new("Scene.PublicLineOpened");
@@ -237,6 +238,7 @@ public sealed partial class SceneService(
                     RequireReconnect(s, handoff);
                     return false;
                 }
+                transfer?.Arrived?.Invoke(s);
                 return true;
             });
         }
