@@ -39,12 +39,17 @@ public sealed class OwnerContext
     {
         Registry.AssertCurrent(this);
         if (RuntimeOnly) throw new InvalidOperationException("Runtime intent cannot pin a durable role mutation.");
-        if (!CanPin(owner))
-            throw new OperationCanceledException($"Role {owner.RoleId} is not admitting new mutations.");
-        if (_epochs.TryGetValue(owner.RoleId, out long epoch) && epoch != owner.LifecycleEpoch)
-            throw new InvalidOperationException("An admitted operation cannot change its role epoch.");
-        _epochs[owner.RoleId] = owner.LifecycleEpoch;
-        if (_pinned.TryAdd(owner.RoleId, owner)) owner.Operations.Add(Operation);
+        // The check and the add in one step: a handover quiescing the owner on another lane sees either this
+        // operation pinned or the owner refusing it.
+        lock (owner.Sync)
+        {
+            if (!CanPin(owner))
+                throw new OperationCanceledException($"Role {owner.RoleId} is not admitting new mutations.");
+            if (_epochs.TryGetValue(owner.RoleId, out long epoch) && epoch != owner.LifecycleEpoch)
+                throw new InvalidOperationException("An admitted operation cannot change its role epoch.");
+            _epochs[owner.RoleId] = owner.LifecycleEpoch;
+            if (_pinned.TryAdd(owner.RoleId, owner)) owner.Operations.Add(Operation);
+        }
     }
     /// <summary>Read-only admission probe for multi-role plans that must decide every participant
     /// before claiming a shared outcome. Pin remains the authoritative mutation admission.</summary>

@@ -59,6 +59,31 @@ public sealed class ReservationIndexTests
         Assert.Equal(0, reservations.WaitingWriters);
     }
 
+    /// <summary>Stage E2.3: operations finish on one role owner from several loop threads while its handover waits for
+    /// them on another (<see cref="RoleOwner.OperationsPending"/>). Every finish lands, and the waiter wakes once the last
+    /// one finishes. A stress test of finishing and waking only; it does not drive Pin.</summary>
+    [Fact]
+    public async Task OperationsFinishingOnSeveralThreadsWakeTheHandoverWaitingForThem()
+    {
+        var owner = new RoleOwner(7, 1);
+        lock (owner.Sync) owner.Operations.Add(0); // held until the workers are done
+        var handover = Task.Run(async () => { while (owner.OperationsPending() is { } changed) await changed; });
+        var workers = Enumerable.Range(1, 8).Select(worker => Task.Run(() =>
+        {
+            for (long i = 0; i < 50_000; i++)
+            {
+                long operation = worker * 1_000_000L + i;
+                lock (owner.Sync) owner.Operations.Add(operation);
+                owner.OperationFinished(operation);
+            }
+        })).ToArray();
+        await Task.WhenAll(workers).WaitAsync(TimeSpan.FromSeconds(60));
+        Assert.False(handover.IsCompleted);
+        owner.OperationFinished(0);
+        await handover.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(owner.OperationsPending());
+    }
+
     [Fact]
     public void IndexedAdmissionMatchesAScanOfEveryHeldKey()
     {

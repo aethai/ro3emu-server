@@ -98,11 +98,7 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
         try
         {
             PhaseForTest?.Invoke("Quiescing", session);
-            while (owner.Operations.Count != 0)
-            {
-                var changed = owner.OperationsChanged.Task;
-                await changed;
-            }
+            while (owner.OperationsPending() is { } changed) await changed;
             PhaseForTest?.Invoke("BeforeCleanup", session);
             if (BeforeCleanupForTest is { } beforeCleanup) await beforeCleanup(session);
             using (var scope = await EnterCleanupAsync(session))

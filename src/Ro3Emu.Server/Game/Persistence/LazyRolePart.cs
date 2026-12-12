@@ -175,8 +175,11 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
                     // within an epoch, so keep the larger one.
                     if (ReferenceEquals(s.Owner, owner) && owner.LifecycleEpoch == vector.Epoch && !vector.Deleted
                         && vector.Parts.TryGetValue(RevisionPart, out long current))
-                        owner.Revisions = new Dictionary<string, long>(owner.Revisions, StringComparer.Ordinal)
-                        { [RevisionPart] = Math.Max(current, owner.Revisions.GetValueOrDefault(RevisionPart)) };
+                    {
+                        lock (owner.Sync) // a commit of another part may replace the cache on another lane (RecordCommittedRole)
+                            owner.Revisions = new Dictionary<string, long>(owner.Revisions, StringComparer.Ordinal)
+                            { [RevisionPart] = Math.Max(current, owner.Revisions.GetValueOrDefault(RevisionPart)) };
+                    }
                     part.Urgent = true;
                 }
             }
