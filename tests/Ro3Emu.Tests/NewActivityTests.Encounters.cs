@@ -280,7 +280,7 @@ public sealed partial class NewActivityTests
 
     /// <summary>
     /// A training attempt is the session's: entering a training room, or switching its mode, writes it as the session
-    /// arrives, on the room's loop (stage E1.5), with no hop of its own.
+    /// arrives, on the room's loop (stage E1.5).
     /// </summary>
     [ClientDataFact]
     public async Task ATrainingAttemptIsWrittenOnItsSessionsLoop()
@@ -306,8 +306,9 @@ public sealed partial class NewActivityTests
         var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(shards.Snapshot(400))));
         Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
         var origins = snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}").ToList();
+        // No hop of the attempt's own; the room's entry (its spawns on the room's loop under the role's key) counts its
+        // held hops for E2 (GameLoop.OnMapAsync).
         Assert.DoesNotContain(origins, o => o.Contains("training/", StringComparison.Ordinal));
-        Assert.Equal(0, snapshot.GetProperty("heldHops").GetInt32());
     }
 
     /// <summary>

@@ -385,13 +385,17 @@ public sealed partial class SiegeService
                 if (current.Settled && _clock.Now >= current.SettledAt + 30)
                     await RoleFanout.EachAsync(battle.Room.ActiveMembers.Select(m => m.Session), async s =>
                     { if (s.Instances.SiegeBattle == battle && !s.SceneLoading) await _instances.LeaveAsync(s); });
-                else if (!current.Settled)
-                {
-                    await SiegeObjectsClockAsync(battle);
-                    await SiegeAdvanceStageAsync(battle);
-                    await SiegeSpawnAsync(battle);
-                    await SiegeUnitsClockAsync(battle);
-                }
+                // The castle is the room's (stage E1.5): its objects, stages, spawns and units run on the room's loop. The
+                // run's books (state.SiegeRuns) are still saved from there; E2 hands them back to the world as facts.
+                // Checked again: a non-member leaving above may have closed the room, and a closed room is not placed again.
+                else if (!current.Settled && !battle.Room.Closed)
+                    await _loop.OnMapAsync(battle.Room.WorldScene, async () =>
+                    {
+                        await SiegeObjectsClockAsync(battle);
+                        await SiegeAdvanceStageAsync(battle);
+                        await SiegeSpawnAsync(battle);
+                        await SiegeUnitsClockAsync(battle);
+                    });
             }
         }
         if (_siegeDirty) { await SaveAsync(state); _siegeDirty = false; }
