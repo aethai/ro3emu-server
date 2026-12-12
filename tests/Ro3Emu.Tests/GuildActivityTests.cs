@@ -129,6 +129,8 @@ public sealed class GuildActivityTests : IAsyncLifetime
         Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
         // The deposit and the chest go to the member's loop under the guild's held keys: E2 carries them (heldHops).
         Assert.True(snapshot.GetProperty("heldHops").GetInt64() > 0);
+        // All of them from the world to a map loop: none waits on the world with a map loop's keys (stage E2.3).
+        Assert.Equal(0, snapshot.GetProperty("heldHopsToWorld").GetInt64());
         Assert.DoesNotContain(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"),
             o => o.Contains("guild/", StringComparison.Ordinal));
     }

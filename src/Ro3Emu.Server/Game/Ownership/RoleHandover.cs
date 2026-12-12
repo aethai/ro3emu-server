@@ -44,7 +44,7 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
         if (owner.Detaching is { } existing) return existing;
         lease.Cancelled = true;
         owners.BeginQuiescing(owner, lease);
-        owners.HandoverCount++;
+        owners.CountHandover();
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         owner.Detaching = completion.Task;
         session.HandoverShard = shard;

@@ -70,7 +70,7 @@ public sealed class SessionRegistry(ILogger<SessionRegistry> log, Ownership.Owne
         // Claim the newest account generation before any kick send or old cleanup can suspend.
         Task oldHandover = handover?.Begin(previous) ?? Task.CompletedTask;
         if ((!oldHandover.IsCompleted || !previous.PredecessorFence.IsCompleted) && owners != null)
-            owners.HandoverConflicts++;
+            owners.CountHandoverConflict();
         session.PredecessorFence = Task.WhenAll(previous.PredecessorFence, oldHandover);
         log.LogInformation("{Account} logged in again; closing the older connection {Remote}", session.Account, previous.Channel?.Remote);
         if (previous.Channel == null) return;

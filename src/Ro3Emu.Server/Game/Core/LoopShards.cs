@@ -248,10 +248,17 @@ public sealed class LoopShards
     }
 
     private readonly AsyncLocal<int?> _commitFrom = new();
-    private long _worldCommits, _heldHops;
+    private long _worldCommits, _heldHops, _heldHopsToWorld;
 
-    /// <summary>A hop to a session's loop under another loop's keys (<see cref="GameLoop.OnSessionAsync"/>).</summary>
-    internal void CountHeldHop() => Interlocked.Increment(ref _heldHops);
+    /// <summary>A hop to a session's loop under another loop's keys (<see cref="GameLoop.OnSessionAsync"/>). One from a
+    /// map loop to the world is counted apart too (heldHopsToWorld): with a thread per loop (stage E2.3) the map's lane
+    /// then waits on the world's with keys held, the direction the design keeps at zero. A world commit from a map loop
+    /// (<see cref="RunOnWorldAsync{T}"/>) is the same direction and is counted as worldCommits only.</summary>
+    internal void CountHeldHop(int target)
+    {
+        Interlocked.Increment(ref _heldHops);
+        if (target == World && Current != World) Interlocked.Increment(ref _heldHopsToWorld);
+    }
 
     /// <summary>The world's loop holding Realm: after the split Realm stops every map loop while it runs (E-design §3), so
     /// its work touches any loop's state in place. Only the world's loop may hold Realm, and only while the scope lasts.</summary>
@@ -336,7 +343,7 @@ public sealed class LoopShards
                 enabled = Enabled, mapLoops = MapLoops, touches = Interlocked.Read(ref _touches),
                 violations = Interlocked.Read(ref _violations), underRealm = Interlocked.Read(ref _underRealm),
                 remote = Interlocked.Read(ref _remote), worldCommits = Interlocked.Read(ref _worldCommits),
-                heldHops = Interlocked.Read(ref _heldHops),
+                heldHops = Interlocked.Read(ref _heldHops), heldHopsToWorld = Interlocked.Read(ref _heldHopsToWorld),
                 mapsPerShard = _mapsPerShard.Skip(1).ToArray(), sampleEvery = StackSampleEvery,
                 byOrigin = _byOrigin.OrderByDescending(x => x.Value).Take(top).ToDictionary(x => x.Key, x => x.Value),
                 bySite = _bySite.OrderByDescending(x => x.Value).Take(top).ToDictionary(x => x.Key, x => x.Value),
@@ -352,6 +359,7 @@ public sealed class LoopShards
             Interlocked.Exchange(ref _underRealm, 0);
             Interlocked.Exchange(ref _worldCommits, 0);
             Interlocked.Exchange(ref _heldHops, 0);
+            Interlocked.Exchange(ref _heldHopsToWorld, 0);
             Interlocked.Exchange(ref _remote, 0);
             _byOrigin.Clear();
             _bySite.Clear();
