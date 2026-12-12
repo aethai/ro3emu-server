@@ -375,16 +375,13 @@ public sealed partial class SiegeService
             if (_siegeBattles.TryGetValue(key, out var battle) && !battle.Room.Closed)
             {
                 await RoleFanout.EachOnSessionAsync(battle.Room.ActiveMembers.Select(m => m.Session), _territory.GuildTechSync);
-                await RoleFanout.EachAsync(battle.Room.ActiveMembers.Select(m => m.Session), async s =>
-                {
-                    if (s.Instances.SiegeBattle == battle && !s.SceneLoading && !SiegeMember(s, battle))
-                        await _instances.LeaveAsync(s);
-                });
+                // A member's leave is the member's own move (its scene's leave hooks): chosen here, made on its loop as its
+                // own request is, and only for the members that leave.
+                await LeaveSiegeAsync(battle, s => !SiegeMember(s, battle));
                 // The attacker client waits 2s for the crystal and 5s for the result panel;
                 // keep the scene for a bounded presentation grace (inferred).
                 if (current.Settled && _clock.Now >= current.SettledAt + 30)
-                    await RoleFanout.EachAsync(battle.Room.ActiveMembers.Select(m => m.Session), async s =>
-                    { if (s.Instances.SiegeBattle == battle && !s.SceneLoading) await _instances.LeaveAsync(s); });
+                    await LeaveSiegeAsync(battle, _ => true);
                 // The castle is the room's (stage E1.5): its objects, stages, spawns and units run on the room's loop. The
                 // run's books (state.SiegeRuns) are still saved from there; E2 hands them back to the world as facts.
                 // Checked again: a non-member leaving above may have closed the room, and a closed room is not placed again.
@@ -400,6 +397,11 @@ public sealed partial class SiegeService
         }
         if (_siegeDirty) { await SaveAsync(state); _siegeDirty = false; }
     }
+
+    private Task LeaveSiegeAsync(SiegeRun battle, Func<GameSession, bool> leaves) =>
+        RoleFanout.EachAsync(battle.Room.ActiveMembers.Select(m => m.Session)
+            .Where(s => s.Instances.SiegeBattle == battle && !s.SceneLoading && leaves(s)), s => _loop.OnSessionAsync(s, async () =>
+            { if (s.Instances.SiegeBattle == battle && !s.SceneLoading) await _instances.LeaveAsync(s); }));
 
     /// <summary>Crystal destruction wins for attackers; otherwise the defender holds at the 60-minute deadline.
     /// Result, Territory ownership, role counters and once-only reward mails commit together (inferred settlement).</summary>

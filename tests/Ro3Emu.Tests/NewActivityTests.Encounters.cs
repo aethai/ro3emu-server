@@ -311,6 +311,33 @@ public sealed partial class NewActivityTests
         Assert.DoesNotContain(origins, o => o.Contains("training/", StringComparison.Ordinal));
     }
 
+    /// <summary>A schedule change (a new playbook) re-arms every player's activity deadline on the player's loop (stage E1.5).</summary>
+    [ClientDataFact]
+    public async Task AScheduleChangeArmsEachPlayersDeadlineOnTheirLoop()
+    {
+        _mapLoops = 2;
+        await _app.StopAsync(); await _app.DisposeAsync(); await InitializeAsync();
+        var bot = await InWorld("SchedLoop");
+        var shards = Service<LoopShards>();
+        await Eventually(() => Session(bot).Activities.ActivitiesReady);
+        await OnLoop(() =>
+        {
+            Assert.NotEqual(LoopShards.World, shards.ShardOf(Session(bot)));
+            shards.Reset();
+            return Task.CompletedTask;
+        });
+        // The direct (non-GM) switch, from off the loop: the schedules are re-armed by a posted pass.
+        Assert.StartsWith("Playbook", Service<SeasonService>().SetPlayBook(101));
+        await OnLoop(() => Task.CompletedTask);
+        await OnLoop(() => Task.CompletedTask);
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(shards.Snapshot(400))));
+        Assert.DoesNotContain(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"),
+            o => o.Contains("InvalidateAllSchedules", StringComparison.Ordinal));
+        // The posted pass armed the deadline (due now).
+        var due = await Service<GameLoop>().InvokeAsync(() => Task.FromResult(Service<Deadlines>().ScheduledDue(Session(bot), "new-activity")));
+        Assert.True(due <= _clock.GetUtcNow(), $"due {due}");
+    }
+
     /// <summary>
     /// The festival's round is realm state (stage E1.5): a bet and an entry from a map's loop take its keys on the
     /// world's loop, and the entry's scene change stays on the member's loop.

@@ -88,7 +88,8 @@ public sealed partial class GuildHomeService
                 if (state.View != null && signature == state.Signature) { state.Holders = holders; return; }
                 var previous = state.View;
                 (state.Holders, state.Signature, state.View, state.Generation) = (holders, signature, view, generation);
-                await PublishStatuesAsync(guild, room, previous, view);
+                // The members in the room are the room's loop's (stage E1.5).
+                await _loop.OnMapAsync(room.WorldScene, () => PublishStatuesAsync(guild, room, previous, view));
             }
             finally { state.Building = false; }
         });

@@ -75,6 +75,37 @@ public sealed partial class MapTests
         }
     }
 
+    /// <summary>Stage E1.5: a boss's cast (its chant, cooldown, field and hits) is its map's work, on that map's loop.</summary>
+    [ClientDataFact]
+    public async Task ABossCastRunsOnItsMapsLoop()
+    {
+        await _app.StopAsync(); await _app.DisposeAsync();
+        _mapLoops = 2;
+        await InitializeAsync();
+        var (alice, uid) = await ReadySoloMvpAsync();
+        await using (alice)
+        {
+            var loop = _app.Services.GetRequiredService<GameLoop>();
+            var shards = _app.Services.GetRequiredService<LoopShards>();
+            var boss = MergedBoss(uid);
+            var session = _app.Services.GetRequiredService<SessionRegistry>().All().Single(s => s.Account == alice.Account && s.Role != null);
+            Assert.NotEqual(LoopShards.World, await loop.InvokeAsync(() => Task.FromResult(shards.ShardOf(boss.WorldScene))));
+            await loop.InvokeAsync(() => { shards.Reset(); return Task.CompletedTask; });
+            // One of Angeling's set, forced from the world's loop (as a raid trial's or a GM's cast may be).
+            int skill = boss.Template.Skills!.Skills[0].Id;
+            string said = await loop.InvokeAsync(() => Task.FromResult(
+                _app.Services.GetRequiredService<MonsterService>().GmCastBossSkill(boss, session, skill)));
+            Assert.Contains("casts", said);
+            // The cast reached the player (its target session is set as it starts).
+            await WaitMergedBossAsync(uid, m => m.BossSkills?.ActiveSession != 0);
+            long until = await loop.InvokeAsync(() => Task.FromResult(boss.BusyUntilMs));
+            await WaitMergedBossAsync(uid, _ => loop.NowMs > until);
+            var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(await loop.InvokeAsync(() => Task.FromResult(shards.Snapshot(400))));
+            Assert.DoesNotContain(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"),
+                o => o.Contains("boss skill", StringComparison.Ordinal));
+        }
+    }
+
     [ClientDataFact]
     public async Task MergedMvpDeathCommitsEventAndOrdinaryRewardOnce()
     {
