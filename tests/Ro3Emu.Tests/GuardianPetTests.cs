@@ -24,7 +24,7 @@ public sealed class GuardianPetTests
     private static readonly int[] BuffAttackChange = [103, 17];
     private static readonly int[] FightAttackChange = [103, 13];
     private static readonly int[] FightHpChange = [101, 5000];
-    private static readonly int[] AssistAttackChange = [103, 7];
+    private const int PetMonster = 16399001, PetVariation = 9101;
     private static readonly int[] UnlockCondition = [1002, 33];
     private static readonly int[] HealDescription = [6];
     private static readonly int[] ShieldDescription = [60, 7, 4];
@@ -146,21 +146,33 @@ public sealed class GuardianPetTests
             File.WriteAllText(Path.Combine(_root, "config", "PublicParamConfig.json"), parameters.ToJsonString());
             Write("PetBaseConfig", new Dictionary<string, object>
             {
-                [Pet.ToString(CultureInfo.InvariantCulture)] = new { _iID = Pet }, [SecondPet.ToString(CultureInfo.InvariantCulture)] = new { _iID = SecondPet },
+                [Pet.ToString(CultureInfo.InvariantCulture)] = new { _iID = Pet, _iMonster = PetMonster }, [SecondPet.ToString(CultureInfo.InvariantCulture)] = new { _iID = SecondPet },
+            });
+            // The pet's own base attributes at level 1 are what a lineup slot passes on (PetService.LineupAttributes).
+            AddRows("NPCConfig", new Dictionary<string, object>
+            {
+                [PetMonster.ToString(CultureInfo.InvariantCulture)] = new { _iID = PetMonster, _iAttributeVariated = PetVariation },
+            });
+            AddRows("AttriMonsterConfig", new Dictionary<string, object>
+            {
+                [(PetVariation * 1000 + 1).ToString(CultureInfo.InvariantCulture)] = new
+                {
+                    _iID = PetVariation * 1000 + 1, _kAttri = new[] { FightAttackChange, FightHpChange },
+                },
             });
             Write("PetStarConfig", new[]
             {
                 new { _iPetID = Pet, _iStar = 1, _iStage = 0, _iProtectSkill = Wrapper, _iPassiveMain = Passive,
-                    _kFightSkill = new[] { FightAttackChange, FightHpChange }, _kAssistSkill = new[] { AssistAttackChange } },
+                    _iBaseAttr = 10000 },
                 new { _iPetID = SecondPet, _iStar = 1, _iStage = 0, _iProtectSkill = SecondWrapper, _iPassiveMain = 0,
-                    _kFightSkill = Array.Empty<int[]>(), _kAssistSkill = Array.Empty<int[]>() },
+                    _iBaseAttr = 10000 },
             });
             Write("PetSetLimitConfig", new Dictionary<string, object>
             {
                 ["1"] = new
                 {
                     _iID = 1, _iCondition1 = 1, _iCondition2 = 1,
-                    _iFightAttrAddition = 10000, _iAssistAttrAddition = 10000
+                    _iFightAttrAddition = 10000, _iAssistAttrAddition = 5000 // Assist slot 1: ceil(13 * 50%) = 7 Atk
                 },
                 ["2"] = new
                 {
@@ -236,6 +248,15 @@ public sealed class GuardianPetTests
 
         private void Write(string name, object value) =>
             File.WriteAllText(Path.Combine(_root, "config", name + ".json"), JsonSerializer.Serialize(value));
+
+        /// <summary>Adds rows to a synthetic table, keeping its existing rows.</summary>
+        private void AddRows(string name, Dictionary<string, object> rows)
+        {
+            string path = Path.Combine(_root, "config", name + ".json");
+            var table = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            foreach (var (key, row) in rows) table[key] = JsonSerializer.SerializeToNode(row);
+            File.WriteAllText(path, table.ToJsonString());
+        }
 
         /// <summary>A pet change as PetService commits one: a new DBPetInfo, which the stat memo sees by reference.</summary>
         public void EditPets(Action<DBPetInfo> edit)

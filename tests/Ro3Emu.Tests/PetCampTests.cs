@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Romsg;
@@ -15,11 +16,14 @@ public sealed class PetCampTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "ro3emu-petcamp-" + Guid.NewGuid().ToString("N"));
     private const int Red1 = 801, Red2 = 802, Red3 = 803, Blue1 = 811, Blue2 = 812;
     private const int RedCamp = 2, BlueCamp = 3, CampPower = 77;
+    private const int PetMonster = 16399002, PetVariation = 9102; // every test pet: Atk 10, max HP 40 at level 1
     private static readonly int[] AtkChange = [AttributeId.Atk, 10];
     private static readonly int[] HpChange = [AttributeId.MaxHp, 40];
     private static readonly int[] PercentAtkBonus = [1039, 2000]; // +20% on the pet's own Atk (1039's _iPreAttri)
     private const int HpPercent = 1011; // an AttributeConfig row on max HP, for ServerOptions.PetCampAttributes (#685)
     private static readonly int[] UnlockCondition = [1002, 33];
+    private static readonly int[][] FightScaleOfQualityFive = [[5, 12000]], AssistScaleOfQualityFive = [[5, 10000]];
+    private static readonly int[] MaxHpOnly = [AttributeId.MaxHp];
     private static readonly int[] AllPets = [Red1, Red2, Red3, Blue1, Blue2];
     private static readonly int[] TwoAndTwo = [Red1, Red2, Blue1, Blue2];
     private static readonly int[] ThreeRed = [Red1, Red2, Red3, Blue1];
@@ -50,15 +54,15 @@ public sealed class PetCampTests : IDisposable
         {
             ["1039"] = new { _iID = 1039, _iPreAttri = AttributeId.Atk }, ["1011"] = new { _iID = HpPercent, _iPreAttri = AttributeId.MaxHp },
         });
-        Write("PetBaseConfig", new Dictionary<string, object>
+        Write("PetBaseConfig", AllPets.ToDictionary(id => id.ToString(CultureInfo.InvariantCulture), id => (object)new
         {
-            [Red1.ToString(CultureInfo.InvariantCulture)] = new { _iID = Red1, _iCamp = RedCamp }, [Red2.ToString(CultureInfo.InvariantCulture)] = new { _iID = Red2, _iCamp = RedCamp },
-            [Red3.ToString(CultureInfo.InvariantCulture)] = new { _iID = Red3, _iCamp = RedCamp }, [Blue1.ToString(CultureInfo.InvariantCulture)] = new { _iID = Blue1, _iCamp = BlueCamp },
-            [Blue2.ToString(CultureInfo.InvariantCulture)] = new { _iID = Blue2, _iCamp = BlueCamp },
-        });
+            _iID = id, _iCamp = id is Red1 or Red2 or Red3 ? RedCamp : BlueCamp, _iMonster = PetMonster,
+        }));
+        AddRows("NPCConfig", PetMonster, new { _iID = PetMonster, _iAttributeVariated = PetVariation });
+        AddRows("AttriMonsterConfig", PetVariation * 1000 + 1, new { _iID = PetVariation * 1000 + 1, _kAttri = new[] { AtkChange, HpChange } });
         Write("PetStarConfig", AllPets.Select(id => new
         {
-            _iPetID = id, _iStar = 1, _iStage = 0, _kFightSkill = new[] { AtkChange, HpChange }, _kAssistSkill = new[] { AtkChange },
+            _iPetID = id, _iStar = 1, _iStage = 0, _iBaseAttr = 10000,
         }).ToArray());
         Write("PetSetLimitConfig", Enumerable.Range(1, 5).ToDictionary(slot => slot.ToString(CultureInfo.InvariantCulture), slot => (object)new
         {
@@ -74,6 +78,13 @@ public sealed class PetCampTests : IDisposable
     private string Config(string table) => Path.Combine(_root, "config", table + ".json");
 
     private void Write(string table, object rows) => File.WriteAllText(Config(table), JsonSerializer.Serialize(rows));
+
+    private void AddRows(string table, int id, object row)
+    {
+        var rows = JsonNode.Parse(File.ReadAllText(Config(table)))!.AsObject();
+        rows[id.ToString(CultureInfo.InvariantCulture)] = JsonSerializer.SerializeToNode(row);
+        File.WriteAllText(Config(table), rows.ToJsonString());
+    }
 
     [Fact]
     public void ACampActivatesAtTheLimitAndScalesOnlyThePreAttributeOfItsBonus()
@@ -181,9 +192,10 @@ public sealed class PetCampTests : IDisposable
         Assert.Empty(new ServerOptions().PetCampAttributes);
         Assert.Empty(ServerHost.ResolveOptions([]).PetCampAttributes);
         var off = await StatsWith(_ => { }, NoPets(), RedLineup());
-        // Three red pets at 10 Atk * 1.2 (the Destiny row), the blue one and the support copy at 10; HP 40 each, unscaled.
+        // Three red pets at 10 Atk * 1.2 (the Destiny row), the blue one and the support copy at 10; HP 40 each (the
+        // support copy too: an Assist slot passes on the same base attributes), unscaled.
         Assert.Equal(off[0].Atk + 36 + 10 + 10, off[1].Atk);
-        Assert.Equal(off[0].Hp + 40 * 4, off[1].Hp);
+        Assert.Equal(off[0].Hp + 40 * 5, off[1].Hp);
         var otherCamp = await StatsWith(o => o.PetCampAttributes[BlueCamp] = new() { [HpPercent] = 5000 }, NoPets(), RedLineup());
         Assert.Equal(off, otherCamp);
     }
@@ -194,7 +206,7 @@ public sealed class PetCampTests : IDisposable
     {
         var on = await StatsWith(o => o.PetCampAttributes[RedCamp] = new() { [HpPercent] = 2500 }, NoPets(), RedLineup());
         Assert.Equal(on[0].Atk + 10 * 5, on[1].Atk); // no Atk bonus for red any more
-        Assert.Equal(on[0].Hp + 50 * 3 + 40, on[1].Hp); // the three red pets at 40 HP * 1.25, the blue one at 40
+        Assert.Equal(on[0].Hp + 50 * 3 + 40 + 40, on[1].Hp); // the three red pets at 40 HP * 1.25, the blue one and the support copy at 40
     }
 
     [Fact]
@@ -258,5 +270,49 @@ public sealed class PetCampTests : IDisposable
         Assert.Equal(0, PetCampRules.ActiveCamp(data, [first[0], first[1], second[0], second[1]]));
         Assert.True(PetCampRules.Scale(data, AttributeId.MaxHp) > 1);
         Assert.Equal(1.0, PetCampRules.Scale(data, AttributeId.Atk), 6);
+    }
+    /// <summary>
+    /// A lineup pet passes on its own base attributes the way the client's lineup overview shows them
+    /// (UI_Sys_Pet_GrowthPreviewPanelCtrl._processPetAttributes): level base x star/stage _iBaseAttr x quality scale x
+    /// slot addition, rounded up, minus the slot kind's NotAddition attributes; PetNotImproveBaseAttr skips the star part.
+    /// </summary>
+    [Fact]
+    public async Task ALineupPetGivesItsLevelBaseScaledByStarQualityAndSlot()
+    {
+        string root = Copy();
+        var parameters = JsonNode.Parse(File.ReadAllText(Config("PublicParamConfig")))!.AsObject();
+        parameters["PetFightAttrAdditionScale"] = JsonSerializer.SerializeToNode(FightScaleOfQualityFive);
+        parameters["PetAssistAttrAdditionScale"] = JsonSerializer.SerializeToNode(AssistScaleOfQualityFive);
+        parameters["PetAssistAttrNotAddition"] = JsonSerializer.SerializeToNode(MaxHpOnly);
+        parameters["PetNotImproveBaseAttr"] = JsonSerializer.SerializeToNode(MaxHpOnly);
+        File.WriteAllText(Config("PublicParamConfig"), parameters.ToJsonString());
+        AddRows("PetBaseConfig", Red1, new { _iID = Red1, _iCamp = RedCamp, _iMonster = PetMonster, _iQuality = 5 });
+        Write("PetStarConfig", new[]
+        {
+            new { _iPetID = Red1, _iStar = 2, _iStage = 1, _iBaseAttr = 15000 }, new { _iPetID = Red1, _iStar = 3, _iStage = 0, _iBaseAttr = 11200 },
+        });
+        AddRows("AttriMonsterConfig", PetVariation * 1000 + 30,
+            new { _iID = PetVariation * 1000 + 30, _kAttri = new int[][] { [AttributeId.Atk, 21], [AttributeId.MaxHp, 333] } });
+        AddRows("AttriMonsterConfig", PetVariation * 1000 + 32, new { _iID = PetVariation * 1000 + 32, _kAttri = new int[][] { [AttributeId.Atk, 100] } });
+        await using var host = await SyntheticHost.StartAsync(o => o.GameDataDir = root);
+        var pets = host.Service<PetService>();
+        Dictionary<long, double> Of(PetData pet, bool deployed, long addition) =>
+            pets.LineupAttributes(pet, deployed, addition).ToDictionary(a => a.Id, a => a.Value);
+
+        var levelled = new PetData { PetId = Red1, Level = 30, Star = 2, StarProgress = 1 };
+        // Deployed, full share: Atk ceil(21 * 1.5 * 1.2) = 38; max HP skips the star part: ceil(333 * 1.2) = 400.
+        var deployed = Of(levelled, true, 10000);
+        Assert.Equal(38, deployed[AttributeId.Atk]);
+        Assert.Equal(400, deployed[AttributeId.MaxHp]);
+        // Assist, 30% share: Atk ceil(21 * 1.5 * 1.0 * 0.3) = ceil(9.45) = 10; max HP is not given by Assist.
+        var assist = Of(levelled, false, 3000);
+        Assert.Equal(10, assist[AttributeId.Atk]);
+        Assert.False(assist.ContainsKey(AttributeId.MaxHp));
+        // Level 0 reads as level 1 (Atk 10); a star/stage with no row counts as 100%: ceil(10 * 1.2) = 12.
+        Assert.Equal(12, Of(new PetData { PetId = Red1, Level = 0, Star = 1 }, true, 10000)[AttributeId.Atk]);
+        // The client's floating-point order: 100 * (11200 / 10000) is just above 112, so it shows 113 (an exact product: 112).
+        Assert.Equal(113, Of(new PetData { PetId = Red1, Level = 32, Star = 3 }, false, 10000)[AttributeId.Atk]);
+        // A pet whose level has no AttriMonsterConfig row gives nothing.
+        Assert.Empty(Of(new PetData { PetId = Red1, Level = 31, Star = 2, StarProgress = 1 }, true, 10000));
     }
 }

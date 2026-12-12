@@ -522,9 +522,10 @@ public sealed partial class PetService
         : (0, 0, [], []);
 
     /// <summary>
-    /// Static lineup/collection bonuses from PetStarConfig. Scaling each slot by PetSetLimitConfig's addition and
-    /// summing active collection attributes is inferred. Reactive effects are separate from these attributes. A deployed
-    /// pet of the active camp scales its attributes by PetCampRules (client rule).
+    /// Static lineup/collection bonuses. Summing active collection attributes (PetStarConfig._kCollectAttr) is inferred.
+    /// A lineup pet gives its own base attributes (LineupAttributes), as the client's lineup overview shows them.
+    /// Reactive effects are separate from these attributes. A deployed pet of the active camp scales its attributes by
+    /// PetCampRules (client rule).
     /// </summary>
     private IEnumerable<(long Id, double Value)> Attributes(GameSession s)
     {
@@ -541,13 +542,50 @@ public sealed partial class PetService
         foreach (var source in new[] { 1, 2 })
             foreach (var (slot, id) in Slots(plan, source))
                 if (SlotOpen(s, source, slot) && s.Pets.ListPet.TryGetValue(id, out var pet)
-                    && StarRow(pet) is { } row && _data.Row("PetSetLimitConfig", slot) is { } limit)
+                    && _data.Row("PetSetLimitConfig", slot) is { } limit)
                 {
                     bool boosted = source == 1 && camp != 0 && PetBaseConfig.Get(_data, id)?.Camp == camp;
-                    foreach (var (attr, value) in GameData.Pairs(row, source == 1 ? "_kFightSkill" : "_kAssistSkill"))
-                        yield return (attr, value * (!boosted ? 1 : own == null ? PetCampRules.Scale(_data, attr) : PetCampRules.Scale(_data, attr, own))
-                            * GameData.Int(limit, source == 1 ? "_iFightAttrAddition" : "_iAssistAttrAddition") / 10000.0);
+                    long addition = GameData.Int(limit, source == 1 ? "_iFightAttrAddition" : "_iAssistAttrAddition");
+                    Func<long, double> campScale = attr => !boosted ? 1 : own == null ? PetCampRules.Scale(_data, attr) : PetCampRules.Scale(_data, attr, own);
+                    foreach (var attribute in LineupAttributes(pet, source == 1, addition, campScale)) yield return attribute;
                 }
+    }
+
+    /// <summary>
+    /// The attributes one lineup pet gives its owner, as UI_Sys_Pet_GrowthPreviewPanelCtrl._processPetAttributes
+    /// (lua:1049-1236) shows them for a deployed slot and an Assist slot alike: LC_PetHelper.GetPetAllBaseAttribute
+    /// (AttriMonsterConfig of NPCConfig._iAttributeVariated * 1000 + level, level 0 read as 1), less the slot kind's
+    /// PetFight/AssistAttrNotAddition, each value ceil(v * _iBaseAttr / 10000 * quality scale / 10000 * addition / 10000).
+    /// _iBaseAttr is the star/stage row's (10000 without one); a PetNotImproveBaseAttr attribute skips it. The quality
+    /// scale is PetFight/AssistAttrAdditionScale by PetBaseConfig._iQuality (10000 when absent). PetStarConfig's
+    /// _kFightSkill / _kAssistSkill are not read: no client code turns them into owner attributes. A deployed pet of the
+    /// active camp scales each value by <paramref name="campScale"/> before the slot addition (PetCampRules).
+    /// </summary>
+    internal IEnumerable<(long Id, double Value)> LineupAttributes(PetData pet, bool deployed, long addition,
+        Func<long, double>? campScale = null)
+    {
+        if (PetBaseConfig.Get(_data, pet.PetId) is not { } cfg || NPCConfig.Get(_data, cfg.Monster) is not { } npc
+            || AttriMonsterConfig.Get(_data, npc.AttributeVariated * 1000 + Math.Max(1, pet.Level)) is not { } attributes)
+            yield break;
+        var param = Data.Config.PublicParams.Of(_data);
+        var skip = ((deployed ? param.PetFightAttrNotAddition : param.PetAssistAttrNotAddition) ?? []).ToHashSet();
+        var unscaled = (param.PetNotImproveBaseAttr ?? []).ToHashSet();
+        long quality = cfg.Quality;
+        long scale = ((deployed ? param.PetFightAttrAdditionScale : param.PetAssistAttrAdditionScale) ?? [])
+            .FirstOrDefault(p => p.Length >= 2 && p[0] == quality) is { } q ? q[1] : 10000;
+        long star = StarRow(pet) is { } row ? new PetStarConfig(row).BaseAttr : 10000;
+        foreach (var pair in attributes.Attri)
+            if (pair is [var attr, var value] && !skip.Contains(attr))
+            {
+                // The client's order (UI_Sys_Pet_GrowthPreviewPanelCtrl._processPetAttributes): camp on the value, then
+                // each factor as a fraction, so its floating-point result and ceiling match (an exact integer product
+                // rounds 1 lower in 2,845 of the exported combinations, e.g. 100 x 11200 shows 113).
+                double add = addition / 10000.0;
+                double camp = campScale?.Invoke(attr) ?? 1;
+                yield return (attr, Math.Ceiling(unscaled.Contains(attr)
+                    ? value * camp * (scale / 10000.0) * add
+                    : value * camp * (star / 10000.0) * (scale / 10000.0) * add));
+            }
     }
 
     /// <summary>Client displayed strength: star strength + floor(level strength * multiplier / 10000), §2.</summary>

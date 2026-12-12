@@ -131,6 +131,33 @@ public sealed class EquipmentRefineEconomyTests : IAsyncLifetime
         Assert.True(level < bag, "the bag came first");
     }
 
+    /// <summary>A blessing left selected in the panel from an earlier level arrives with count 0. It costs and adds
+    /// nothing, so the refine goes ahead; a real count of an item the level does not take is still refused.</summary>
+    [ClientDataFact]
+    public async Task AZeroCountBlessingIsIgnoredButAWrongBlessingIsRefused()
+    {
+        await using var bot = await Prepared();
+        Service<EquipmentService>().RefineRoll = _ => 0;
+        long materialBefore = MaterialCount();
+        await bot.SendGameAsync(EquipmentService.Refine, new RefineEquipmentReq
+        {
+            EquipPos = (EquipGridType)Grid,
+            ExtraItems = { new RefineItemHelperStruct { ItemEntry = Material, ItemCount = 0 } },
+        });
+        var accepted = await Next(bot, EquipmentService.Refine, RefineEquipmentRsp.Parser);
+        Assert.Equal((0, 6), (accepted.Result, accepted.RefineLv));
+        Assert.Equal(materialBefore - SixthCost().Material, MaterialCount());
+
+        await bot.SendGameAsync(EquipmentService.Refine, new RefineEquipmentReq
+        {
+            EquipPos = (EquipGridType)Grid,
+            ExtraItems = { new RefineItemHelperStruct { ItemEntry = Material, ItemCount = 1 } },
+        });
+        var refused = await Next(bot, EquipmentService.Refine, RefineEquipmentRsp.Parser);
+        Assert.Equal(ErrorCodes.RefineParameter, refused.Result);
+        Assert.Equal(6, Saved().Refine[Grid]);
+    }
+
     [ClientDataFact]
     public async Task HeldPaidFailurePublishesNeitherDebitNorLuckUntilCommit()
     {

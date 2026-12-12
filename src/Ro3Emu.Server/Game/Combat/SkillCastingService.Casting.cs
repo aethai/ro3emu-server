@@ -994,13 +994,18 @@ public sealed partial class SkillCastingService
     /// skill named and a request for it was refused during the cast, the cast goes on: cutting it lost every hit of a Turn
     /// Undead pressed again and again. This server queues no request, so there is nothing else to drop (inferred).
     /// A swing is left out: the attack loop stops on a 31124.
+    /// The same holds before the hit of an instant skill that roots the caster, with no refused request yet: the client casts
+    /// on arriving in range while still walking and its stop then sends a 31124 of 0 (or the key is let go before the reply),
+    /// which cut the first Sonic Blow of a fight before its hit, so the animation played with no damage.
     /// </summary>
     private bool DropsWaitingRequest(GameSession s, SkillInterruptReq? req)
     {
         if (req is not { NxtSkill: null } || s.SkillCast is not { Cancelled: false } running) return false;
         var skill = new SkillConfig(running.Row);
         if (skill.IsNormalAttack(_data)) return false;
-        bool waited = req.InterruptSkillId == 0 ? running.RefusedRequests.Count > 0 : running.RefusedRequests.Contains(req.InterruptSkillId);
+        bool waited = (req.InterruptSkillId == 0 ? running.RefusedRequests.Count > 0 : running.RefusedRequests.Contains(req.InterruptSkillId))
+            || running.ChantMs == 0 && !running.Resolved && skill.Movement == 0
+                && (req.InterruptSkillId == 0 || req.InterruptSkillId == running.Request.SkillId);
         return waited && !CastYields(skill.InterruptedType, req.InterruptSkillId == running.Request.SkillId, Now - running.StartMs,
             SkillShow.InterruptOffset(_data.SkillTemplate(skill.ScriptShow), running.ChantMs, running.ActionMs));
     }
