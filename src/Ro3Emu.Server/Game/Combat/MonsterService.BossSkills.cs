@@ -130,7 +130,7 @@ public sealed partial class MonsterService
             SendStop(m, now);
         }
         var cast = CastBossSkill!;
-        _loop.TrackRuntimeDetached("boss skill", () => cast(m, player, pet, skill, serial));
+        _loop.TrackRuntimeDetached(m.WorldScene, "boss skill", () => cast(m, player, pet, skill, serial)); // the boss's map's loop
     }
 
     /// <summary>Leaving combat or death: cooldowns and phase start over; the cast in flight and the summons end.</summary>

@@ -118,8 +118,18 @@ public sealed partial class NewActivityService
         }
         var now = _clock.GetUtcNow();
         foreach (var session in _sessions.Players()) // bots have no deadlines (ScheduleDeadline)
-            if (session.Activities.ActivitiesReady && session.Role != null)
-                _deadlines.Set(session, DeadlineKey, now, OnDeadlineAsync, callbackOwnsScope: true);
+        {
+            if (!session.Activities.ActivitiesReady || session.Role == null) continue;
+            // A session's deadlines are its own (stage E1.5): set on its loop, for the role it has then.
+            if (!_loop.OffOwnerLoop(session)) { _deadlines.Set(session, DeadlineKey, now, OnDeadlineAsync, callbackOwnsScope: true); continue; }
+            long role = session.Role.Id;
+            _loop.PostRuntimeOn(session, () =>
+            {
+                if (session.Role?.Id == role && session.Activities.ActivitiesReady)
+                    _deadlines.Set(session, DeadlineKey, now, OnDeadlineAsync, callbackOwnsScope: true);
+                return Task.CompletedTask;
+            }, "activity schedules");
+        }
     }
 
     private async Task OnDeadlineAsync(GameSession session, DateTimeOffset _, DeadlineLease lease, CancellationToken cancellation)

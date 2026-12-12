@@ -267,6 +267,18 @@ public sealed partial class SiegeTests : IAsyncLifetime
         var origins = JsonSerializer.SerializeToElement(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(shards.Snapshot(400))))
             .GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}").ToList();
         Assert.DoesNotContain(origins, o => o.Contains("territory", StringComparison.Ordinal));
+
+        // Settled, and past its presentation grace: each member leaves the castle on the member's own loop.
+        _clock.Set(_siege.End);
+        await OnLoop(Service<TerritoryWarsService>().ReconcileAsync);
+        Assert.True(run.State.Settled);
+        await OnLoop(() => { shards.Reset(); return Task.CompletedTask; });
+        _clock.Set(_siege.End + 31);
+        await OnLoop(Service<TerritoryWarsService>().ReconcileAsync);
+        await Until(() => Session(gm).Instances.SiegeBattle == null && Session(defense).Instances.SiegeBattle == null);
+        var leaving = JsonSerializer.SerializeToElement(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(shards.Snapshot(400))))
+            .GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}").ToList();
+        Assert.DoesNotContain(leaving, o => o.Contains("W->M territory", StringComparison.Ordinal));
     }
 
     [ClientDataFact]

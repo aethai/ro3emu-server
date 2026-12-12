@@ -19,6 +19,7 @@ public sealed class GuildHomeTests : IAsyncLifetime
     private readonly TestClock _clock = new();
     private WebApplication _app = null!;
     private string _http = "";
+    private int _mapLoops;
 
     /// <summary>Thursday 2026-10-08 12:00 UTC: a Bonfire Party day, outside the 20:00-20:25 event.</summary>
     private sealed class TestClock : TimeProvider
@@ -37,7 +38,7 @@ public sealed class GuildHomeTests : IAsyncLifetime
         {
             o.DataDir = _dir; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
             o.HttpPort = web; o.MicroGatePort = micro; o.GameGatePort = game;
-            o.SeasonStart = "2026-10-05"; o.PlayBook = 101;
+            o.SeasonStart = "2026-10-05"; o.PlayBook = 101; o.Loops.MapLoops = _mapLoops;
         }, _clock);
         await _app.StartAsync();
         _http = $"http://127.0.0.1:{web}";
@@ -439,6 +440,31 @@ public sealed class GuildHomeTests : IAsyncLifetime
         await Until(() => (boss = Service<World>().AllUnits().OfType<MonsterUnit>()
             .FirstOrDefault(m => m.InstanceId == room && m.Template.NpcId == 7020012 && !m.Dead)) != null, "campfire boss");
         return boss!;
+    }
+
+    /// <summary>The statues the home's (world) Tick redraws reach the members in the home on the home's loop (stage E1.5).</summary>
+    [ClientDataFact]
+    public async Task TheHomeStatuesReachItsMembersOnTheHomesLoop()
+    {
+        _mapLoops = 2;
+        await _app.StopAsync(); await _app.DisposeAsync(); await InitializeAsync();
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        long guild = await CreateGuild(alice, "Statues");
+        await Join(alice, bob, guild);
+        await Enter(alice);
+        await Next(alice, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser, v => v.Bases.Any(b => b.EntityTemplateID == 25000001));
+        var shards = _app.Services.GetRequiredService<LoopShards>();
+        var loop = _app.Services.GetRequiredService<GameLoop>();
+        await loop.InvokeAsync(() => { shards.Reset(); return Task.CompletedTask; });
+        await alice.SendGameAsync(GuildService.ChangeOfficial, new GuildChangeOfficialReq { TarPlayerID = (long)bob.Self!.Uuid, TarOfficial = 2 });
+        Assert.Equal(0, (await Next(alice, GuildService.ChangeOfficial, GuildChangeOfficialResp.Parser)).Result);
+        _clock.Advance(1); // the home's once-a-second Tick sees the new officer
+        await Next(alice, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser, v => v.Bases.Any(b => b.EntityTemplateID == 25000001 && b.Name == "Bob"));
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(await loop.InvokeAsync(() => Task.FromResult(shards.Snapshot(400))));
+        Assert.Equal(2, snapshot.GetProperty("mapLoops").GetInt32());
+        Assert.DoesNotContain(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"),
+            o => o.Contains("guild home statues", StringComparison.Ordinal));
     }
 
     /// <summary>GuildSettingConfig's three statue NPCs (25000001) show the Guild Master, the Leader and the Charisma Baby;
