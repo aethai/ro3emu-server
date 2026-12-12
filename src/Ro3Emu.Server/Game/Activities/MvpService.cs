@@ -94,7 +94,20 @@ public sealed partial class MvpService : IShardTicker
     /// <summary>(inferred) Chance in percent that an MVP kill drops a Lord's Mane (ServerOptions.LordsManePercent).</summary>
     internal int LordsManePercent { get; set; } = 10;
     private Dictionary<int, State>? _states;
-    private readonly Dictionary<int, long> _lastDeath = [];
+    /// <summary>Last death per MVP over all its lines: a monotone maximum each line's loop raises (stage E1.5).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, long> _lastDeath = [];
+    private void RaiseLastDeath(int cfg, long deathMs) => _lastDeath.AddOrUpdate(cfg, deathMs, (_, old) => Math.Max(old, deathMs));
+
+    /// <summary>
+    /// One boss line's keys, on that line's map loop (stage E1.5): its settlements and GM mutations exclude each other;
+    /// the catalog row (<c>mvp_state</c>) is line 1's. The cooldown row every line raises is a commutative maximum
+    /// (MvpWritePlan Deadline) and needs no key.
+    /// </summary>
+    private static ReservationKey LineKey(State st) => ReservationKey.MapEntity("mvp_line",
+        FormattableString.Invariant($"{st.Def.CfgId}/{st.Runtime.LineNumber}"), st.Runtime.WorldScene);
+    private static ReservationKey StateKey(State st) =>
+        ReservationKey.MapEntity("mvp_state", st.Def.CfgId.ToString(CultureInfo.InvariantCulture), st.Runtime.WorldScene);
+    private static ReservationKey SettlementKey(State st, string source) => ReservationKey.MapEntity("mvp_settlement", source, st.Runtime.WorldScene);
     private sealed class PreparedKill
     {
         public required State State;
@@ -262,11 +275,8 @@ public sealed partial class MvpService : IShardTicker
         {
             // A GM mutation cannot race an unpublished settlement. Spawn also declares the
             // state row that SaveStateAsync writes inside this same admitted operation.
-            var cfgKey = cfg.ToString(CultureInfo.InvariantCulture);
             ReservationKey[] mutationKeys = args[0] is "spawn" or "weaken"
-                ? args[0] == "spawn" && st.Runtime.LineNumber == 1
-                    ? [ReservationKey.Entity("mvp_cooldown", cfgKey), ReservationKey.Entity("mvp_state", cfgKey)]
-                    : [ReservationKey.Entity("mvp_cooldown", cfgKey)]
+                ? args[0] == "spawn" && st.Runtime.LineNumber == 1 ? [LineKey(st), StateKey(st)] : [LineKey(st)]
                 : [];
             using var mutation = mutationKeys.Length > 0 && _loop.Owners is { } owners
                 ? await owners.EnterAsync("mvp/gm", mutationKeys) : null;
@@ -611,7 +621,7 @@ public sealed partial class MvpService : IShardTicker
             st.DeadMs.Add(committed.DeathMs);
             if (st.DeadMs.Count > 20) st.DeadMs.RemoveAt(0);
         }
-        _lastDeath[st.Def.CfgId] = Math.Max(_lastDeath.GetValueOrDefault(st.Def.CfgId), committed.DeathMs);
+        RaiseLastDeath(st.Def.CfgId, committed.DeathMs);
         var mvps = LoopOf(m.WorldScene);
         if (!mvps.PreparedKills.ContainsKey(m))
             mvps.PreparedKills[m] = new PreparedKill { State = st, Obligations = committed.Obligations, KillerName = killerName };
@@ -631,13 +641,8 @@ public sealed partial class MvpService : IShardTicker
         st.Pending++;
         try
         {
-            var cfg = st.Def.CfgId.ToString(CultureInfo.InvariantCulture);
-            var keys = new List<ReservationKey>
-            {
-                ReservationKey.Entity("mvp_cooldown", cfg),
-                ReservationKey.Entity("mvp_settlement", unknown.Source),
-            };
-            if (st.Runtime.LineNumber == 1) keys.Add(ReservationKey.Entity("mvp_state", cfg));
+            var keys = new List<ReservationKey> { LineKey(st), SettlementKey(st, unknown.Source) };
+            if (st.Runtime.LineNumber == 1) keys.Add(StateKey(st));
             using (var scope = _loop.Owners is { } owners
                 ? await owners.EnterAsync("mvp/resolve-uncertain", [.. keys]) : null)
             {
@@ -719,10 +724,10 @@ public sealed partial class MvpService : IShardTicker
         await RoleFanout.EachAsync(online.Values, _tasks.PrepareProgressAsync);
         var keys = online.Keys.Select(id => ReservationKey.Role(id))
             .Concat(online.Keys.Select(id => RoleObligations<MvpObligationRow>.Key(parentSource + "/" + id, id)))
-            .Append(ReservationKey.Entity("mvp_settlement", parentSource))
-            .Append(ReservationKey.Entity("mvp_cooldown", st.Def.CfgId.ToString(CultureInfo.InvariantCulture)));
+            .Append(SettlementKey(st, parentSource))
+            .Append(LineKey(st));
         if (st.Runtime.LineNumber == 1)
-            keys = keys.Append(ReservationKey.Entity("mvp_state", st.Def.CfgId.ToString(CultureInfo.InvariantCulture)));
+            keys = keys.Append(StateKey(st));
         using var scope = _loop.Owners is { } owners
             ? await owners.EnterAsync("mvp/kill-settlement", keys.ToArray()) : null;
         if (st.Retired) throw new OperationCanceledException("MVP line retired before lethal settlement.");
@@ -752,7 +757,7 @@ public sealed partial class MvpService : IShardTicker
             st.Phase = MVP_STATE.Reborn;
             st.StateTimeMs = deadMs;
             st.DeadMs.Clear(); st.DeadMs.AddRange(nextDeaths);
-            _lastDeath[st.Def.CfgId] = Math.Max(_lastDeath.GetValueOrDefault(st.Def.CfgId), deadMs);
+            RaiseLastDeath(st.Def.CfgId, deadMs);
         });
         StoreReports(st, killer, deadMs, rarePlayer, rareTeam, teams, teamsRanked, awards);
         foreach (var participant in online.Values)
@@ -1072,7 +1077,7 @@ public sealed partial class MvpService : IShardTicker
         foreach (var row in _accounts.ReadSync<List<(int Config, long Death)>>(new MvpReadPlan(MvpReadKind.Cooldowns)))
             _lastDeath[row.Config] = row.Death;
         foreach (var st in states.Values.Where(s => s.Phase == MVP_STATE.Reborn))
-            _lastDeath[st.Def.CfgId] = Math.Max(_lastDeath.GetValueOrDefault(st.Def.CfgId), st.StateTimeMs);
+            RaiseLastDeath(st.Def.CfgId, st.StateTimeMs);
         // Each field MVP is stepped by the loop of its map (placed here, not counted: a catalog load, not a map access).
         // Line 1 never retires (PublicLineManager.RetireEmptyAsync), so its map is never unplaced and keeps that loop.
         foreach (var st in states.Values) _loops[_loop.Shards?.ShardOf(st.Runtime.WorldScene) ?? LoopShards.World].Field.Add(st);
@@ -1085,8 +1090,7 @@ public sealed partial class MvpService : IShardTicker
     {
         if (st.Runtime.LineNumber == 1)
         {
-            using var scope = _loop.Owners is { } owners ? await owners.EnterAsync("mvp/state",
-                ReservationKey.Entity("mvp_state", st.Def.CfgId.ToString(CultureInfo.InvariantCulture))) : null;
+            using var scope = _loop.Owners is { } owners ? await owners.EnterAsync("mvp/state", StateKey(st)) : null;
             if (onlyIfReborn && st.Phase != MVP_STATE.Reborn) return;
             var builder = new RoleItemPlanBuilder(_accounts);
             builder.Add(new MvpWritePlan(st.Def.CfgId, (int)phase, time, string.Join(',', st.DeadMs)));

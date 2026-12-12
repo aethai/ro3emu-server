@@ -29,10 +29,6 @@ internal sealed class MvpSchemaPlan : DbPlan
             """);
         SchemaSql.Execute(db, tx, """
             INSERT OR IGNORE INTO owner_revision(kind,id,part,revision)
-                SELECT 'mvp_cooldown',cfg_id,'state',0 FROM mvp_line_cooldown
-            """);
-        SchemaSql.Execute(db, tx, """
-            INSERT OR IGNORE INTO owner_revision(kind,id,part,revision)
                 SELECT 'role',player_id,'mvp_counter',0 FROM mvp_player
                 WHERE player_id IN (SELECT role_id FROM role_lifecycle)
             """);
@@ -174,7 +170,8 @@ internal sealed class MvpWritePlan : DbPlan
     internal override IReadOnlyList<OwnerRevisionKey> EntityWrites => _kind switch
     {
         MvpWriteKind.State => [RevisionStore.Entity("mvp_state", _config)],
-        MvpWriteKind.Deadline => [RevisionStore.Entity("mvp_cooldown", _config)],
+        // The cooldown row only rises (max in Execute): every line of an MVP raises it from its own map loop without a
+        // shared key or revision (stage E1.5).
         _ => []
     };
     internal override object Execute(SqliteConnection db, SqliteTransaction tx)
