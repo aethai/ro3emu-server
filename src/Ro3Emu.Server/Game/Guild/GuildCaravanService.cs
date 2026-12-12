@@ -554,9 +554,10 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
         // The select reserved these keys up front (LoginKeys): members only for a treasury credit. Under the select the
         // members follow what it holds (a day that rolled since defers their projections), never a fresh prediction.
         var owners = _loop.Owners;
+        long self = s.Role!.Id;
         bool recipients = owners?.Current is { RuntimeOnly: false }
-            ? owners.CurrentCovers(Keys(gateId, true, s.Role!.Id)) : CreditsGuild(Read(s.Role!.Id));
-        using var operation = await EnterWithGuildGateAsync("guild-caravan/login", gateId, [s.Role.Id], s,
+            ? owners.CurrentCovers(Keys(gateId, true, self)) : CreditsGuild(Read(self));
+        using var operation = await EnterWithGuildGateAsync("guild-caravan/login", gateId, [self], s,
             recipients: recipients);
         try
         {
