@@ -79,13 +79,22 @@ public sealed class ReservationCoordinator(TimeProvider? clock = null)
     // Per-domain wakeup signals: releasing a role or entity wakes only waiters blocked on that domain instead of
     // every waiting operation across the entire realm (eliminates O(N^2) thundering herd at 500-2000+ CCU).
     private readonly Dictionary<(int Domain, string Id), TaskCompletionSource> _domainSignals = [];
-    public long Conflicts { get; private set; }
-    public int Active => _held.Count;
-    internal IReadOnlyDictionary<long, ReservationKey[]> Held => _held;
-    internal int WaitingWriters => _waitingWriters.Count;
-    public int RecoveryRequired => _recovery.Count;
-    internal void Quarantine(string operation, IEnumerable<ReservationKey> keys) => _recovery[operation] = [.. keys.Distinct()];
-    internal Task Changed => _changed.Task;
+    // Stage E2.3: the lanes of the game loop reserve from their own threads. Every member takes this lock; signals run
+    // their continuations asynchronously, so completing one under it wakes no waiter inline.
+    private readonly Lock _sync = new();
+    private long _conflicts;
+    public long Conflicts { get { lock (_sync) return _conflicts; } }
+    public int Active { get { lock (_sync) return _held.Count; } }
+    /// <summary>A copy of the held reservations (diagnostics).</summary>
+    internal IReadOnlyDictionary<long, ReservationKey[]> Held { get { lock (_sync) return new Dictionary<long, ReservationKey[]>(_held); } }
+    internal int WaitingWriters { get { lock (_sync) return _waitingWriters.Count; } }
+    public int RecoveryRequired { get { lock (_sync) return _recovery.Count; } }
+    internal void Quarantine(string operation, IEnumerable<ReservationKey> keys)
+    {
+        ReservationKey[] held = [.. keys.Distinct()];
+        lock (_sync) _recovery[operation] = held;
+    }
+    internal Task Changed { get { lock (_sync) return _changed.Task; } }
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private static readonly Comparison<ReservationKey> KeyOrder = (a, b) =>
@@ -97,6 +106,31 @@ public sealed class ReservationCoordinator(TimeProvider? clock = null)
 
     public bool TryReserve(long operation, IEnumerable<ReservationKey> keys)
     {
+        var request = keys as ReservationKey[] ?? [.. keys];
+        lock (_sync) return TryReserveLocked(operation, request);
+    }
+
+    /// <summary>Reserves, or returns the signal to wait for before retrying, taken in the same step: a release between
+    /// a refused try and the wait would otherwise be missed by a waiter on another lane.</summary>
+    internal Task? TryReserveOrWait(long operation, ReservationKey[] keys)
+    {
+        lock (_sync) return TryReserveLocked(operation, keys) ? null : SignalForLocked(keys);
+    }
+
+    /// <summary>One attempt that does not wait in place: a refusal drops its writer mark and realm priority
+    /// (<see cref="Abandon"/>) and returns the signal of the next change, taken after that drop, in the same step.</summary>
+    internal Task? TryReserveOrAbandon(long operation, ReservationKey[] keys)
+    {
+        lock (_sync)
+        {
+            if (TryReserveLocked(operation, keys)) return null;
+            if (_waitingWriters.Remove(operation) | _realmWaiting.Remove(operation)) Signal();
+            return _changed.Task;
+        }
+    }
+
+    private bool TryReserveLocked(long operation, ReservationKey[] keys)
+    {
         if (_held.ContainsKey(operation)) throw new InvalidOperationException("Operation already reserved; pass its explicit owner context to nested work.");
         var ordered = keys.Distinct().ToArray();
         if (ordered.Length > 1) Array.Sort(ordered, KeyOrder);
@@ -105,7 +139,7 @@ public sealed class ReservationCoordinator(TimeProvider? clock = null)
         bool realm = ordered.Any(key => key.Kind == ReservationKind.Realm);
         if (HeldOverlaps(ordered))
         {
-            Conflicts++;
+            _conflicts++;
             var starved = ReaderOnlyBlocks(ordered);
             if (starved.Length != 0) _waitingWriters[operation] = starved;
             else if (_waitingWriters.Remove(operation)) Signal();
@@ -114,8 +148,8 @@ public sealed class ReservationCoordinator(TimeProvider? clock = null)
         }
         if (ordered.Length != 0 && BehindRealm(operation))
         {
-            Conflicts++;
-            RealmHoldBacks++;
+            _conflicts++;
+            _realmHoldBacks++;
             _heldBack = true;
             if (realm) _realmWaiting.TryAdd(operation, _clock.GetTimestamp());
             return false;
@@ -123,7 +157,7 @@ public sealed class ReservationCoordinator(TimeProvider? clock = null)
         if (_waitingWriters.Count != 0 && ordered.Any(key => key.Kind == ReservationKind.Entity && key.Part == ReservationKey.SharedPart
             && _waitingWriters.Any(writer => writer.Key != operation && writer.Value.Contains(key.Id))))
         {
-            Conflicts++;
+            _conflicts++;
             return false;
         }
         _waitingWriters.Remove(operation); // admitted: it holds the entity now, readers wait for its release
@@ -192,11 +226,13 @@ public sealed class ReservationCoordinator(TimeProvider? clock = null)
     /// nor does its realm priority.</summary>
     internal void Abandon(long operation)
     {
+        using var guard = _sync.EnterScope();
         if (_waitingWriters.Remove(operation) | _realmWaiting.Remove(operation)) Signal();
     }
     /// <summary>Requests a waiting realm request held back (diagnostics).</summary>
-    public long RealmHoldBacks { get; private set; }
-    internal int RealmWaiting => _realmWaiting.Count;
+    public long RealmHoldBacks { get { lock (_sync) return _realmHoldBacks; } }
+    private long _realmHoldBacks;
+    internal int RealmWaiting { get { lock (_sync) return _realmWaiting.Count; } }
 
     // An older realm request has waited long enough: this one queues behind it, unless nothing has been released for
     // StallGrace. A holder that awaits younger work would otherwise wait for it forever while the realm request waits
@@ -214,6 +250,7 @@ public sealed class ReservationCoordinator(TimeProvider? clock = null)
     /// stood aside: some holder waited for work the priority held back (GameLoop logs the holders).</summary>
     internal bool Pulse()
     {
+        using var guard = _sync.EnterScope();
         if (_heldBack && _realmWaiting.Count != 0 && _clock.GetElapsedTime(_lastRelease) >= StallGrace)
         {
             _heldBack = false;
@@ -238,6 +275,7 @@ public sealed class ReservationCoordinator(TimeProvider? clock = null)
     }
     public void Release(long operation)
     {
+        using var guard = _sync.EnterScope();
         if (!_held.Remove(operation, out var released)) throw new InvalidOperationException("Reservation released twice.");
         Index(operation, released, add: false);
         if (released.Length != 0) _lastRelease = _clock.GetTimestamp();
@@ -247,6 +285,11 @@ public sealed class ReservationCoordinator(TimeProvider? clock = null)
     /// <summary>The task a waiter for <paramref name="keys"/> should await: single-domain waits subscribe only to
     /// their own domain when no realm hold/waiter is active; multi-key or realm waits use the global signal.</summary>
     internal Task SignalFor(ReservationKey[] keys)
+    {
+        lock (_sync) return SignalForLocked(keys);
+    }
+
+    private Task SignalForLocked(ReservationKey[] keys)
     {
         if (keys.Length == 1 && keys[0].Kind != ReservationKind.Realm && _realmHolds == 0 && _realmWaiting.Count == 0)
         {
@@ -288,10 +331,15 @@ public sealed class ReservationCoordinator(TimeProvider? clock = null)
     internal (long Operation, ReservationKey Key)? Blocker(IEnumerable<ReservationKey> keys)
     {
         var request = keys as ReservationKey[] ?? [.. keys];
+        using var guard = _sync.EnterScope();
         foreach (var (operation, key) in Candidates(request))
             if (request.Any(key.Overlaps)) return (operation, key);
         return null;
     }
-    internal bool Covers(long operation, IEnumerable<ReservationKey> keys) =>
-        _held.TryGetValue(operation, out var held) && keys.All(key => held.Any(x => x.Covers(key)));
+    internal bool Covers(long operation, IEnumerable<ReservationKey> keys)
+    {
+        keys = keys as ReservationKey[] ?? [.. keys];
+        using var guard = _sync.EnterScope();
+        return _held.TryGetValue(operation, out var held) && keys.All(key => held.Any(x => x.Covers(key)));
+    }
 }

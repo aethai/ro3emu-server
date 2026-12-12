@@ -164,8 +164,8 @@ public sealed partial class GuildCampfireService : IGameTicker, Messaging.INpcIn
                 characterLocked = true;
                 if (session.Role?.Id != role || !ReferenceEquals(session.Attachment, attachment))
                     throw new OperationCanceledException("Campfire actor changed while waiting for the character gate.");
-                admitted = owners.TryEnter("campfire/fuel", Keys(guild, [role]));
-                if (admitted == null) changed = owners.Reservations.Changed;
+                admitted = owners.TryEnter("campfire/fuel", Keys(guild, [role]), out var released);
+                if (admitted == null) changed = released;
                 else
                 {
                     if (session.Owner is { } owner) admitted.Context.Pin(owner);

@@ -221,8 +221,9 @@ public sealed partial class GuildCaravanService(GameData data, GuildStore guilds
                     || initialAttachment?.Cancelled == true)
                     throw new OperationCanceledException("Caravan actor changed while waiting for the character gate.");
                 changed = !inherited ? Detaching(owners, keys) : null;
-                if (changed == null) admitted = owners.TryEnter(origin, keys);
-                if (changed == null && admitted == null) changed = owners.Reservations.Changed;
+                Task released = Task.CompletedTask;
+                if (changed == null) admitted = owners.TryEnter(origin, keys, out released);
+                if (changed == null && admitted == null) changed = released;
                 else if (changed == null && admitted != null
                     && keys.ToHashSet().SetEquals(Keys(guildId, recipients, additionalRoles)))
                 {

@@ -18,11 +18,11 @@ public sealed partial class AuctionService
         while (true)
         {
             var keys = stage().Distinct().ToArray();
-            var scope = owners.TryEnter(origin, keys);
+            var scope = owners.TryEnter(origin, keys, out var changed);
             if (scope == null)
             {
                 if (queuedAt == 0) queuedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-                await owners.Reservations.Changed;
+                await changed;
                 continue;
             }
             try
