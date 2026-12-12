@@ -212,7 +212,7 @@ public sealed partial class GameLoop
         int target = shards.ShardOf(session);
         // A hop that keeps another loop's keys (the world's request on its member, MarketStore's participant): its
         // nested scopes borrow that context. E2 must carry it across or enter there on its own (heldHops).
-        if (target != shards.Current && Owners?.Current is { RuntimeOnly: false }) shards.CountHeldHop();
+        if (target != shards.Current && Owners?.Current is { RuntimeOnly: false }) shards.CountHeldHop(target);
         return shards.RunOnSessionAsync(session, work);
     }
 
@@ -221,7 +221,7 @@ public sealed partial class GameLoop
     {
         if (Shards is not { } shards) return work();
         int target = shards.ShardOf(session);
-        if (target != shards.Current && Owners?.Current is { RuntimeOnly: false }) shards.CountHeldHop();
+        if (target != shards.Current && Owners?.Current is { RuntimeOnly: false }) shards.CountHeldHop(target);
         return shards.RunOnSessionAsync(session, work);
     }
 
@@ -257,7 +257,7 @@ public sealed partial class GameLoop
     {
         if (Shards is not { } shards || worldScene == 0) return work();
         int target = shards.ShardOf(worldScene);
-        if (target != shards.Current && Owners?.Current is { RuntimeOnly: false }) shards.CountHeldHop();
+        if (target != shards.Current && Owners?.Current is { RuntimeOnly: false }) shards.CountHeldHop(target);
         return shards.RunAsync(target, work);
     }
 
@@ -375,6 +375,9 @@ public sealed partial class GameLoop
         // inside Tick throws: the owner audit over the full suite with every ticker under runtime found none. Work a tick
         // starts with TrackDetached/Post runs later on its own permit without an owner context; it must admit its own
         // keys (the lazy role parts write through their revision CAS instead).
-        owners.RunRuntimeAsync("ticker/" + ticker.GetType().Name, () => { ticker.Tick(time); return Task.CompletedTask; }).GetAwaiter().GetResult();
+        var tick = owners.RunRuntimeAsync("ticker/" + ticker.GetType().Name, () => { ticker.Tick(time); return Task.CompletedTask; });
+        // Waiting here for work that has not finished would block the lane (stage E2.3: maybe on another lane's work).
+        if (!tick.IsCompleted) throw new InvalidOperationException($"Ticker {ticker.GetType().Name} did not finish synchronously.");
+        tick.GetAwaiter().GetResult();
     }
 }

@@ -99,8 +99,10 @@ public sealed partial class DailyActivityService : IGameTicker
         var taskBytes = _roles.LoadTasks(session.Role.Id);
         var taskInfo = taskBytes != null ? DBTaskInfo.Parser.ParseFrom(taskBytes) : new DBTaskInfo();
         // Selection owns the realm before the first packet; this branch never awaits a writer admission.
-        RolloverAsync(session, state, taskInfo, localNow ?? _clock.GetLocalNow().DateTime,
-            synchronous: true).GetAwaiter().GetResult();
+        var rollover = RolloverAsync(session, state, taskInfo, localNow ?? _clock.GetLocalNow().DateTime, synchronous: true);
+        // Waiting here for work that has not finished would block the loop's lane (stage E2.3).
+        if (!rollover.IsCompleted) throw new InvalidOperationException("The daily rollover at login did not finish synchronously.");
+        rollover.GetAwaiter().GetResult();
     }
 
     /// <summary>
