@@ -50,6 +50,34 @@ public sealed class SoloWorldBotBrainTests
         Assert.Equal(0, server.Service<AccountStore>().BotWrites);
     }
 
+    /// <summary>With each loop on its own thread a map wakes on its own loop: the wake writes that loop's awake state
+    /// while the loop may be stepping it (E2.3).</summary>
+    [Fact]
+    public async Task WithThreadsTheMapWakesOnItsOwnLoop()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o =>
+        {
+            o.Loops.MapLoops = 2;
+            o.Loops.Threads = true;
+            o.SoloWorld.Bots = 4;
+            o.SoloWorld.Towns = [SyntheticData.Town];
+            o.SoloWorld.Fields = []; // a town bot, not a farmer of 10111 (SoloWorldOptions.DefaultFields)
+        });
+        await server.Service<BotDirector>().Started.WaitAsync(TimeSpan.FromSeconds(30));
+        var shards = server.Service<LoopShards>();
+        await RunLoopAsync(server, TimeSpan.FromSeconds(2));
+        var director = server.Service<BotDirector>();
+        Assert.True(await server.OnLoopAsync(() => Task.FromResult(director.Online.All(BotBrain.IsAsleep))));
+        await server.OnLoopAsync(() => { shards.Reset(); return Task.CompletedTask; });
+        // An entry announced from another loop (the world's): the wake still runs on the map's own loop.
+        long town = await server.OnLoopAsync(() => Task.FromResult(director.Online[0].WorldScene));
+        await server.Loop.InvokeSharedAsync(() => server.Service<SceneService>().PlayerEntering.InvokeAsync(RuntimeMapKey.Public(town)));
+        // The hook awaits the wake: what it touched is counted now (the checks below read from the world's loop).
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(shards.Snapshot());
+        Assert.True(snapshot.GetProperty("violations").GetInt64() == 0, snapshot.ToString());
+        await server.UntilAsync(() => director.Online.All(b => !BotBrain.IsAsleep(b)), "bots awake");
+    }
+
     [Fact]
     public async Task WithTheLoopSplitTheBotsLiveOnTheLoopOfTheirMap()
     {

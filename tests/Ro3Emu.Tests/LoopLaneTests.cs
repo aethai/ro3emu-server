@@ -131,6 +131,36 @@ public sealed class LoopLaneTests
         Assert.True(loop.DrainStatus.Clean);
     }
 
+    /// <summary>Stopping (E-design §12 "Zamknięcie"): work in flight on a map loop finishes before the loop stops, even
+    /// when it then needs the world's loop and its own again; the loop counts as stopped only once every lane exited.</summary>
+    [Fact]
+    public async Task StoppingFinishesAMapLoopsWorkInFlightThatHopsAcrossLoops()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, threads: true);
+        await loop.StartAsync(default);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var steps = new List<string>();
+        var work = loop.InvokeSharedAsync(() => shards.RunAsync(2, async () =>
+        {
+            await gate.Task;
+            steps.Add(Here(shards));
+            await shards.RunAsync(LoopShards.World, () => { steps.Add(Here(shards)); return Task.CompletedTask; });
+            await shards.RunAsync(1, () => { steps.Add(Here(shards)); return Task.CompletedTask; });
+            steps.Add(Here(shards));
+        }));
+        var stopping = loop.StopAsync(default);
+        Assert.False(loop.WorkerExited.IsCompleted);
+        gate.TrySetResult();
+        await work.WaitAsync(TimeSpan.FromSeconds(10));
+        await stopping.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(loop.WorkerExited.IsCompleted);
+        Assert.True(loop.DrainStatus.Clean);
+        Assert.Equal(StopSteps, steps);
+    }
+
+    private static readonly string[] StopSteps = ["game-loop-2@2", "game-loop@0", "game-loop-1@1", "game-loop-2@2"];
+
     /// <summary>A Realm scope sees the realm still (E2.3-threads.md §3): admitted on the world's loop, even by work that
     /// does not park (a client message's dispatch), it parks the map lanes while it runs; work without it does not.</summary>
     [Fact]

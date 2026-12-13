@@ -194,10 +194,11 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
 
     public void Dispose() => _stopping.Dispose();
 
-    /// <summary>A failed wake must not fail the player's entry: the bots then wake on their next decision.</summary>
+    /// <summary>A failed wake must not fail the player's entry: the bots then wake on their next decision. The wake runs
+    /// on the map's loop (the entering player may still be on another): its awake state and bots are that loop's.</summary>
     private async Task WakeAsync(BotBrain brain, long worldScene)
     {
-        try { await brain.WakeAsync(worldScene); }
+        try { await loop.OnMapAsync(worldScene, () => brain.WakeAsync(worldScene)); }
         catch (Exception e) when (e is not OperationCanceledException) { LogWakeFailed(log, worldScene, e); }
     }
 
