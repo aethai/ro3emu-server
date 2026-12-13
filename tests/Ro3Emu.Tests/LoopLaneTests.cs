@@ -25,7 +25,7 @@ public sealed class LoopLaneTests
         using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
         var shards = Shards(loop, threads);
         await loop.StartAsync(default);
-        var (before, inside, after) = await loop.InvokeAsync(async () =>
+        var (before, inside, after) = await loop.InvokeSharedAsync(async () =>
         {
             string start = Here(shards);
             string there = await shards.RunAsync(1, async () =>
@@ -51,7 +51,7 @@ public sealed class LoopLaneTests
         using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
         var shards = Shards(loop, threads: true);
         await loop.StartAsync(default);
-        var (caller, first, second) = await loop.InvokeAsync(async () =>
+        var (caller, first, second) = await loop.InvokeSharedAsync(async () =>
         {
             var one = shards.RunAsync(1, () => Task.FromResult((loop.CurrentWork, loop.WorkSerial)));
             var two = shards.RunAsync(2, () => Task.FromResult((loop.CurrentWork, loop.WorkSerial)));
@@ -65,6 +65,70 @@ public sealed class LoopLaneTests
         Assert.True(loop.DrainStatus.Clean);
     }
 
+    /// <summary>Work from off the loop sees the whole realm still, as with one thread: while it runs the map lanes are parked
+    /// (a lane spinning on its own thread makes no progress) and a hop to a map loop runs in place on the world's lane.</summary>
+    [Fact]
+    public async Task AnInvokeFromOffTheLoopRunsWithTheMapLanesParked()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, threads: true);
+        await loop.StartAsync(default);
+        int spins = 0;
+        bool stop = false;
+        var spinning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var spinner = loop.InvokeSharedAsync(() => shards.RunAsync(1, async () =>
+        {
+            spinning.TrySetResult();
+            while (!Volatile.Read(ref stop)) { Interlocked.Increment(ref spins); await Task.Yield(); }
+        }));
+        await spinning.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var (moved, hopped) = await loop.InvokeAsync(async () =>
+        {
+            int before = Volatile.Read(ref spins);
+            Thread.Sleep(200);
+            int after = Volatile.Read(ref spins);
+            string where = "";
+            await shards.RunAsync(1, () => { where = Here(shards); return Task.CompletedTask; });
+            return (after - before, where);
+        });
+        Volatile.Write(ref stop, true);
+        await spinner.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(0, moved);
+        Assert.Equal("game-loop@1", hopped);
+        Assert.True(Volatile.Read(ref spins) > 0);
+        await loop.StopAsync(default);
+        Assert.True(loop.DrainStatus.Clean);
+    }
+
+    /// <summary>The map lanes are parked only while the work runs, not while it waits: it can wait for work of a map loop
+    /// (a reservation that loop holds) without a deadlock.</summary>
+    [Fact]
+    public async Task AnInvokeFromOffTheLoopCanWaitForAMapLoopsWork()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, threads: true);
+        await loop.StartAsync(default);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? resumed = null;
+        var holder = loop.InvokeSharedAsync(() => shards.RunAsync(2, async () =>
+        {
+            await gate.Task; // resumes on the map loop's own thread
+            resumed = Thread.CurrentThread.Name;
+        }));
+        var invoke = loop.InvokeAsync(async () =>
+        {
+            waiting.TrySetResult();
+            await holder;
+        });
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        gate.TrySetResult();
+        await invoke.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("game-loop-2", resumed);
+        await loop.StopAsync(default);
+        Assert.True(loop.DrainStatus.Clean);
+    }
+
     [Fact]
     public async Task PostsAndTimersQueuedByAMapLoopRunOnItsThread()
     {
@@ -74,7 +138,7 @@ public sealed class LoopLaneTests
         var posted = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var timed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var world = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await loop.InvokeAsync(() => shards.RunAsync(2, () =>
+        await loop.InvokeSharedAsync(() => shards.RunAsync(2, () =>
         {
             loop.Post(() => { posted.TrySetResult(Here(shards)); return Task.CompletedTask; });
             loop.Schedule(TimeSpan.FromMilliseconds(10), () => { timed.TrySetResult(Here(shards)); return Task.CompletedTask; });
@@ -136,7 +200,7 @@ public sealed class LoopLaneTests
         var shards = Shards(loop, threads: true);
         await loop.StartAsync(default);
         var fired = new ConcurrentBag<string>();
-        await loop.InvokeAsync(async () =>
+        await loop.InvokeSharedAsync(async () =>
         {
             for (int shard = 0; shard <= 2; shard++)
                 await shards.RunAsync(shard, () =>

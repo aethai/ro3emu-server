@@ -567,20 +567,21 @@ public sealed class LifeJobTests : IAsyncLifetime
         long guid = await OnLoop("alice", s => s.Items.Single(i => i.Entry == 1001801).Guid);
         var character = _server.Service<CharacterService>();
         var loop = _server.Service<GameLoop>();
-        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => loop.InvokeAsync(async () =>
+        var alice = _server.Service<SessionRegistry>().All().Single(s => s.Account == "alice");
+        // On the loop of the session's map, as the client's request is: the hooks run there in place (stage E1).
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => loop.InvokeAsync(() => loop.OnSessionAsync(alice, async s =>
         {
-            var s = _server.Service<SessionRegistry>().All().Single(s => s.Account == "alice");
             var itemUseWork = loop.CurrentWork ?? throw new InvalidOperationException("Item-use test operation was not admitted.");
             int calls = 0;
             void FailAfterCommit(GameSession changed)
             {
                 // Exchange's hook is first; LifeJob's post-commit ItemsChanged hook is second.
-                if (ReferenceEquals(changed, s) && ReferenceEquals(loop.CurrentWork, itemUseWork)
+                if (ReferenceEquals(changed, s) && loop.IsCurrentWork(itemUseWork)
                     && ++calls == failOnCall) throw new InvalidOperationException("post-commit hook test");
             }
             using (character.StateChanged.Subscribe(FailAfterCommit))
                 await character.UseItemAsync(s, new ItemUseReq { ItemGuid = guid, ItemCount = 1 });
-        }));
+        })));
         Assert.Equal("post-commit hook test", failure.Message);
         var state = await OnLoop("alice", s => (Cd: s.Combat.ItemCds.GetValueOrDefault(1001801), BagCd: s.Profile.BagState.Info.ItemCds?.Data.GetValueOrDefault(1001801) ?? 0,
             Stack: s.Items.Single(i => i.Guid == guid).Stack, Food: s.Season.LifeJob!.MagicFoodTimes[1001801]));

@@ -55,7 +55,9 @@ public sealed partial class DungeonTests
         Action<GameSession> fail = s => { if (s == session) throw new InvalidOperationException("postcommit test hook"); };
         using (Service<CharacterService>().StateChanged.Subscribe(fail))
         {
-            await Assert.ThrowsAsync<InvalidOperationException>(() => OnLoop(() => Service<WorldCoreService>().ItemReviveAsync(session)));
+            // On the loop of the session's map, as the client's request is: the hooks run there in place (stage E1).
+            await Assert.ThrowsAsync<InvalidOperationException>(() => OnLoop(() => Service<GameLoop>().OnSessionAsync(session,
+                s => Service<WorldCoreService>().ItemReviveAsync(s))));
         }
         Assert.False(session.Dead);
         Assert.True(Service<CharacterService>().Stats(session)[2000] > 0);

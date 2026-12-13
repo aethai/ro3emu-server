@@ -34,6 +34,8 @@ public sealed partial class GameLoop
         public long LeftoverSeq;
         public bool LeftoversRefused;
         public TimeSpan NextTick = TickInterval;
+        /// <summary>The serial of the lane's tick, from the loop's one counter: a cache keyed by it ("the tick moved on")
+        /// never matches a tick of another lane.</summary>
         public long TickSerial;
         /// <summary>The serial of the work running on the lane, from the loop's one counter (unique across lanes).</summary>
         public long WorkSerial;
@@ -89,9 +91,10 @@ public sealed partial class GameLoop
     private Lane QueueLane(bool bind) => bind && Shards is { } shards ? LaneOf(shards.Current) : W;
 
     /// <summary>Whether <paramref name="shard"/> runs on another lane than the running one (a hop is a message).</summary>
-    internal bool OnOtherLane(int shard) => Threaded && CurrentLane is { } lane && LaneOf(shard) != lane;
+    /// <remarks>Not while the map lanes are parked (<see cref="InvokeExclusiveAsync{T}"/>): the world's lane runs every loop then.</remarks>
+    internal bool OnOtherLane(int shard) => Threaded && CurrentLane is { } lane && LaneOf(shard) != lane && !(_parked && lane == W);
 
-    private long _workSerial;
+    private long _workSerial, _tickSerial;
 
     /// <summary>A new work serial for <paramref name="lane"/>'s next item: one counter for every lane, so a memo keyed by it
     /// (CharacterService.Stats) never matches work of another lane.</summary>
@@ -113,6 +116,7 @@ public sealed partial class GameLoop
         var lane = LaneOf(shard);
         if (!TryAdmit("hop", cleanup: false, out var permit)) return Task.FromCanceled<T>(new CancellationToken(true));
         permit.Ownership = CurrentWork?.Ownership; // awaited nested work borrows the scope, as TrackAsync's does
+        permit.Hop = true;
         permit.Work = work;
         var context = ExecutionContext.Capture();
         var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -127,6 +131,80 @@ public sealed partial class GameLoop
             else ExecutionContext.Run(context, static state => ((Action)state!)(), (Action)Start);
         }, null, permit, lane);
         return done.Task;
+    }
+
+    // Parking (stage E2.3d, E2.3-threads.md §3 "Realm v1"): while exclusive work runs on the world's lane, the map lanes
+    // wait at a barrier, as the one thread let nothing else run. Only between its awaits, as with one thread: while it
+    // waits (a reservation, a write) the other loops run on, so it never waits for work a parked lane holds.
+    private int _parkDepth;
+    private ManualResetEventSlim? _release;
+    private volatile bool _parked;
+
+    /// <summary>
+    /// Runs <paramref name="work"/> on the world's lane with every map lane parked while it runs (not while it awaits):
+    /// none of them ticks, runs a timer or takes an item, and a hop to a map loop runs in place on the world's lane.
+    /// What <see cref="InvokeAsync{T}"/> from off the loop does with Loops:Threads; on the loop it runs in place.
+    /// </summary>
+    internal Task<T> InvokeExclusiveAsync<T>(Func<Task<T>> work)
+    {
+        if (!Threaded || IsOnLoop) return InvokeAsync(work);
+        var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!TryAdmit("invoke", cleanup: false, out var permit)) done.TrySetCanceled();
+        else
+        {
+            permit.Work = work;
+            permit.Exclusive = true;
+            EnqueueAdmitted(_ => _ = Complete(work, done, permit), null, permit, W);
+        }
+        return done.Task;
+    }
+
+    /// <summary>Whether an item of <paramref name="permit"/> runs with the map lanes parked: exclusive work on the world's
+    /// lane and the nested work it awaits (TrackAsync); not work it posts or detaches, which is ordinary work.</summary>
+    private bool ParksLanes(Lane lane, WorkPermit permit) => permit.Exclusive && lane == W && Threaded;
+
+    /// <summary>Stops every map lane at a barrier and returns once all of them are there. A lane only finishes the item it
+    /// runs: no item of a lane waits for the world's lane on its thread, so this does not deadlock.</summary>
+    private void Park()
+    {
+        if (_parkDepth++ > 0) return;
+        var release = _release = new ManualResetEventSlim(false);
+        var arrived = new CountdownEvent(1); // not disposed: the last lane may still be signalling it
+        foreach (var lane in _lanes.AsSpan(1))
+        {
+            // The map lanes start before the world's, so one not alive has exited (the loop stopped).
+            if (!lane.Thread.IsAlive) continue;
+            // A follow-up of the exclusive work's permit: admitted while the loop drains as well. A lane left running
+            // would run beside work that takes its loop for its own: refuse rather than run it.
+            if (!TryAdmit("park", cleanup: false, out var permit))
+            {
+                release.Set();
+                _release = null;
+                _parkDepth--;
+                throw new InvalidOperationException("The game loop could not park its map lanes.");
+            }
+            arrived.AddCount();
+            EnqueueAdmitted(_ =>
+            {
+                try
+                {
+                    arrived.Signal();
+                    release.Wait();
+                }
+                finally { Release(permit); }
+            }, null, permit, lane);
+        }
+        arrived.Signal();
+        arrived.Wait();
+        _parked = true;
+    }
+
+    private void Unpark()
+    {
+        if (--_parkDepth > 0) return;
+        _parked = false;
+        _release!.Set();
+        _release = null;
     }
 
     /// <summary>Runs an action on <paramref name="lane"/>'s thread: in place when it is running or not started.</summary>
