@@ -72,8 +72,10 @@ public sealed partial class CharacterService
 
     /// <summary>Adds exp, levelling up through BaseLvConfig / JobLvConfig as needed.
     /// A kill reward may pass its role-owner check so a queued StateLock cannot credit a later role.</summary>
+    /// <paramref name="patience"/>: how long the grant's own commit waits for room in a full writer queue (only the
+    /// commit is retried: what runs after it applied, such as level-change handlers, must not grant it again).
     public async Task<string> AddExpAsync(GameSession session, long baseExp, long jobExp, Func<bool>? stillOwner = null,
-        bool fieldShare = false)
+        bool fieldShare = false, TimeSpan patience = default)
     {
         if (stillOwner?.Invoke() == false) return string.Empty;
         // A party share of a field kill may join the member's field journal (stage C3.5): its gate is taken without the barrier.
@@ -99,13 +101,18 @@ public sealed partial class CharacterService
                 staged = CloneProgress(p);
                 ApplyExp(staged, baseExp, jobExp);
             }
-            var builder = roles.NewTransaction();
-            builder.ItemDelta(session.Role!.Id, session.Items, session.Items);
-            builder.Progress(session.Role!.Id, staged);
-            var expSource = new RewardSettlement($"exp/{session.Role.Id}/{Guid.NewGuid():N}", "cd13e/character-exp");
-            builder.WithEconomy(RewardMutation(session, expSource, p, staged, [], [],
-                Math.Max(0, baseExp), jobExp, new ItemAutoDecomposeTipsNtf()));
-            await roles.CommitAsync(builder, "character/exp", _ => CopyProgress(p, staged));
+            // A refusal applied nothing and the gate is held, so a retry commits the same grant from the same progress.
+            await Accounts.Persistence.QueueFullPatience.RunAsync(async () =>
+            {
+                var builder = roles.NewTransaction();
+                builder.ItemDelta(session.Role!.Id, session.Items, session.Items);
+                builder.Progress(session.Role!.Id, staged);
+                var expSource = new RewardSettlement($"exp/{session.Role.Id}/{Guid.NewGuid():N}", "cd13e/character-exp");
+                builder.WithEconomy(RewardMutation(session, expSource, p, staged, [], [],
+                    Math.Max(0, baseExp), jobExp, new ItemAutoDecomposeTipsNtf()));
+                await roles.CommitAsync(builder, "character/exp", _ => CopyProgress(p, staged));
+                return true;
+            }, patience);
         }
         foreach (var credited in ExpCredited.Handlers) credited(session, baseExp, jobExp);
         if (stillOwner?.Invoke() == false || session.Attachment?.Cancelled == true) return string.Empty;

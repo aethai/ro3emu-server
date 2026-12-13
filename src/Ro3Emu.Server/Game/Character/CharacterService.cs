@@ -372,7 +372,7 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     internal void LoadEquipmentPlans(GameSession session) => _inventory.LoadEquipmentPlans(session);
     internal static bool PruneEquipmentPlans(GameSession session) => CharacterInventoryService.PruneEquipmentPlans(session);
     internal static IEnumerable<InvItem> Equipped(GameSession session) => CharacterInventoryService.Equipped(session);
-    internal DBPackInfo FullPack(IEnumerable<InvItem> items) => _inventory.FullPack(items);
+    internal DBPackInfo FullPack(IEnumerable<InvItem> items, GameSession? session = null) => _inventory.FullPack(items, session);
     internal int PackCapacity(int pack) => _inventory.PackCapacity(pack);
     internal Dictionary<int, int> CurrentUseTimes(DBItemsInfo bag) => _inventory.CurrentUseTimes(bag);
     internal static long NextSort(GameSession session, int pack) => CharacterInventoryService.NextSort(session, pack);

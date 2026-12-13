@@ -45,11 +45,19 @@ public sealed class InvItem
         Enchantments = Enchantments.ToDictionary(p => p.Key, p => new ItemEnchantment { Attr = new(p.Value.Attr), GetTime = p.Value.GetTime }),
     };
 
+    /// <summary>Takes <paramref name="source"/>'s values (not its guid), sharing its dictionaries.</summary>
+    internal void CopyFrom(InvItem source)
+    {
+        Entry = source.Entry; Stack = source.Stack; Pack = source.Pack; Sort = source.Sort; Grid = source.Grid;
+        IsLocked = source.IsLocked; Attrs = source.Attrs; StringAttrs = source.StringAttrs;
+        BindType = source.BindType; BindExpire = source.BindExpire; Enchantments = source.Enchantments;
+    }
+
     /// <summary>True when two snapshots have identical persisted values, without JSON serialization.</summary>
-    internal static bool SamePersistedValue(InvItem a, InvItem b)
+    internal static bool SamePersistedValue(InvItem a, InvItem b, bool ignoreStack = false)
     {
         if (ReferenceEquals(a, b)) return true;
-        if (a.Guid != b.Guid || a.Entry != b.Entry || a.Stack != b.Stack || a.Pack != b.Pack
+        if (a.Guid != b.Guid || a.Entry != b.Entry || (!ignoreStack && a.Stack != b.Stack) || a.Pack != b.Pack
             || a.Sort != b.Sort || a.Grid != b.Grid || a.IsLocked != b.IsLocked
             || a.BindType != b.BindType || a.BindExpire != b.BindExpire) return false;
         if (!SameDict(a.Attrs, b.Attrs) || !SameDict(a.StringAttrs, b.StringAttrs)) return false;

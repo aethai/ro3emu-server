@@ -215,10 +215,13 @@ internal sealed class FamilyEconomyTransactionPlan(RoleItemPlan child, EconomyMu
         var legs = new List<EconomyLeg>();
         int edge = 0;
         var reasons = ResolveReasons(mutation.CommandKind);
-        foreach (var asset in before.Keys.Select(x => x.Asset).Concat(after.Keys.Select(x => x.Asset))
+        // Each side grouped by asset once: scanning every holding per asset was quadratic in the bag's size.
+        var opening = EconomyHoldingGroups.ByAsset(before);
+        var closing = EconomyHoldingGroups.ByAsset(after);
+        foreach (var asset in opening.Keys.Concat(closing.Keys)
             .Concat(costs.Keys).Concat(goods.Keys).Distinct().OrderBy(x => x.Kind).ThenBy(x => x.Id))
-            BuildAssetLegs(asset, before, after, costs.GetValueOrDefault(asset), goods.GetValueOrDefault(asset),
-                reasons, legs, ref edge);
+            BuildAssetLegs(asset, opening.GetValueOrDefault(asset) ?? [], closing.GetValueOrDefault(asset) ?? [], before, after,
+                costs.GetValueOrDefault(asset), goods.GetValueOrDefault(asset), reasons, legs, ref edge);
         ChainItemFingerprints(legs, before, after);
         return legs;
     }
@@ -250,15 +253,13 @@ internal sealed class FamilyEconomyTransactionPlan(RoleItemPlan child, EconomyMu
         };
     }
 
-    private void BuildAssetLegs(EconomyAsset asset,
+    private void BuildAssetLegs(EconomyAsset asset, EconomyHolding[] openingHoldings, EconomyHolding[] closingHoldings,
         Dictionary<(EconomyAsset Asset, EconomyLocation Location), EconomyHolding> before,
         Dictionary<(EconomyAsset Asset, EconomyLocation Location), EconomyHolding> after,
         long cost, long good, (EconomyReason Cost, EconomyReason Goods) reasons, List<EconomyLeg> legs, ref int edge)
     {
-        var opening = before.Values.Where(x => x.Asset == asset).OrderBy(x => x.Location.Key, StringComparer.Ordinal)
-            .Select(x => new Remaining(x)).ToArray();
-        var closing = after.Values.Where(x => x.Asset == asset).OrderBy(x => x.Location.Key, StringComparer.Ordinal)
-            .Select(x => new Remaining(x)).ToArray();
+        var opening = Array.ConvertAll(openingHoldings, x => new Remaining(x));
+        var closing = Array.ConvertAll(closingHoldings, x => new Remaining(x));
         long oldTotal = opening.Sum(x => x.Quantity), newTotal = closing.Sum(x => x.Quantity);
         if (checked(newTotal - oldTotal) != checked(good - cost))
             throw new InvalidOperationException($"Family semantic cost/goods disagree with committed asset {asset}.");

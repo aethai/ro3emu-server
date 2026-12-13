@@ -551,15 +551,6 @@ public sealed partial class CharacterService
         target.SkillBar.Clear(); foreach (var (key, value) in source.SkillBar) target.SkillBar[key] = value;
     }
 
-    internal static void CopyItem(InvItem target, InvItem source)
-    {
-        target.Entry = source.Entry; target.Stack = source.Stack; target.Pack = source.Pack;
-        target.Sort = source.Sort; target.Grid = source.Grid; target.IsLocked = source.IsLocked;
-        target.Attrs = source.Attrs; target.StringAttrs = source.StringAttrs;
-        target.BindType = source.BindType; target.BindExpire = source.BindExpire;
-        target.Enchantments = source.Enchantments;
-    }
-
     /// <summary>Adds to the state and the database only; returns the instances that changed (new or restacked).</summary>
     internal List<InvItem> AddItemCore(GameSession session, int entry, int count, out bool currency,
         bool persist = true, bool notifyItemGained = true, int bind = 0)

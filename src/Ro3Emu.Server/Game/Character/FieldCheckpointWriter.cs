@@ -63,7 +63,7 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
 
     /// <summary>The same row with a larger (or equal) stack and nothing else changed.</summary>
     private static bool GrownOnly(InvItem before, InvItem after) => after.Stack >= before.Stack &&
-        ItemValue.Capture(after) with { Stack = before.Stack } == ItemValue.Capture(before);
+        InvItem.SamePersistedValue(before, after, ignoreStack: true);
 
     private static FieldGainsJournal Journal(GameSession session)
     {

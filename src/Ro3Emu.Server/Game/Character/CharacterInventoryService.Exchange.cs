@@ -162,7 +162,9 @@ public sealed partial class CharacterInventoryService
         public required InvItem[] OriginalItemReferences;
         public required long[] OriginalNewItems;
         public required RoleProgress BeforeProgress;
+        /// <summary>The live items themselves: staging changes clones, a publish keeps what a failed one restores.</summary>
         public required InvItem[] BeforeItems;
+        public readonly List<(InvItem Live, InvItem Previous)> PublishedChanges = [];
         public required List<InvItem> StagedItems;
         public required RoleProgress StagedProgress;
         public required (int Level, long Exp, int JobLevel, long JobExp) OriginalProgress;
@@ -205,7 +207,7 @@ public sealed partial class CharacterInventoryService
             Need = need, Picked = picked, NextProgress = nextProgress, LiveProgress = p,
             OriginalItems = originalItems, OriginalItemReferences = [.. originalItems],
             OriginalNewItems = [.. session.Profile.NewItems],
-            BeforeProgress = CloneProgress(p), BeforeItems = [.. originalItems.Select(item => item.Clone())],
+            BeforeProgress = CloneProgress(p), BeforeItems = [.. originalItems],
             StagedItems = [.. originalItems.Select(item => item.Clone())], StagedProgress = CloneProgress(p),
             OriginalProgress = (p.Level, p.Exp, p.JobLevel, p.JobExp),
             Reward = new Romsg.GetRewardNotify { TargetUid = session.Role!.Id },
@@ -373,7 +375,7 @@ public sealed partial class CharacterInventoryService
             {
                 if (surviving.TryGetValue(item.Guid, out var live))
                 {
-                    CopyItem(live, item);
+                    if (!InvItem.SamePersistedValue(live, item)) { s.PublishedChanges.Add((live, live.Clone())); CopyItem(live, item); }
                     mapped[item] = live;
                     s.OriginalItems.Add(live);
                 }
@@ -401,11 +403,8 @@ public sealed partial class CharacterInventoryService
             // A failed Apply cannot undo SQL. Restore the previous bag/progress view; the async
             // commit adapter quarantines the owner before any other operation can use that view.
             s.OriginalItems.Clear();
-            for (int i = 0; i < s.OriginalItemReferences.Length; i++)
-            {
-                CopyItem(s.OriginalItemReferences[i], s.BeforeItems[i]);
-                s.OriginalItems.Add(s.OriginalItemReferences[i]);
-            }
+            foreach (var (live, previous) in s.PublishedChanges) CopyItem(live, previous);
+            s.OriginalItems.AddRange(s.OriginalItemReferences);
             CopyProgress(s.LiveProgress, s.BeforeProgress);
             session.Profile.NewItems.Clear();
             foreach (long guid in s.OriginalNewItems) session.Profile.NewItems.Add(guid);

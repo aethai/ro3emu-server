@@ -148,7 +148,7 @@ public sealed partial class CharacterService
         if (session.Synced.GetValueOrDefault(ItemsSync) is DBItemsInfo sent) packs.UnionWith(sent.PackInfo.Keys);
         foreach (var pack in packs.Order())
         {
-            var packInfo = FullPack(bag.Where(i => i.Pack == pack));
+            var packInfo = FullPack(bag.Where(i => i.Pack == pack), session);
             packInfo.PackCapacity = pack == 100 ? CareerPackCapacity(session) : PackCapacity(pack);
             info.PackInfo[pack] = packInfo;
         }
@@ -168,6 +168,7 @@ public sealed partial class CharacterService
                 slots.CardSlotInfo[socket] = ItemInfo(card);
             }
         }
+        ItemInfoCache.Prune(session, bag);
         session.Profile.NewItems.IntersectWith(bag.Select(i => i.Guid));
         foreach (var guid in session.Profile.NewItems) info.GuidToNew[guid] = true;
         return info;
