@@ -262,6 +262,32 @@ public sealed class LoopLaneTests
         }
     }
 
+    /// <summary>A map's later work queued from the world's loop (a cast's later hit) waits on the map's lane: it fires
+    /// there even while the world's lane is busy, instead of waiting for it and then hopping.</summary>
+    [Fact]
+    public async Task AMapsTimerQueuedFromTheWorldWaitsOnTheMapsLane()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, threads: true);
+        await loop.StartAsync(default);
+        using var fired = new ManualResetEventSlim();
+        string? on = null;
+        bool firedWhileBusy = await loop.InvokeSharedAsync(() =>
+        {
+            Assert.NotEqual(LoopShards.World, shards.ShardOf(10111));
+            loop.ScheduleRuntime(10111, TimeSpan.FromMilliseconds(50), () =>
+            {
+                on = Thread.CurrentThread.Name;
+                fired.Set();
+                return Task.CompletedTask;
+            });
+            return Task.FromResult(fired.Wait(TimeSpan.FromSeconds(5))); // the world's lane stays busy meanwhile
+        });
+        Assert.True(firedWhileBusy);
+        Assert.Equal($"game-loop-{shards.ShardOf(10111)}", on);
+        await loop.StopAsync(default);
+    }
+
     [Fact]
     public async Task PostsAndTimersQueuedByAMapLoopRunOnItsThread()
     {

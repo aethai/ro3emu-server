@@ -220,12 +220,14 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     /// <paramref name="bind"/> keeps the queueing work's logical loop (<see cref="LoopShards.Bind"/>); work that already
     /// picks its own loop when it runs passes false, so it is not wrapped twice.
     /// </summary>
-    private void ScheduleCore(TimeSpan delay, Func<Task> work, bool bind)
+    /// <remarks><paramref name="lane"/>: the lane whose timers hold it; by default that of the logical loop the work keeps.</remarks>
+    private void ScheduleCore(TimeSpan delay, Func<Task> work, bool bind, Lane? lane = null)
     {
         if (Phase != GameLoopPhase.Accepting) return;
-        var lane = QueueLane(bind);
+        lane ??= QueueLane(bind);
         if (bind && Shards != null) work = Shards.Bind(work);
-        OnLane(lane, () => lane.Timers.Enqueue(work, (Now + delay, ++lane.TimerSeq)));
+        var due = Now + delay; // when it is called, not when another lane takes it
+        OnLane(lane, () => lane.Timers.Enqueue(work, (due, ++lane.TimerSeq)));
     }
 
     /// <summary>Queues work on the loop without waiting for it.</summary>
