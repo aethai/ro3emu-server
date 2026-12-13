@@ -103,7 +103,7 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
         }
     }
 
-    private void PruneAwake(Pass pass)
+    private static void PruneAwake(Pass pass)
     {
         foreach (var (scene, until) in pass.AwakeUntil)
             if (until <= pass.Now) pass.AwakeUntil.Remove(scene);
