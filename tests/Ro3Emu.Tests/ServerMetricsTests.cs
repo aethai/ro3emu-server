@@ -32,6 +32,25 @@ public sealed class ServerMetricsTests
         await Task.Yield();
     }
 
+    private static readonly double[] LaneBusyMs = [500, 0, 1250];
+
+    /// <summary>With Loops:Threads each lane's busy time is its own (the loop's busyRatio sums them), and the current queue
+    /// length counts every lane's items.</summary>
+    [Fact]
+    public void EachLaneOfTheLoopHasItsOwnBusyTime()
+    {
+        using var metrics = new ServerMetrics(observeRuntime: false);
+        long second = Stopwatch.Frequency;
+        metrics.RecordTick(10, 50, 1, second / 2, 0, queueLength: 1, queuedTotal: 3, lane: 0);
+        metrics.RecordTick(10, 50, 1, second, 0, queueLength: 2, queuedTotal: 3, lane: 2);
+        metrics.RecordQueueItem(0, 0, second / 4, lane: 2);
+        var loop = Snapshot(metrics).GetProperty("loop");
+        var lanes = loop.GetProperty("lanes").EnumerateArray().Select(l => l.GetProperty("busyMs").GetDouble()).ToArray();
+        Assert.Equal(LaneBusyMs, lanes.Select(ms => Math.Round(ms)).ToArray());
+        Assert.Equal(1750, Math.Round(loop.GetProperty("busyMs").GetDouble()));
+        Assert.Equal(3, loop.GetProperty("queueLengthCurrent").GetInt32());
+    }
+
     [Fact]
     public async Task LoopItemWorkIsTimedByWhatEachItemRan()
     {

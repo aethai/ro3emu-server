@@ -238,8 +238,8 @@ internal sealed partial class BotBrain
     {
         mind.State = BotMind.Phase.Fighting;
         if (mind.Locked != target.Uid) mind.TargetHp = 0;
-        mind.CastAt = _now;
-        Engage(bot, mind, target, _now);
+        mind.CastAt = TickNow;
+        Engage(bot, mind, target, TickNow);
     }
 
     /// <summary>Dead: a few seconds on the ground (inferred), then the field revive (31013), anchored where it stands up.</summary>

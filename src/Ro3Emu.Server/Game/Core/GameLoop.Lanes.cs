@@ -100,6 +100,14 @@ public sealed partial class GameLoop
     /// (CharacterService.Stats) never matches work of another lane.</summary>
     private void NextWork(Lane lane) => lane.WorkSerial = Interlocked.Increment(ref _workSerial);
 
+    /// <summary>The items queued on every lane.</summary>
+    private int QueuedTotal()
+    {
+        int total = 0;
+        foreach (var lane in _lanes) total += lane.Queue.Count;
+        return total;
+    }
+
     private void WakeLanes()
     {
         foreach (var lane in _lanes) lane.WorkAvailable.Set();

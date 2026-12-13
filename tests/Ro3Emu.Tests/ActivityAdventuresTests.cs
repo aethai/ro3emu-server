@@ -230,7 +230,7 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
         var activities = _app.Services.GetRequiredService<NewActivityService>();
         // The saved Eve cycle settles from its deadline without a client request.
         MailService.Mailbox Box(long id) => System.Text.Json.JsonSerializer.Deserialize<MailService.Mailbox>(roles.LoadMailbox(id)!)!;
-        for (int i = 0; i < 120 && (roles.LoadMailbox(aliceId) is not { } bytes
+        for (int i = 0; i < 120 && (roles.LoadMailbox(aliceId) is not { Length: > 0 } bytes
             || System.Text.Json.JsonSerializer.Deserialize<MailService.Mailbox>(bytes)!.Letters.Count < 2); i++)
             await Task.Delay(25);
         Assert.Equal(2, Box(aliceId).Letters.Count);
