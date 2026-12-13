@@ -307,9 +307,12 @@ Ro3Emu.Server.Accounts.Persistence.GuildSavePlan/_state
 Ro3Emu.Server.Accounts.Persistence.IncrementalVacuumPlan/<pages>P
 Ro3Emu.Server.Accounts.Persistence.ItemAwardUpsertPlan/_items
 Ro3Emu.Server.Accounts.Persistence.ItemAwardUpsertPlan/_role
-Ro3Emu.Server.Accounts.Persistence.ItemDeltaWritePlan/_after
-Ro3Emu.Server.Accounts.Persistence.ItemDeltaWritePlan/_before
+Ro3Emu.Server.Accounts.Persistence.ItemDeltaWritePlan/_afterGuids
+Ro3Emu.Server.Accounts.Persistence.ItemDeltaWritePlan/_deleted
 Ro3Emu.Server.Accounts.Persistence.ItemDeltaWritePlan/_role
+Ro3Emu.Server.Accounts.Persistence.ItemDeltaWritePlan/_writeBefore
+Ro3Emu.Server.Accounts.Persistence.ItemDeltaWritePlan/_writeIndex
+Ro3Emu.Server.Accounts.Persistence.ItemDeltaWritePlan/_writeValues
 Ro3Emu.Server.Accounts.Persistence.ItemExchangeWritePlan/_after
 Ro3Emu.Server.Accounts.Persistence.ItemExchangeWritePlan/_before
 Ro3Emu.Server.Accounts.Persistence.ItemExchangeWritePlan/_role
