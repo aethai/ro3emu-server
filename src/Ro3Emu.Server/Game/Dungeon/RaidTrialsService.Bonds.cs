@@ -64,11 +64,9 @@ public sealed partial class RaidTrialsService
     }
 
     /// <summary>(verified) LC_DAL_Team:278-395 decodes member.multiDungeonBytes for bonds, rewards and jobPosition.</summary>
-    private TeamMultiDungeonInfo TeamDungeonInfo(GameSession subject, IReadOnlyList<long> members)
+    private TeamMultiDungeonInfo TeamDungeonInfo(GameSession subject, IReadOnlyList<long> members, TeamMultiDungeonInfo? own)
     {
-        var result = new TeamMultiDungeonInfo { JobPosition = PositionFor(_data, subject) };
-        if (subject.Synced.GetValueOrDefault(Sync) is DBMultiDungeonInfo synced)
-            result.DungeonInfo.Add(synced.DungeonInfo.Values.Select(d => d.Clone()));
+        var result = own?.Clone() ?? OwnDungeonInfo(subject);
         var roster = _sessions.All().Where(s => s.Role != null && members.Contains(s.Role.Id)).ToArray();
         var eligibility = new Dictionary<long, bool>();
         foreach (var boss in _data.Table("TenGameplayBossConfig").Values)
@@ -84,6 +82,15 @@ public sealed partial class RaidTrialsService
         .SelectMany(id => _data.Row("TenGameplayBondsConfig", id) is { } bond
             && bond.TryGetProperty("_kBuff", out var list) && list.ValueKind == JsonValueKind.Array
             ? list.EnumerateArray().Select(v => (int)(GameData.Number(v) ?? 0)).ToArray() : []).Distinct();
+
+    /// <summary>The subject's own part: its role preference and its allowances (read on its loop for its team card).</summary>
+    private TeamMultiDungeonInfo OwnDungeonInfo(GameSession subject)
+    {
+        var result = new TeamMultiDungeonInfo { JobPosition = PositionFor(_data, subject) };
+        if (subject.Synced.GetValueOrDefault(Sync) is DBMultiDungeonInfo synced)
+            result.DungeonInfo.Add(synced.DungeonInfo.Values.Select(d => d.Clone()));
+        return result;
+    }
 
     private GameSession[] BondRoster(Attempt attempt, GameSession subject)
     {

@@ -19,8 +19,12 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
 {
     bool ICombatRule.IsSameParty(GameSession a, GameSession b) => a.Role is { } ar && b.Role is { } br
         && TeamOf(ar.Id).TeamId is var team and not 0 && TeamOf(br.Id).TeamId == team;
-    /// <summary>DungeonService supplies the authoritative role preference, allowances and Light of Bonds projection.</summary>
-    public Func<GameSession, IReadOnlyList<long>, TeamMultiDungeonInfo>? MultiDungeonInfo { get; set; }
+    /// <summary>DungeonService supplies the authoritative role preference, allowances and Light of Bonds projection. The
+    /// third argument is the member's own part from its card (<see cref="OwnDungeonInfo"/>); null reads it live.</summary>
+    public Func<GameSession, IReadOnlyList<long>, TeamMultiDungeonInfo?, TeamMultiDungeonInfo>? MultiDungeonInfo { get; set; }
+    /// <summary>The member's own part of <see cref="MultiDungeonInfo"/> (its role preference and allowances, no bonds):
+    /// taken with its card on its loop, so a card never pairs a new preference with an old class.</summary>
+    public Func<GameSession, TeamMultiDungeonInfo>? OwnDungeonInfo { get; set; }
     public const uint TeamCreate = 42000, TeamLeave = 42001, TeamInvite = 42004, TeamNotifyInvitee = 42005, TeamInviteeResp = 42006,
         TeamOperate = 42007, TeamOperateBroadcast = 42008, TeamRallyResp = 42011, TeamInviteList = 42017, TeamApply = 42018,
         TeamNewMember = 42026, TeamChangeMemberState = 42036,
@@ -402,7 +406,7 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
     private static partial void LogCardFailed(ILogger log, Exception e, long role);
 
     /// <summary>A member's card fields of its own loop, taken there; the world's team work reads only this.</summary>
-    private sealed record MemberCard(int Job, int Level, long Scene, int Line, TeamMemberBattleInfo Battle);
+    private sealed record MemberCard(int Job, int Level, long Scene, int Line, TeamMemberBattleInfo Battle, TeamMultiDungeonInfo? Dungeon);
 
     // Role id -> its last card (written by the role's loop, read by the world's); the roles in a team (read by every loop).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long, MemberCard> _cards = new();
@@ -426,7 +430,7 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
             battle.PlayerLifeStatus = s.Dead ? EPlayerLifeStatus.Dead : EPlayerLifeStatus.Alive;
         }
         _cards[role.Id] = new MemberCard(p?.Career ?? role.Career, p?.Level ?? role.Level, s.SceneEntry,
-            s.InstanceId == 0 ? s.LineNumber : 1, battle);
+            s.InstanceId == 0 ? s.LineNumber : 1, battle, OwnDungeonInfo?.Invoke(s));
     }
 
     /// <summary>A request's own card is fresh: taken on its session's loop before the team work goes to the world's.</summary>
@@ -509,7 +513,8 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
             ChatState = team.ChatStates.GetValueOrDefault(role), IsForbiddenChat = team.Muted.Contains(role), IsFollow = team.Following.Contains(role),
         };
         detail.BattleInfo = card?.Battle.Clone() ?? new TeamMemberBattleInfo { Pos = new Vec3(), MaxHpValue = 1, MaxMpValue = 1 };
-        if (s != null && MultiDungeonInfo != null) detail.MultiDungeonBytes = MultiDungeonInfo(s, team.Members).ToByteString();
+        // The member's own fields as its card has them (its loop's state); the party bonds are worked out here.
+        if (s != null && MultiDungeonInfo != null) detail.MultiDungeonBytes = MultiDungeonInfo(s, team.Members, card?.Dungeon).ToByteString();
         return detail;
     }
 
