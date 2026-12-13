@@ -419,6 +419,10 @@ public sealed partial class WorldCoreService : IGameTicker
         }
     }
 
+    /// <summary>The tick's fight sync on the session's loop: the world's loop picked it, and with Loops:Threads the
+    /// session can log out or start a scene change before its loop takes the hop, so it is checked again there.</summary>
+    internal Task SyncFightIfReadyAsync(GameSession s) => Ready(s) ? SyncFightAsync(s) : Task.CompletedTask;
+
     private async Task SyncFightAsync(GameSession s, bool initial = false)
     {
         var status = s.Dead ? EFightStatus.Dead : (s.StatusBits & (1L << 15)) != 0 ? EFightStatus.Fight : EFightStatus.Idle;
@@ -505,35 +509,52 @@ public sealed partial class WorldCoreService : IGameTicker
 
     private async Task TickAsync()
     {
-        _syncFight ??= s => SyncFightAsync(s);
+        _syncFight ??= SyncFightIfReadyAsync;
         foreach (var s in _sessions.All().Where(Ready)) await _loop.OnSessionAsync(s, _syncFight);
         if (Now < _nextSnapshotMs) return;
         _nextSnapshotMs = Now + 1000;
         foreach (var s in _sessions.All()) _scene.ExpireLineLoad(s);
         await _lines.RetireEmptyAsync();
         var boards = new Dictionary<GameSession, EntityNameBoard>();
-        foreach (var s in _sessions.All().Where(Ready)) await _loop.OnSessionAsync(s, () => SnapshotAsync(s, boards));
-        await AdmitQueuedAsync();
-        foreach (var s in _sessions.All().Where(s => Ready(s) && _teams.TeamOf(s.Role!.Id).TeamId == 0 && s.WorldState.TeamTargetSnapshot.Length > 0))
-        {
-            await _loop.OnSessionAsync(s, () => s.SendGameAsync(TeamTargets, new TeamTargetAndEnemy()));
-            s.WorldState.TeamTargetSnapshot = "";
-        }
-        foreach (var group in _sessions.All().Where(Ready).GroupBy(s => (Team: _teams.TeamOf(s.Role!.Id).TeamId, Scene: s.WorldScene)).Where(g => g.Key.Team != 0))
-        {
-            var member = group.First();
-            var leader = Player(_teams.TeamOf(member.Role!.Id).Leader);
-            var packet = new TeamTargetAndEnemy { LeaderTargetId = leader?.WorldScene == group.Key.Scene ? leader.Combat.LockTarget : 0 };
-            packet.TeamEnemyList.Add(group.SelectMany(s => s.WorldState.Hatred).Distinct().Order());
-            string signature = Convert.ToBase64String(packet.ToByteArray());
-            foreach (var s in group)
+        var views = new List<TargetView>();
+        foreach (var s in _sessions.All().Where(Ready))
+            await _loop.OnSessionAsync(s, () =>
             {
-                if (s.WorldState.TeamTargetSnapshot == signature) continue;
-                await _loop.OnSessionAsync(s, () => s.SendGameAsync(TeamTargets, packet));
-                s.WorldState.TeamTargetSnapshot = signature;
-            }
+                if (!Ready(s) || s.Role is not { } role) return Task.CompletedTask;
+                views.Add(new TargetView(s, role.Id, _teams.TeamOf(role.Id).TeamId, s.WorldScene, [.. s.WorldState.Hatred],
+                    s.Combat.LockTarget, s.WorldState.TeamTargetSnapshot));
+                return SnapshotAsync(s, boards);
+            });
+        await AdmitQueuedAsync();
+        await SendTeamTargetsAsync(views);
+    }
+
+    /// <summary>What the team-target step needs of a ready session, read on its own loop (with Loops:Threads the world's
+    /// loop reads no session's role, hatred or lock target itself).</summary>
+    private sealed record TargetView(GameSession Session, long Role, long Team, long Scene, long[] Hatred, long LockTarget, string Sent);
+
+    /// <summary>Team targets and enemies: each party's union per scene (the leader's lock when in it), sent on change;
+    /// a session that left its party gets the empty list once. The last sent one is written on the session's loop.</summary>
+    private async Task SendTeamTargetsAsync(List<TargetView> views)
+    {
+        foreach (var v in views.Where(v => v.Team == 0 && v.Sent.Length > 0))
+            await SendTargetsAsync(v.Session, new TeamTargetAndEnemy(), "");
+        foreach (var group in views.Where(v => v.Team != 0).GroupBy(v => (v.Team, v.Scene)))
+        {
+            long leaderId = _teams.TeamOf(group.First().Role).Leader;
+            var leader = group.FirstOrDefault(v => v.Role == leaderId);
+            var packet = new TeamTargetAndEnemy { LeaderTargetId = leader?.LockTarget ?? 0 };
+            packet.TeamEnemyList.Add(group.SelectMany(v => v.Hatred).Distinct().Order());
+            string signature = Convert.ToBase64String(packet.ToByteArray());
+            foreach (var v in group.Where(v => v.Sent != signature)) await SendTargetsAsync(v.Session, packet, signature);
         }
     }
+
+    private Task SendTargetsAsync(GameSession s, TeamTargetAndEnemy packet, string signature) => _loop.OnSessionAsync(s, async () =>
+    {
+        await s.SendGameAsync(TeamTargets, packet);
+        s.WorldState.TeamTargetSnapshot = signature;
+    });
 
     /// <summary>A session's once-a-second step: name boards, the minimap, a forced landing or leave.</summary>
     private async Task SnapshotAsync(GameSession s, Dictionary<GameSession, EntityNameBoard> boards)

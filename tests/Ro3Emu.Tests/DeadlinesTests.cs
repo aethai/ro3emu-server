@@ -277,6 +277,33 @@ public sealed class DeadlinesTests : IAsyncLifetime
         return references;
     }
 
+    [Fact]
+    public async Task SessionLoopsSetAndCancelWhileTheWorldTakesTheDueOnes()
+    {
+        // With Loops:Threads each session's loop sets and cancels its own entries while the world's loop ticks.
+        var sessions = Enumerable.Range(0, 4).Select(_ => NewSession()).ToArray();
+        static Task Never(GameSession s, DateTimeOffset due, DeadlineLease lease, CancellationToken token) => Task.CompletedTask;
+        using var stop = new CancellationTokenSource();
+        var ticker = Task.Run(() => { while (!stop.IsCancellationRequested) _deadlines.Tick(default); });
+        await Task.WhenAll(sessions.Select((session, n) => Task.Run(() =>
+        {
+            for (int i = 0; i < 20_000; i++)
+            {
+                _deadlines.Set(session, "k" + (i % 8), Epoch.AddHours(1 + (i * 7 + n) % 97), Never);
+                if (i % 3 == 0) _deadlines.Cancel(session, "k" + ((i + 1) % 8));
+                // Globals due now: the ticker takes them and their callbacks run on the loop meanwhile.
+                if (i % 5 == 0) _deadlines.SetGlobal("g" + n, Epoch, (_, _, _) => Task.CompletedTask);
+            }
+        })));
+        await stop.CancelAsync();
+        await ticker;
+        for (int i = 0; i < sessions.Length; i++) await OnLoop(() => _deadlines.Tick(default));
+        await Barrier();
+        int expected = sessions.Sum(s => Enumerable.Range(0, 8).Count(k => _deadlines.ScheduledLease(s, "k" + k) != null));
+        Assert.Equal(expected, _deadlines.Count);
+        Assert.Equal(expected, _deadlines.WaitingCount);
+    }
+
     private GameSession NewSession()
     {
         var channel = new PhonestChannel(new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp),

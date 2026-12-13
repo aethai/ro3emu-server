@@ -44,7 +44,7 @@ public sealed class OwnerContext
         lock (owner.Sync)
         {
             if (!CanPin(owner))
-                throw new OperationCanceledException($"Role {owner.RoleId} is not admitting new mutations.");
+                throw new RoleNotAdmittingException($"Role {owner.RoleId} is not admitting new mutations.");
             if (_epochs.TryGetValue(owner.RoleId, out long epoch) && epoch != owner.LifecycleEpoch)
                 throw new InvalidOperationException("An admitted operation cannot change its role epoch.");
             _epochs[owner.RoleId] = owner.LifecycleEpoch;

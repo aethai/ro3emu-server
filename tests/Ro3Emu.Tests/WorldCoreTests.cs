@@ -389,6 +389,17 @@ public sealed class WorldCoreTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task TheTicksFightSyncSkipsASessionThatLeftBeforeItsLoopTookTheHop()
+    {
+        GameSession s;
+        await using (var alice = await InWorld("Alice")) s = Player("alice");
+        // The world's loop picked the session as ready; by the time its loop runs the hop it has logged out.
+        for (int turn = 0; turn < 200 && s.Role != null; turn++) await Service<GameLoop>().InvokeAsync(() => Task.CompletedTask);
+        Assert.Null(s.Role);
+        await Service<GameLoop>().OnSessionAsync(s, () => Service<WorldCoreService>().SyncFightIfReadyAsync(s));
+    }
+
+    [ClientDataFact]
     public async Task CustomMonitoringAndTemporaryLeaveHaveActualStateAndVisitsSurviveRelog()
     {
         await using (var alice = await InWorld("Alice"))

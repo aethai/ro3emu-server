@@ -231,7 +231,7 @@ public sealed partial class CharacterService
             else await session.StateLock.WaitAsync(cancellation);
             acquired = true;
             if (session.Role?.Id != roleId || !ReferenceEquals(session.Attachment, attachment))
-                throw new OperationCanceledException("Role changed before the character gate was acquired.");
+                throw new Ownership.RoleNotAdmittingException("Role changed before the character gate was acquired.");
             if (scope != null)
             {
                 scope.Context.AssertRole(roleId!.Value);
