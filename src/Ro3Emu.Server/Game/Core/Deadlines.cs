@@ -61,6 +61,8 @@ public sealed class Deadlines : IGameTicker, IDisposable
     /// Use the session argument in the callback instead of closing over the session.
     /// After each await, check IsCurrent(session, lease) before changing role state.
     /// A default lease means the session was detached and no deadline was installed.
+    /// <paramref name="realmScope"/> runs the callback on the world's loop, which then reads and ends the owner's entries
+    /// there: with Loops:Threads only for a session whose entries no other loop touches meanwhile (no caller uses it).
     /// </summary>
     public DeadlineLease Set(GameSession session, string key, DateTimeOffset dueUtc,
         Func<GameSession, DateTimeOffset, DeadlineLease, CancellationToken, Task> callback, bool realmScope = false,
@@ -217,7 +219,10 @@ public sealed class Deadlines : IGameTicker, IDisposable
         {
             if (entry.Cancellation.IsCancellationRequested) return;
             var session = owner?.Session;
-            if (session != null && entry.SessionCallback != null && IsCurrent(session, entry.Lease))
+            // The callbacks are read once: a cancel on another loop clears them (ClearEntry) while this runs.
+            var sessionCallback = entry.SessionCallback;
+            var globalCallback = entry.GlobalCallback;
+            if (session != null && sessionCallback != null && IsCurrent(session, entry.Lease))
             {
                 try
                 {
@@ -225,25 +230,25 @@ public sealed class Deadlines : IGameTicker, IDisposable
                         await owners.RunRuntimeAsync("deadline/" + entry.Key, async () =>
                         {
                             if (IsCurrent(session, entry.Lease))
-                                await entry.SessionCallback(session, entry.DueUtc, entry.Lease, entry.Cancellation.Token);
+                                await sessionCallback(session, entry.DueUtc, entry.Lease, entry.Cancellation.Token);
                         });
                     else
                     {
                         using var scope = _loop.Owners == null ? null : await _loop.Owners.EnterAsync("deadline/" + entry.Key,
                             entry.RealmScope ? Ownership.ReservationKey.Realm : Ownership.ReservationKey.Role(session.Role!.Id));
                         if (IsCurrent(session, entry.Lease))
-                            await entry.SessionCallback(session, entry.DueUtc, entry.Lease, entry.Cancellation.Token);
+                            await sessionCallback(session, entry.DueUtc, entry.Lease, entry.Cancellation.Token);
                     }
                 }
                 catch (OperationCanceledException) when (entry.Cancellation.IsCancellationRequested) { }
             }
-            else if (entry.GlobalCallback != null && IsGlobalCurrent(entry.Lease))
+            else if (globalCallback != null && IsGlobalCurrent(entry.Lease))
             {
                 try
                 {
                     using var scope = _loop.Owners == null ? null : await _loop.Owners.EnterAsync("deadline/" + entry.Key,
                         Ownership.ReservationKey.Realm);
-                    if (IsGlobalCurrent(entry.Lease)) await entry.GlobalCallback(entry.DueUtc, entry.Lease, entry.Cancellation.Token);
+                    if (IsGlobalCurrent(entry.Lease)) await globalCallback(entry.DueUtc, entry.Lease, entry.Cancellation.Token);
                 }
                 catch (OperationCanceledException) when (entry.Cancellation.IsCancellationRequested) { }
             }

@@ -291,12 +291,15 @@ public sealed class DeadlinesTests : IAsyncLifetime
             {
                 _deadlines.Set(session, "k" + (i % 8), Epoch.AddHours(1 + (i * 7 + n) % 97), Never);
                 if (i % 3 == 0) _deadlines.Cancel(session, "k" + ((i + 1) % 8));
-                if (i % 5 == 0) _deadlines.SetGlobal("g" + n, Epoch.AddHours(2 + i % 13), (_, _, _) => Task.CompletedTask);
+                // Globals due now: the ticker takes them and their callbacks run on the loop meanwhile.
+                if (i % 5 == 0) _deadlines.SetGlobal("g" + n, Epoch, (_, _, _) => Task.CompletedTask);
             }
         })));
         await stop.CancelAsync();
         await ticker;
-        int expected = sessions.Sum(s => Enumerable.Range(0, 8).Count(k => _deadlines.ScheduledLease(s, "k" + k) != null)) + sessions.Length;
+        for (int i = 0; i < sessions.Length; i++) await OnLoop(() => _deadlines.Tick(default));
+        await Barrier();
+        int expected = sessions.Sum(s => Enumerable.Range(0, 8).Count(k => _deadlines.ScheduledLease(s, "k" + k) != null));
         Assert.Equal(expected, _deadlines.Count);
         Assert.Equal(expected, _deadlines.WaitingCount);
     }

@@ -14,13 +14,15 @@ public sealed class OwnerScopeTests : IAsyncLifetime
     {
         public ConcurrentQueue<Exception> Exceptions { get; } = new();
         public ConcurrentQueue<string> Warnings { get; } = new();
+        public ConcurrentQueue<string> Debugs { get; } = new();
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel level) => level >= LogLevel.Warning;
+        public bool IsEnabled(LogLevel level) => true;
         public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
             if (level >= LogLevel.Error) Exceptions.Enqueue(exception ?? new InvalidOperationException(formatter(state, exception)));
             else if (level == LogLevel.Warning) Warnings.Enqueue(formatter(state, exception));
+            else if (level == LogLevel.Debug) Debugs.Enqueue(formatter(state, exception));
         }
     }
 
@@ -37,23 +39,19 @@ public sealed class OwnerScopeTests : IAsyncLifetime
     [Fact]
     public async Task ADetachedWorksCancellationIsNotLoggedAsAFailure()
     {
-        var done = Signal();
         await _loop.InvokeAsync(() =>
         {
             _loop.TrackDetached("regeneration of a role going out", async () =>
             {
-                try
-                {
-                    await Task.Yield();
-                    throw new OperationCanceledException("Role 1 is not admitting new mutations.");
-                }
-                finally { done.TrySetResult(); }
+                await Task.Yield();
+                throw new RoleNotAdmittingException("Role 1 is not admitting new mutations.");
             });
             return Task.CompletedTask;
         });
-        await done.Task;
-        await _loop.InvokeAsync(() => Task.CompletedTask);
+        for (int turn = 0; turn < 500 && !_errors.Debugs.Any(m => m.Contains("was cancelled", StringComparison.Ordinal)) && _errors.Exceptions.IsEmpty; turn++)
+            await _loop.InvokeAsync(() => Task.CompletedTask);
         Assert.Empty(_errors.Exceptions);
+        Assert.Contains(_errors.Debugs, m => m.Contains("regeneration of a role going out was cancelled", StringComparison.Ordinal));
     }
 
     public Task InitializeAsync()
