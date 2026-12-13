@@ -62,8 +62,10 @@ public sealed class LifeItemPublicationTests : IAsyncLifetime
                 Assert.True(cooldown > 0);
                 Assert.Equal(cooldown, session.Profile.BagState.Info.ItemCds!.Data[1001801]);
             }
+            // On the loop of the session's map, as the client's request is: the hooks run there in place (stage E1).
             using (character.StateChanged.Subscribe(Observe))
-                await character.UseItemAsync(session, new ItemUseReq { ItemGuid = guid, ItemCount = 1 });
+                await _app.Services.GetRequiredService<GameLoop>().OnSessionAsync(session,
+                    s => character.UseItemAsync(s, new ItemUseReq { ItemGuid = guid, ItemCount = 1 }));
             Assert.True(calls >= 2);
         });
     }

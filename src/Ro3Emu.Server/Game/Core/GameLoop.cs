@@ -129,6 +129,16 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     // Actual executing callback capability, not an AsyncLocal inherited by detached work.
     internal WorkPermit? CurrentWork => IsOnLoop && SynchronizationContext.Current is LoopContext context ? context.Permit : null;
 
+    /// <summary>Whether the work running now is <paramref name="permit"/>'s: its own items or a hop it made to another
+    /// lane (Loops:Threads, <see cref="HopAsync{T}"/>), which runs under a child permit; not work it posted.</summary>
+    internal bool IsCurrentWork(object? permit)
+    {
+        if (permit == null) return CurrentWork == null;
+        for (var p = CurrentWork; p != null; p = p.Hop ? p.Parent : null)
+            if (ReferenceEquals(p, permit)) return true;
+        return false;
+    }
+
     /// <summary>On one of this loop's lane threads (any lane: which logical loop runs is <see cref="LoopShards.Current"/>).</summary>
     public bool IsOnLoop => Lane.Current?.Loop == this;
 
@@ -376,8 +386,19 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                 return Task.FromCanceled<T>(new CancellationToken(true));
             return TrackAsync("invoke inline", work);
         }
-        return InvokeOnAsync(W, work);
+        // From off the loop the caller sees the whole realm still, as with one thread: with Loops:Threads the map loops
+        // are parked meanwhile. Message dispatch, which hops to the loop it needs, uses InvokeSharedAsync.
+        return Threaded ? InvokeExclusiveAsync(work) : InvokeOnAsync(W, work);
     }
+
+    /// <summary>
+    /// <see cref="InvokeAsync{T}"/> without parking the map loops (Loops:Threads): for a caller off the loop whose work
+    /// touches only the world's state or hops to the loop that owns what it touches (a client message's dispatch).
+    /// </summary>
+    public Task<T> InvokeSharedAsync<T>(Func<Task<T>> work) => IsOnLoop || !Threaded ? InvokeAsync(work) : InvokeOnAsync(W, work);
+
+    /// <summary><see cref="InvokeSharedAsync{T}"/> without a result.</summary>
+    public Task InvokeSharedAsync(Func<Task> work) => InvokeSharedAsync(async () => { await work(); return true; });
 
     /// <summary>Runs work on <paramref name="lane"/> from off the loop and completes when it has finished.</summary>
     private Task<T> InvokeOnAsync<T>(Lane lane, Func<Task<T>> work)
@@ -423,6 +444,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         if (!TryAdmit(name, cleanup: false, out var permit)) return Task.FromCanceled<T>(new CancellationToken(true));
         // Explicitly awaited nested work; detached work gets a fresh capability.
         permit.Ownership = CurrentWork?.Ownership;
+        permit.Exclusive = CurrentWork?.Exclusive == true; // and awaited, it keeps the map lanes parked as its caller does
         permit.Work = work;
         return StartTracked(work, permit);
     }
@@ -545,7 +567,8 @@ public sealed partial class GameLoop : IHostedService, IDisposable
             }
             _started = true;
             _lanesRunning = _lanes.Length;
-            foreach (var lane in _lanes) lane.Thread.Start();
+            // The map lanes first: work the world's lane starts can park them (InvokeExclusiveAsync).
+            for (int i = _lanes.Length - 1; i >= 0; i--) _lanes[i].Thread.Start();
         }
         return Task.CompletedTask;
     }
@@ -627,7 +650,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                     if (lane.Index == LoopShards.World && Owners?.Reservations.Pulse() == true)
                         LogRealmPriorityStoodAside(_log, Ownership.ReservationCoordinator.StallGrace.TotalSeconds, Owners.LongHeld(TimeSpan.Zero));
                     long tickerStart = Stopwatch.GetTimestamp();
-                    lane.TickSerial++;
+                    lane.TickSerial = Interlocked.Increment(ref _tickSerial);
                     // Each ticker's failure is caught below, so the pass always ends here (the shard views' cache).
                     lane.InTickerPass = true;
                     foreach (var ticker in Phase == GameLoopPhase.Accepting ? lane.TickersSnapshot : [])
@@ -789,7 +812,12 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         var priorPermit = _currentPermit.Value;
         SynchronizationContext.SetSynchronizationContext(item.Permit.ContextOn(lane));
         _currentPermit.Value = item.Permit;
-        try { item.Callback(item.State); }
+        bool parks = false;
+        try
+        {
+            if (ParksLanes(lane, item.Permit)) { Park(); parks = true; }
+            item.Callback(item.State);
+        }
         catch (Exception e)
         {
             _log.LogError(e, "Game loop callback failed");
@@ -797,6 +825,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         }
         finally
         {
+            if (parks) Unpark();
             Interlocked.Decrement(ref item.Permit.PendingCallbacks);
             _currentPermit.Value = priorPermit;
             SynchronizationContext.SetSynchronizationContext(previous);
@@ -884,6 +913,10 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         public bool OrdinarySlot;
         public bool LongLived, StuckReported;
         public WorkPermit? Parent;
+        /// <summary>A hop's permit (<see cref="HopAsync{T}"/>): the parent's work continued on another lane.</summary>
+        public bool Hop;
+        /// <summary>Work that runs with the map lanes parked (<see cref="InvokeExclusiveAsync{T}"/>).</summary>
+        public bool Exclusive;
         internal Ownership.OwnerContext? Ownership;
         /// <summary>The work this permit was admitted for (named lazily on the loop, loop.itemWork).</summary>
         public Delegate? Work;

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 
 namespace Ro3Emu.Server.Game;
@@ -7,10 +8,10 @@ public sealed partial class GameLoop
     // Names for loop.itemWork, loop.slowItems and queue bursts. An item is charged to the async method it resumes (an await
     // continuation), else to the work its permit was admitted for: the caller's delegate, followed through the loop's own
     // wrappers (InvokeAsync, PostOwned, PostRuntime...) once per permit. Per item that is one dictionary lookup by type,
-    // with no reflection and no allocation; both caches are only touched on the loop thread.
-    private readonly Dictionary<Type, string?> _resumes = [];
-    private readonly Dictionary<Type, FieldInfo[]> _delegateFields = [];
-    private readonly Dictionary<MethodInfo, string> _methodNames = [];
+    // with no reflection and no allocation. The caches are shared by the loop's lanes (Loops:Threads), so concurrent.
+    private readonly ConcurrentDictionary<Type, string?> _resumes = [];
+    private readonly ConcurrentDictionary<Type, FieldInfo[]> _delegateFields = [];
+    private readonly ConcurrentDictionary<MethodInfo, string> _methodNames = [];
 
     private string WorkName((SendOrPostCallback Callback, object? State, long EnqueuedAt, WorkPermit Permit) item)
     {
@@ -19,7 +20,7 @@ public sealed partial class GameLoop
         if (target != null)
         {
             var type = target.GetType();
-            if (!_resumes.TryGetValue(type, out var resumed)) _resumes[type] = resumed = ResumedMethod(type);
+            var resumed = _resumes.GetOrAdd(type, ResumedMethod);
             if (resumed != null) return resumed;
         }
         return PermitWork(item.Permit);
@@ -62,10 +63,8 @@ public sealed partial class GameLoop
 
     private FieldInfo[] CachedDelegateFields(Type type)
     {
-        if (!_delegateFields.TryGetValue(type, out var fields))
-            _delegateFields[type] = fields = [.. type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-                .Where(x => typeof(Delegate).IsAssignableFrom(x.FieldType))];
-        return fields;
+        return _delegateFields.GetOrAdd(type, static type => [.. type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Where(x => typeof(Delegate).IsAssignableFrom(x.FieldType))]);
     }
 
     /// <summary>A name for a queued item off the loop thread (orphan continuations, lost permits): no caches.</summary>

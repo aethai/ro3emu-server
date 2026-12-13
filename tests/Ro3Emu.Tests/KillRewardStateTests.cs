@@ -25,6 +25,9 @@ public sealed class KillRewardStateTests : IAsyncLifetime
         RewardSettlement = kill ? new RewardSettlement("kill/test/" + Guid.NewGuid().ToString("N"), "monster-kill") : null,
     };
 
+    // The award runs on the loop of the session's map, as a kill's does: its hooks run there in place (stage E1).
+    private Task OnSession(GameSession s, Func<Task> work) => _server.OnLoopAsync(() => _server.Loop.OnSessionAsync(s, _ => work()));
+
     [Fact]
     public async Task OrdinaryKillLootRaisesNothingAndAWatchedEntryOrAnotherExchangeDoes()
     {
@@ -34,14 +37,14 @@ public sealed class KillRewardStateTests : IAsyncLifetime
         int raised = 0;
         using var counting = character.StateChanged.Subscribe(session => { if (session == s) raised++; });
 
-        await _server.OnLoopAsync(async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: true))));
+        await OnSession(s, async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: true))));
         Assert.Equal(0, raised);
 
-        await _server.OnLoopAsync(async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: false))));
+        await OnSession(s, async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: false))));
         Assert.Equal(1, raised);
 
         character.WatchStateEntries(() => [Consumable]);
-        await _server.OnLoopAsync(async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: true))));
+        await OnSession(s, async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: true))));
         Assert.Equal(2, raised);
     }
 
@@ -59,11 +62,11 @@ public sealed class KillRewardStateTests : IAsyncLifetime
         using var bystander = character.StateChanged.Subscribe(session => { if (session == s) other++; });
         character.WatchStateEntries(() => [Consumable], watcher);
 
-        await _server.OnLoopAsync(async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: true))));
+        await OnSession(s, async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: true))));
         Assert.Equal((1, 0), (owner, other));
 
         character.WatchStateEntries(() => [Consumable]);
-        await _server.OnLoopAsync(async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: true))));
+        await OnSession(s, async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: true))));
         Assert.Equal((2, 1), (owner, other));
     }
 
@@ -75,7 +78,7 @@ public sealed class KillRewardStateTests : IAsyncLifetime
         var bot = await _server.InWorldAsync("Award");
         var s = _server.Session(bot);
         var character = _server.Service<CharacterService>();
-        await _server.OnLoopAsync(async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: false)))); // a stack to add to
+        await OnSession(s, async () => Assert.NotNull(await character.ExchangeAsync(s, Loot(kill: false)))); // a stack to add to
         int owner = 0, other = 0;
         Action<GameSession> watcher = session => { if (session == s) owner++; };
         using var watching = character.StateChanged.Subscribe(watcher);
@@ -83,9 +86,9 @@ public sealed class KillRewardStateTests : IAsyncLifetime
         character.WatchStateEntries(() => [Consumable], watcher);
         var plan = new AwardPlan(0, 0, [new AwardGrant(Consumable, 1)]);
 
-        await _server.OnLoopAsync(async () => Assert.True(await character.ApplyAwardAsync(s, plan, holdKillBagSync: true)));
+        await OnSession(s, async () => Assert.True(await character.ApplyAwardAsync(s, plan, holdKillBagSync: true)));
         Assert.Equal((1, 0), (owner, other));
-        await _server.OnLoopAsync(async () => Assert.True(await character.ApplyAwardAsync(s, plan)));
+        await OnSession(s, async () => Assert.True(await character.ApplyAwardAsync(s, plan)));
         Assert.Equal((2, 1), (owner, other));
     }
 
@@ -105,10 +108,10 @@ public sealed class KillRewardStateTests : IAsyncLifetime
         character.WatchStateEntries(() => [Coin], watcher);
         var plan = new AwardPlan(0, 0, [new AwardGrant(Coin, 3)]);
 
-        await _server.OnLoopAsync(async () => Assert.True(await character.ApplyAwardAsync(s, plan, holdKillBagSync: true)));
+        await OnSession(s, async () => Assert.True(await character.ApplyAwardAsync(s, plan, holdKillBagSync: true)));
         Assert.Equal((1, 0), (owner, other));
         character.WatchStateEntries(() => [Coin]);
-        await _server.OnLoopAsync(async () => Assert.True(await character.ApplyAwardAsync(s, plan, holdKillBagSync: true)));
+        await OnSession(s, async () => Assert.True(await character.ApplyAwardAsync(s, plan, holdKillBagSync: true)));
         Assert.Equal((2, 1), (owner, other));
     }
 }

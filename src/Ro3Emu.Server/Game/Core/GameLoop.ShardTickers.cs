@@ -8,7 +8,8 @@ public sealed partial class GameLoop
     /// <summary>
     /// Steps <paramref name="ticker"/> once per loop when its <see cref="IShardTicker.Interval"/> is up, each step inside
     /// that loop's shard with the sessions it owns. A step that throws does not stop the other loops' steps. With a lane
-    /// per loop (Loops:Threads) each lane steps only its own loop's view.
+    /// per loop (Loops:Threads) each lane steps only its own loop's view, but the world's lane with the others parked runs
+    /// every loop (<see cref="InvokeExclusiveAsync{T}"/>), as does a step from off the loop (a test's).
     /// </summary>
     public void TickShards(IShardTicker ticker, GameTime time)
     {
@@ -16,7 +17,7 @@ public sealed partial class GameLoop
         if (lane.ShardTickerDue.TryGetValue(ticker, out var due) ? time.Now < due : time.Now < ticker.Interval) return;
         lane.ShardTickerDue[ticker] = time.Now + ticker.Interval;
         var views = ShardViews(lane);
-        foreach (var view in Threaded ? [views[lane.Index]] : views)
+        foreach (var view in Threaded && CurrentLane != null && !(_parked && lane == W) ? [views[lane.Index]] : views)
         {
             using var shard = Shards is { } shards ? shards.Enter(view.Shard) : default;
             try { ticker.Tick(time, view); }

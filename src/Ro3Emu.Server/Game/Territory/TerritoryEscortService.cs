@@ -192,14 +192,14 @@ public sealed partial class TerritoryEscortService : IGameTicker, ICombatRule, I
         {
             EnsureLoaded();
             return _stagedLedger.Value is { Active: true } stage
-                ? ReferenceEquals(stage.Permit, _loop.CurrentWork) ? stage.Value : CopyLedger(_committedLedger)
+                ? _loop.IsCurrentWork(stage.Permit) ? stage.Value : CopyLedger(_committedLedger)
                 : _committedLedger;
         }
         set
         {
             if (_stagedLedger.Value is { Active: true } stage)
             {
-                if (!ReferenceEquals(stage.Permit, _loop.CurrentWork))
+                if (!_loop.IsCurrentWork(stage.Permit))
                     throw new InvalidOperationException("Escort stage escaped its game-loop work permit.");
                 stage.Value = value;
             }

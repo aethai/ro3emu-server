@@ -117,11 +117,19 @@ public partial class WildAfkTests : IAsyncLifetime
             };
             await Service<World>().AddUnitAsync(mvp);
         });
-        long tick = await loop.InvokeAsync(() => Task.FromResult(loop.TickSerial));
-        Assert.True(SpinWait.SpinUntil(() => loop.InvokeAsync(() => Task.FromResult(loop.TickSerial)).Result > tick, Wait));
+        // The targets are collected by the tick of the loop that runs the map (its own thread with Loops:Threads).
+        async Task<long> MapTick()
+        {
+            long serial = 0;
+            await loop.InvokeSharedAsync(() => loop.OnSessionAsync(Session(bot), _ => { serial = loop.TickSerial; return Task.CompletedTask; }));
+            return serial;
+        }
+        long tick = await MapTick();
+        Assert.True(SpinWait.SpinUntil(() => MapTick().Result > tick, Wait));
         Assert.True(await State(bot, afk.MvpAggro));
-        tick = await loop.InvokeAsync(() => { mvp!.Target = null; return Task.FromResult(loop.TickSerial); });
-        Assert.True(SpinWait.SpinUntil(() => loop.InvokeAsync(() => Task.FromResult(loop.TickSerial)).Result > tick, Wait));
+        await loop.InvokeAsync(() => { mvp!.Target = null; return Task.CompletedTask; });
+        tick = await MapTick();
+        Assert.True(SpinWait.SpinUntil(() => MapTick().Result > tick, Wait));
         Assert.False(await State(bot, afk.MvpAggro));
     }
 
