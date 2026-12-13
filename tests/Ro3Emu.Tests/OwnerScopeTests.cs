@@ -54,6 +54,20 @@ public sealed class OwnerScopeTests : IAsyncLifetime
         Assert.Contains(_errors.Debugs, m => m.Contains("regeneration of a role going out was cancelled", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task LoopWorkThatARoleGoingOutRefusesIsNotLoggedAsAFailure()
+    {
+        _loop.Post(async () =>
+        {
+            await Task.Yield();
+            throw new RoleNotAdmittingException("Role 1 is not admitting new mutations.");
+        });
+        for (int turn = 0; turn < 500 && !_errors.Debugs.Any(m => m.Contains("role is going out", StringComparison.Ordinal)) && _errors.Exceptions.IsEmpty; turn++)
+            await _loop.InvokeAsync(() => Task.CompletedTask);
+        Assert.Empty(_errors.Exceptions);
+        Assert.Contains(_errors.Debugs, m => m.Contains("role is going out", StringComparison.Ordinal));
+    }
+
     public Task InitializeAsync()
     {
         _accounts = new(Options.Create(new ServerOptions { DataDir = _directory }), loop: _loop);
