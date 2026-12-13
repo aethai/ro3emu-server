@@ -9,6 +9,9 @@ namespace Ro3Emu.Server.Game;
 /// continue to check eligibility against the configured boundary.
 /// A session's deadlines live on the session (one slot, so one Deadlines per session) and its callbacks are posted on the
 /// loop that owns the session; the due queue and the global deadlines stay with the world loop.
+/// With Loops:Threads every session loop sets and cancels its sessions' entries while the world's loop takes the due
+/// ones, so the shared queue, live set, global table and generation counter are kept under <see cref="_sync"/>; an
+/// owner's entries are its session's loop's own.
 /// </summary>
 public sealed class Deadlines : IGameTicker, IDisposable
 {
@@ -23,6 +26,7 @@ public sealed class Deadlines : IGameTicker, IDisposable
     /// <summary>The one record every detached session holds: it carries no session and no entries.</summary>
     private readonly Owner _detached;
     private long _nextGeneration;
+    private readonly Lock _sync = new();
     private int _disposed;
     private readonly TaskCompletionSource _disposalComplete = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Task DisposalComplete => _disposalComplete.Task;
@@ -41,7 +45,7 @@ public sealed class Deadlines : IGameTicker, IDisposable
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         DetachEntries(session);
-        session.SetSlot(OwnerSlot, new Owner(this, session, ++_nextGeneration));
+        session.SetSlot(OwnerSlot, new Owner(this, session, NextGeneration()));
     }
 
     /// <summary>Invalidate all work and release this connection, including queued callbacks.</summary>
@@ -69,13 +73,16 @@ public sealed class Deadlines : IGameTicker, IDisposable
             throw new ArgumentException("A deadline cannot request both a realm scope and a callback-owned scope.");
         if (AttachedOrNew(session) is not { } owner) return default;
         if (owner.Entries.Remove(key, out var old)) CancelEntry(old);
-        var lease = new DeadlineLease(owner.Generation, ++_nextGeneration, session.Role?.Id,
+        var lease = new DeadlineLease(owner.Generation, NextGeneration(), session.Role?.Id,
             session.AccountEntitySerial, key, false);
         var entry = new Entry(dueUtc, lease.ScheduleGeneration, owner, key, lease, callback, null)
         { RealmScope = realmScope, CallbackOwnsScope = callbackOwnsScope };
         owner.Entries.Add(key, entry);
-        _due.Add(entry);
-        _live.Add(entry);
+        lock (_sync)
+        {
+            _due.Add(entry);
+            _live.Add(entry);
+        }
         return lease;
     }
 
@@ -92,18 +99,25 @@ public sealed class Deadlines : IGameTicker, IDisposable
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         ArgumentException.ThrowIfNullOrEmpty(key);
         ArgumentNullException.ThrowIfNull(callback);
-        if (_global.Remove(key, out var old)) CancelEntry(old);
-        var lease = new DeadlineLease(0, ++_nextGeneration, null, 0, key, true);
+        var lease = new DeadlineLease(0, NextGeneration(), null, 0, key, true);
         var entry = new Entry(dueUtc, lease.ScheduleGeneration, null, key, lease, null, callback);
-        _global.Add(key, entry);
-        _due.Add(entry);
-        _live.Add(entry);
+        Entry? old;
+        lock (_sync)
+        {
+            _global.Remove(key, out old);
+            _global[key] = entry;
+            _due.Add(entry);
+            _live.Add(entry);
+        }
+        if (old != null) CancelEntry(old);
         return lease;
     }
 
     public void CancelGlobal(string key)
     {
-        if (_global.Remove(key, out var entry)) CancelEntry(entry);
+        Entry? entry;
+        lock (_sync) _global.Remove(key, out entry);
+        if (entry != null) CancelEntry(entry);
     }
 
     /// <summary>Capture the current attachment and role before awaiting a service gate.</summary>
@@ -126,30 +140,43 @@ public sealed class Deadlines : IGameTicker, IDisposable
              entry.Generation == lease.ScheduleGeneration && !entry.Cancellation.IsCancellationRequested);
     }
 
-    public bool IsGlobalCurrent(DeadlineLease lease) =>
-        Volatile.Read(ref _disposed) == 0 && lease.IsGlobal && lease.Key != null &&
-        _global.TryGetValue(lease.Key, out var entry) &&
-        entry.Generation == lease.ScheduleGeneration && !entry.Cancellation.IsCancellationRequested;
+    public bool IsGlobalCurrent(DeadlineLease lease)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || !lease.IsGlobal || lease.Key == null) return false;
+        Entry? entry;
+        lock (_sync) _global.TryGetValue(lease.Key, out entry);
+        return entry != null && entry.Generation == lease.ScheduleGeneration && !entry.Cancellation.IsCancellationRequested;
+    }
 
     public void Tick(GameTime time)
     {
         if (Volatile.Read(ref _disposed) != 0) return;
         var now = _clock.GetUtcNow();
-        for (var i = 0; i < _perTickLimit && _due.Count > 0; i++)
+        for (var i = 0; i < _perTickLimit && TakeDue(now) is { } entry; i++)
         {
-            var entry = _due.Min!;
-            if (entry.DueUtc > now) break;
-            _due.Remove(entry);
             // A session's callback runs on the session's loop; a global or realm-scoped one stays on the world's.
             if (entry.Owner?.Session is { } session && !entry.RealmScope) _loop.PostOn(session, () => RunAsync(entry));
             else _loop.PostOnWorld(() => RunAsync(entry));
         }
     }
 
-    /// <summary>Number of live scheduled entries, including work posted but not yet completed.</summary>
-    public int Count => _live.Count;
+    private Entry? TakeDue(DateTimeOffset now)
+    {
+        lock (_sync)
+        {
+            if (_due.Count == 0 || _due.Min!.DueUtc > now) return null;
+            var entry = _due.Min;
+            _due.Remove(entry);
+            return entry;
+        }
+    }
 
-    internal int WaitingCount => _due.Count;
+    private long NextGeneration() => Interlocked.Increment(ref _nextGeneration);
+
+    /// <summary>Number of live scheduled entries, including work posted but not yet completed.</summary>
+    public int Count { get { lock (_sync) return _live.Count; } }
+
+    internal int WaitingCount { get { lock (_sync) return _due.Count; } }
 
     internal DateTimeOffset? ScheduledDue(GameSession session, string key) =>
         Attached(session) is { } owner && owner.Entries.TryGetValue(key, out var entry)
@@ -166,7 +193,7 @@ public sealed class Deadlines : IGameTicker, IDisposable
     private Owner? AttachedOrNew(GameSession session)
     {
         if (OwnerOf(session) is { } owner) return owner.Detached ? null : owner;
-        owner = new Owner(this, session, ++_nextGeneration);
+        owner = new Owner(this, session, NextGeneration());
         session.SetSlot(OwnerSlot, owner);
         return owner;
     }
@@ -225,9 +252,12 @@ public sealed class Deadlines : IGameTicker, IDisposable
         {
             if (owner != null && owner.Entries.TryGetValue(entry.Key, out var current) && ReferenceEquals(current, entry))
                 owner.Entries.Remove(entry.Key);
-            if (owner == null && _global.TryGetValue(entry.Key, out var global) && ReferenceEquals(global, entry))
-                _global.Remove(entry.Key);
-            _live.Remove(entry);
+            lock (_sync)
+            {
+                if (owner == null && _global.TryGetValue(entry.Key, out var global) && ReferenceEquals(global, entry))
+                    _global.Remove(entry.Key);
+                _live.Remove(entry);
+            }
             ClearEntry(entry);
             CallbackCompletedForTest?.Invoke(entry.Lease);
         }
@@ -244,8 +274,11 @@ public sealed class Deadlines : IGameTicker, IDisposable
 
     private void CancelEntry(Entry entry)
     {
-        _due.Remove(entry);
-        _live.Remove(entry);
+        lock (_sync)
+        {
+            _due.Remove(entry);
+            _live.Remove(entry);
+        }
         entry.Cancellation.Cancel();
         ClearEntry(entry);
     }
@@ -299,13 +332,18 @@ public sealed class Deadlines : IGameTicker, IDisposable
     {
         // Every owner with work loses it and its session; an owner without entries stays on its session, fenced by
         // the disposal (IsCurrent, Set, Capture and Attach check it).
-        foreach (var entry in _live.ToArray())
+        Entry[] live;
+        lock (_sync) live = [.. _live];
+        foreach (var entry in live)
         {
             if (entry.Owner is { } owner) { owner.Entries.Clear(); owner.Session = null; }
             CancelEntry(entry);
         }
-        _global.Clear();
-        _live.Clear();
+        lock (_sync)
+        {
+            _global.Clear();
+            _live.Clear();
+        }
     }
 
     private sealed class Owner(Deadlines store, GameSession? session, long generation)

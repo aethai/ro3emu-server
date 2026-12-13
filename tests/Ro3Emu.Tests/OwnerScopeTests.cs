@@ -34,6 +34,28 @@ public sealed class OwnerScopeTests : IAsyncLifetime
 
     public OwnerScopeTests() => _loop = new(_errors);
 
+    [Fact]
+    public async Task ADetachedWorksCancellationIsNotLoggedAsAFailure()
+    {
+        var done = Signal();
+        await _loop.InvokeAsync(() =>
+        {
+            _loop.TrackDetached("regeneration of a role going out", async () =>
+            {
+                try
+                {
+                    await Task.Yield();
+                    throw new OperationCanceledException("Role 1 is not admitting new mutations.");
+                }
+                finally { done.TrySetResult(); }
+            });
+            return Task.CompletedTask;
+        });
+        await done.Task;
+        await _loop.InvokeAsync(() => Task.CompletedTask);
+        Assert.Empty(_errors.Exceptions);
+    }
+
     public Task InitializeAsync()
     {
         _accounts = new(Options.Create(new ServerOptions { DataDir = _directory }), loop: _loop);

@@ -468,6 +468,9 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         _ = StartTracked(async () =>
         {
             try { await work(); }
+            // Cancelled, not failed: e.g. a role logging out refuses its regeneration or swing (changing nothing), more
+            // often with Loops:Threads, where the logout on the world's loop and the map loop's work overlap.
+            catch (OperationCanceledException e) { _log.LogDebug(e, "Detached game loop work {Name} was cancelled", name); }
             catch (Exception e) { _log.LogError(e, "Detached game loop work {Name} failed", name); }
             return true;
         }, permit);

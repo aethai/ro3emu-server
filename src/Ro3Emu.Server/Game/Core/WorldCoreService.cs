@@ -419,6 +419,10 @@ public sealed partial class WorldCoreService : IGameTicker
         }
     }
 
+    /// <summary>The tick's fight sync on the session's loop: the world's loop picked it, and with Loops:Threads the
+    /// session can log out or start a scene change before its loop takes the hop, so it is checked again there.</summary>
+    internal Task SyncFightIfReadyAsync(GameSession s) => Ready(s) ? SyncFightAsync(s) : Task.CompletedTask;
+
     private async Task SyncFightAsync(GameSession s, bool initial = false)
     {
         var status = s.Dead ? EFightStatus.Dead : (s.StatusBits & (1L << 15)) != 0 ? EFightStatus.Fight : EFightStatus.Idle;
@@ -505,14 +509,15 @@ public sealed partial class WorldCoreService : IGameTicker
 
     private async Task TickAsync()
     {
-        _syncFight ??= s => SyncFightAsync(s);
+        _syncFight ??= SyncFightIfReadyAsync;
         foreach (var s in _sessions.All().Where(Ready)) await _loop.OnSessionAsync(s, _syncFight);
         if (Now < _nextSnapshotMs) return;
         _nextSnapshotMs = Now + 1000;
         foreach (var s in _sessions.All()) _scene.ExpireLineLoad(s);
         await _lines.RetireEmptyAsync();
         var boards = new Dictionary<GameSession, EntityNameBoard>();
-        foreach (var s in _sessions.All().Where(Ready)) await _loop.OnSessionAsync(s, () => SnapshotAsync(s, boards));
+        foreach (var s in _sessions.All().Where(Ready))
+            await _loop.OnSessionAsync(s, () => Ready(s) ? SnapshotAsync(s, boards) : Task.CompletedTask);
         await AdmitQueuedAsync();
         foreach (var s in _sessions.All().Where(s => Ready(s) && _teams.TeamOf(s.Role!.Id).TeamId == 0 && s.WorldState.TeamTargetSnapshot.Length > 0))
         {
