@@ -324,13 +324,14 @@ public sealed partial class CharacterInventoryService
         await SyncItemsAsync(session);
     }
 
-    internal DBPackInfo FullPack(IEnumerable<InvItem> items)
+    internal DBPackInfo FullPack(IEnumerable<InvItem> items, GameSession? session = null)
     {
         var pack = new DBPackInfo();
+        var cache = session == null ? null : ItemInfoCache.Of(session, seasons.SeasonId);
         InvItem? last = null;
         foreach (var item in items)
         {
-            pack.Items[item.Guid] = ItemInfo(item);
+            pack.Items[item.Guid] = cache == null ? ItemInfo(item) : cache.Get(item, ItemInfo);
             pack.SortedIndex[item.Guid] = item.Sort;
             last = item;
         }

@@ -849,61 +849,71 @@ internal sealed class ItemSnapshotWritePlan : DbPlan
 }
 
 /// <summary>Only changed rows from a Character exchange; unrelated database items are left alone.</summary>
+/// <summary>
+/// A bag's change: the rows that changed (with their values before and after), the rows removed, and every row's guid in
+/// the new bag's order (the receipt). Unchanged rows carry only their guid: a kill adding one stack to a 1000-row bag
+/// copies one row, not the bag (it was captured twice, counted in the writer queue and fingerprinted in full).
+/// </summary>
 internal sealed class ItemDeltaWritePlan : DbPlan
 {
     private readonly long _role;
-    private readonly ItemValue[] _before, _after;
-    internal int ExpectedReceiptCount => _after.Length;
+    /// <summary>Every row of the new bag in order: its guid, 0 for a new row (its guid comes from the insert).</summary>
+    private readonly long[] _afterGuids;
+    private readonly int[] _writeIndex;
+    private readonly ItemValue[] _writeValues;
+    /// <summary>The changed rows' values before (null for a new row or one not in the old bag).</summary>
+    private readonly ItemValue?[] _writeBefore;
+    private readonly long[] _deleted;
+    internal int ExpectedReceiptCount => _afterGuids.Length;
     internal ItemDeltaWritePlan(long role, IReadOnlyList<InvItem> before, IReadOnlyList<InvItem> after)
     {
         _role = role;
-        var beforeByGuid = new Dictionary<long, int>(before.Count);
-        for (int i = 0; i < before.Count; i++) beforeByGuid[before[i].Guid] = i;
-        _before = new ItemValue[before.Count];
-        _after = new ItemValue[after.Count];
+        var beforeByGuid = new Dictionary<long, InvItem>(before.Count);
+        foreach (var item in before) beforeByGuid[item.Guid] = item;
+        _afterGuids = new long[after.Count];
+        var index = new List<int>();
+        var values = new List<ItemValue>();
+        var previous = new List<ItemValue?>();
+        var kept = new HashSet<long>();
         for (int i = 0; i < after.Count; i++)
         {
             var item = after[i];
-            var captured = ItemValue.Capture(item);
-            _after[i] = captured;
-            if (item.Guid != 0 && beforeByGuid.TryGetValue(item.Guid, out int bi) && InvItem.SamePersistedValue(before[bi], item))
-                _before[bi] = captured;
+            _afterGuids[i] = item.Guid;
+            if (item.Guid != 0) kept.Add(item.Guid);
+            var old = item.Guid != 0 ? beforeByGuid.GetValueOrDefault(item.Guid) : null;
+            if (old != null && InvItem.SamePersistedValue(old, item)) continue;
+            index.Add(i);
+            values.Add(ItemValue.Capture(item));
+            previous.Add(old == null ? null : ItemValue.Capture(old));
         }
-        for (int i = 0; i < before.Count; i++)
-            _before[i] ??= ItemValue.Capture(before[i]);
+        (_writeIndex, _writeValues, _writeBefore) = ([.. index], [.. values], [.. previous]);
+        _deleted = [.. before.Select(i => i.Guid).Where(g => !kept.Contains(g))];
     }
-    internal override int Bytes => 128 + _before.Concat(_after).Sum(i => 160 + (i.Attrs?.Length ?? 0) * 2 +
-        (i.Enchantments?.Length ?? 0) * 2 + (i.StringAttrs?.Length ?? 0) * 2);
+    internal override int Bytes => 128 + _afterGuids.Length * 8 + _deleted.Length * 8 + _writeValues.Sum(i => 160 +
+        (i.Attrs?.Length ?? 0) * 2 + (i.Enchantments?.Length ?? 0) * 2 + (i.StringAttrs?.Length ?? 0) * 2);
     internal override string Label => "item/write-delta";
     internal override IReadOnlyList<RoleRevisionKey> RoleWrites => [RevisionStore.Role(_role, RevisionStore.Inventory)];
     internal override object Execute(SqliteConnection db, SqliteTransaction tx)
     {
-        var before = _before.ToDictionary(i => i.Guid);
-        var kept = _after.Where(i => i.Guid != 0).Select(i => i.Guid).ToHashSet();
-        foreach (var old in _before.Where(i => !kept.Contains(i.Guid)))
+        foreach (long guid in _deleted)
         {
             using var delete = DbSql.Command(db, tx, "DELETE FROM item WHERE guid=$id AND role_id=$r");
-            delete.Parameters.AddWithValue("$id", old.Guid);
+            delete.Parameters.AddWithValue("$id", guid);
             delete.Parameters.AddWithValue("$r", _role);
             if (delete.ExecuteNonQuery() != 1) throw new RolePlanConflictException();
         }
-        var guids = new long[_after.Length];
-        for (int i = 0; i < _after.Length; i++)
+        var guids = (long[])_afterGuids.Clone();
+        for (int w = 0; w < _writeIndex.Length; w++)
         {
-            var item = _after[i];
-            if (item.Guid != 0 && before.TryGetValue(item.Guid, out var previous) && previous == item)
-            {
-                guids[i] = item.Guid;
-                continue;
-            }
+            var item = _writeValues[w];
             using var cmd = DbSql.Command(db, tx, item.Guid == 0
                 ? "INSERT INTO item(role_id,entry,stack,pack,sort,grid,attrs,is_locked,enchantments,str_attrs,bind_type,bind_expire) VALUES($r,$e,$s,$p,$o,$g,$a,$l,$n,$sa,$bt,$be) RETURNING guid"
                 : "UPDATE item SET entry=$e,stack=$s,pack=$p,sort=$o,grid=$g,attrs=$a,is_locked=$l,enchantments=$n,str_attrs=$sa,bind_type=$bt,bind_expire=$be WHERE guid=$id AND role_id=$r");
             cmd.Parameters.AddWithValue("$r", _role);
             if (item.Guid != 0) cmd.Parameters.AddWithValue("$id", item.Guid);
             item.Bind(cmd);
-            if (item.Guid == 0) guids[i] = (long)cmd.ExecuteScalar()!;
-            else { if (cmd.ExecuteNonQuery() != 1) throw new RolePlanConflictException(); guids[i] = item.Guid; }
+            if (item.Guid == 0) guids[_writeIndex[w]] = (long)cmd.ExecuteScalar()!;
+            else if (cmd.ExecuteNonQuery() != 1) throw new RolePlanConflictException();
         }
         return guids;
     }

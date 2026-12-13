@@ -80,7 +80,7 @@ public sealed partial class CharacterStatsService
     /// <summary>
     /// The items as the build reads them: worn gear (grid above 0), socketed cards (below 0), totems (PackType_Totem),
     /// Soul Echoes (PackType_Emblem) and the items a condition counts (FunctionService CondItemCount, among the watched
-    /// entries). A committed change replaces an item's Attrs and Enchantments (CharacterService.CopyItem,
+    /// entries). A committed change replaces an item's Attrs and Enchantments (InvItem.CopyFrom,
     /// EmblemService.PublishItems) and its slot and stack fields, so those references and fields cover it. Loot stacking in
     /// the bag changes none of them, so it no longer ends the memo.
     /// </summary>

@@ -80,7 +80,7 @@ public sealed partial class CharacterInventoryService(
     private static Ownership.OwnerContext RequireOwnedRole(GameSession session) => CharacterService.RequireOwnedRole(session);
     private static RoleProgress CloneProgress(RoleProgress source) => CharacterService.CloneProgress(source);
     private static void CopyProgress(RoleProgress target, RoleProgress source) => CharacterService.CopyProgress(target, source);
-    private static void CopyItem(InvItem target, InvItem source) => CharacterService.CopyItem(target, source);
+    private static void CopyItem(InvItem target, InvItem source) => target.CopyFrom(source);
     private static bool CanStackGrant(InvItem item, int pack, int entry, int limit, int bind, long bindExpire = 0) =>
         CharacterService.CanStackGrant(item, pack, entry, limit, bind, bindExpire);
     private List<InvItem> AddItemCore(GameSession session, int entry, int count, out bool currency,

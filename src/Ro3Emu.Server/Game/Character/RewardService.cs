@@ -339,6 +339,8 @@ public sealed class RewardService
 
     /// <summary>Each member's part as that role's own EXP grant, once, after the killer's reward committed. A part lost to a
     /// crash in between is not granted again (inferred: an operator option, not a durable obligation of the kill).</summary>
+    private static readonly TimeSpan SharePatience = TimeSpan.FromSeconds(60);
+
     private void PostShares(KillOutcome outcome)
     {
         if (outcome.SharesPosted || _loop == null || outcome.Monster is not { } monster) return;
@@ -350,8 +352,10 @@ public sealed class RewardService
                 && member.Attachment?.Cancelled != true;
             _loop.PostOwned(member, async () =>
             {
-                // A share of an ordinary field kill may join the member's field journal (stage C3.5).
-                await _character.AddExpAsync(member, exp, 0, Current, fieldShare: monster.RewardSettlement?.Deferrable == true);
+                // A share of an ordinary field kill may join the member's field journal (stage C3.5). A full writer queue
+                // refuses it before anything applies: it waits for room instead of losing the member's EXP.
+                await _character.AddExpAsync(member, exp, 0, Current, fieldShare: monster.RewardSettlement?.Deferrable == true,
+                    patience: SharePatience);
                 if (Current()) await PartyShareGranted.InvokeAsync(member, monster);
             }, "party exp share");
         }
