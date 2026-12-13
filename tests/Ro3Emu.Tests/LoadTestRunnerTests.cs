@@ -154,7 +154,7 @@ public sealed class LoadTestRunnerTests
     /// <summary>With Loops:Threads the busy gate holds per lane: four lanes at 40% each pass (160% summed), and the
     /// lanes' busy times are diffed over the run like every other counter.</summary>
     [Fact]
-    public void Busy_ratio_gate_takes_the_busiest_lane_and_lanes_are_diffed()
+    public void TheBusyGateTakesTheBusiestLaneAndLanesAreDiffed()
     {
         static JsonNode Loop(double busy, double lane)
         {
