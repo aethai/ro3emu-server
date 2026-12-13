@@ -355,6 +355,7 @@ public sealed class LoopShards
                 remote = Interlocked.Read(ref _remote), worldCommits = Interlocked.Read(ref _worldCommits),
                 heldHops = Interlocked.Read(ref _heldHops), heldHopsToWorld = Interlocked.Read(ref _heldHopsToWorld),
                 mapsPerShard = _mapsPerShard.Skip(1).ToArray(), sampleEvery = StackSampleEvery,
+                lanes = _loop.ParkStats,
                 byOrigin = _byOrigin.OrderByDescending(x => x.Value).Take(top).ToDictionary(x => x.Key, x => x.Value),
                 bySite = _bySite.OrderByDescending(x => x.Value).Take(top).ToDictionary(x => x.Key, x => x.Value),
             };

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 
 namespace Ro3Emu.Server.Game;
 
@@ -144,9 +145,49 @@ public sealed partial class GameLoop
     // Parking (stage E2.3d, E2.3-threads.md §3 "Realm v1"): while exclusive work runs on the world's lane, the map lanes
     // wait at a barrier, as the one thread let nothing else run. Only between its awaits, as with one thread: while it
     // waits (a reservation, a write) the other loops run on, so it never waits for work a parked lane holds.
-    private int _parkDepth;
+    private int _parkDepth, _itemParks;
     private ManualResetEventSlim? _release;
     private volatile bool _parked;
+    private long _parks, _parkWaitTicks, _realmParks, _realmOffWorld;
+
+    /// <summary>How often the map lanes were parked, how long the world's lane waited for them to arrive, how many of the
+    /// parks were Realm admissions (<see cref="HoldRealm"/>), and how many Realm admissions ran on a map lane (not
+    /// parked: the realm is not still for them).</summary>
+    internal object ParkStats => new
+    {
+        parks = Interlocked.Read(ref _parks), parkWaitMs = Interlocked.Read(ref _parkWaitTicks) * 1000.0 / Stopwatch.Frequency,
+        realmParks = Interlocked.Read(ref _realmParks), realmOffWorld = Interlocked.Read(ref _realmOffWorld),
+    };
+
+    /// <summary>
+    /// A Realm admission (E2.3-threads.md §3 "Realm v1"): a scope that holds the realm still sees it still with Loops:Threads.
+    /// On the world's lane the scope's work becomes exclusive: the map lanes park now, for the rest of the running work
+    /// unit (an item, a timer or a ticker: <see cref="UnparkItem"/>), and for its later items until
+    /// <see cref="ReleaseRealm"/>. Returns whether it did (to undo).
+    /// </summary>
+    internal bool HoldRealm(WorkPermit permit)
+    {
+        if (!Threaded || CurrentLane is not { } lane) return false;
+        if (lane != W) { Interlocked.Increment(ref _realmOffWorld); return false; }
+        if (permit.Exclusive) return false;
+        long parks = Interlocked.Read(ref _parks);
+        Park();
+        _itemParks++;
+        permit.Exclusive = true;
+        if (Interlocked.Read(ref _parks) != parks) Interlocked.Increment(ref _realmParks);
+        return true;
+    }
+
+    internal static void ReleaseRealm(WorkPermit permit, bool held)
+    {
+        if (held) permit.Exclusive = false;
+    }
+
+    /// <summary>Unparks what <see cref="HoldRealm"/> parked in the work unit that ends on the world's lane.</summary>
+    private void UnparkItem()
+    {
+        for (; _itemParks > 0; _itemParks--) Unpark();
+    }
 
     /// <summary>
     /// Runs <paramref name="work"/> on the world's lane with every map lane parked while it runs (not while it awaits):
@@ -202,9 +243,12 @@ public sealed partial class GameLoop
                 finally { Release(permit); }
             }, null, permit, lane);
         }
+        long waitFrom = Stopwatch.GetTimestamp();
         arrived.Signal();
         arrived.Wait();
         _parked = true;
+        Interlocked.Increment(ref _parks);
+        Interlocked.Add(ref _parkWaitTicks, Stopwatch.GetTimestamp() - waitFrom);
     }
 
     private void Unpark()

@@ -2,7 +2,9 @@ using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Ro3Emu.Server;
+using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Game;
+using Ro3Emu.Server.Game.Ownership;
 
 namespace Ro3Emu.Tests;
 
@@ -127,6 +129,68 @@ public sealed class LoopLaneTests
         Assert.Equal("game-loop-2", resumed);
         await loop.StopAsync(default);
         Assert.True(loop.DrainStatus.Clean);
+    }
+
+    /// <summary>A Realm scope sees the realm still (E2.3-threads.md §3): admitted on the world's loop, even by work that
+    /// does not park (a client message's dispatch), it parks the map lanes while it runs; work without it does not.</summary>
+    [Fact]
+    public async Task ARealmScopeOnTheWorldsLoopParksTheMapLanes()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "ro3-lanes-" + Guid.NewGuid().ToString("N"));
+        var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, threads: true);
+        var accounts = new AccountStore(Options.Create(new ServerOptions { DataDir = dir }), loop: loop);
+        var owners = new OwnerRegistry(loop, new RoleStore(accounts));
+        await loop.StartAsync(default);
+        int spins = 0;
+        bool stop = false;
+        var spinning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var spinner = loop.InvokeSharedAsync(() => shards.RunAsync(1, async () =>
+        {
+            spinning.TrySetResult();
+            while (!Volatile.Read(ref stop)) { Interlocked.Increment(ref spins); await Task.Yield(); }
+        }));
+        try
+        {
+            await spinning.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            int Moved()
+            {
+                int before = Volatile.Read(ref spins);
+                Thread.Sleep(200);
+                return Volatile.Read(ref spins) - before;
+            }
+            int free = await loop.InvokeSharedAsync(() => Task.FromResult(Moved()));
+            int underRealm = await loop.InvokeSharedAsync(async () =>
+            {
+                using var realm = await owners.EnterAsync("realm test", ReservationKey.Realm);
+                return Moved();
+            });
+            Assert.True(free > 0, "a map lane runs beside work that holds no Realm");
+            Assert.Equal(0, underRealm);
+            Assert.Equal(1, System.Text.Json.JsonSerializer.SerializeToElement(loop.ParkStats).GetProperty("realmParks").GetInt64());
+            // A timer on the world's loop that takes the realm unparks the lanes when it ends, without an item to follow.
+            var timerRan = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await loop.InvokeSharedAsync(() =>
+            {
+                loop.Schedule(TimeSpan.Zero, async () =>
+                {
+                    using var realm = await owners.EnterAsync("realm timer", ReservationKey.Realm);
+                    timerRan.TrySetResult();
+                });
+                return Task.CompletedTask;
+            });
+            await timerRan.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(Moved() > 0, "the map lane runs again after the realm timer");
+        }
+        finally
+        {
+            Volatile.Write(ref stop, true);
+            await spinner.WaitAsync(TimeSpan.FromSeconds(10));
+            await loop.StopAsync(default);
+            loop.Dispose();
+            accounts.Dispose();
+            Directory.Delete(dir, recursive: true);
+        }
     }
 
     [Fact]

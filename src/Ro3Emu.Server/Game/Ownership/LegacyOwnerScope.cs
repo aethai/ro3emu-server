@@ -101,6 +101,7 @@ public sealed class LegacyOwnerScope : IDisposable
     private readonly GameLoop.WorkPermit _permit;
     private readonly OwnerContext? _previous;
     private readonly bool _owns;
+    private readonly bool _realmParked;
     private readonly OwnerNotices? _captured, _request;
     private bool _disposed;
     public OwnerContext Context { get; }
@@ -108,6 +109,10 @@ public sealed class LegacyOwnerScope : IDisposable
     {
         _registry = registry; _permit = permit; Context = context; _owns = owns;
         _previous = permit.Ownership; permit.Ownership = context;
+        if (!owns || context.RealmAdmittedAt == 0) return;
+        // A park that fails (the loop stops) must not leak the admitted Realm: every later admission would wait for it.
+        try { _realmParked = registry.Loop.HoldRealm(permit); }
+        catch { Dispose(); throw; }
         // Under a world request its sends join the request's batch (OwnerNotices.CaptureNested).
         if (_previous?.Notices is { CaptureNested: true } request && context.Notices == null && context.Active)
             (_captured, _request) = (new OwnerNotices(context) { CaptureNested = true }, request);
@@ -127,6 +132,7 @@ public sealed class LegacyOwnerScope : IDisposable
             _captured.MoveTo(_request!);
         }
         if (current) _permit.Ownership = _previous;
+        GameLoop.ReleaseRealm(_permit, _realmParked);
         if (_owns && Context.Active)
         {
             Context.UnpinAll(); Context.Active = false; _registry.Reservations.Release(Context.Operation);

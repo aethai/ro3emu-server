@@ -668,6 +668,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                         {
                             _currentPermit.Value = priorPermit;
                             SynchronizationContext.SetSynchronizationContext(prior);
+                            if (lane == W) UnparkItem();
                             Release(tickerPermit);
                         }
                         _metrics?.RecordTicker(ticker.GetType().Name, Stopwatch.GetElapsedTime(one).TotalMilliseconds);
@@ -770,7 +771,11 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         _currentPermit.Value = permit;
         NextWork(lane);
         try { _ = RunGuarded(timer, permit); }
-        finally { _currentPermit.Value = priorPermit; SynchronizationContext.SetSynchronizationContext(prior); }
+        finally
+        {
+            _currentPermit.Value = priorPermit; SynchronizationContext.SetSynchronizationContext(prior);
+            if (lane == W) UnparkItem();
+        }
         double timerMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         _metrics?.RecordTimer(lateness, timerMs);
         if (_metrics != null)
@@ -826,6 +831,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         finally
         {
             if (parks) Unpark();
+            if (lane == W) UnparkItem();
             Interlocked.Decrement(ref item.Permit.PendingCallbacks);
             _currentPermit.Value = priorPermit;
             SynchronizationContext.SetSynchronizationContext(previous);
