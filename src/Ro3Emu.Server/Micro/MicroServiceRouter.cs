@@ -75,7 +75,8 @@ public sealed partial class MicroServiceRouter(IEnumerable<IMicroService> servic
         {
             if (loop == null || owners == null || handler.Admission == MicroAdmission.SelfManaged)
                 result = await handler.InvokeAsync(session, method, args);
-            else result = await loop.InvokeAsync(async () =>
+            // Shared (Loops:Threads): an account call stops no other loop; a Realm call parks them once admitted (HoldRealm).
+            else result = await loop.InvokeSharedAsync(async () =>
             {
                 // Before verifySdk binds an account an unverified session reserves only itself. One shared key for
                 // every unverified session serialised all first logins behind each other's token resolution.

@@ -121,21 +121,23 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     {
         var select = new AccountLoginSelectRoleReq { Account = member.Account, AreaId = 1, Id = member.RoleId };
         session.SetSlot(BotSeeder.Request, new BotSeeder.SeedRequest { Profile = member.Profile });
-        await loop.InvokeAsync(async () =>
+        // A bot logs in as a client does (GameGateServer): its messages go to the loop of its session, the other loops run on.
+        await loop.InvokeSharedAsync(async () =>
         {
             await sessions.SignInAsync(session, member.Account, register: true);
             session.ClientAccount = member.Account;
             await messages.HandleAsync(session, MsgId.LoginRoleSelect, select.ToByteArray());
         });
-        if (!await WaitAsync(() => session.Role != null && session.SceneLoading && session.Handoff != null, stop)) return false;
-        await loop.InvokeAsync(() =>
+        if (!await WaitAsync(session, () => session.Role != null && session.SceneLoading && session.Handoff != null, stop)) return false;
+        await loop.InvokeSharedAsync(() =>
         {
             var loaded = new SceneLoadedReq { SceneId = session.SceneEntry, ViewMaxCount = 0, NameBoardMaxCount = 0 };
             return messages.HandleAsync(session, MsgId.SceneLoaded, loaded.ToByteArray());
         });
         // Handoff clears last, after the Loaded hooks (the wardrobe among them): the login has written all it writes.
-        if (!await WaitAsync(() => session.Role != null && !session.SceneLoading && session.Handoff == null, stop)) return false;
-        await loop.InvokeAsync(() => WearAsync(session, member.Hair));
+        if (!await WaitAsync(session, () => session.Role != null && !session.SceneLoading && session.Handoff == null, stop)) return false;
+        await loop.InvokeSharedAsync(() => loop.OnSessionAsync(session, _ => WearAsync(session, member.Hair)));
+        // Exclusive: the roster every loop's bot pass reads changes here.
         await loop.InvokeAsync(() =>
         {
             _online.Add(session);
@@ -170,12 +172,14 @@ public sealed partial class BotDirector(IOptions<ServerOptions> options, Account
     }
 
     /// <summary>Waits until <paramref name="done"/> holds, reading it on the loop where the session changes.</summary>
-    private async Task<bool> WaitAsync(Func<bool> done, CancellationToken stop)
+    private async Task<bool> WaitAsync(GameSession session, Func<bool> done, CancellationToken stop)
     {
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         while (System.Diagnostics.Stopwatch.GetElapsedTime(started) < StepWait && !stop.IsCancellationRequested)
         {
-            if (await loop.InvokeAsync(() => Task.FromResult(done()))) return true;
+            bool holds = false;
+            await loop.InvokeSharedAsync(() => loop.OnSessionAsync(session, _ => { holds = done(); return Task.CompletedTask; }));
+            if (holds) return true;
             await Task.Delay(Poll, stop);
         }
         return false;

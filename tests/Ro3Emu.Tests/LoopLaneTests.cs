@@ -223,6 +223,45 @@ public sealed class LoopLaneTests
         }
     }
 
+    private sealed class MicroProbe(string name, Ro3Emu.Server.Micro.MicroAdmission admission) : Ro3Emu.Server.Micro.IMicroService
+    {
+        public string Name => name;
+        public Ro3Emu.Server.Micro.MicroAdmission Admission => admission;
+        public ValueTask<object?> InvokeAsync(Ro3Emu.Server.Micro.MicroSession session, string method, object? args) => new((object?)true);
+    }
+
+    /// <summary>A micro call (an RPC of every client, often) stops no map loop for an account's own work; one that takes
+    /// the realm parks them while it holds it.</summary>
+    [Fact]
+    public async Task AMicroCallParksTheMapLanesOnlyForTheRealm()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "ro3-lanes-" + Guid.NewGuid().ToString("N"));
+        var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        Shards(loop, threads: true);
+        var accounts = new AccountStore(Options.Create(new ServerOptions { DataDir = dir }), loop: loop);
+        var owners = new OwnerRegistry(loop, new RoleStore(accounts));
+        var router = new Ro3Emu.Server.Micro.MicroServiceRouter(
+            [new MicroProbe("Mine", Ro3Emu.Server.Micro.MicroAdmission.Account), new MicroProbe("World", Ro3Emu.Server.Micro.MicroAdmission.Realm)],
+            NullLogger<Ro3Emu.Server.Micro.MicroServiceRouter>.Instance, loop, owners);
+        var session = new Ro3Emu.Server.Micro.MicroSession(null!, 1) { Account = "probe" };
+        await loop.StartAsync(default);
+        try
+        {
+            long Stat(string name) => System.Text.Json.JsonSerializer.SerializeToElement(loop.ParkStats).GetProperty(name).GetInt64();
+            for (int i = 0; i < 3; i++) await router.InvokeAsync(session, "Mine", "get", default);
+            Assert.Equal(0, Stat("parks"));
+            await router.InvokeAsync(session, "World", "get", default);
+            Assert.Equal(1, Stat("realmParks"));
+        }
+        finally
+        {
+            await loop.StopAsync(default);
+            loop.Dispose();
+            accounts.Dispose();
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task PostsAndTimersQueuedByAMapLoopRunOnItsThread()
     {
