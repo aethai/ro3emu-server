@@ -719,7 +719,10 @@ public sealed partial class MvpService : IShardTicker
     private async Task<MvpObligationRow[]> SettleAsync(State st, long killer, long deadMs, string parentSource)
     {
         var awards = st.Stats.Keys.ToDictionary(id => id, _ => new List<MVPPlayerAwardItem>());
-        var online = _sessions.All().Where(s => s.Role != null && s.Progress != null && awards.ContainsKey(s.Role.Id))
+        // Only the participants still on the MVP's map at its death are rewarded: st.Stats lives until the respawn, so a
+        // player who hit it and left (or logged out) is still listed (reported by Maximus7134).
+        long scene = st.Runtime.WorldScene;
+        var online = _sessions.All().Where(s => s.Role != null && s.Progress != null && awards.ContainsKey(s.Role.Id) && s.WorldScene == scene)
             .ToDictionary(s => s.Role!.Id);
         await RoleFanout.EachAsync(online.Values, _tasks.PrepareProgressAsync);
         var keys = online.Keys.Select(id => ReservationKey.Role(id))
@@ -732,7 +735,7 @@ public sealed partial class MvpService : IShardTicker
             ? await owners.EnterAsync("mvp/kill-settlement", keys.ToArray()) : null;
         if (st.Retired) throw new OperationCanceledException("MVP line retired before lethal settlement.");
         online = online.Where(pair => pair.Value.Role?.Id == pair.Key && pair.Value.Progress != null
-            && pair.Value.Attachment?.Cancelled != true).ToDictionary();
+            && pair.Value.Attachment?.Cancelled != true && pair.Value.WorldScene == scene).ToDictionary();
         // The parties at the kill: a participant's last hit may predate a change of party (one raid shown as several).
         foreach (var (role, stat) in st.Stats) (stat.TeamId, stat.Leader) = _teams.TeamOf(role);
         // Connect target 106012 asks for a party-mate among the participants (TaskService.Connect.cs).
