@@ -75,6 +75,41 @@ public sealed partial class MapTests
         }
     }
 
+    /// <summary>Maximus7134: the participant list lives until the respawn, so a player who hit the MVP and left its map was
+    /// still rewarded. Bob's hit is recorded while he stands elsewhere; Alice's kill pays only her.</summary>
+    [ClientDataFact]
+    public async Task AnMvpKillRewardsOnlyParticipantsOnItsMap()
+    {
+        var (alice, uid) = await ReadySoloMvpAsync();
+        await using (alice)
+        {
+            await using var bob = await InWorld("Bob");
+            var loop = _app.Services.GetRequiredService<GameLoop>();
+            var sessions = _app.Services.GetRequiredService<SessionRegistry>();
+            var a = sessions.All().Single(s => s.Account == alice.Account && s.Role != null);
+            var b = sessions.All().Single(s => s.Account == bob.Account && s.Role != null);
+            await loop.InvokeAsync(async () =>
+            {
+                var boss = _app.Services.GetRequiredService<World>().AllUnits().OfType<MonsterUnit>().Single(m => m.Uid == uid);
+                Assert.NotEqual(boss.WorldScene, b.WorldScene);
+                await _app.Services.GetRequiredService<CombatService>().EventDamageRecorded.InvokeAsync(b, boss, 100);
+            });
+            await SwingWait.UntilDoneAsync(loop, a, uid);
+            await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = 1000001, TargetId = uid });
+            Assert.Equal(0, (await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
+            var result = await Next(alice, MvpService.ResultNtf, MVPResultNtf.Parser);
+            Assert.Contains(result.Awards, x => x.Tp == MVP_AWARD_TYPE.Join);
+            // The settlement commits every participant's award obligation before any result goes out.
+            using var db = new SqliteConnection($"Data Source={Path.Combine(_dataDir, "ro3emu.db")}");
+            db.Open();
+            using var owed = db.CreateCommand();
+            owed.CommandText = "SELECT count(*) FROM mvp_award_obligation WHERE player_id=$role";
+            owed.Parameters.AddWithValue("$role", b.Role!.Id);
+            Assert.Equal(0L, (long)owed.ExecuteScalar()!);
+            Assert.DoesNotContain(bob.Inbox.Snapshot(), e => e.IsGame(MvpService.ResultNtf));
+        }
+    }
+
     /// <summary>Stage E1.5: a boss's cast (its chant, cooldown, field and hits) is its map's work, on that map's loop.</summary>
     [ClientDataFact]
     public async Task ABossCastRunsOnItsMapsLoop()

@@ -295,6 +295,29 @@ public sealed partial class TradeTests : IAsyncLifetime
         Assert.Equal(1, goods.ItemInfos[3].LongVal);
     }
 
+    [ClientDataFact]
+    public async Task EquipmentAppraisedInTheGameIsBoughtByItsSku()
+    {
+        await using var seller = await InWorld("Seller");
+        await using var buyer = await InWorld("Buyer");
+        await Gm("seller", "!lvl 60"); await Gm("buyer", "!lvl 60");
+        await Gm("seller", "!quest done 10103020"); // opens appraisal
+        await Gm("seller", "!item 2030550 1"); await Gm("seller", "!item 2 50000");
+        await Gm("buyer", "!item 1 12000");
+        long guid = Items(seller).Single(i => i.Entry == 2030550).Guid;
+        await seller.SendGameAsync(AppraisalService.Appraise, new EquipAppraiseReq { ItemGuids = { guid } });
+        Assert.Equal(0, (await Next(seller, AppraisalService.Appraise, EquipAppraiseResp.Parser)).Result);
+        await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
+        { ItemGuid = guid, ItemPrice = 6000, CurrencyType = 1, Quantity = 1 });
+        var listed = await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser);
+        Assert.Equal(0, listed.Result);
+        string sku = listed.BoothInfos.Single().SkuId;
+        _clock.Advance(TimeSpan.FromSeconds(1801));
+        await buyer.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
+        { ItemId = 2030550, SkuId = sku, Price = 6000, TotalPrice = 6000, TotalQuantity = 1 });
+        Assert.Equal(0, (await Next(buyer, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result);
+    }
+
     /// <summary>Plain and appraised copies share the entry's SPU: a pool purchase at the same price must leave the older appraised
     /// listing alone, and the appraised one is then sold through 32612.</summary>
     [ClientDataFact]

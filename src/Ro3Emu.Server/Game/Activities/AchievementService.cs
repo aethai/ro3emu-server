@@ -40,13 +40,20 @@ public sealed partial class AchievementService : IShardTicker
         CAffection = 106016, CTavernQuest = 106007, CTavernStar = 106008, CFashionLevel = 303001, CAppearance = 303002,
         CAppearanceCount = 303003, CJobRank = 101019, CLoginDays = 101011;
 
-    /// <summary>An unresolved meaning (§5, §10.5).</summary>
-    private static readonly HashSet<long> BlockedConditions = [CAppraiseRare, CJobTalent];
+    /// <summary>An unresolved meaning (§5, §10.5); none left.</summary>
+    private static readonly HashSet<long> BlockedConditions = [];
+
+    /// <summary>TypeConfig group 167 (item quality): 2 Fine, 3 Rare, 4 Legend, 5 Myth. 302007 "Appraise Rare Items
+    /// equipment for the first time" counts an appraisal of quality Rare or better (inferred: or better).</summary>
+    private const long RareQuality = 3;
+
+    /// <summary>enum_SeasonTalentType.Profession_L: 326003 "Choose a Job Talent for the first time" is a chosen branch.</summary>
+    private const int ProfessionBranchType = 6;
 
     /// <summary>Event counters: no history, the slot is the count since the feature exists (spec §5 "E"). 106007
     /// TaskFinishRepeated [task, n] counts deliveries of the task (the Tavern's daily quest, <see cref="OnTaskCompletions"/>).</summary>
     private static readonly HashSet<long> CounterConditions =
-        [CCraftQualityOnce, CCraftCount, CAppraiseCount, CAppraiseStunt, CCardCount, CMvp, CLoginDays, CTavernQuest];
+        [CCraftQualityOnce, CCraftCount, CAppraiseCount, CAppraiseRare, CAppraiseStunt, CCardCount, CMvp, CLoginDays, CTavernQuest];
 
     /// <summary>Friend conditions read the social relation from the database: login and relation hooks only.</summary>
     private static readonly HashSet<long> FriendConditions = [CFriends, CAffection];
@@ -145,9 +152,11 @@ public sealed partial class AchievementService : IShardTicker
             int count = items.Count;
             bool stunt = items.Any(i => i.Attrs != null
                 && Enumerable.Range(StuntKey, StuntSlots).Any(k => i.Attrs.GetValueOrDefault(k) != 0));
+            bool rare = items.Any(i => Quality(i.Entry) >= RareQuality);
             PostEvent(s, t => t[0] switch
             {
                 CAppraiseCount => count,
+                CAppraiseRare => rare ? 1 : 0,
                 CAppraiseStunt => stunt ? 1 : 0,
                 _ => 0,
             });
@@ -359,6 +368,10 @@ public sealed partial class AchievementService : IShardTicker
             case CTalentLevel: // total level of the active talent plan, battle oath excluded
                 if (s.Season.SeasonTalent is not { } talent || !talent.Plan.TryGetValue(talent.CurPlanId, out var plan)) return null;
                 return plan.TalentNodes.Where(kv => kv.Key != TalentOathNode).Sum(kv => Math.Max(0, kv.Value.CurrentLevel));
+            case CJobTalent: // a profession branch chosen in any talent plan
+                if (s.Season.SeasonTalent is not { } chosen) return null;
+                return chosen.Plan.Values.Any(p => p.TalentNodes.Any(kv => kv.Value.CurrentLevel > 0
+                    && Data.Config.SeasonTalentConfig.Get(_data, kv.Key) is { Type: ProfessionBranchType })) ? r : 0;
             case CEmblemQuality: // [quality, n]: Soul Echoes of quality >= p1 in the active plan
                 if (!s.Profile.Emblems.Plans.TryGetValue(s.Profile.Emblems.CurrentPlan, out var emblems)) return 0;
                 return emblems.Slots.Values.Count(guid => s.Items.FirstOrDefault(i => i.Guid == guid) is { } item && Quality(item.Entry) >= t[1]);

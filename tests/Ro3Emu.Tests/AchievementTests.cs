@@ -29,7 +29,7 @@ public sealed class AchievementTests : IAsyncLifetime
         LoginDays2 = 104100200, Mvp1 = 101100100, Tower5 = 101100200, Tower20 = 101100201, TeamBoss = 101100300,
         GodBoss = 101100400, Guild = 102100100, GuildPosition = 102100200, Friend1 = 102100300, Affection2 = 102100400,
         Phoenix = 103100200, FashionLv2 = 103100100, FashionLv3 = 103100101, FashionLv4 = 103100102,
-        FashionLv5 = 103100103, DressedToImpress = 103100400;
+        FashionLv5 = 103100103, DressedToImpress = 103100400, AppraiseRare = 100100400, JobTalent = 100101300;
     private const int ZenyLike = 1; // AwardConfig 1001001 = 5000 x item 1
 
     public async Task InitializeAsync()
@@ -162,9 +162,8 @@ public sealed class AchievementTests : IAsyncLifetime
         var rows = service.AllRows;
         Assert.Equal(134, rows.Count);
         Assert.All(rows, r => Assert.All(r.Required, required => Assert.True(required > 0, $"{r.Id} has no R")));
-        var blocked = rows.Where(r => r.Blocked).ToList();
-        Assert.Equal(2, blocked.Count); // 316002 (Echo Resonance) is read from the worn Soul Echoes, 106007/106008 from the Tavern, 303001 (Fashion Rating) and 303004's appearance grids from the Wardrobe
-        Assert.All(blocked, r => Assert.Contains(r.Targets[0][0], new long[] { 302007, 326003 }));
+        // 302007 (a Rare appraisal) and 326003 (a chosen profession branch) were the last blocked rows.
+        Assert.DoesNotContain(rows, r => r.Blocked);
         Assert.Equal([1L, 1, 1], rows.Single(r => r.Id == TeamBoss).Required); // 210008 x3, R = p1
         Assert.Equal(40060010, rows.Single(r => r.Id == Phoenix).Required[0]); // 303002: R is the appearance id
 
@@ -549,6 +548,8 @@ public sealed class AchievementTests : IAsyncLifetime
         await alice.SendGameAsync(AppraisalService.Appraise, new EquipAppraiseReq { ItemGuids = { guids } });
         Assert.Equal(0, (await Next(alice, AppraisalService.Appraise, EquipAppraiseResp.Parser)).Result);
         await ReachedIncrement(alice, Appraise10);
+        await Until("Alice", s => s.Activities.Achievements!.Infos.GetValueOrDefault(AppraiseRare)?.Status == AchievementStatusType.Complete,
+            "2010250 (quality 5) appraised: Rare (quality 3) or better");
         Assert.Equal([10], (await Info("Alice", 100100601))!.Scores);
 
         var data = Service<GameData>();
@@ -689,15 +690,19 @@ public sealed class AchievementTests : IAsyncLifetime
     }
 
     [ClientDataFact]
-    public async Task BlockedRowsNeverProgress()
+    public async Task ChoosingAProfessionBranchCompletesTheFirstJobTalent()
     {
         await using var alice = await InWorld("Alice");
         await Full(alice);
-        // 303004's fashion variant (grids 8-13) and 326003 stay at status 0 whatever the role owns.
-        await OnLoop("Alice", s => s.Profile.Wardrobe!.AllLightUpAppearances[40060010] = new DBAppearanceInfo { AppearanceId = 40060010 });
-        await ReachedIncrement(alice, Phoenix, SweepWait);
-        var blocked = Service<AchievementService>().AllRows.Where(r => r.Blocked).Select(r => r.Id).ToList();
-        var state = await Read("Alice", s => s.Activities.Achievements!.Clone());
-        Assert.All(blocked, id => Assert.False(state.Infos.ContainsKey(id), $"{id} progressed"));
+        var data = Service<GameData>();
+        long branch = data.Table("SeasonTalentConfig").Values.Where(row => GameData.Int(row, "_iType") == 6)
+            .Select(row => GameData.Int(row, "_iId")).First();
+        Assert.False((await Read("Alice", s => s.Activities.Achievements!.Clone())).Infos.ContainsKey(JobTalent));
+        await OnLoop("Alice", s =>
+        {
+            var plan = s.Season.SeasonTalent!.Plan[s.Season.SeasonTalent.CurPlanId];
+            plan.TalentNodes[branch] = new DBSeasonTalentNode { CurrentLevel = 1 };
+        });
+        await ReachedIncrement(alice, JobTalent, SweepWait);
     }
 }

@@ -51,6 +51,51 @@ public sealed partial class SkillCombatTests
         Assert.True(await BobGetsAsync(1410, 14105, 1410501, buff, sameParty: false, lands: true));
     }
 
+    /// <summary>Alice holds a talent's buffs (their effects the way SeasonTalentService gives them) and casts the base
+    /// row; which of the watched buff groups (BuffConfig._iBuffID, at any level) reach Bob, her party member next to her.</summary>
+    private async Task<int[]> TalentCastReachesAsync(int job, int group, int skill, long[] talentBuffs, int[] watched)
+    {
+        await using var alice = await InWorld("Alice"); await using var bob = await InWorld("Bob");
+        await Gm("alice", "!lvl 99"); await Gm("alice", "!job " + job); await Teach("alice", group);
+        var (a, b) = (Session("alice"), Session("bob"));
+        var data = _app.Services.GetRequiredService<GameData>();
+        a.GmCastSkill = skill;
+        var combat = _app.Services.GetRequiredService<CombatService>();
+        using var partyRule = combat.OverrideRulesForTest(new DelegateCombatRule { SameParty = (_, _) => true });
+        await Loop.InvokeAsync(() =>
+        {
+            b.Position = a.Position.Clone();
+            a.TalentSkillModifiers = [.. talentBuffs.SelectMany(t => SkillParameterRules.BuffModifiers(data, (int)t)).Select(m => (0L, 0L, m))];
+            a.TalentProcBuffs = [.. talentBuffs.Select(t => (t, BuffConfig.Get(data, t)!.Value.DescData))];
+            return Task.CompletedTask;
+        });
+        await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = skill, TargetPos = a.Position.Clone(), Face = a.Face });
+        Assert.Equal(0, (await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
+        foreach (int shown in watched)
+            await bob.Inbox.WaitAsync(e => e.IsGame(BuffService.BuffUpdate)
+                && BuffUpdateNotify.Parser.ParseFrom(e.Body) is { } update && update.UnitId == b.Role!.Id
+                && update.Buffs.Any(x => x.ConfigId / 100 == shown), Wait);
+        return [.. watched.Where(w => b.Buffs.Any(x => x.ConfigId / 100 == w))];
+    }
+
+    // Maximize Power with its talents (Maximus7134): 1647101 turns the skill into its _BD1 row ("[Maximize Power] is
+    // Active for up to ${2} allies within ${1} meters"); Weapon Enhance 1647301 adds "increases nearby allies' PATK".
+    [ClientDataFact]
+    public async Task MaximizePowersTalentFormBuffsAPartyMember()
+    {
+        int job = (int)SkillConfig.Get(_app.Services.GetRequiredService<GameData>(), 1610710)!.Value.Job;
+        int[] reached = await TalentCastReachesAsync(job, 16107, 1610710, [1647101, 1647301], [16109, 16111]);
+        Assert.Equal([16109, 16111], reached);
+    }
+
+    [ClientDataFact] // Maximum Over Thrust with 1649101 ("is Active for up to ${2} allies") and its two buff talents
+    public async Task MaximumOverThrustsTalentFormBuffsAPartyMember()
+    {
+        int job = (int)SkillConfig.Get(_app.Services.GetRequiredService<GameData>(), 1620410)!.Value.Job;
+        int[] reached = await TalentCastReachesAsync(job, 16204, 1620410, [1649101, 1649201, 1649301], [16209, 16210, 16211]);
+        Assert.Equal([16209, 16210, 16211], reached);
+    }
+
     /// <summary>The SkillHit a buff cast by Alice sends while Bob stands next to her, in her party or not.</summary>
     private async Task<(SkillHitInfo Hit, long Alice, long Bob)> BuffHitAsync(int job, int group, int skill, bool sameParty)
     {

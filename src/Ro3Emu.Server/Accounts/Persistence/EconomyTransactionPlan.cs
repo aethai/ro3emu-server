@@ -593,9 +593,18 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
                 case null: writer.Write((byte)0); break;
                 case int number: writer.Write((byte)1); writer.Write(number); break;
                 case long number: writer.Write((byte)2); writer.Write(number); break;
+                // A bag's item ids, one per row (ItemDeltaWritePlan): 8 bytes each made a kill's receipt 4-8 KB with a
+                // few hundred items (Maximus7134). They are mostly consecutive: zigzag deltas as varints, about 1-2 bytes
+                // each. Tag 3 (fixed 8 bytes) is still read for the receipts written before.
                 case long[] numbers:
-                    writer.Write((byte)3); writer.Write(numbers.Length);
-                    foreach (long number in numbers) writer.Write(number);
+                    writer.Write((byte)9); writer.Write7BitEncodedInt(numbers.Length);
+                    long previous = 0;
+                    foreach (long number in numbers)
+                    {
+                        long delta = unchecked(number - previous);
+                        writer.Write7BitEncodedInt64(unchecked((delta << 1) ^ (delta >> 63)));
+                        previous = number;
+                    }
                     break;
                 case bool flag: writer.Write((byte)4); writer.Write(flag); break;
                 case AuctionItemWriteReceipt lot when lot.Id > 0 && lot.State.Length is > 0 and <= 512 * 1024:
@@ -630,6 +639,7 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
                 5 => ReadAuctionLot(reader),
                 7 => ReadBytes(reader),
                 8 => reader.ReadString(),
+                9 => ReadDeltaLongs(reader),
                 _ => throw new InvalidDataException("Unknown child receipt type.")
             };
         if (stream.Position != stream.Length) throw new InvalidDataException("Trailing child receipt bytes.");
@@ -698,6 +708,21 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
         int count = reader.ReadInt32();
         if (count < 0 || count > 100_000) throw new InvalidDataException("Invalid generated ID count.");
         return [.. Enumerable.Range(0, count).Select(_ => reader.ReadInt64())];
+    }
+
+    private static long[] ReadDeltaLongs(BinaryReader reader)
+    {
+        int count = reader.Read7BitEncodedInt();
+        if (count is < 0 or > 100_000) throw new InvalidDataException("Invalid generated ID count.");
+        var result = new long[count];
+        long previous = 0;
+        for (int i = 0; i < count; i++)
+        {
+            long zigzag = reader.Read7BitEncodedInt64();
+            previous = unchecked(previous + (long)((ulong)zigzag >> 1 ^ (ulong)-(zigzag & 1)));
+            result[i] = previous;
+        }
+        return result;
     }
 
     private static AuctionItemWriteReceipt ReadAuctionLot(BinaryReader reader)
