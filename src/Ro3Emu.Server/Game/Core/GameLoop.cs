@@ -477,6 +477,9 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         return true;
     }
 
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Game loop work was cancelled: its role is going out")]
+    private static partial void LogWorkCancelled(ILogger log, Exception e);
+
     [LoggerMessage(Level = LogLevel.Debug, Message = "Detached game loop work {Name} was cancelled")]
     private static partial void LogDetachedCancelled(ILogger log, Exception e, string name);
 
@@ -519,6 +522,8 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     private async Task RunGuarded(Func<Task> work, WorkPermit permit)
     {
         try { await work(); }
+        // A role going out refused the work before it changed anything (e.g. a monster's hit on a player logging out).
+        catch (Ownership.RoleNotAdmittingException e) { LogWorkCancelled(_log, e); }
         catch (Exception e) { _log.LogError(e, "Game loop work failed"); }
         finally { Release(permit); }
     }
