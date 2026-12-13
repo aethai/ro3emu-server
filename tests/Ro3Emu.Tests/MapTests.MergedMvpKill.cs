@@ -99,7 +99,13 @@ public sealed partial class MapTests
             Assert.Equal(0, (await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
             var result = await Next(alice, MvpService.ResultNtf, MVPResultNtf.Parser);
             Assert.Contains(result.Awards, x => x.Tp == MVP_AWARD_TYPE.Join);
-            await Task.Delay(500);
+            // The settlement commits every participant's award obligation before any result goes out.
+            using var db = new SqliteConnection($"Data Source={Path.Combine(_dataDir, "ro3emu.db")}");
+            db.Open();
+            using var owed = db.CreateCommand();
+            owed.CommandText = "SELECT count(*) FROM mvp_award_obligation WHERE player_id=$role";
+            owed.Parameters.AddWithValue("$role", b.Role!.Id);
+            Assert.Equal(0L, (long)owed.ExecuteScalar()!);
             Assert.DoesNotContain(bob.Inbox.Snapshot(), e => e.IsGame(MvpService.ResultNtf));
         }
     }

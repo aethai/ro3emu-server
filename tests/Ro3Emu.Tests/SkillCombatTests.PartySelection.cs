@@ -71,8 +71,10 @@ public sealed partial class SkillCombatTests
         });
         await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = skill, TargetPos = a.Position.Clone(), Face = a.Face });
         Assert.Equal(0, (await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
-        var deadline = DateTime.UtcNow + Wait;
-        while (!watched.All(w => b.Buffs.Any(x => x.ConfigId / 100 == w)) && DateTime.UtcNow < deadline) await Task.Delay(50);
+        foreach (int shown in watched)
+            await bob.Inbox.WaitAsync(e => e.IsGame(BuffService.BuffUpdate)
+                && BuffUpdateNotify.Parser.ParseFrom(e.Body) is { } update && update.UnitId == b.Role!.Id
+                && update.Buffs.Any(x => x.ConfigId / 100 == shown), Wait);
         return [.. watched.Where(w => b.Buffs.Any(x => x.ConfigId / 100 == w))];
     }
 
