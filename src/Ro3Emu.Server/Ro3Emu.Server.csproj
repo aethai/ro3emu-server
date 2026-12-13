@@ -1,9 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <!-- One latency-bound game loop: workstation concurrent GC measured p99 pause 10 ms and 1.6 GB working set in a
-         500-login storm, against 118 ms and 2.9 GB with the web SDK's default server GC. -->
-    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <!-- Server GC (13.12, map loops on threads, 4 heaps): 300 players with 500-item bags spent 0.7% of the time in GC
+         against 10% with workstation GC (gen2 0.3/min against 3.5, tick p99 15 against 30 ms), and a 500-login storm
+         paused 0.4 s in all against 11 s (scene p99 0.8 against 27 s). It costs about 0.7-0.9 GB more working set.
+         Workstation GC was the choice for one game loop on one thread. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
