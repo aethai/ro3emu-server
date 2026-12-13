@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Tracing;
+using System.Globalization;
 using Ro3Emu.Server.Game;
 
 namespace Ro3Emu.Server.Diagnostics;
@@ -214,8 +215,10 @@ public sealed class ServerMetrics : IDisposable
                 ticks = tick.Count, ticksPerSecond = tick.Count / Math.Max(elapsed, .001), busyMs,
                 // Summed over the loop's lanes (Loops:Threads): above 1 when they are busy at once; each lane's in lanes.
                 busyRatio = busyMs / Math.Max(elapsed * 1000, 1),
+                // Keyed by lane index (an object, not an array: load-test reports diff it member by member).
                 lanes = e.LaneBusyTicks.Take((int)Volatile.Read(ref e.Lanes)).Select(t => t * 1000.0 / Stopwatch.Frequency)
-                    .Select(ms => new { busyMs = ms, busyRatio = ms / Math.Max(elapsed * 1000, 1) }).ToArray(),
+                    .Select((ms, lane) => (lane, ms)).ToDictionary(x => x.lane.ToString(CultureInfo.InvariantCulture),
+                        x => new { busyMs = x.ms, busyRatio = x.ms / Math.Max(elapsed * 1000, 1) }),
                 overruns = Volatile.Read(ref e.Overruns),
                 skippedTicks = Volatile.Read(ref e.SkippedTicks), tickStartDelayMs = e.TickStartDelayMs.Snapshot(),
                 tickDurationMs = tick, cadenceMs = e.CadenceMs.Snapshot(), queueLength = e.QueueLength.Snapshot(),

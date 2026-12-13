@@ -48,6 +48,11 @@ public sealed class MetricsPair(JsonNode before, JsonNode after)
     public double Seconds => (After["elapsedSeconds"]?.GetValue<double>() ?? 0) -
                              (Before["elapsedSeconds"]?.GetValue<double>() ?? 0);
     public double Delta(string path) => Number(After, path) - Number(Before, path);
+    /// <summary>The busy time of the loop's busiest lane over the run (Loops:Threads: each lane is its own thread, so the
+    /// gate holds per lane); the loop's busy time on a server without lanes in its metrics.</summary>
+    public double BusiestLaneMs() => After["loop"]?["lanes"] is JsonObject lanes && lanes.Count > 0
+        ? lanes.Max(l => Delta($"loop.lanes.{l.Key}.busyMs")) : Delta("loop.busyMs");
+    public int Lanes => (After["loop"]?["lanes"] as JsonObject)?.Count ?? 1;
     public MetricHistogram? Histogram(string path) => MetricHistogram.Delta(At(Before, path), At(After, path));
     public static JsonNode? At(JsonNode? root, string path)
     {
@@ -303,6 +308,13 @@ public static class TargetEvaluation
         ("Ownership", "longest Realm hold", "≤5 ms")
     ];
 
+    /// <summary>The busiest lane's share, with the whole loop's (summed over lanes) when it has several.</summary>
+    private static string BusyDetail(MetricsPair m)
+    {
+        double busiest = m.BusiestLaneMs() / (m.Seconds * 1000);
+        return m.Lanes > 1 ? $"busiest lane {busiest:P1} of {m.Lanes}; all lanes {m.Delta("loop.busyMs") / (m.Seconds * 1000):P1}" : $"{busiest:P1}";
+    }
+
     public static List<TargetRow> Evaluate(RunReport report)
     {
         var rows = Rows.Select(x => new TargetRow(x.Area, x.Metric, x.Target, "NOT MEASURED", "No qualifying evidence")).ToArray();
@@ -327,7 +339,7 @@ public static class TargetEvaluation
         }
         double ticks = m.Delta("loop.ticks");
         if (ticks > 0) Set(1, m.Delta("loop.overruns") / ticks < .005, $"{m.Delta("loop.overruns")}/{ticks}");
-        if (m.Seconds > 0) Set(2, m.Delta("loop.busyMs") / (m.Seconds * 1000) <= .6, $"{m.Delta("loop.busyMs") / (m.Seconds * 1000):P1}");
+        if (m.Seconds > 0) Set(2, m.BusiestLaneMs() / (m.Seconds * 1000) <= .6, BusyDetail(m));
         var queue = m.Histogram("loop.queueLength");
         if (queue is { Count: > 0 })
         {

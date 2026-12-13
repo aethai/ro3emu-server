@@ -151,6 +151,32 @@ public sealed class LoadTestRunnerTests
         Assert.Equal(1, delta["inbound"]!["1"]!["handlingMs"]!["buckets"]![2]!.GetValue<long>());
     }
 
+    /// <summary>With Loops:Threads the busy gate holds per lane: four lanes at 40% each pass (160% summed), and the
+    /// lanes' busy times are diffed over the run like every other counter.</summary>
+    [Fact]
+    public void TheBusyGateTakesTheBusiestLaneAndLanesAreDiffed()
+    {
+        static JsonNode Loop(double busy, double lane)
+        {
+            var lanes = new JsonObject();
+            for (int i = 0; i < 4; i++) lanes[i.ToString(System.Globalization.CultureInfo.InvariantCulture)] = new JsonObject { ["busyMs"] = lane };
+            return new JsonObject
+            {
+                ["epoch"] = "one", ["elapsedSeconds"] = busy == 0 ? 1.0 : 11.0,
+                ["loop"] = new JsonObject { ["busyMs"] = busy, ["lanes"] = lanes },
+            };
+        }
+        var report = new RunReport { Scenario = "S10", RequestedBots = 11, TargetBots = 11, RequestedSeconds = 10, StartedUtc = DateTimeOffset.UtcNow };
+        report.ServerBefore = Loop(0, 0);
+        report.ServerAfter = Loop(16_000, 4_000);
+        var busy = TargetEvaluation.Evaluate(report).Single(x => x.Metric == "busy ratio");
+        Assert.NotEqual("FAIL", busy.Status);
+        Assert.Contains("busiest lane 40", busy.Detail, StringComparison.Ordinal);
+        Assert.Equal(4_000, new MetricsPair(report.ServerBefore!, report.ServerAfter!).StructuredDelta()["loop"]!["lanes"]!["2"]!["busyMs"]!.GetValue<decimal>());
+        report.ServerAfter = Loop(16_000, 7_000);
+        Assert.Equal("FAIL", TargetEvaluation.Evaluate(report).Single(x => x.Metric == "busy ratio").Status);
+    }
+
     [Fact]
     public void Fixed_latency_does_not_clip_long_timeouts()
     {
