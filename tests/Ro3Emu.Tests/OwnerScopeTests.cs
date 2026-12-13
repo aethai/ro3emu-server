@@ -47,6 +47,25 @@ public sealed class OwnerScopeTests : IAsyncLifetime
         Directory.Delete(_directory, recursive: true);
     }
 
+    /// <summary>A scope entered under a world request's batch captures its own sends for that batch (OwnerNotices
+    /// CaptureNested): nothing it sets off goes out from the world's loop. A scope without the realm too.</summary>
+    [Fact]
+    public async Task AScopeUnderAWorldRequestCapturesItsSendsForTheRequest()
+    {
+        bool captured = await _loop.InvokeAsync(async () =>
+        {
+            bool nested = false;
+            await _owners.RunRuntimeAsync("request", async () =>
+            {
+                using var batch = new OwnerNotices(_owners.Current!) { CaptureNested = true };
+                using var scope = await _owners.EnterAsync("nested", ReservationKey.Role(101));
+                nested = _owners.Current?.Notices is { CaptureNested: true } notices && !ReferenceEquals(notices, batch);
+            });
+            return nested;
+        });
+        Assert.True(captured);
+    }
+
     [Theory]
     [InlineData("timer")]
     [InlineData("GM")]

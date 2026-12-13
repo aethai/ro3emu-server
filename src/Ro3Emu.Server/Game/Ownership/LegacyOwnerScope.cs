@@ -109,13 +109,13 @@ public sealed class LegacyOwnerScope : IDisposable
     {
         _registry = registry; _permit = permit; Context = context; _owns = owns;
         _previous = permit.Ownership; permit.Ownership = context;
+        // Under a world request its sends join the request's batch (OwnerNotices.CaptureNested).
+        if (_previous?.Notices is { CaptureNested: true } request && context.Notices == null && context.Active)
+            (_captured, _request) = (new OwnerNotices(context) { CaptureNested = true }, request);
         if (!owns || context.RealmAdmittedAt == 0) return;
         // A park that fails (the loop stops) must not leak the admitted Realm: every later admission would wait for it.
         try { _realmParked = registry.Loop.HoldRealm(permit); }
         catch { Dispose(); throw; }
-        // Under a world request its sends join the request's batch (OwnerNotices.CaptureNested).
-        if (_previous?.Notices is { CaptureNested: true } request && context.Notices == null && context.Active)
-            (_captured, _request) = (new OwnerNotices(context) { CaptureNested = true }, request);
     }
     public void Dispose()
     {
