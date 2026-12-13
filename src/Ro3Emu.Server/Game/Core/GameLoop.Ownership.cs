@@ -40,11 +40,17 @@ public sealed partial class GameLoop
     /// <summary><see cref="PostRuntime"/> for one map's work (a room's tick): it runs on the map's loop whichever loop
     /// queues it. No map (0) is the world's.</summary>
     public void PostRuntime(long worldScene, Func<Task> work, [CallerMemberName] string origin = "runtime")
-        => PostCore(OnMap(worldScene, () => RunRuntimeIntentAsync(origin, work)), bind: false, origin);
+    {
+        var (run, lane) = OnMapLane(worldScene, () => RunRuntimeIntentAsync(origin, work));
+        PostCore(run, bind: false, origin, lane);
+    }
 
     /// <summary><see cref="ScheduleRuntime(TimeSpan, Func{Task}, string)"/> for one map's work (a cast's later hit).</summary>
     public void ScheduleRuntime(long worldScene, TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "runtime")
-        => ScheduleCore(delay, OnMap(worldScene, () => RunRuntimeIntentAsync(origin, work)), bind: false);
+    {
+        var (run, lane) = OnMapLane(worldScene, () => RunRuntimeIntentAsync(origin, work));
+        ScheduleCore(delay, run, bind: false, lane);
+    }
 
     public void TrackRuntimeDetached(string name, Func<Task> work)
         => TrackDetached(name, () => RunRuntimeIntentAsync(name, work));
@@ -98,7 +104,7 @@ public sealed partial class GameLoop
 
     /// <summary><see cref="PostRuntimeOn"/> after a delay: runs on the session's loop whatever its role is then.</summary>
     public void ScheduleRuntimeOn(GameSession session, TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "runtime")
-        => ScheduleCore(delay, OnSession(session, () => RunRuntimeIntentAsync(origin, work)), bind: false);
+        => ScheduleCore(delay, OnSession(session, () => RunRuntimeIntentAsync(origin, work)), bind: false, SessionLane(session));
 
     /// <summary>Queued work on the loop that would own <paramref name="session"/>, entering no scope (it admits its own
     /// keys): <see cref="Post"/> for a session's work. With the loop split off this is just <see cref="Post"/>.</summary>
@@ -261,6 +267,21 @@ public sealed partial class GameLoop
         return shards.RunAsync(target, work);
     }
 
+    /// <summary>
+    /// With Loops:Threads a session's timers wait on the lane that runs the session now, not the world's (which would fire
+    /// and hop each one): one that moved meanwhile is forwarded when it fires, and timers keep their order by due time.
+    /// A session's queued work still goes through the world's queue: it keeps the order it was queued in across a move.
+    /// </summary>
+    private Lane? SessionLane(GameSession session) => Threaded && Shards is { } shards ? LaneOf(shards.ShardOf(session)) : null;
+
+    /// <summary><see cref="OnMap"/> with the lane its loop runs on (Loops:Threads), from one placement read.</summary>
+    private (Func<Task> Work, Lane? Lane) OnMapLane(long worldScene, Func<Task> work)
+    {
+        if (Shards is not { } shards || worldScene == 0) return (work, null);
+        int shard = shards.ShardOf(worldScene);
+        return (() => shards.RunAsync(shard, work), Threaded ? LaneOf(shard) : null);
+    }
+
     /// <summary>Map work runs on the loop the map has when the work is queued: a timer that fires after its map closed
     /// (and was unplaced) must not place it again.</summary>
     private Func<Task> OnMap(long worldScene, Func<Task> work)
@@ -292,7 +313,7 @@ public sealed partial class GameLoop
     {
         var current = CurrentFor(session);
         ScheduleCore(delay, OnSession(session, () => RunRuntimeIntentAsync(origin, () => current() ? work() : Task.CompletedTask)),
-            bind: false);
+            bind: false, SessionLane(session));
     }
 
     private static Func<bool> CurrentFor(GameSession session)

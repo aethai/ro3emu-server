@@ -326,10 +326,6 @@ public sealed partial class NewActivityTests
             shards.Reset();
             return Task.CompletedTask;
         });
-        // The direct (non-GM) switch, from off the loop: the schedules are re-armed by a posted pass.
-        Assert.StartsWith("Playbook", Service<SeasonService>().SetPlayBook(101));
-        // The pass is posted to the player's loop (its own thread with Loops:Threads): work queued there after it runs after
-        // it, and reads what it armed before the deadline's tick can fire it.
         var loop = Service<GameLoop>();
         async Task<T> OnPlayersLoop<T>(Func<T> read)
         {
@@ -337,14 +333,21 @@ public sealed partial class NewActivityTests
             await loop.InvokeSharedAsync(() => loop.OnSessionAsync(Session(bot), _ => { value = read(); return Task.CompletedTask; }));
             return value;
         }
+        var armed = await OnPlayersLoop(() => Service<Deadlines>().ScheduledLease(Session(bot), "new-activity"));
+        // The direct (non-GM) switch, from off the loop: the schedules are re-armed by a posted pass.
+        Assert.StartsWith("Playbook", Service<SeasonService>().SetPlayBook(101));
+        // The pass goes through the world's queue to the player's loop (its own thread with Loops:Threads): work queued
+        // the same way after it runs after it.
         await OnPlayersLoop(() => true);
         await OnPlayersLoop(() => true);
         var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(shards.Snapshot(400))));
         Assert.DoesNotContain(snapshot.GetProperty("byOrigin").EnumerateObject().Select(o => $"{o.Name}={o.Value}"),
             o => o.Contains("InvalidateAllSchedules", StringComparison.Ordinal));
-        // The posted pass armed the deadline (due now).
-        var due = await OnPlayersLoop(() => Service<Deadlines>().ScheduledDue(Session(bot), "new-activity"));
-        Assert.True(due <= _clock.GetUtcNow(), $"due {due}");
+        // The posted pass armed the deadline again (due now: the deadline's own tick may have fired it since, which arms
+        // it once more, so the lease is what tells).
+        var lease = await OnPlayersLoop(() => Service<Deadlines>().ScheduledLease(Session(bot), "new-activity"));
+        Assert.NotNull(lease);
+        Assert.NotEqual(armed, lease);
     }
 
     /// <summary>
