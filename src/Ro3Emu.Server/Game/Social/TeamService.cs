@@ -19,8 +19,9 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
 {
     bool ICombatRule.IsSameParty(GameSession a, GameSession b) => a.Role is { } ar && b.Role is { } br
         && TeamOf(ar.Id).TeamId is var team and not 0 && TeamOf(br.Id).TeamId == team;
-    /// <summary>DungeonService supplies the authoritative role preference, allowances and Light of Bonds projection.</summary>
-    public Func<GameSession, IReadOnlyList<long>, TeamMultiDungeonInfo>? MultiDungeonInfo { get; set; }
+    /// <summary>DungeonService supplies the authoritative role preference, allowances and Light of Bonds projection. The
+    /// third argument is the member's own part from its card (<see cref="OwnDungeonInfo"/>); null reads it live.</summary>
+    public Func<GameSession, IReadOnlyList<long>, TeamMultiDungeonInfo?, TeamMultiDungeonInfo>? MultiDungeonInfo { get; set; }
     /// <summary>The member's own part of <see cref="MultiDungeonInfo"/> (its role preference and allowances, no bonds):
     /// taken with its card on its loop, so a card never pairs a new preference with an old class.</summary>
     public Func<GameSession, TeamMultiDungeonInfo>? OwnDungeonInfo { get; set; }
@@ -512,17 +513,8 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
             ChatState = team.ChatStates.GetValueOrDefault(role), IsForbiddenChat = team.Muted.Contains(role), IsFollow = team.Following.Contains(role),
         };
         detail.BattleInfo = card?.Battle.Clone() ?? new TeamMemberBattleInfo { Pos = new Vec3(), MaxHpValue = 1, MaxMpValue = 1 };
-        if (s != null && MultiDungeonInfo != null)
-        {
-            var dungeon = MultiDungeonInfo(s, team.Members);
-            if (card?.Dungeon is { } own) // the member's own fields as its card has them (its loop's state)
-            {
-                dungeon.JobPosition = own.JobPosition;
-                dungeon.DungeonInfo.Clear();
-                dungeon.DungeonInfo.Add(own.DungeonInfo.Select(d => d.Clone()));
-            }
-            detail.MultiDungeonBytes = dungeon.ToByteString();
-        }
+        // The member's own fields as its card has them (its loop's state); the party bonds are worked out here.
+        if (s != null && MultiDungeonInfo != null) detail.MultiDungeonBytes = MultiDungeonInfo(s, team.Members, card?.Dungeon).ToByteString();
         return detail;
     }
 

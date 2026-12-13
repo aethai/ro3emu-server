@@ -64,9 +64,9 @@ public sealed partial class RaidTrialsService
     }
 
     /// <summary>(verified) LC_DAL_Team:278-395 decodes member.multiDungeonBytes for bonds, rewards and jobPosition.</summary>
-    private TeamMultiDungeonInfo TeamDungeonInfo(GameSession subject, IReadOnlyList<long> members)
+    private TeamMultiDungeonInfo TeamDungeonInfo(GameSession subject, IReadOnlyList<long> members, TeamMultiDungeonInfo? own)
     {
-        var result = OwnDungeonInfo(subject);
+        var result = own?.Clone() ?? OwnDungeonInfo(subject);
         var roster = _sessions.All().Where(s => s.Role != null && members.Contains(s.Role.Id)).ToArray();
         var eligibility = new Dictionary<long, bool>();
         foreach (var boss in _data.Table("TenGameplayBossConfig").Values)
