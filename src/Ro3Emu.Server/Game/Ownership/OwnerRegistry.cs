@@ -7,6 +7,7 @@ namespace Ro3Emu.Server.Game.Ownership;
 public sealed partial class OwnerRegistry
 {
     private readonly GameLoop _loop;
+    internal GameLoop Loop => _loop;
     private readonly RoleStore _roles;
     private readonly ILogger<OwnerRegistry>? _log;
     private long _rolesInRecovery;
