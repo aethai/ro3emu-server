@@ -78,6 +78,27 @@ public sealed class SoloWorldBotBrainTests
         await server.UntilAsync(() => director.Online.All(b => !BotBrain.IsAsleep(b)), "bots awake");
     }
 
+    /// <summary>A bot logs in as a client does: its messages and the waits for its scene go to its session's loop
+    /// without stopping the other loops; only its entry into the roster every loop reads parks them, once per bot.</summary>
+    [Fact]
+    public async Task WithThreadsABotsLoginParksTheMapLoopsOnce()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o =>
+        {
+            o.Loops.MapLoops = 2;
+            o.Loops.Threads = true;
+            o.SoloWorld.Bots = 4;
+            o.SoloWorld.Towns = [SyntheticData.Town];
+            o.SoloWorld.Fields = []; // a town bot, not a farmer of 10111 (SoloWorldOptions.DefaultFields)
+        });
+        await server.Service<BotDirector>().Started.WaitAsync(TimeSpan.FromSeconds(30));
+        var stats = System.Text.Json.JsonSerializer.SerializeToElement(server.Loop.ParkStats);
+        long parks = stats.GetProperty("parks").GetInt64(), realm = stats.GetProperty("realmParks").GetInt64();
+        Assert.Equal(4, await server.OnLoopAsync(() => Task.FromResult(server.Service<BotDirector>().Online.Count)));
+        // One exclusive step per bot (its roster entry) besides Realm admissions; each 50 ms wait parked them before.
+        Assert.True(parks - realm <= 4 + 2, $"parks {parks}, of them Realm {realm}");
+    }
+
     [Fact]
     public async Task WithTheLoopSplitTheBotsLiveOnTheLoopOfTheirMap()
     {
