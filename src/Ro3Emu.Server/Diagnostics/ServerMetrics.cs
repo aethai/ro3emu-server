@@ -57,9 +57,10 @@ public sealed class ServerMetrics : IDisposable
     public RequestMeasurement BeginRequest(ConnectionMetrics? connection, uint id, long receivedAt)
         => new(this, connection, id, receivedAt);
 
-    public void RecordQueueItem(long queuedAt, long startedAt, long finishedAt)
+    public void RecordQueueItem(long queuedAt, long startedAt, long finishedAt, int lane = 0)
     {
         var e = Current;
+        e.Lane(lane, finishedAt - startedAt);
         e.QueueAgeMs.Record(Stopwatch.GetElapsedTime(queuedAt, startedAt).TotalMilliseconds);
         e.ItemDurationMs.Record(Stopwatch.GetElapsedTime(startedAt, finishedAt).TotalMilliseconds);
         Interlocked.Add(ref e.BusyTicks, finishedAt - startedAt);
@@ -87,13 +88,14 @@ public sealed class ServerMetrics : IDisposable
         var e = Current;
         if (!e.ItemWork.TryGetValue(name, out var histogram))
         {
-            // A counter, not ConcurrentDictionary.Count (which takes every lock), once the names run out. The loop thread
-            // is the only writer, so a name is never counted twice.
+            // A counter, not ConcurrentDictionary.Count (which takes every lock), once the names run out. The loop's lanes
+            // may add a name at once: only the one whose histogram went in counts it.
             if (Volatile.Read(ref e.ItemWorkNames) >= MaxItemWorkNames) histogram = e.ItemWorkOther;
             else
             {
-                histogram = e.ItemWork.GetOrAdd(name, static _ => new());
-                Interlocked.Increment(ref e.ItemWorkNames);
+                var added = new FixedHistogram();
+                histogram = e.ItemWork.GetOrAdd(name, added);
+                if (ReferenceEquals(histogram, added)) Interlocked.Increment(ref e.ItemWorkNames);
             }
         }
         histogram.Record(Math.Max(0, durationMs));
@@ -134,15 +136,19 @@ public sealed class ServerMetrics : IDisposable
     /// <summary>Deadlines the loop skipped to keep its 50 ms phase after an overrun (GameLoop does not catch up).</summary>
     public void RecordSkippedTicks(long count) => Interlocked.Add(ref Current.SkippedTicks, count);
 
-    public void RecordTick(double durationMs, double cadenceMs, double tickerMs, long timerAndTickerTicks, int items, int queueLength)
+    /// <param name="queueLength">The lane's queue (the histogram); <paramref name="queuedTotal"/>: every lane's.</param>
+    /// <param name="lane">The loop's lane (Loops:Threads gives each logical loop one; 0 without).</param>
+    public void RecordTick(double durationMs, double cadenceMs, double tickerMs, long timerAndTickerTicks, int items, int queueLength,
+        int queuedTotal, int lane = 0)
     {
         var e = Current;
+        e.Lane(lane, timerAndTickerTicks);
         e.TickDurationMs.Record(durationMs);
         e.CadenceMs.Record(cadenceMs);
         e.TickerDurationMs.Record(tickerMs);
         e.ItemsPerTick.Record(items);
         e.QueueLength.Record(queueLength);
-        Volatile.Write(ref e.QueueLengthCurrent, queueLength);
+        Volatile.Write(ref e.QueueLengthCurrent, queuedTotal);
         Interlocked.Add(ref e.BusyTicks, timerAndTickerTicks);
         if (durationMs > 50) Interlocked.Increment(ref e.Overruns);
     }
@@ -206,7 +212,11 @@ public sealed class ServerMetrics : IDisposable
                     drainFailed = Volatile.Read(ref _loopDrainFailed) != 0
                 },
                 ticks = tick.Count, ticksPerSecond = tick.Count / Math.Max(elapsed, .001), busyMs,
-                busyRatio = busyMs / Math.Max(elapsed * 1000, 1), overruns = Volatile.Read(ref e.Overruns),
+                // Summed over the loop's lanes (Loops:Threads): above 1 when they are busy at once; each lane's in lanes.
+                busyRatio = busyMs / Math.Max(elapsed * 1000, 1),
+                lanes = e.LaneBusyTicks.Take((int)Volatile.Read(ref e.Lanes)).Select(t => t * 1000.0 / Stopwatch.Frequency)
+                    .Select(ms => new { busyMs = ms, busyRatio = ms / Math.Max(elapsed * 1000, 1) }).ToArray(),
+                overruns = Volatile.Read(ref e.Overruns),
                 skippedTicks = Volatile.Read(ref e.SkippedTicks), tickStartDelayMs = e.TickStartDelayMs.Snapshot(),
                 tickDurationMs = tick, cadenceMs = e.CadenceMs.Snapshot(), queueLength = e.QueueLength.Snapshot(),
                 queueLengthCurrent = Volatile.Read(ref e.QueueLengthCurrent), queueAgeMs = e.QueueAgeMs.Snapshot(),
@@ -325,6 +335,15 @@ public sealed class ServerMetrics : IDisposable
         public int ItemWorkNames;
         public readonly ConcurrentDictionary<string, long> DbCallSites = new();
         public readonly ConcurrentDictionary<string, long> HookErrors = new();
+        /// <summary>Busy time per lane of the loop (Loops:Threads); <see cref="BusyTicks"/> sums them.</summary>
+        public readonly long[] LaneBusyTicks = new long[65];
+        public long Lanes = 1;
+        public void Lane(int lane, long ticks)
+        {
+            if ((uint)lane >= (uint)LaneBusyTicks.Length) return;
+            Interlocked.Add(ref LaneBusyTicks[lane], ticks);
+            if (lane >= Volatile.Read(ref Lanes)) FixedHistogram.UpdateMax(ref Lanes, lane + 1);
+        }
         public long BusyTicks, Overruns, FramesIn, FramesOut, SocketSends, BytesIn, BytesOut, PartialSends, WriterErrors, Commits, Exceptions, ErrorLogs, DatabaseProfileErrors;
         public int QueueLengthCurrent;
         public InboundMetrics Message(uint id) => Inbound.TryGetValue(id, out var found) ? found : Inbound.GetOrAdd(Inbound.Count < 4096 ? id : uint.MaxValue, static _ => new());

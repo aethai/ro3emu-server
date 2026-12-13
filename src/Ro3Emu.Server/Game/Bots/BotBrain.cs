@@ -25,10 +25,8 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
 
     private static readonly SessionSlot<BotMind> Mind = new(clearOnRoleReset: true);
     private int _pathsInFlight;
-    /// <summary>The latest tick's time and count, set once per tick for every loop: what a path or walk answer posted back
-    /// measures against, and when the fight pass runs.</summary>
-    private TimeSpan _now;
-    private long _turn;
+    /// <summary>The running loop's latest tick time: what a path or walk answer posted back measures against.</summary>
+    private TimeSpan TickNow => Here.Now;
     /// <summary>Each loop's own state for the bots it owns and the maps it runs (<see cref="Pass"/>).</summary>
     private readonly ShardLocal<Pass> _passes = new(loop, () => new());
 
@@ -62,20 +60,15 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
     {
         var pass = OfMap(worldScene);
         if (pass.AwakeThisTick.TryGetValue(worldScene, out bool awake)) return awake;
-        if (services.Aoi.HasPlayers(worldScene)) pass.AwakeUntil[worldScene] = _now + WakeHold;
-        awake = pass.AwakeUntil.TryGetValue(worldScene, out var until) && _now < until;
+        if (services.Aoi.HasPlayers(worldScene)) pass.AwakeUntil[worldScene] = TickNow + WakeHold;
+        awake = pass.AwakeUntil.TryGetValue(worldScene, out var until) && TickNow < until;
         pass.AwakeThisTick[worldScene] = awake;
         return awake;
     }
 
     public TimeSpan Interval => TimeSpan.Zero;
 
-    public void Tick(GameTime time)
-    {
-        _now = time.Now;
-        _turn++;
-        loop.TickShards(this, time);
-    }
+    public void Tick(GameTime time) => loop.TickShards(this, time);
 
     /// <summary>
     /// One loop's turn over the bots it owns. Each bot decides in its own phase of <see cref="Phases"/> ticks, kept on its
@@ -85,11 +78,14 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
     /// </summary>
     public void Tick(GameTime time, ShardView shard)
     {
+        // Each loop keeps its own tick time and count (Loops:Threads steps the loops at once).
         var pass = _passes[shard.Shard];
+        pass.Now = time.Now;
+        long turn = ++pass.Turn;
         pass.AwakeThisTick.Clear();
-        if (_turn % PrunePhases == 0) PruneAwake(pass);
+        if (turn % PrunePhases == 0) PruneAwake(pass);
         if (director.Stopping) return;
-        if (_turn % FightPhases == 0) FightPass(pass, shard.Shard, time.Now);
+        if (turn % FightPhases == 0) FightPass(pass, shard.Shard, time.Now);
         long slot = SessionPhases.SlotOf(time.Now), started = Stopwatch.GetTimestamp();
         var sessions = shard.Sessions;
         int count = sessions.Count, start = count == 0 ? 0 : pass.Resume % count;
@@ -107,10 +103,10 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
         }
     }
 
-    private void PruneAwake(Pass pass)
+    private static void PruneAwake(Pass pass)
     {
         foreach (var (scene, until) in pass.AwakeUntil)
-            if (until <= _now) pass.AwakeUntil.Remove(scene);
+            if (until <= pass.Now) pass.AwakeUntil.Remove(scene);
     }
 
     private void Decide(GameSession bot, BotMind mind, TimeSpan now)
@@ -205,11 +201,11 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
     {
         if (mind.Generation != generation || mind.State != BotMind.Phase.Planning) return;
         // FindPath gives the waypoints after the start: one for a straight line, more around obstacles.
-        if (path is not { Count: > 0 } || director.Stopping || bot.SceneEntry != scene) { Wait(mind, _now, 2, 6); return; }
+        if (path is not { Count: > 0 } || director.Stopping || bot.SceneEntry != scene) { Wait(mind, TickNow, 2, 6); return; }
         mind.Path = path;
         mind.Next = 0;
         mind.Cursor = (from.X, from.Y, from.Z);
-        mind.LastStep = _now;
+        mind.LastStep = TickNow;
         mind.State = BotMind.Phase.Walking;
     }
 
@@ -253,7 +249,7 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
             if (mind.Generation == generation && mind.State == BotMind.Phase.Walking && !Same(bot.Position, walk.Pos))
             {
                 mind.Generation++;
-                Wait(mind, _now, 2, 6);
+                Wait(mind, TickNow, 2, 6);
             }
         }, "bot walk");
         if (done) Arrived(bot, mind, now); // after its last step is queued: a turn to the NPC comes after it
@@ -291,6 +287,9 @@ internal sealed partial class BotBrain(BotDirector director, RoleSessionService 
     {
         /// <summary>Where the next tick's walk over the loop's sessions starts: after the last bot a budget cut reached.</summary>
         internal int Resume;
+        /// <summary>The loop's latest tick time and count of its turns (when the fight pass and the prune run).</summary>
+        internal TimeSpan Now;
+        internal long Turn;
         internal readonly HashSet<GameSession> Fighters = [];
         internal readonly List<GameSession> FightList = [];
         internal readonly List<WorldUnit> Near = [];

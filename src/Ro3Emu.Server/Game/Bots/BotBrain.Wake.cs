@@ -34,7 +34,7 @@ internal sealed partial class BotBrain
             }
             var placed = await services.Aoi.RestageUnobservedAsync(worldScene, [.. plans.Select(p => p.Move)]);
             if (director.Stopping) return;
-            pass.AwakeUntil[worldScene] = _now + WakeHold;
+            pass.AwakeUntil[worldScene] = TickNow + WakeHold;
             pass.AwakeThisTick.Remove(worldScene);
             var settled = Settle(worldScene, plans, placed);
             foreach (var bot in settled) await SettleAsync(bot);
@@ -58,7 +58,7 @@ internal sealed partial class BotBrain
                 if (bot.Role is { } role) accounts.MarkBotAwake(role.Id);
                 settled.Add(bot);
             }
-            else Rouse(bot, mind, _now);
+            else Rouse(bot, mind, TickNow);
         }
         return settled;
     }
@@ -116,7 +116,7 @@ internal sealed partial class BotBrain
         mind.Path = path;
         mind.Next = i;
         mind.Cursor = (x, y, z);
-        mind.LastStep = _now;
+        mind.LastStep = TickNow;
         mind.State = BotMind.Phase.Walking;
         return new Restage(bot, new MapPoint(x, y, z, face), face);
     }
@@ -132,16 +132,16 @@ internal sealed partial class BotBrain
         mind.Cursor = (x, y, z);
         mind.Sit = spot.Kind == BotTown.Kind.Hub && Random.Shared.NextDouble() < (persona == Habit.Sitter ? 0.5 : 0.08);
         // Part-way through its stay: the waits still to run, not all from their start (inferred).
-        if (persona == Habit.Afk) Wait(mind, _now, 60, 2400);
-        else if (mind.Sit) Wait(mind, _now, 20, 300);
-        else Wait(mind, _now, 0, spot.Kind == BotTown.Kind.Hub ? 120 : 30);
+        if (persona == Habit.Afk) Wait(mind, TickNow, 60, 2400);
+        else if (mind.Sit) Wait(mind, TickNow, 20, 300);
+        else Wait(mind, TickNow, 0, spot.Kind == BotTown.Kind.Hub ? 120 : 30);
         return new Restage(bot, new MapPoint(x, y, z, face), null);
     }
 
     /// <summary>Farmers: about half in a fight with their own monster, a third on the way to one, the rest resting (inferred).</summary>
     private Restage? StageFarmer(GameSession bot, BotMind mind, HashSet<MonsterUnit> claimed)
     {
-        mind.NextBreak = _now + TimeSpan.FromMinutes(10 + Random.Shared.NextDouble() * 15);
+        mind.NextBreak = TickNow + TimeSpan.FromMinutes(10 + Random.Shared.NextDouble() * 15);
         double roll = Random.Shared.NextDouble();
         if (roll >= 0.9) return StageResting(bot, mind);
         if (FreeMonster(bot, mind, claimed) is not { } monster) return null;
@@ -153,17 +153,17 @@ internal sealed partial class BotBrain
         float face = Heading(x, z, monster.X, monster.Z, bot.Face);
         mind.Generation++;
         mind.Target = monster;
-        mind.FightSince = _now;
+        mind.FightSince = TickNow;
         if (fighting)
         {
             mind.State = BotMind.Phase.Fighting;
-            mind.CastAt = _now + TimeSpan.FromMilliseconds(Random.Shared.Next(1500)); // swings out of step with each other
+            mind.CastAt = TickNow + TimeSpan.FromMilliseconds(Random.Shared.Next(1500)); // swings out of step with each other
             return new Restage(bot, new MapPoint(x, y, z, face), null);
         }
         mind.Path = [(monster.X, monster.Y, monster.Z)];
         mind.Next = 0;
         mind.Cursor = (x, y, z);
-        mind.LastStep = _now;
+        mind.LastStep = TickNow;
         mind.State = BotMind.Phase.Walking;
         return new Restage(bot, new MapPoint(x, y, z, face), face);
     }
@@ -192,7 +192,7 @@ internal sealed partial class BotBrain
         if (map?.Nav is not { } nav || !nav.IsWalkable(at.X, at.Y, at.Z)) return null;
         mind.Sit = true;
         mind.Cursor = (at.X, at.Y, at.Z);
-        Wait(mind, _now, 20, 90);
+        Wait(mind, TickNow, 20, 90);
         return new Restage(bot, at, null);
     }
 
@@ -242,6 +242,6 @@ internal sealed partial class BotBrain
         var mind = bot.GetOrCreateSlot(Mind);
         if (!Awake(bot.WorldScene)) return;
         mind.Anchor ??= bot.Position.Clone();
-        if (mind.State == BotMind.Phase.Asleep) Rouse(bot, mind, _now);
+        if (mind.State == BotMind.Phase.Asleep) Rouse(bot, mind, TickNow);
     }
 }

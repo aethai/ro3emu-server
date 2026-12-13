@@ -681,7 +681,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                     long finished = Stopwatch.GetTimestamp();
                     _metrics?.RecordTick((itemTicks + finished - tickStart) * 1000.0 / Stopwatch.Frequency,
                         time.Delta.TotalMilliseconds, Stopwatch.GetElapsedTime(tickerStart, finished).TotalMilliseconds,
-                        finished - tickStart, items, lane.Queue.Count);
+                        finished - tickStart, items, lane.Queue.Count, QueuedTotal(), lane.Index);
                     if (_metrics != null && lane.Queue.Count > BurstQueueLength) RecordBurst(lane);
                     items = 0; itemTicks = 0;
                     // Keep the 50 ms phase; skip missed deadlines rather than running a catch-up ticker storm.
@@ -711,7 +711,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                     Execute(lane, item);
                     long finished = Stopwatch.GetTimestamp();
                     itemTicks += finished - started; items++;
-                    _metrics?.RecordQueueItem(item.EnqueuedAt, started, finished);
+                    _metrics?.RecordQueueItem(item.EnqueuedAt, started, finished, lane.Index);
                     if (_metrics != null)
                     {
                         string work = WorkName(item);

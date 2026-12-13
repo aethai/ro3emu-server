@@ -739,22 +739,14 @@ public sealed partial class BuffService : IShardTicker
 
     public TimeSpan Interval => TimeSpan.Zero;
 
-    /// <summary>One clock reading for every loop's step of a tick (null outside it).</summary>
-    private long? _tickNow;
-
-    public void Tick(GameTime time)
-    {
-        _tickNow = _loop.NowMs;
-        try { _loop.TickShards(this, time); }
-        finally { _tickNow = null; }
-    }
+    public void Tick(GameTime time) => _loop.TickShards(this, time);
 
     /// <summary>Each loop steps what it owns every tick: the auras its players carry, then each of its sessions (the buffs
-    /// that tick, then the expiries, so with the tick's one clock reading a periodic tick due at the expiry moment still
+    /// that tick, then the expiries, so with the step's one clock reading a periodic tick due at the expiry moment still
     /// lands before the removal; energy; decay histories), then the units of its maps (<see cref="TickUnits"/>).</summary>
     public void Tick(GameTime time, ShardView shard)
     {
-        long now = _tickNow ?? _loop.NowMs;
+        long now = _loop.NowMs; // one clock reading for the loop's whole step
         TickHalos(shard.Shard, now);
         foreach (var s in shard.Sessions)
         {
