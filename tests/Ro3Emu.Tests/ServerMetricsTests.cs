@@ -45,7 +45,7 @@ public sealed class ServerMetricsTests
         metrics.RecordTick(10, 50, 1, second, 0, queueLength: 2, queuedTotal: 3, lane: 2);
         metrics.RecordQueueItem(0, 0, second / 4, lane: 2);
         var loop = Snapshot(metrics).GetProperty("loop");
-        var lanes = loop.GetProperty("lanes").EnumerateArray().Select(l => l.GetProperty("busyMs").GetDouble()).ToArray();
+        var lanes = loop.GetProperty("lanes").EnumerateObject().Select(l => l.Value.GetProperty("busyMs").GetDouble()).ToArray();
         Assert.Equal(LaneBusyMs, lanes.Select(ms => Math.Round(ms)).ToArray());
         Assert.Equal(1750, Math.Round(loop.GetProperty("busyMs").GetDouble()));
         Assert.Equal(3, loop.GetProperty("queueLengthCurrent").GetInt32());
