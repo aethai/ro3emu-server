@@ -749,7 +749,10 @@ public sealed partial class MvpService : IShardTicker
         // Testing UnlimitedRewards (TEST AID, not original): no count is checked or spent, so nobody is capped.
         bool unlimited = _testing.UnlimitedRewards;
         var teams = Teams(st);
-        var teamsRanked = RankTeams(teams, ScorePoints,
+        // The ranked places, the rare roll and Lord's Mane go to the parties present: a party that left would take a
+        // ranked slot (or the rare item) that nobody then receives. Their statistics stay in the report.
+        var present = online.Keys.ToHashSet();
+        var teamsRanked = RankTeams(Teams(st, present), ScorePoints,
             id => !unlimited && counters.TryGetValue(id, out var c) && (c.TeamNum >= TeamCap || c.JoinNum >= JoinCap), capped => DecayPercent(_data, capped));
         var (rarePlayer, rareTeam) = RollMvpAwards(st, killer, online, counters, teamsRanked, awards, unlimited);
         var nextDeaths = st.DeadMs.Append(deadMs).TakeLast(20).ToArray();
@@ -894,8 +897,8 @@ public sealed partial class MvpService : IShardTicker
     /// <summary>A party's totals in one fight: a solo player is a party of one (key -role id).</summary>
     internal sealed record TeamTotals(long Key, long Leader, List<long> Members, long Attack, long BeAttack, long Cure, long Dead);
 
-    private static List<TeamTotals> Teams(State st) =>
-        [.. st.Stats.GroupBy(kv => kv.Value.TeamId != 0 ? kv.Value.TeamId : -kv.Key).Select(g => new TeamTotals(g.Key,
+    private static List<TeamTotals> Teams(State st, HashSet<long>? only = null) =>
+        [.. st.Stats.Where(kv => only == null || only.Contains(kv.Key)).GroupBy(kv => kv.Value.TeamId != 0 ? kv.Value.TeamId : -kv.Key).Select(g => new TeamTotals(g.Key,
             g.First().Value.Leader, [.. g.Select(kv => kv.Key)], g.Sum(kv => kv.Value.Attack), g.Sum(kv => kv.Value.BeAttack),
             g.Sum(kv => kv.Value.Cure), g.Sum(kv => kv.Value.Dead)))];
 

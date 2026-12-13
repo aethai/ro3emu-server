@@ -295,8 +295,6 @@ public sealed partial class TradeTests : IAsyncLifetime
         Assert.Equal(1, goods.ItemInfos[3].LongVal);
     }
 
-    /// <summary>Plain and appraised copies share the entry's SPU: a pool purchase at the same price must leave the older appraised
-    /// listing alone, and the appraised one is then sold through 32612.</summary>
     [ClientDataFact]
     public async Task EquipmentAppraisedInTheGameIsBoughtByItsSku()
     {
@@ -320,6 +318,8 @@ public sealed partial class TradeTests : IAsyncLifetime
         Assert.Equal(0, (await Next(buyer, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result);
     }
 
+    /// <summary>Plain and appraised copies share the entry's SPU: a pool purchase at the same price must leave the older appraised
+    /// listing alone, and the appraised one is then sold through 32612.</summary>
     [ClientDataFact]
     public async Task APoolPurchaseNeverTakesTheAppraisedCopy()
     {
