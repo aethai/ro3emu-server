@@ -14,6 +14,8 @@ namespace Ro3Emu.Server.Game;
 /// role had, and keeps it in <see cref="DailyState.Compensation"/> under the ended day's epoch; the letter then carries
 /// it, once per day (delivery key daily-compensation/{role}/{epoch}), from the login or the running reset that follows.
 /// A letter that cannot be delivered stays owed and is retried at the next login or reset.
+/// With <see cref="WeeklyActivity"/> the ending period is the week (epoch: its Monday 05:00) and a box needs its weekly
+/// score; the letter's text still says yesterday (the client has no weekly letter).
 /// </summary>
 public sealed partial class DailyActivityService
 {
@@ -31,7 +33,7 @@ public sealed partial class DailyActivityService
         if (liveness <= 0 || CompensationMail == 0 || state.Compensation.ContainsKey(endedEpoch)) return;
         List<(int Entry, int Count, int Bind)> goods = [];
         foreach (var stage in GenericStageRewardsConfig.All(_data))
-            if (stage.Type == TodoStage && stage.Item == Liveness && stage.Score <= liveness
+            if (stage.Type == TodoStage && stage.Item == Liveness && TodoScore(stage.Score) <= liveness
                 && !state.Claims.Contains((int)stage.Id) && StageGrant(session, (int)stage.Id) is { } grant)
                 goods.AddRange(grant);
         if (goods.Count == 0) return;

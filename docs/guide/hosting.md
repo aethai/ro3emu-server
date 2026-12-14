@@ -53,6 +53,11 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
 - **Overhead guild names and emblems on all maps** (off by default, as in the client): `Ro3Emu__GuildOverheadAllMaps=true`
   lifts the client's 3-map limit so overhead guild names and emblems appear on every map instead of only the three
   configured maps.
+- **Weekly Activity** (not the original game, off by default): `Ro3Emu__WeeklyActivity=true` lets the To-Do panel's
+  Activity build up over the week and reset on Monday 05:00; its five boxes need seven times their table score (140 to
+  700) and are claimed once a week, and the Bonus Time bank holds two weeks of the daily 60 minutes (840). Only for a
+  client modified to show the week: the original client shows the boxes at 20 to 100 and would offer boxes the server
+  then refuses.
 - **Faster recovery while meditating** (not the original game, off by default): `Ro3Emu__MeditationRecoveryPercent=300`
   makes a player meditating out of combat (the Meditate emote) recover 300% of its normal HP and SP per 5 s tick. The
   client gives meditation no recovery of its own; accepted values are 100 (the original) to 1000.
