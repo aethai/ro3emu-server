@@ -283,7 +283,7 @@ What is saved later instead:
   `FieldGainsService.HoldAsync` for writers outside it (for example the market, the daily reset, timed-battle
   settlements, guild, activity and Bonus Time writes), the role's cleanup on logout, handover and shutdown.
   `AccountStore.RequireFieldGainsWritten` refuses a write of the role's inventory, progress or a journal part that
-  bypassed the barrier. A crash can lose that window of field gains (up to `IntervalMs + OverdueMs`, 30 s, while the
+  bypassed the barrier. A crash can lose that window of field gains (up to `IntervalMs + OverdueMs`, 80 s, while the
   writer is behind: no kill joins a journal older than that), never part of a checkpoint (`FieldCheckpointCrashTests`).
   Bots (SoloWorld) are not deferred.
 
