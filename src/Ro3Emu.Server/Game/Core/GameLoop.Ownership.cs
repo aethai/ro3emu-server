@@ -9,11 +9,22 @@ public sealed partial class GameLoop
     /// Unconverted multi-owner timer families take the explicit conservative realm scope. Only the world's loop may
     /// hold Realm after the split (E-design §3), so legacy work runs there whichever loop queues it (stage E1.5, Q167).
     /// </summary>
-    public void PostLegacy(Func<Task> work, [CallerMemberName] string origin = "legacy")
-        => PostCore(() => RunLegacyAsync(origin, work), bind: false, origin);
+    public void PostLegacy(Func<Task> work, [CallerMemberName] string origin = "legacy", [CallerFilePath] string file = "")
+    {
+        origin = LegacyOrigin(file, origin);
+        PostCore(() => RunLegacyAsync(origin, work), bind: false, origin);
+    }
 
-    public void ScheduleLegacy(TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "legacy")
-        => ScheduleCore(delay, () => RunLegacyAsync(origin, work), bind: false);
+    public void ScheduleLegacy(TimeSpan delay, Func<Task> work, [CallerMemberName] string origin = "legacy", [CallerFilePath] string file = "")
+    {
+        origin = LegacyOrigin(file, origin);
+        ScheduleCore(delay, () => RunLegacyAsync(origin, work), bind: false);
+    }
+
+    /// <summary>The caller's file with its member or name ("DungeonMatchService.Tick"): many services have a Tick, and the
+    /// realm hold metrics ("timer/...") must tell them apart.</summary>
+    internal static string LegacyOrigin(string file, string origin) =>
+        file.Length == 0 ? origin : Path.GetFileNameWithoutExtension(file.Replace('\\', '/').Split('/')[^1]) + "." + origin;
 
     public void TrackLegacyDetached(string name, Func<Task> work)
         => TrackDetached(name, Shards is { } shards
