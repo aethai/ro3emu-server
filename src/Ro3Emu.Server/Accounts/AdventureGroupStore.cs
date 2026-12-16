@@ -103,6 +103,10 @@ public sealed class AdventureGroupStore(AccountStore accounts)
     private Dictionary<long, (byte[] Json, OwnerRevisionValue? Revision)> _byId = [];
     private Dictionary<long, long> _groupOfRole = [];
     private Dictionary<long, long[]> _appliedBy = [];
+    private Dictionary<long, long> _supportPosted = [];
+
+    /// <summary>A support group (<see cref="State.Status"/> 1, recruiting helpers).</summary>
+    private const int SupportStatus = 1;
 
     private void Refresh()
     {
@@ -111,16 +115,18 @@ public sealed class AdventureGroupStore(AccountStore accounts)
         var rows = _accounts.ReadSync<List<State>>(new AdventureGroupReadPlan(AdventureGroupReadKind.List));
         var ids = new Dictionary<long, (byte[], OwnerRevisionValue?)>();
         var roles = new Dictionary<long, long>();
+        var support = new Dictionary<long, long>();
         foreach (var row in rows)
         {
             ids[row.Id] = (JsonSerializer.SerializeToUtf8Bytes(row), row.CapturedRevision);
+            if (row.Status == SupportStatus) support[row.Id] = row.CreateTime;
             foreach (long role in row.Members.Keys) roles[role] = row.Id;
         }
         var applied = rows.SelectMany(row => row.Applications.Keys.Select(role => (Role: role, Group: row.Id)))
             .GroupBy(x => x.Role).ToDictionary(x => x.Key, x => x.Select(y => y.Group).ToArray());
         lock (_cacheLock)
         {
-            _byId = ids; _groupOfRole = roles; _appliedBy = applied;
+            _byId = ids; _groupOfRole = roles; _appliedBy = applied; _supportPosted = support;
             // A read during which a commit landed is returned below but not kept.
             _cachedGeneration = _accounts.Caches.Current(WrittenCache.AdventureGroup) == generation ? generation : -1;
         }
@@ -157,6 +163,14 @@ public sealed class AdventureGroupStore(AccountStore accounts)
     {
         Refresh();
         lock (_cacheLock) return _appliedBy.GetValueOrDefault(roleId) ?? [];
+    }
+
+    /// <summary>The support groups and their recruit post times (Unix seconds), without copying the aggregates: the
+    /// minute's expiry scan reads only these, where a copy of every group cost up to 23 ms with 2000 players.</summary>
+    public IReadOnlyList<(long Id, long Posted)> SupportGroups()
+    {
+        Refresh();
+        lock (_cacheLock) return [.. _supportPosted.OrderBy(p => p.Key).Select(p => (p.Key, p.Value))];
     }
 
     public IReadOnlyList<State> List()
