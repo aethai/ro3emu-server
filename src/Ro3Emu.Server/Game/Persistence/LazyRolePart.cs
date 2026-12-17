@@ -177,8 +177,7 @@ public abstract class LazyRolePart(GameLoop loop, Accounts.RoleStore roles, ILog
                         && vector.Parts.TryGetValue(RevisionPart, out long current))
                     {
                         lock (owner.Sync) // a commit of another part may replace the cache on another lane (RecordCommittedRole)
-                            owner.Revisions = new Dictionary<string, long>(owner.Revisions, StringComparer.Ordinal)
-                            { [RevisionPart] = Math.Max(current, owner.Revisions.GetValueOrDefault(RevisionPart)) };
+                            owner.Revisions = owner.RaisedRevisions([(RevisionPart, current)]);
                     }
                     part.Urgent = true;
                 }

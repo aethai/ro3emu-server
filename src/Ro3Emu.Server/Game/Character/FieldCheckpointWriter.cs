@@ -210,7 +210,7 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
 
     private void Open(FieldGainsJournal journal, IReadOnlyList<InvItem> beforeItems, RoleProgress before)
     {
-        journal.Open(beforeItems, CharacterService.CloneProgress(before), gains.NowMs, gains.Options.IntervalMs);
+        journal.Open(beforeItems, IsPlainRow, CharacterService.CloneProgress(before), gains.NowMs, gains.Options.IntervalMs);
         journal.Writer = WriteAsync;
         journal.PartsChanged = j => roles.FieldGainsDirty(j.RoleId, j.Parts.Keys);
         gains.Opened(journal.Session);
@@ -292,17 +292,20 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
     private (List<(InvItem Before, InvItem After)> Grown, List<InvItem> Created) CheckpointRows(FieldGainsJournal journal,
         IReadOnlyList<InvItem> items)
     {
-        var before = journal.BaseItems.ToDictionary(item => item.Guid);
+        var before = journal.BaseItems;
         var grown = new List<(InvItem Before, InvItem After)>();
         var created = new List<InvItem>();
         int kept = 0;
         foreach (var item in items)
         {
-            if (before.TryGetValue(item.Guid, out var old))
+            if (before.TryGetValue(item.Guid, out var row))
             {
                 kept++;
-                if (!GrownOnly(old, item)) throw new InvalidOperationException($"Item {item.Guid} changed outside its field kills.");
-                if (item.Stack > old.Stack) grown.Add((old, item.Clone()));
+                // A row that was not plain cannot grow under deferral (PlainRows refuses the kill): it stays as it was.
+                if (row.Plain is { } old ? !GrownOnly(old, item)
+                    : item.Stack != row.Stack || InvItem.PersistedFingerprint(item) != row.Fingerprint)
+                    throw new InvalidOperationException($"Item {item.Guid} changed outside its field kills.");
+                if (row.Plain is { } plain && item.Stack > plain.Stack) grown.Add((plain, item.Clone()));
             }
             else if (item.Guid > 0 && IsPlainRow(item)) created.Add(item.Clone());
             else throw new InvalidOperationException($"Item {item.Guid} appeared outside its field kills.");
