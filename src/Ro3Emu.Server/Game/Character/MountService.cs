@@ -411,7 +411,7 @@ public sealed partial class MountService : IShardTicker
             // Scene-loading itself does not cancel a saved mount; the destination's actual restrictions do.
             else if (choice.IsRiding && !s.SceneLoading && RidingError(s, choice.MountId, slot) != 0)
             {
-                if (slot == BattleSlot && s.Dead && target != null && s.Role is { } role) _fellOff.AddOrUpdate(s, role);
+                if (_options.RemountBattleMountOnRevive && slot == BattleSlot && s.Dead && s.Role is { } role) _fellOff.AddOrUpdate(s, role);
                 choice.IsRiding = false; changed = true;
             }
         }
