@@ -101,7 +101,7 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
             {
                 using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
                 if (doc.RootElement.TryGetProperty("m_kRegins", out var regions))
-                    foreach (int id in new[] { 27, 28 })
+                    foreach (int id in new[] { CountTrue, CountFalse, 27, 28 })
                         if (regions.TryGetProperty(id.ToString(), out var region))
                         {
                             var center = region.GetProperty("center");
@@ -111,6 +111,9 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
                                 region.TryGetProperty("shapeType", out var shape) ? shape.GetInt32() : 2,
                                 region.GetProperty("direction").GetSingle()));
                         }
+                if (doc.RootElement.TryGetProperty("m_kBornPoints", out var born) && born.ValueKind == JsonValueKind.Array
+                    && born.GetArrayLength() > 0)
+                    _floorY = born[0].GetProperty("position").GetProperty("y").GetSingle();
             }
         }
         daily.EventProjections.Subscribe(Project);
@@ -206,14 +209,13 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
             next ??= new Round
             {
                 Cycle = cycle.Start, AnswerStart = answer.Start, End = answer.End,
-                Deadline = answer.Start, Questions = [.. _data.Table("RainbowKoiQuestionConfig").Values
-                    .Select(r => (long)GameData.Int(r, "_iID")).Where(id => id > 0).Order().Take(15)]
+                Deadline = answer.Start, Questions = DrawQuestions()
             };
         }
         // (inferred) Select eligible online roles during the candidate minute, stable by role id, capped by the map.
         if (active.State == "Candidate" && !next!.Complete)
         {
-            int maximum = _data.Row("DungeonConfig", Dungeon) is { } config ? checked((int)Math.Max(1, GameData.Int(config, "_iRoleCntLimit"))) : 20;
+            int maximum = checked((int)RoomCap());
             // Bots (Ro3Emu:SoloWorld) do not take part in the festival yet: a sleeping one must not be written.
             foreach (var s in _sessions.Players().Where(s => s.Role != null && s.Activities.ActivitiesReady && s.Activities.DailyReady && _functions.IsOpen(s, Function)).OrderBy(s => s.Role!.Id))
             {
@@ -222,7 +224,7 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
             }
         }
         if (changed) await SaveAsync(next!);
-        if (newCycle) _room = null;
+        if (newCycle) { _room = null; _circles = null; }
     }
 
     public async Task LoginAsync(GameSession session)
@@ -325,13 +327,14 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
             : session.Dead || !_schedule.IsOpen(ActivityId) || Segment?.State is not ("Candidate" or "Ready")
                 || _current == null || _current.Complete ? ErrorCodes.ActivityPeriod
             : !_current.Candidates.TryGetValue(session.Role.Id, out var c) || c.GiveUp ? ErrorCodes.NoPermission
-            : _zones.Count != 2 || req.InitData?.RainbowKoiInitData != null ? ErrorCodes.Parameter : 0;
+            : !_zones.ContainsKey(27) || !_zones.ContainsKey(28) || req.InitData?.RainbowKoiInitData != null ? ErrorCodes.Parameter : 0;
         if (error == 0)
         {
-            if (_room == null || _room.Closed) _room = _instances.Create(Dungeon, [session]);
+            if (_room == null || _room.Closed) { _room = _instances.Create(Dungeon, [session]); _circles = null; }
             else if (!_instances.AddParticipant(_room, session)) error = ErrorCodes.DungeonBusy;
         }
         await session.SendGameAsync(DungeonService.Enter, new EnterDungeonRsp { Result = error });
+        if (error == 0 && _circles == null) await ShowCirclesAsync(_room!);
         if (error == 0 && await _instances.EnterAsync(_room!, session, 3))
         {
             var next = Clone(_current!);
@@ -375,13 +378,16 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
         result.InitData.RainbowKoiInitData.QuestionIds.Add(r.Questions.Select(id => checked((int)id)));
         result.Vars.Add(Var(1102, r.Deadline * 1000));
         result.Vars.Add(Var(1103, r.Phase));
-        result.Vars.Add(Var(1104, r.Question + 1));
+        // The question text follows 1104 (StageTopWidgetCtrl._onQuestionNumChanged; 1107 also refreshes it) and is blank below 1
+        // (_refreshQuestionTxt): before the answering starts it is 0, so the first question's number arrives as a change.
+        result.Vars.Add(Var(1104, r.Phase == 0 ? 0 : r.Question + 1));
         result.Vars.Add(Var(1105, [.. r.Candidates.Where(c => c.Value.Entered && !c.Value.Eliminated && !c.Value.GiveUp).Select(c => c.Key)]));
         result.Vars.Add(Var(1106, [.. r.Candidates.Where(c => c.Value.Eliminated || c.Value.GiveUp).Select(c => c.Key)]));
         result.Vars.Add(Var(1107, r.Questions));
         result.Vars.Add(Var(1108, [.. r.Answers]));
         result.Vars.Add(Var(1110, r.Candidates.Count(c => c.Value.Entered && !c.Value.Eliminated && !c.Value.GiveUp)));
         result.Vars.Add(Var(1111, r.Complete ? 2 : r.Phase == 2 ? 1 : 0));
+        AddCircleCounts(result, r);
         return result;
     }
 
@@ -409,8 +415,7 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
                 else if (Now >= r.Deadline)
                 {
                     if (r.Phase == 1) await EvaluateAsync(r);
-                    else { r.Question++; r.Phase = 1; r.Deadline = Now + 30; }
-                    if (!r.Complete) await SaveAsync(r);
+                    else { r.Question++; r.Phase = 1; r.Deadline = Now + 30; await SaveAsync(r); }
                 }
                 else if (changed) await SaveAsync(r);
             }
@@ -480,7 +485,13 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
         int survivors = r.Candidates.Count(c => c.Value.Entered && !c.Value.Eliminated && !c.Value.GiveUp);
         foreach (var c in wrong) c.Rank = Math.Max(2, survivors + 1);
         r.Answers.Add(answer); r.Phase = 2; r.Deadline = Now + 5;
-        if (survivors <= 1 || r.Question + 1 >= r.Questions.Length) await CompleteAsync(r);
+        // (inferred) The quiz runs to its last question; it ends early when no one is left, or when one candidate is
+        // left of several who entered (the winner is decided). A candidate who entered alone plays every question.
+        bool alone = r.Candidates.Count(c => c.Value.Entered) <= 1;
+        if (survivors == 0 || survivors == 1 && !alone || r.Question + 1 >= r.Questions.Length) await CompleteAsync(r);
+        else await SaveAsync(r);
+        // Told once the verdict is saved.
+        await AnswerFeedbackAsync(r, online, wrong);
     }
 
     private async Task CompleteAsync(Round r)
@@ -532,6 +543,7 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
         }
         await transaction.CommitAsync(_accounts, "festival/complete", _ => _current = r);
         _deliverOnline = true;
+        await AnnounceWinnerAsync(r);
     }
 
     /// <summary>

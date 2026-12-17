@@ -423,8 +423,18 @@ public sealed partial class NewActivityTests
             await bot.SendGameAsync(DungeonService.Enter, new EnterDungeonReq { SceneEntry = FestivalService.Dungeon });
             Assert.Equal(0, (await Next(bot, DungeonService.Enter, EnterDungeonRsp.Parser)).Result);
             await LoadPrivate(bot, FestivalService.Dungeon);
-            int answer = (int)GameData.Int(Service<GameData>().Table("RainbowKoiQuestionConfig").Values
-                .OrderBy(r => GameData.Int(r, "_iID")).First(), "_iQuestionAnswer");
+            FestivalService.Round SavedRound()
+            {
+                using var db = Service<AccountStore>().Open();
+                using var cmd = db.CreateCommand();
+                cmd.CommandText = "SELECT state FROM festival_round ORDER BY cycle DESC LIMIT 1";
+                return System.Text.Json.JsonSerializer.Deserialize<FestivalService.Round>((byte[])cmd.ExecuteScalar()!)!;
+            }
+            // The questions are drawn at random per occurrence (LuckyMaxQuestionNum of them).
+            var round = SavedRound();
+            Assert.Equal(15, round.Questions.Length);
+            Assert.Equal(15, round.Questions.Distinct().Count());
+            int answer = (int)GameData.Int(Service<GameData>().Row("RainbowKoiQuestionConfig", round.Questions[0])!.Value, "_iQuestionAnswer");
             using var editor = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(ClientData.RepoRoot, "data", "sceneeditor", "sc_prontera_001_dg01_sceneeditor.json")));
             var center = editor.RootElement.GetProperty("m_kRegins").GetProperty(answer == 1 ? "27" : "28").GetProperty("center");
             var answerPosition = new Vec3
@@ -489,7 +499,16 @@ public sealed partial class NewActivityTests
             Task retry;
             try
             {
+                // A candidate alone answers every question: the right first answer keeps the quiz going, and the
+                // occurrence settles at its end with the candidate first.
                 _clock.AdvanceSeconds(30);
+                await ReconcileFestival();
+                var judged = SavedRound();
+                Assert.False(judged.Complete);
+                Assert.Equal([(long)answer], judged.Answers);
+                // Bobo's verdict (ChatConfig 5409) reaches the candidate once the verdict is saved.
+                Assert.True(SpinWait.SpinUntil(() => Broadcasts(bot).Any(b => b.ChatId == 5409), TimeSpan.FromSeconds(5)));
+                _clock.AdvanceSeconds(checked((int)(judged.End - _clock.GetUtcNow().ToUnixTimeSeconds())));
                 completion = ReconcileFestival();
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 Assert.Equal(before, Service<CharacterService>().CountOf(Session(bot), item.Entry));
@@ -508,6 +527,9 @@ public sealed partial class NewActivityTests
             await ReconcileFestival();
             Assert.Equal(before + item.Count + betItem.Count, Service<CharacterService>().CountOf(Session(bot), item.Entry));
             Assert.Equal(1, CountRows(completionCount, completionSource));
+            // 5412 names the winner to everyone online.
+            Assert.True(SpinWait.SpinUntil(() => Broadcasts(bot).Any(b => b.ChatId == 5412
+                && b.ParamList[1].Params.Single() == Session(bot).Role!.Name), TimeSpan.FromSeconds(5)));
             using (var db = Service<AccountStore>().Open())
             using (var cmd = db.CreateCommand())
             {
@@ -547,6 +569,9 @@ public sealed partial class NewActivityTests
         var reply = await Next(bot, 2002, PayResultResp.Parser);
         Assert.Equal(ErrorCodes.ShopGiftOrderMissing, reply.Result); Assert.Equal("client-forged", reply.OrderId);
     }
+
+    private static IEnumerable<SystemBoardCastMsgNtf> Broadcasts(BotClient bot) =>
+        bot.Inbox.Snapshot().Where(e => e.IsGame(1022)).Select(e => SystemBoardCastMsgNtf.Parser.ParseFrom(e.Body));
 
     private async Task WaitOffline(string account)
     {
