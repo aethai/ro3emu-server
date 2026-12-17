@@ -338,6 +338,14 @@ public sealed class ServerOptions
     /// </summary>
     public int? GuildLeagueMinMembers { get; set; }
 
+    /// <summary>Turns the Guild League off: no draw, no letters, the ladder unchanged; a tournament under way stops after the
+    /// matches already fought are rewarded. Default false, the original calendar.</summary>
+    public bool GuildLeagueAsleep { get; set; }
+
+    /// <summary>With fewer registered guilds than this the Guild League sleeps the same way until the next registration.
+    /// 0 = never.</summary>
+    public int GuildLeagueMinGuilds { get; set; }
+
     /// <summary>
     /// Seconds an in-game role stays in the world after its game socket drops, waiting for the client's silent
     /// reconnect (Phonest ConnectServerReq ReConnection). 60 is the reference
