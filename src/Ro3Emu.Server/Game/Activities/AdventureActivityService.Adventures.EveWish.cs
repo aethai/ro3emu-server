@@ -13,19 +13,21 @@ public sealed partial class AdventureActivityService
 {
     /// <summary>
     /// The original mails the wish reward (MailConfig 11450) when activity 117 ends. OpenContent's perpetual windows never end
-    /// it (2099), so there (not original, inferred) the letter goes out as soon as the wish is chosen, once per role and realm
-    /// opening (TimeLimitConfig 1011 has a single occurrence); the settlement then leaves it out. A realm on its calendar
-    /// keeps the original letter at the end.
+    /// it (2099), so there (not original, inferred) the letter goes out as soon as the wish is chosen, once per role: the
+    /// settlement never runs and the choice (SelectWish) is never cleared, also across a season turn. A realm on its calendar
+    /// keeps the original letter at the end, and none of this (choice, login, operator route, the settlement's skip) applies.
     /// </summary>
     private bool EveWishPaysAtChoice => EveWishPaysAtChoiceForTest ?? (_seasons.OpenContent.Enabled && _seasons.OpenContent.PerpetualWindows);
 
     /// <summary>Tests: the OpenContent rule on a dated window.</summary>
     internal bool? EveWishPaysAtChoiceForTest { get; set; }
 
-    private string EveWishKey => "activity/eve-wish/"
-        + _activities.ActivityServerOpen.ToString(CultureInfo.InvariantCulture);
+    private const string EveWishKey = "activity/eve-wish";
 
-    private Task<bool> EveWishPaidAsync(long roleId) => _mail.WasDeliveredAsync(roleId, EveWishKey);
+    /// <summary>The once-only letter went out: under <see cref="EveWishKey"/>, or under the key FRO's build of this rule used
+    /// (with the season start, which a season turn changes) for the season that is running.</summary>
+    private async Task<bool> EveWishPaidAsync(long roleId) => await _mail.WasDeliveredAsync(roleId, EveWishKey)
+        || await _mail.WasDeliveredAsync(roleId, EveWishKey + "/" + _activities.ActivityServerOpen.ToString(CultureInfo.InvariantCulture));
 
     /// <summary>
     /// Pays the role's chosen wish unless it was paid: on the choice, at login for a wish made before this rule (or a
@@ -33,7 +35,7 @@ public sealed partial class AdventureActivityService
     /// </summary>
     private async Task<EveWishPayment> PayEveWishAsync(long roleId, long wishId, RoleProgress progress, int playbook)
     {
-        if (wishId <= 0 || _data.Row("SeasonEveWishConfig", wishId) is not { } wish) return EveWishPayment.NoWish;
+        if (!EveWishPaysAtChoice || wishId <= 0 || _data.Row("SeasonEveWishConfig", wishId) is not { } wish) return EveWishPayment.NoWish;
         if (await EveWishPaidAsync(roleId)) return EveWishPayment.AlreadyPaid;
         int template = (int)(Data.Config.ActivityConstants.Of(_data).SeasonEveWishMailId ?? 0);
         var grants = _awards.ResolveForProgress(progress, new Data.Config.SeasonEveWishConfig(wish).RewardId, playbook).Grants;

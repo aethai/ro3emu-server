@@ -56,7 +56,7 @@ public sealed partial class AdventureActivityService
             if (entered && eve != null)
             {
                 // A wish already paid when it was chosen (PayEveWishAsync) leaves only the unclaimed thresholds.
-                bool paid = eve.SelectWish > 0 && await EveWishPaidAsync(roleId);
+                bool paid = EveWishPaysAtChoice && eve.SelectWish > 0 && await EveWishPaidAsync(roleId);
                 long wishAward = eve.SelectWish > 0
                     ? _data.Row("SeasonEveWishConfig", eve.SelectWish) is { } row
                         ? GameData.Int(row, "_iRewardId") : 0

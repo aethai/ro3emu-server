@@ -265,6 +265,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
             await _life.SyncRestrictionsAsync(session);
             _tasks.OnStateChanged(session); // the open activities' quests (TaskService.ActivityTasks.cs)
             ScheduleDeadline(session);
+            if (!_deadlines.IsCurrent(session, lease)) return;
             await Adventures.PayEveWishAsync(session);
             PassEvent(session, []); // the day played, and any daily activity earned while the pass was not watching
         }
