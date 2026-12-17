@@ -44,7 +44,7 @@ public sealed partial class TradeService
             escrow.Stack = req.Quantity;
             if (item.Stack == req.Quantity) owner.Items.Remove(item);
             else item.Stack -= req.Quantity;
-            string sku = NewId();
+            string sku = tx.NewId();
             long now = NowMs;
             // (inferred) Public for TradeItemHideTime's minimum, 1800 s: the config has a 1800..5400 range but no recovered
             // selection algorithm. UIWord 21058: "Rare items have a public listing period."
@@ -177,7 +177,7 @@ public sealed partial class TradeService
                     EconomyCompartment.Currency, new(EconomyOwnerKind.Role, buyer.RoleId.ToString(CultureInfo.InvariantCulture)));
                 var sale = new Sale
                 {
-                    Id = NewId(), Sku = listing.Sku, Spu = listing.Spu, Entry = listing.Entry,
+                    Id = tx.NewId(), Sku = listing.Sku, Spu = listing.Spu, Entry = listing.Entry,
                     SellerId = listing.SellerId, BuyerId = buyer.RoleId, Quantity = take,
                     UnitPrice = listing.UnitPrice, TimeMs = NowMs, Item = item,
                 };
