@@ -16,7 +16,7 @@
     <!-- Roslyn for the server's source generator: no newer than the compiler of the oldest SDK band in use. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.12.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
-    <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <PackageVersion Include="Mono.Cecil" Version="0.11.6" />
     <!-- The QR code of the panel's two-factor setup (MIT, no dependencies). -->
