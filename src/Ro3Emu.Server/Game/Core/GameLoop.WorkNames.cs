@@ -69,11 +69,13 @@ public sealed partial class GameLoop
     /// stub for every new delegate, and every permit carries a new one: 200 MB a minute with 300 players (local S10,
     /// 17.12), the largest single allocation site. So the name is cached by the delegate's code pointers (the runtime's
     /// _methodPtr/_methodPtrAux, stable per method) and its target's type (shared generic code serves several closed
-    /// types). A runtime without those fields falls back to Delegate.Method.
+    /// types). A multicast delegate (whose pointers are its type's invoke stub) and a runtime without those fields fall back
+    /// to Delegate.Method. Collectible code (a compiled expression) could reuse an address after a GC and keep a stale
+    /// name; the loop posts none.
     /// </summary>
     private (bool Loop, string Name) Named(Delegate work)
     {
-        if (!_noMethodPointers)
+        if (!_noMethodPointers && work.HasSingleTarget)
         {
             try
             {

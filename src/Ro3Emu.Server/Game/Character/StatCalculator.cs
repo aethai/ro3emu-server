@@ -52,7 +52,7 @@ public static class StatCalculator
     public static StatSheet Compute(IReadOnlyDictionary<int, double> raw, GameData data)
     {
         var metas = Metas(data);
-        var (values, bases) = (new Dictionary<int, long>(raw.Count + StatSheet.Headroom), new Dictionary<int, long>(raw.Count));
+        var (values, bases) = (new Dictionary<int, long>(raw.Count + StatSheet.Headroom), new Dictionary<int, long>(raw.Count + 8));
         var groups = new Dictionary<int, double[]>();
         foreach (var (id, value) in raw)
         {
