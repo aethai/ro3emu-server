@@ -28,6 +28,7 @@ internal static class TerritoryComposition
         territory.BindFactionWorld(app.Services.GetRequiredService<FactionWorldService>());
         territory.BindMachines(app.Services.GetRequiredService<WarMachineService>());
         territory.BindSiege(app.Services.GetRequiredService<SiegeService>());
+        app.Services.GetRequiredService<SiegeService>().BindSkills(app.Services.GetRequiredService<SkillService>());
         var escort = app.Services.GetRequiredService<TerritoryEscortService>();
         escort.OwnerOf = territory.OwnerOf;
         escort.GuildPoint = territory.GuildPoint;

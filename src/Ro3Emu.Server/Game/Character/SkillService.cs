@@ -676,7 +676,21 @@ public sealed partial class SkillService
         var state = Build(session);
         ApplyCurrentAttack(session, state);
         ApplyFollowUps(session, state);
+        ApplyDungeonSkills(session, state);
         return state;
+    }
+
+    /// <summary>
+    /// The lent skills (<see cref="SessionCombatState.DungeonSkills"/>) as SkillWheel.dungeonSkills. LC_System_Skill
+    /// puts each entry with a skillConfigId, whatever its key, in SkillWheelMount1 / SkillWheelMount2, two at most, and
+    /// skips a slot a flying mount's skill holds; CombatService.GrantedSkill lets their casts through.
+    /// </summary>
+    private static void ApplyDungeonSkills(GameSession session, DBSkillData state)
+    {
+        if (state.SkillWheel == null) return;
+        int key = 0;
+        foreach (int skill in session.Combat.DungeonSkills)
+            state.SkillWheel.DungeonSkills[++key] = new SkillWheelSlot { SkillConfigId = skill, Enable = true };
     }
 
     public async Task SyncAsync(GameSession session)

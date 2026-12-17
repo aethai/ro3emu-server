@@ -184,11 +184,11 @@ public sealed partial class SiegeService
         return info;
     }
 
-    internal Task SiegeLeavingAsync(GameSession s)
+    internal async Task SiegeLeavingAsync(GameSession s)
     {
         if (s.Instances.SiegeBattle != null) s.Instances.EventFaction = 0;
         s.Instances.SiegeBattle = null;
-        return Task.CompletedTask;
+        await SiegeLendAsync(s, []); // a rampart leap is lent only inside the siege
     }
 
     internal bool SiegeHostile(GameSession a, GameSession b) => a.Instances.SiegeBattle is { } battle
@@ -392,6 +392,7 @@ public sealed partial class SiegeService
                         await SiegeAdvanceStageAsync(battle);
                         await SiegeSpawnAsync(battle);
                         await SiegeUnitsClockAsync(battle);
+                        await SiegeJumpsClockAsync(battle);
                     });
             }
         }

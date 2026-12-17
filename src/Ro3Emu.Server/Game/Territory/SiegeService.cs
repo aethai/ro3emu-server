@@ -31,6 +31,11 @@ public sealed partial class SiegeService
     private readonly MonsterService _monsters;
     private readonly MailService _mail;
     private readonly ILogger<SiegeService> _log;
+    private SkillService? _skills;
+
+    /// <summary>The skill wheel's owner, bound after composition (TerritoryComposition) so the services keep their
+    /// construction order: the lent rampart leaps resync 5025 through it.</summary>
+    internal void BindSkills(SkillService skills) => _skills = skills;
 
     private string _siegePublishedState = "";
     private readonly ConditionalWeakTable<GameSession, StrongBox<long>> _siegePublishedGuild = [];
@@ -53,6 +58,8 @@ public sealed partial class SiegeService
         _combat.DamageAdjusters.Subscribe((_, target, row, _, damage) => SiegeTagDamage(target, row, damage));
         _combat.PvpDealtAsync.Subscribe(SiegePvpRecordedAsync);
         _combat.HealedAsync.Subscribe(SiegeHealRecordedAsync);
+        _combat.CastLanded.Subscribe(SiegeLeapLandedAsync);
+        _combat.GrantedSkill.Subscribe((s, id) => s.Combat.DungeonSkills.Contains(id)); // the lent rampart leaps
     }
 
     internal void ResetTestWindow() => _siegeTestOpen = null;

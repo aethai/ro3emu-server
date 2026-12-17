@@ -540,6 +540,43 @@ monster's blow on a monster).
   go of a target out of their reach. An archer that holds no player shoots a ladder within its reach. A dead archer does
   not come back (`UIModule_NpcRefreshDuration` names none of their points).
 
+### Ladders and rampart jumps
+
+Code: `SiegeService.SiegeJumps.cs`, `SceneService.JumpWallAsync`, `SkillService.ApplyDungeonSkills`.
+
+- **The leap.** `LC_Scene_Sync._onMovementChange` reads only `uid`, `transType`, `movementInfo.pos` and `.face` of a
+  31081; for a transition other than `MoveTransNormal` it ends the current move and calls `_syncUnitMoveState` (lines
+  1299-1410). For `MoveTransJumpWall` that plays a positional jump (`PlayPosAnims`, `enum_PosAnimsType.Jump`) to `pos`
+  with `PublicParamConfig.JumpUpWallData` when `pos.y` is above the unit, else `JumpDownWallData`
+  ([1000, 75, 4902101, 4902102, 4902103, 4902099 / 4902199, 4902098 / 4902198]: initVelocity [1]/100, gravity -[2],
+  effects [3..5], start and end audio [6], [7]). The server sends it to the jumper and its viewers and moves it there.
+- **Lent skills.** `LC_System_Skill` copies up to two entries of `SkillWheel.dungeonSkills` (5025, any key,
+  `skillConfigId` not 0) into the `SkillWheelMount1` / `SkillWheelMount2` joystick slots; a slot a flying mount's skill
+  already holds is skipped, so the lent skill is then not shown, though still castable.
+  `SessionCombatState.DungeonSkills` fills that map; `CombatService.GrantedSkill` lets their casts through, which
+  otherwise follow the normal cast path (range, cooldowns).
+- **The rampart.** The scene's `regionType` 2 rectangles of group 27 (wall top: 21-23, 49, 51, 52) and group 28 (the
+  ground below: 24-26, 62-64) have no action, so the client never reports them (31209). Each top region faces the
+  ground region at the same z. SkillConfig 4902101 "Jump off the Rampart" (`GVG_S0_JumpOff`, "Use to leap down from
+  the city wall.") and 4902001 "Jump onto the Rampart" (`GVG_S0_JumpUp`, "Use to leap back onto the city wall."):
+  `_kRange` 1500, `_iCD` 30000, public CD group 49020; their show scripts (`skill_49021`, `skill_49020`) aim a ground
+  point (`m_iSkillIndicator` 1, `m_kSelectType` 4).
+- **The ladders.** Siege Ladders carry LadderScan 4900001 (`GVG_S0_LadderScan`, `_kRange` 1500, `_kBuff1` 4900101)
+  and LadderAction 4900101 (`GVG_S0_LadderAction`), server scripts the client does not hold.
+
+**Inferred:**
+- A defender standing on a rampart region's layer is lent the leap to the facing region (4902101 on top, 4902001
+  below), and loses it when it leaves the region or the siege. Attackers are lent none: the ground regions lie at the
+  wall's foot on their side, and the leap up would take them past the gate and the ladders. No leap lands once the
+  run is settled. The leap lands on the facing region's centre,
+  on its highest (wall top) or lowest (ground) walkable layer; the regions' own y is not used (49/51/52, "右上", have
+  y 14).
+- Each second, an attacker on the ground within LadderScan's 15 m of a ladder standing against the wall leaps onto
+  the wall top facing that ladder (the group 27 region nearest its end: 18 → 22, 30 → 51), not again for 5 s, and
+  not while held in place, chanting or casting, or seated in a war vehicle.
+- An attacker the ladder lifted has no leap back down: it walks.
+- `SiegeWalkBridged` (above) stays for a client that walks the lane.
+
 ### Kill time
 
 - `UIModule_KillAddTimeList` "0": [120, 300]. The top bar's info tips (`_onInfoClick`, outside Prepare) show its two

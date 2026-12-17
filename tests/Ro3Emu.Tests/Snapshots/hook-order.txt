@@ -111,9 +111,10 @@ CombatService.BossAreaLanded (1)
   RaidTrialsService.TrialBreakersAsync
 CombatService.CardHitReactions (1)
   CardEffects.ReflectAsync
-CombatService.CastLanded (4)
+CombatService.CastLanded (5)
   ChickenBattleService.ChickenCastAsync
   CasualBattleService.CastLandedAsync
+  SiegeService.SiegeLeapLandedAsync
   TotemEffects.OnCastAsync
   StealthEffects.BackSlideCamouflageAsync
 CombatService.CastResolved (10)
@@ -168,13 +169,14 @@ CombatService.ExtraHeal (1)
   TotemEffects.ExtraHealing
 CombatService.ExtraHitDamage (1)
   TotemEffects.ExtraDamage
-CombatService.GrantedSkill (6)
+CombatService.GrantedSkill (7)
   CombatService.<.ctor> lambda
   MountService.<.ctor> lambda
   RaidTrialsService.FiresCannon
   CasualBattleService.<HookArena> lambda
   CasualBattleService.<HookArena> lambda
   WarMachineService.SeatSkill
+  SiegeService.<.ctor> lambda
 CombatService.Healed (3)
   DungeonService.<BindSubsystems> lambda
   ChickenBattleService.ChickenHealed
