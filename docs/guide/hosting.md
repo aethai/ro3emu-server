@@ -59,6 +59,12 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
 - **Bonus Time stays off across the daily reset** (not the original game, off by default):
   `Ro3Emu__BonusTimeKeepsSwitchOff=true` keeps Bonus Time off at 05:00 for a player who switched it off with time left,
   so an overnight auto-battle does not spend the new hour. A switch that is off because the time ran out still turns on.
+- **Weekly Activity** (not the original game, off by default): `Ro3Emu__WeeklyActivity=true` lets the To-Do panel's
+  Activity build up over the week and reset on Monday 05:00; its five boxes need seven times their table score (140 to
+  700) and are claimed once a week, and the Bonus Time bank holds two weeks of the daily 60 minutes (840). Only for a
+  client modified to show the week: the original client shows the boxes at 20 to 100 and would offer boxes the server
+  then refuses. Switch it at a Monday reset: Activity gathered before the switch carries over until the next reset of
+  the new period, and that reset settles the unclaimed boxes at the new period's scores.
 - **Faster recovery while meditating** (not the original game, off by default): `Ro3Emu__MeditationRecoveryPercent=300`
   makes a player meditating out of combat (the Meditate emote) recover 300% of its normal HP and SP per 5 s tick. The
   client gives meditation no recovery of its own; accepted values are 100 (the original) to 1000.

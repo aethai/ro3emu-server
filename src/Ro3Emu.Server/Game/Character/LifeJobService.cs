@@ -149,7 +149,12 @@ public sealed partial class LifeJobService
     {
         var view = s.Season.Restrictions!.Clone();
         if (view.RestrictCount.TryGetValue(VigorId, out var vigor))
+        {
             vigor.Count = Energy(s);
+            // The life panel's + (UI_Sys_Life_VitalityTipPanelCtrl.OnClickUse) refuses a potion that would pass limitCount,
+            // so it carries the cap potions fill to, not the ordinary 1000 one potion restores.
+            vigor.LimitCount = VigorCap(s);
+        }
         foreach (var project in ProjectedRestrictions.Handlers)
             if (project(s) is { } info) view.RestrictCount[info.Id] = info;
         return view;
@@ -363,14 +368,19 @@ public sealed partial class LifeJobService
     public int GatheringDuration(GameSession s, long collectionId) => _data.Row("LifeCollectionConfig", collectionId) is { } row
         ? OperationDuration(s, row, false) : 1;
 
-    /// <summary>Usable vigor: restriction 1004 plus Vigor currency 407, the currency counting up to VitalityExtraLimit
+    /// <summary>The most vigor a role can accumulate: VitalityExtraLimit plus the selected title skills' Max Vigor, which
+    /// the saved limit already holds. (inferred) The skills raise this cap as they raise the ordinary one.</summary>
+    private long VigorCap(GameSession s) => (Data.Config.PublicParams.Of(_data).VitalityExtraLimit ?? 5000)
+        + Math.Max(0, (s.Season.Restrictions?.RestrictCount.GetValueOrDefault(VigorId)?.LimitCount ?? 0) - RestrictMax(VigorId));
+
+    /// <summary>Usable vigor: restriction 1004 plus Vigor currency 407, the currency counting up to VigorCap
     /// (RestrictConfig 1004: "You can accumulate up to 5000 points"). (inferred) Currency above the limit is not lost: it
     /// stays in the balance and counts again once vigor is spent.</summary>
     private long Energy(GameSession s)
     {
         long held = s.Season.Restrictions?.RestrictCount.GetValueOrDefault(VigorId)?.Count ?? 0;
         long currency = s.Progress?.Currency.GetValueOrDefault(VigorCurrencyId) ?? 0;
-        return Math.Max(held, Math.Min((Data.Config.PublicParams.Of(_data).VitalityExtraLimit ?? 5000), checked(held + currency)));
+        return Math.Max(held, Math.Min(VigorCap(s), checked(held + currency)));
     }
 
     /// <summary>
@@ -517,11 +527,12 @@ public sealed partial class LifeJobService
     {
         using var gate = await CharacterService.Lock(s);
         var reply = new StartForgeResp();
-        // (inferred) Bound batch work and expire a single-use presentation after thirty minutes.
+        // (inferred) Bound batch work and expire a single-use presentation after thirty minutes. The quoted time is not
+        // awaited: every recipe plays the cooking panel (GetIsFormulaHasSuccessProb holds for any formula id), which
+        // ignores CostTime and closes on its animation or a tap, so an early 33504 is the real client and is served.
         int error = req.ItemNum is < 1 or > 1000 ? ErrorCodes.Parameter : RecipeError(s, req.ItemUniqueId);
         if (error == 0) error = !_forging.TryGetValue(s, out var pending) || pending.Recipe != req.ItemUniqueId
             || pending.Scene != s.WorldScene || ActiveLevel(s, pending.Job) < 0 || s.Dead || s.SceneLoading
-            || _loop.Now < pending.Started + TimeSpan.FromMilliseconds(pending.Duration)
             || _loop.Now > pending.Started + TimeSpan.FromMinutes(30) ? ErrorCodes.Parameter : 0;
         if (error == 0)
         {
@@ -578,7 +589,7 @@ public sealed partial class LifeJobService
                             {
                                 var item = received.FirstOrDefault(i => i.Entry == g.Key.Entry && i.BindType == g.Key.BindType)
                                     ?? s.Items.FirstOrDefault(i => i.Entry == g.Key.Entry && i.Grid == 0);
-                                var info = item == null ? new ItemBaseInfo { ItemEntry = g.Key.Entry } : _character.ItemInfoOf(item);
+                                var info = item == null ? _character.NoticeItem(g.Key.Entry, 0) : _character.ItemInfoOf(item);
                                 info.Stack = g.Sum(x => x.Count); summary.Items.Add(info);
                             }
                             reply.OutputItemMap[type] = summary;

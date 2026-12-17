@@ -19,6 +19,8 @@ namespace Ro3Emu.Server.Game;
 /// _iCount; a box checks item-5 as a non-spending threshold. No global daily item-5 cap is inferred.
 /// Login reconciles epochs and quests before exposing 5004/5059 and then functions 25/5902; every settlement
 /// reconciles before applying a new event, so an event at the reset boundary belongs to the new epoch.
+/// With <see cref="WeeklyActivity"/> (Ro3Emu:WeeklyActivity, not original) item-5, the type-7 claims and their
+/// compensation follow the week instead of the day; the rows, quests and Dodo's ring stay daily.
 /// </summary>
 public sealed partial class DailyActivityService : IGameTicker
 {
@@ -45,6 +47,18 @@ public sealed partial class DailyActivityService : IGameTicker
     private readonly ILogger<DailyActivityService> _log;
     private Dictionary<int, ActivityDef>? _definitions;
     private Dictionary<long, List<int>>? _byTask;
+
+    /// <summary>
+    /// <see cref="ServerOptions.WeeklyActivity"/> (operator feature, not original): item-5 liveness and the type-7 box
+    /// claims reset on Monday 05:00, and a box needs <see cref="DaysPerWeek"/> times its _iScore (inferred: the weekly
+    /// client's 140/280/420/560/700 are 7 x the rows' 20/40/60/80/100).
+    /// </summary>
+    public bool WeeklyActivity { get; set; }
+
+    internal const int DaysPerWeek = 7;
+
+    /// <summary>The liveness a type-7 box needs: its _iScore, a week's worth of it with <see cref="WeeklyActivity"/>.</summary>
+    private long TodoScore(long score) => WeeklyActivity ? score * DaysPerWeek : score;
 
     /// <summary>Elapsed-time owners settle the ending period under TaskLock before daily quests/currency reset.</summary>
     public Func<GameSession, long, Task<bool>>? BeforeReset { get; set; }
@@ -121,6 +135,7 @@ public sealed partial class DailyActivityService : IGameTicker
         long daily = Boundary(now), weekly = WeekBoundary(now);
         bool resetDaily = state.DailyEpoch != 0 && state.DailyEpoch < daily;
         bool resetWeekly = state.WeeklyEpoch != 0 && state.WeeklyEpoch < weekly;
+        bool resetLiveness = WeeklyActivity ? resetWeekly : resetDaily; // item 5 and the type-7 boxes' period
         // A completed AFK objective whose award was held must settle in its own period, also after reconnect.
         if (resetDaily && WildAfkService.PendingDailyAward(session.Activities.WildAfk, state, taskInfo, rows))
         {
@@ -140,9 +155,13 @@ public sealed partial class DailyActivityService : IGameTicker
             {
                 foreach (var id in RingStarts.SelectMany(start => Enumerable.Range(start, 10)))
                 { taskInfo.Infos.Remove(id); taskInfo.CompleteTaskNum.Remove(id); }
-                OweCompensation(session, state, previousDailyEpoch); // DailyActivityService.Compensation.cs
-                state.Claims.RemoveWhere(IsDailyStage);
                 state.ActiveRingStart = 0;
+            }
+            if (resetLiveness)
+            {
+                // DailyActivityService.Compensation.cs: what the ending period's reached, unclaimed boxes owe.
+                OweCompensation(session, state, WeeklyActivity ? previousWeeklyEpoch : previousDailyEpoch);
+                state.Claims.RemoveWhere(IsDailyStage);
             }
         }
         state.DailyEpoch = daily;
@@ -162,8 +181,8 @@ public sealed partial class DailyActivityService : IGameTicker
             return null;
         }
         var currency = new Dictionary<int, long>(session.Progress!.Currency);
-        long livenessSink = resetDaily ? currency.GetValueOrDefault(Liveness) : 0;
-        if (resetDaily) currency[Liveness] = 0;
+        long livenessSink = resetLiveness ? currency.GetValueOrDefault(Liveness) : 0;
+        if (resetLiveness) currency[Liveness] = 0;
         var afk = resetDaily && PlanAfkRollover is { } plan ? plan(session) : null;
         byte[] dailyBytes = JsonSerializer.SerializeToUtf8Bytes(state), taskBytes = taskInfo.ToByteArray();
         byte[] outcome = JsonSerializer.SerializeToUtf8Bytes(new
@@ -196,7 +215,7 @@ public sealed partial class DailyActivityService : IGameTicker
             throw;
         }
         afk?.Committed();
-        if (resetDaily) session.Progress.Currency[Liveness] = 0;
+        if (resetLiveness) session.Progress.Currency[Liveness] = 0;
         session.Activities.Daily = state;
         session.Activities.DailyRows = rows;
         return taskInfo;
@@ -390,7 +409,7 @@ public sealed partial class DailyActivityService : IGameTicker
     /// One stage's claim rule: a known row, not yet claimed, its type's progress reached, each as the client's claim button
     /// decides (the reply is ignored, LC_DAL_StageReward._processStageRewardGet is empty; 5059 alone updates the panels):
     /// <list type="bullet">
-    /// <item>7 To-Do: function 25, item-5 liveness at least _iScore (a threshold, not spent).</item>
+    /// <item>7 To-Do: function 25, item-5 liveness at least _iScore (a threshold, not spent; <see cref="TodoScore"/>).</item>
     /// <item>3 wardrobe: fashion score at least _iScore. LC_FashionHelper.UpdateFashionScore sums the permanent lit
     /// appearances' WardRobeConfig._iFashionScore; UI_Sys_WardrobeLevelPanelCtrl.OnClickRewardAll claims _iLevel up to
     /// that score's level, the same rows.</item>
@@ -414,7 +433,7 @@ public sealed partial class DailyActivityService : IGameTicker
         int level = (int)GameData.Int(r, "_iLevel");
         bool? reached = type switch
         {
-            TodoStage when item == Liveness => _character.CountOf(session, Liveness) >= score,
+            TodoStage when item == Liveness => _character.CountOf(session, Liveness) >= TodoScore(score),
             FashionStage => FashionScore(session) >= score,
             LibraryStage when item > 0 => _character.CountOf(session, (int)item) >= score,
             ChickenStage when level > 0 => (session.Instances.TimedBattle?.ChickenRank ?? 1) is var rank && rank >= level

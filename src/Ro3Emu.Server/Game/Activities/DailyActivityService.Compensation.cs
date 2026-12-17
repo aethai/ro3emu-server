@@ -14,6 +14,8 @@ namespace Ro3Emu.Server.Game;
 /// role had, and keeps it in <see cref="DailyState.Compensation"/> under the ended day's epoch; the letter then carries
 /// it, once per day (delivery key daily-compensation/{role}/{epoch}), from the login or the running reset that follows.
 /// A letter that cannot be delivered stays owed and is retried at the next login or reset.
+/// With <see cref="WeeklyActivity"/> the ending period is the week (epoch: its Monday 05:00) and a box needs its weekly
+/// score; the letter's text still says yesterday (the client has no weekly letter).
 /// </summary>
 public sealed partial class DailyActivityService
 {
@@ -31,13 +33,20 @@ public sealed partial class DailyActivityService
         if (liveness <= 0 || CompensationMail == 0 || state.Compensation.ContainsKey(endedEpoch)) return;
         List<(int Entry, int Count, int Bind)> goods = [];
         foreach (var stage in GenericStageRewardsConfig.All(_data))
-            if (stage.Type == TodoStage && stage.Item == Liveness && stage.Score <= liveness
+            if (stage.Type == TodoStage && stage.Item == Liveness && TodoScore(stage.Score) <= liveness
                 && !state.Claims.Contains((int)stage.Id) && StageGrant(session, (int)stage.Id) is { } grant)
                 goods.AddRange(grant);
         if (goods.Count == 0) return;
         state.Compensation[endedEpoch] = [.. goods.GroupBy(g => (g.Entry, g.Bind))
             .Select(g => new CompensationGood(g.Key.Entry, g.Sum(x => x.Count), g.Key.Bind))];
     }
+
+    /// <summary>
+    /// The delivery key's prefix. A week's epoch (its Monday 05:00) is also that Monday's daily epoch, so the weekly
+    /// letter has its own prefix: an operator switching Ro3Emu:WeeklyActivity must not have one period's letter skipped
+    /// as the other's.
+    /// </summary>
+    private string CompensationKey => WeeklyActivity ? "weekly-compensation" : "daily-compensation";
 
     /// <summary>Delivers every owed compensation letter; each one removes its day from the saved state in its own commit.</summary>
     private async Task SendCompensationAsync(GameSession session)
@@ -53,7 +62,7 @@ public sealed partial class DailyActivityService
             {
                 await _mail.SendTemplateOnceAsync(role.Id, CompensationMail,
                     [.. goods.Select(g => new MailService.Attachment(g.Entry, g.Count, g.Bind))],
-                    $"daily-compensation/{role.Id}/{epoch}", tx => tx.RoleBlob(role.Id, "daily", saved), session.Owners?.Current);
+                    $"{CompensationKey}/{role.Id}/{epoch}", tx => tx.RoleBlob(role.Id, "daily", saved), session.Owners?.Current);
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {

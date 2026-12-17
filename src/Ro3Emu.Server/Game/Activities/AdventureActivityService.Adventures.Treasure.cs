@@ -230,11 +230,10 @@ public sealed partial class AdventureActivityService
                 PointPosition = new Vec3 { X = target.Position.X, Y = target.Position.Y, Z = target.Position.Z },
             };
             for (int i = 0; i < grants.Length; i++)
-                notice.Items[i + 1] = new ItemBaseInfo
-                {
-                    ItemEntry = grants[i].Entry, Stack = grants[i].Count,
-                    ItemInfos = { [10001] = new ItemAttrValue { LongVal = 0 } }
-                };
+            {
+                notice.Items[i + 1] = _character.NoticeItem(grants[i].Entry, grants[i].Count);
+                notice.Items[i + 1].ItemInfos[10001] = new ItemAttrValue { LongVal = 0 };
+            }
             if (monsterId != 0) notice.Param.Add(monsterId);
             // The event goes before the commit's cleared 5064: LC_DAL_SeasonTreasure plays the chest at the hunt's point, which
             // a 5064 with no point first would have ended (and a repeated point on the next map would not show without it).

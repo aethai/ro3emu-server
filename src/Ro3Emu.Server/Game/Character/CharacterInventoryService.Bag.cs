@@ -459,6 +459,8 @@ public sealed partial class CharacterInventoryService
     /// </summary>
     internal ItemBaseInfo? EquipmentInfo(InvItem item) => IsEquipment(item.Entry) ? ItemInfo(item) : null;
 
+    internal ItemBaseInfo NoticeItem(int entry, int count) => SeasonItems.Stamp(Data.Config.ItemConfig.Get(data, entry), seasons.SeasonId, new() { ItemEntry = entry, Stack = count });
+
     /// <summary>ItemBaseInfo as the client parses it: itemInfos must not be empty; equipment must be appraised to be worn.</summary>
     internal ItemBaseInfo ItemInfo(InvItem item)
     {
@@ -468,10 +470,8 @@ public sealed partial class CharacterInventoryService
             ItemGuid = item.Guid, ItemEntry = item.Entry, Stack = item.Stack, IsLocked = item.IsLocked,
             ItemBindInfo = new ItemBindInfo { ItemBindType = (ItemBindType)item.BindType, ExpireTimeStamp = item.BindExpire },
         };
-        // A seasonal item with no season reads "This item has expired" (LC_ItemHelper.GetIsSeasonItemValid). Nothing lapses
-        // here (all content stays open), so it belongs to the current season (inferred).
         var config = Data.Config.ItemConfig.Get(data, item.Entry);
-        if (config is { SeasonResetType: not 0 }) info.Season = seasons.SeasonId;
+        SeasonItems.Stamp(config, seasons.SeasonId, info);
         if (config is { TimeBoundEnum: AcquireTimeBound }) info.ExpireTm = item.BindExpire; // AcquireExpiry
         info.ItemInfos[AttrSetUpSource] = new ItemAttrValue { LongVal = 0 };
         if (IsEquipment(item.Entry)) info.ItemInfos[AttrAppraise] = new ItemAttrValue { LongVal = IsAppraised(item) ? 1 : 0 };

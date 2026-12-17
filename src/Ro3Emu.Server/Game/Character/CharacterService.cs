@@ -240,6 +240,8 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     }
 
     internal ItemBaseInfo ItemInfoOf(InvItem item) => _inventory.ItemInfo(item);
+    /// <summary>An entry-and-count notice item, with the season a seasonal item needs to read as valid.</summary>
+    internal ItemBaseInfo NoticeItem(int entry, int count) => _inventory.NoticeItem(entry, count);
 
     /// <summary>5007 after an equipped instance changes; caller holds StateLock.</summary>
     internal Task EquipmentChangedAsync(GameSession session) => SyncAsync(session, EquipSync, BuildEquip(session));

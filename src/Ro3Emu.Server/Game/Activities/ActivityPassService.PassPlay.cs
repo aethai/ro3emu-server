@@ -142,7 +142,7 @@ public sealed partial class ActivityPassService
         return [.. DailyChallenges.OrderBy(_ => rng.Next()).Take(3)];
     }
 
-    private static bool Roll(PassPlayState play, long roleId, long day, long week)
+    private bool Roll(PassPlayState play, long roleId, long day, long week)
     {
         bool changed = false;
         if (play.Day != day)
@@ -152,7 +152,8 @@ public sealed partial class ActivityPassService
             play.DailyProgress.Clear();
             play.DailyDone.Clear();
             play.KillExpToday = play.DungeonsToday = play.MvpsToday = 0;
-            play.LivenessSeen = 0;
+            // Ro3Emu:WeeklyActivity keeps the points over the day; their Monday reset is seen as a drop (PassEvent).
+            if (!_weeklyActivity) play.LivenessSeen = 0;
             changed = true;
         }
         if (play.Week != week)

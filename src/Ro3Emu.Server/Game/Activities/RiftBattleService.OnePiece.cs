@@ -684,8 +684,8 @@ public sealed partial class RiftBattleService
         var res = new OnePieceDungeonResData
         { PassTime = _time.GetUtcNow().ToUnixTimeMilliseconds() - a.Started, BossLevel = a.Stone.Star, IsNewRecord = win && record };
         // LC_DunGeon_OnePiece.CELL_DUNGEON_RES_NOTIFY lists these as the settlement's normal and extra rewards.
-        res.BaseReward.Add(baseGrants.Select(g => new ItemBaseInfo { ItemEntry = g.Entry, Stack = g.Count }));
-        res.ExtraReward.Add(extraGrants.Select(g => new ItemBaseInfo { ItemEntry = g.Entry, Stack = g.Count }));
+        res.BaseReward.Add(baseGrants.Select(g => _character.NoticeItem(g.Entry, g.Count)));
+        res.ExtraReward.Add(extraGrants.Select(g => _character.NoticeItem(g.Entry, g.Count)));
         return new DungeonResNotify
         {
             DungeonEntry = a.Room.SceneEntry, Res = (DungeonRes)(win ? 1 : 2),
