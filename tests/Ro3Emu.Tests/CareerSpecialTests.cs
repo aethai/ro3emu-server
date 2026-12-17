@@ -262,6 +262,55 @@ public sealed class CareerSpecialTests : IAsyncLifetime
         return ids;
     }
 
+    private static bool RidesItsBattleMount(DBMountsInfoIncrement x, bool riding) =>
+        x.MountIds.TryGetValue(2, out var slot) && (slot.Inc?.HasIsRiding == true ? slot.Inc.IsRiding : slot.All?.IsRiding) == riding;
+
+    /// <summary>A 5012 for the battle slot sent after <paramref name="before"/> (earlier ones, the lease's and the
+    /// ride's, are still unread in the inbox).</summary>
+    private static Task<BotEvent> RidingSyncAsync(BotClient a, IReadOnlyList<BotEvent> before, bool riding)
+    {
+        var old = new HashSet<BotEvent>(before, ReferenceEqualityComparer.Instance);
+        return a.Inbox.WaitAsync(e => !old.Contains(e) && e.IsGame(MountService.Sync)
+            && RidesItsBattleMount(DBMountsInfoIncrement.Parser.ParseFrom(e.Body), riding), Wait);
+    }
+
+    /// <summary>A Ranger riding its wolf dies, is taken off and revives; returns the inbox as it was before the revive.</summary>
+    private async Task<IReadOnlyList<BotEvent>> DieAndReviveOnTheWolfAsync(BotClient a)
+    {
+        await Become("alice", 3400, 99, 13310); // Ranger, Wolf Taming
+        await RideAsync(a, Wolf);
+        var loop = _app.Services.GetRequiredService<GameLoop>();
+        var beforeDeath = a.Inbox.Snapshot();
+        await loop.InvokeAsync(() => _app.Services.GetRequiredService<CombatService>().KillPlayerAsync(Session("alice")));
+        await RidingSyncAsync(a, beforeDeath, riding: false); // a dead rider is taken off
+        var beforeRevive = a.Inbox.Snapshot();
+        await a.SendGameAsync(CombatService.Relive, new EntityReliveReq());
+        Assert.Equal(0, (await Next(a, CombatService.Relive, EntityReliveAck.Parser)).Result);
+        return beforeRevive;
+    }
+
+    // #846, Ro3Emu:RemountBattleMountOnRevive (not original): the revived rider is put back on its battle mount.
+    [ClientDataFact]
+    public async Task ABattleMountRiderGetsBackOnItWhenRevivedIfTheOperatorAsks()
+    {
+        _app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<ServerOptions>>().Value.RemountBattleMountOnRevive = true;
+        await using var a = await InWorld("Alice");
+        await RidingSyncAsync(a, await DieAndReviveOnTheWolfAsync(a), riding: true);
+    }
+
+    [ClientDataFact]
+    public async Task ByDefaultARevivedBattleMountRiderStaysOnFoot()
+    {
+        await using var a = await InWorld("Alice");
+        await DieAndReviveOnTheWolfAsync(a);
+        await Next(a, CombatService.ReviveInfo, SyncClientPlayerReviveInfoNtf.Parser, x => !x.BDead);
+        bool riding = true;
+        var loop = _app.Services.GetRequiredService<GameLoop>();
+        for (int round = 0; round < 3; round++) // nothing is posted to put it back: a few loop rounds settle it
+            await loop.InvokeAsync(() => { riding = Session("alice").Mounts!.MountIds[2].IsRiding; return Task.CompletedTask; });
+        Assert.False(riding);
+    }
+
     // Wolf Taming: "While mounted on the Demonic Wolf, Movement Speed increases by 10% and Normal Attack becomes [Warg
     // Strike]" is the wolf's bind buff 1331001; Wolf's Fang level 1 adds its 13312 row 1331201 (Physical ATK +1%).
     [ClientDataFact]

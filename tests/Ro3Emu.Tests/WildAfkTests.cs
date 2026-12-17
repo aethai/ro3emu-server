@@ -894,6 +894,31 @@ public partial class WildAfkTests : IAsyncLifetime
         Assert.True(written.Infos[500130].CompleteNum[0] < 180);
     }
 
+    // #804, Ro3Emu:BonusTimeKeepsSwitchOff (not original): a switch turned off with time left stays off at 05:00; one off
+    // because the time ran out is turned on.
+    [ClientDataFact]
+    public async Task ASwitchTurnedOffWithTimeLeftStaysOffAcrossTheResetIfTheOperatorAsks()
+    {
+        Service<Microsoft.Extensions.Options.IOptions<ServerOptions>>().Value.BonusTimeKeepsSwitchOff = true;
+        await using var bot = await InWorld();
+        await Eligible(bot);
+        async Task<bool> OnAfterResetAsync(long seconds)
+        {
+            await OnOwnedLoop(bot, "AFK keep-off fixture", _ =>
+            {
+                var state = Session(bot).Activities.WildAfk!;
+                state.Info.HighMultiplierTimeSeconds = seconds;
+                state.Info.IsHighMagnification = false;
+                state.DailyEpoch = new DateTimeOffset(DateTimeOffset.FromUnixTimeSeconds(state.DailyEpoch).LocalDateTime.AddDays(-1)).ToUnixTimeSeconds();
+                return Task.CompletedTask;
+            });
+            Assert.Equal(seconds + 3600, await Query(bot));
+            return await State(bot, s => s.Activities.WildAfk!.Info.IsHighMagnification);
+        }
+        Assert.False(await OnAfterResetAsync(1200)); // switched off by the player
+        Assert.True(await OnAfterResetAsync(0));     // off because it ran out
+    }
+
     [ClientDataFact]
     public async Task DailyRestoreAddsSixtyMinutesCapsBankAndDoesNotReplayOnRelog()
     {

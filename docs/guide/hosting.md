@@ -53,6 +53,12 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
 - **Overhead guild names and emblems on all maps** (off by default, as in the client): `Ro3Emu__GuildOverheadAllMaps=true`
   lifts the client's 3-map limit so overhead guild names and emblems appear on every map instead of only the three
   configured maps.
+- **Back on the battle mount after reviving** (not the original game, off by default):
+  `Ro3Emu__RemountBattleMountOnRevive=true` puts a rider who died on a battle mount (Peco Peco, dragon, gryphon,
+  Madogear, wolf) back on it when revived, where it may still ride. In the original a revived rider stands on foot.
+- **Bonus Time stays off across the daily reset** (not the original game, off by default):
+  `Ro3Emu__BonusTimeKeepsSwitchOff=true` keeps Bonus Time off at 05:00 for a player who switched it off with time left,
+  so an overnight auto-battle does not spend the new hour. A switch that is off because the time ran out still turns on.
 - **Weekly Activity** (not the original game, off by default): `Ro3Emu__WeeklyActivity=true` lets the To-Do panel's
   Activity build up over the week and reset on Monday 05:00; its five boxes need seven times their table score (140 to
   700) and are claimed once a week, and the Bonus Time bank holds two weeks of the daily 60 minutes (840). Only for a

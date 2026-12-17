@@ -31,6 +31,7 @@ public sealed partial class WildAfkService : IShardTicker
     private readonly FunctionService _functions;
     private readonly TaskService _tasks;
     private readonly DailyActivityService _daily;
+    private readonly ServerOptions _options;
     private readonly World _world;
     private readonly GameLoop _loop;
     private readonly Persistence.WildAfkPersistence _lazySave;
@@ -75,8 +76,9 @@ public sealed partial class WildAfkService : IShardTicker
 
     public WildAfkService(GameData data, RoleStore roles, FunctionService functions, TaskService tasks, DailyActivityService daily,
         World world, GameLoop loop, SceneService scene, CombatService combat, RewardService rewards,
-        Persistence.WildAfkPersistence lazySave)
+        Persistence.WildAfkPersistence lazySave, Microsoft.Extensions.Options.IOptions<ServerOptions> options)
     {
+        _options = options.Value;
         this._lazySave = lazySave;
         this._data = data;
         this._roles = roles;
@@ -288,11 +290,14 @@ public sealed partial class WildAfkService : IShardTicker
         var previous = LocalDate(state.DailyEpoch);
         var current = LocalDate(epoch);
         long days = Math.Max(1, (current - previous).Days);
+        // Ro3Emu:BonusTimeKeepsSwitchOff (not original): a switch the player turned off with time left stays off; one
+        // that is off because the time ran out is turned on as UIWords 37014 says.
+        bool stayOff = _options.BonusTimeKeepsSwitchOff && !state.Info.IsHighMagnification && state.Info.HighMultiplierTimeSeconds > 0;
         state.Info.HighMultiplierTimeSeconds = Math.Min(CapSeconds, state.Info.HighMultiplierTimeSeconds + days * DailySeconds);
         state.Info.TodayKillCount = 0;
         state.ConsumedTodaySeconds = 0;
-        state.Info.IsHighMagnification = true;
-        state.Info.IsSuspended = true;
+        state.Info.IsHighMagnification = !stayOff;
+        state.Info.IsSuspended = !stayOff;
         state.DailyEpoch = epoch;
         // Cumulative snapshots must not go backwards when old dated records are pruned (IncomeWidget subtracts them).
         int keep = (int)Math.Max(1, (Data.Config.PublicParams.Of(_data).OnHookRecordLimit ?? 8));
