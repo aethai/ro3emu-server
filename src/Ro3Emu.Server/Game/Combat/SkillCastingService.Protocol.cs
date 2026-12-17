@@ -191,7 +191,7 @@ public sealed partial class SkillCastingService
     internal static long CastReadyAt(GameSession session, JsonElement row)
     {
         var skill = new SkillConfig(row);
-        bool none = skill.Cd <= 0 && Numbers(row, "_iPubCD").All(ms => ms <= 0);
+        bool none = skill.Cd <= 0 && skill.PubCD.All(ms => ms <= 0);
         return none ? 0 : CooldownEnd(session, (int)skill.SkillId, (int)skill.Mode);
     }
 
