@@ -257,7 +257,33 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
         if (error == 0) _queue.Add(new Group([.. members], window?.Start ?? -1));
         await s.SendGameAsync(DailyActivityService.RingAccept, new CommonDailyActivityRes
         { Result = error, ActivityId = req.ActivityId, RequestId = req.RequestId, CasualBattleSignUp = new CasualBattleRes() });
+        if (error == 0)
+            SendMatch(members, DungeonMatchService.StartMatch, new StartMatchResp { MatchEntryId = ActivityId, MatchStartTime = Now });
     }
+
+    // The client ignores the 43504 answer. Its HUD search timer and cancel button (UI_Sys_Main_MatchingTimerWidget)
+    // follow the shared match messages, sent here with the activity id as the match entry; no MatchConfig row has it.
+    private void SendMatch(IEnumerable<GameSession> members, uint message, Google.Protobuf.IMessage body)
+    {
+        var targets = members.Where(m => m.Role != null && _sessions.Contains(m)).ToArray();
+        if (targets.Length > 0)
+            _loop.PostLegacy(() => RoleFanout.EachOnSessionAsync(targets, m => m.SendGameAsync(message, body)), "casual battle search");
+    }
+
+    /// <summary>The HUD's cancel button (82682, entry 3304) takes the role's whole group out of the queue.</summary>
+    public async Task CancelSignUpAsync(GameSession s)
+    {
+        var group = _queue.Find(g => g.Members.Contains(s));
+        if (group != null) _queue.Remove(group);
+        var answer = new CancelMatchResp { MatchEntryId = ActivityId, CancelPlayer = s.Role?.Id ?? 0 };
+        await s.SendGameAsync(DungeonMatchService.CancelMatch, answer);
+        if (group != null) SendMatch(group.Members.Where(m => m != s), DungeonMatchService.CancelMatch, answer);
+    }
+
+    /// <summary>Ends the HUD search of these groups: the match starts, or (manual) nobody came before the windows ended.</summary>
+    private void EndSearch(IEnumerable<Group> groups, bool expired)
+        => SendMatch(groups.SelectMany(g => g.Members), DungeonMatchService.CancelNotify,
+            new CancelMatchNotify { MatchEntryId = ActivityId, ManualCancel = expired });
 
     public void Tick(GameTime time)
     {
@@ -269,7 +295,11 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
             _formedWindow = battling.Start;
             _loop.PostLegacy(FormAsync, "casual battle start");
         }
-        else if (_queue.Count > 0 && !OpenForTest && Window("Matching") == null && Window("Battling") == null) _queue.Clear();
+        else if (_queue.Count > 0 && !OpenForTest && Window("Matching") == null && Window("Battling") == null)
+        {
+            EndSearch(_queue, expired: true);
+            _queue.Clear();
+        }
         foreach (var match in _matches.ToArray())
             _loop.PostLegacy(() => AdvanceAsync(match), "casual battle timeline");
         Announce();
@@ -280,7 +310,9 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
     /// <summary>The queued groups become two camps (whole groups to the smaller camp, at most 40 each) and enter.</summary>
     private async Task FormAsync()
     {
-        _queue.RemoveAll(g => g.Members.Any(m => !_sessions.Contains(m) || m.InstanceId != 0 || m.Dead || m.SceneLoading));
+        var absent = _queue.Where(g => g.Members.Any(m => !_sessions.Contains(m) || m.InstanceId != 0 || m.Dead || m.SceneLoading)).ToArray();
+        _queue.RemoveAll(absent.Contains);
+        EndSearch(absent, expired: true);
         var camps = new Dictionary<int, List<GameSession>> { [1] = [], [2] = [] };
         foreach (var group in _queue.OrderByDescending(g => g.Members.Length).ToArray())
         {
@@ -297,6 +329,7 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
             return;
         }
         var everyone = camps[1].Concat(camps[2]).ToArray();
+        EndSearch([new Group(everyone, -1)], expired: false);
         var room = _instances.Create(Scene, everyone);
         var match = new Match { Room = room, Open = Now };
         foreach (var (camp, members) in camps)

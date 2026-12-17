@@ -41,4 +41,28 @@ public sealed partial class GroupContentTests
         await Tick();
         Assert.True(SpinWait.SpinUntil(() => Row().ActivityInfo?.State == "_close", Wait));
     }
+
+    /// <summary>A sign-up starts the client's HUD search (shared match messages, entry 3304); its cancel button takes the
+    /// role out of the queue; the search ends when the match starts.</summary>
+    [ClientDataFact]
+    public async Task TheMockBattleSignUpShowsTheSearchAndCanBeCancelled()
+    {
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        foreach (var bot in new[] { alice, bob }) await Gm(bot, "!lvl 99");
+        await Gm(alice, "!casual open");
+        Assert.Equal(0, (await SignUp(alice)).Result);
+        var search = await Next(alice, DungeonMatchService.StartMatch, StartMatchResp.Parser);
+        Assert.Equal((0, CasualBattleService.ActivityId), (search.Result, search.MatchEntryId));
+        Assert.Equal(_clock.GetUtcNow().ToUnixTimeSeconds(), search.MatchStartTime);
+
+        await alice.SendGameAsync(DungeonMatchService.CancelMatch, new CancelMatchReq { MatchEntryId = CasualBattleService.ActivityId });
+        Assert.Equal(0, (await Next(alice, DungeonMatchService.CancelMatch, CancelMatchResp.Parser)).Result);
+        Assert.Equal(0, (await SignUp(alice)).Result); // free again: no longer "already in an instance"
+        Assert.Equal(0, (await SignUp(bob)).Result);
+        await Gm(alice, "!casual start");
+        foreach (var bot in new[] { alice, bob })
+            Assert.False((await Next(bot, DungeonMatchService.CancelNotify, CancelMatchNotify.Parser)).ManualCancel);
+        await Load(alice, CasualBattleService.Scene);
+    }
 }
