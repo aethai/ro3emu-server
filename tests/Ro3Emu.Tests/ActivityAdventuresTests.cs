@@ -136,6 +136,13 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
             }
         }
 
+        // On its calendar a realm keeps the original letter at the end: the choice pays nothing.
+        var (dan, danId) = await Enter("Dan");
+        Assert.Equal(0, await Wish(dan, 1));
+        Assert.Empty(Letters(danId));
+        await dan.DisposeAsync();
+        _app.Services.GetRequiredService<NewActivityService>().Adventures.EveWishPaysAtChoiceForTest = true; // OpenContent's rule
+
         var (alice, aliceId) = await Enter("Alice");
         Assert.Equal("NoWish", await Operate(aliceId));
         Assert.Equal(0, await Wish(alice, 3)); // the rolled Blue Card

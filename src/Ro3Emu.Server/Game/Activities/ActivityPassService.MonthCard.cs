@@ -88,7 +88,7 @@ public sealed partial class ActivityPassService
                 MonthCardId = id, ExpireTs = newExpiry, LastDays = lastDays, DayAward = dayAward,
             };
             var costs = available > 0 ? new[] { (Entry: token, Count: available) } : [];
-            long buyAward = GameData.Int(row, "_iBuyAward");
+            long buyAward = new Data.Config.MonthCardConfig(row).BuyAward;
             var awards = buyAward > 0 ? Enumerable.Repeat(buyAward, available) : [];
             if (await _activities.CommitAsync(session, next, awards, costs: costs, runtime: nextRuntime,
                 source: $"month-card/convert/{id}/{newExpiry}") != 0) return;

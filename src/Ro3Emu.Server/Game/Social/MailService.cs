@@ -453,9 +453,9 @@ public sealed partial class MailService(AccountStore accounts, RoleStore roles, 
     internal Task<string> SendTemplateKeyedAsync(long role, int templateId, IReadOnlyList<Attachment> attachments, string deliveryKey)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(deliveryKey);
-        if (data.Row("MailConfig", templateId) is not { } template || GameData.Int(template, "_iTimerMethod") != 0)
+        if (data.Row("MailConfig", templateId) is not { } row || new Data.Config.MailConfig(row) is not { TimerMethod: 0 } template)
             throw new ArgumentException($"Unsupported MailConfig {templateId}.", nameof(templateId));
-        int days = (int)GameData.Int(template, "_kTimes");
+        int days = (int)template.Times;
         return DeliverAsync(role, new Letter
         {
             TemplateId = templateId, SenderId = "0", DeliveryKey = deliveryKey, Attachments = [.. attachments],
