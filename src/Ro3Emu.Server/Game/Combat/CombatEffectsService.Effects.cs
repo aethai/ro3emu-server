@@ -207,7 +207,7 @@ public sealed partial class CombatEffectsService
     }
 
     internal async Task ApplyEffectsAsync(GameSession s, ActiveSkillCast action, Vec3 center, SkillObject? field = null,
-        IReadOnlyList<MonsterUnit>? chosenTargets = null, IReadOnlyList<GameSession>? chosenAllies = null)
+        IReadOnlyList<MonsterUnit>? chosenTargets = null, IReadOnlyList<GameSession>? chosenAllies = null, IReadOnlyList<GameSession>? chosenEnemies = null)
     {
         _character.ReuseStatsInThisWork(s);
         if (s.Dead || s.Role?.Id != action.OwnerId || s.WorldScene != action.WorldScene || s.SceneLoading
@@ -233,7 +233,7 @@ public sealed partial class CombatEffectsService
             CurrentCaster = CurrentCaster, CanApplyMoreEffects = CanApplyMoreEffects, CurrentKillRecipient = CurrentKillRecipient,
         };
         var targets = SelectEffectMonsterTargets(ctx, chosenTargets);
-        var alreadySlowed = await ApplyEffectPlayerTargetsAsync(ctx, targets);
+        var alreadySlowed = await ApplyEffectPlayerTargetsAsync(ctx, targets, chosenEnemies);
         if (!CanApplyMoreEffects()) return; // player publication can yield before any monster hit is committed
         bool friendly = chosenAllies != null || Relation(ctx.Row, true, true) || Relation(ctx.Row, true);
         var allies = friendly ? SelectFriendlyRecipients(ctx, chosenAllies) : [];
@@ -279,14 +279,14 @@ public sealed partial class CombatEffectsService
         return targets;
     }
 
-    private async Task<HashSet<long>> ApplyEffectPlayerTargetsAsync(EffectContext ctx, List<MonsterUnit> targets)
+    private async Task<HashSet<long>> ApplyEffectPlayerTargetsAsync(EffectContext ctx, List<MonsterUnit> targets, IReadOnlyList<GameSession>? chosenEnemies)
     {
-        var playerTargets = EffectPlayerTargets(ctx.Caster, ctx.Action, ctx.Center);
+        var playerTargets = chosenEnemies?.Where(p => !p.Dead && p.Role != null).ToArray() ?? EffectPlayerTargets(ctx.Caster, ctx.Action, ctx.Center);
         var alreadySlowed = GuardianPreviouslySlowed(ctx.Row, targets, playerTargets);
         if (playerTargets.Length == 0) return alreadySlowed;
         // A text area counts its own targets around its locked one, which comes first; any other area, the row's nearest the caster.
         var aim = AimTextArea(ctx.Caster, ctx.Action, ctx.Center);
-        int maxTargets = aim?.Area.Count ?? checked((int)Math.Max(1, GameData.Int(ctx.Row, "_iTargetMax")));
+        int maxTargets = chosenEnemies != null ? int.MaxValue : aim?.Area.Count ?? checked((int)Math.Max(1, GameData.Int(ctx.Row, "_iTargetMax")));
         var from = aim?.Around ?? ctx.Caster.Position;
         long locked = ctx.Action.Request.TargetId;
         var selected = targets.Select(m => (Id: m.Uid, Distance: m.Uid == locked && aim != null ? -1f : Distance(from, m.Pos)))
