@@ -661,15 +661,6 @@ public sealed partial class CombatEffectsService
             .OrderBy(m => Distance(center, m.Pos)).ThenBy(m => m.Uid),
     ];
 
-    /// <summary>Living players this caster may hit and single out (events, territory wars) within a radius of a point,
-    /// nearest first.</summary>
-    internal List<GameSession> EnemiesNear(GameSession s, Vec3 center, float radius) =>
-    [
-        .. _world.PlayersIn(s.WorldScene).Where(p => p != s && !p.Dead && p.Role != null && CanPlayerHit(s, p) && CanSee(s, p)
-                && Distance(p.Position, center) <= radius + 0.1f)
-            .OrderBy(p => Distance(p.Position, center)).ThenBy(p => p.Role!.Id),
-    ];
-
     /// <summary>"Gain [Endure] while casting this skill" with no row in _kBuff1 (Flowing Shadow, Shadow Guard): its text links buff 903101.</summary>
     private const int EndureBuff = 903101;
     // "Gain [Endure] while casting this skill": Flowing Shadow, Thousand Shadows, Shadow Loop and Shadow Guard, and the S1
