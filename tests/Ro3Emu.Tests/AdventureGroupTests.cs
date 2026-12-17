@@ -242,6 +242,21 @@ public sealed class AdventureGroupTests : IAsyncLifetime
         await Until(() => TaskService.IsDelivered(Session(bob), 2000502), "ritual quests delivered");
     }
 
+    /// <summary>The minute's expiry: a support post past AdventureGroupHelperCreateTimeLimit (12 h) disbands under its own keys,
+    /// a fresh one stays, and the scan no longer holds the realm (fatesend 16.12: up to 23 ms with 2000 players).</summary>
+    [Fact]
+    public async Task AnExpiredSupportGroupDisbandsWithoutHoldingTheRealm()
+    {
+        await using var bob = await InWorld("Bob");
+        var stale = Seed("Stale", AdventureGroupService.StatusHelper, 9_500_000, ageSeconds: 13 * 3600);
+        var fresh = Seed("Fresh", AdventureGroupService.StatusHelper, 9_600_000);
+        _clock.Advance(TimeSpan.FromSeconds(61));
+        await _server.AdvanceAsync(TimeSpan.FromSeconds(2));
+        await Until(() => Store.Get(stale.Id) == null, "stale support group disbanded");
+        Assert.NotNull(Store.Get(fresh.Id));
+        Assert.DoesNotContain(await RealmOrigins(), o => o.Contains("AdventureGroup") || o.Contains("advguild/"));
+    }
+
     [Fact]
     public async Task SupportAndJoinApplicationsAreLimited()
     {

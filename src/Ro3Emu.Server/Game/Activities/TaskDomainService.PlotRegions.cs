@@ -36,6 +36,12 @@ public sealed partial class TaskDomainService
     /// <see cref="PlotRegionFallbackDelay"/> without an 84011 report. Runs every two seconds for each loop's own
     /// sessions (TaskService's PlotRegionTicker).
     /// </summary>
+    // Its own method: the closure over the session and plot was allocated on every pass of the scan's target loop
+    // (44 MB a minute with 300 players, 17.12), not only when a region completes.
+    private void PostPlotProgress(GameSession owner, long matchedPlot) =>
+        _loop.PostOwned(owner, () => ProgressAsync(owner, TPlot, t => t is [TPlot, var p] && p == matchedPlot ? long.MaxValue : 0),
+            "quest plot region");
+
     internal void ScanPlotRegions(IReadOnlyList<GameSession> sessions)
     {
         var regions = PlotRegions();
@@ -70,10 +76,7 @@ public sealed partial class TaskDomainService
                     entered.Remove(key);
                     present.Remove(key);
                     LogPlotRegionCompleted(_log, session.Role.Name, trigger.Region, plot, info.TaskId);
-                    var owner = session;
-                    long matchedPlot = plot;
-                    _loop.PostOwned(owner, () => ProgressAsync(owner, TPlot, t => t is [TPlot, var p] && p == matchedPlot ? long.MaxValue : 0),
-                        "quest plot region");
+                    PostPlotProgress(session, plot);
                 }
             }
             if (session.GetSlot(PlotRegionEnteredSlot) is { Count: > 0 } tracked)

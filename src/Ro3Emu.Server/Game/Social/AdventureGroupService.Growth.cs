@@ -2,6 +2,7 @@ using Google.Protobuf;
 using Romsg;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Data;
+using Ro3Emu.Server.Game.Ownership;
 using Ro3Emu.Server.Maps;
 
 namespace Ro3Emu.Server.Game;
@@ -179,7 +180,9 @@ public sealed partial class AdventureGroupService
     // ---------------------------------------------------------------- periods
 
     /// <summary>Once a minute: support groups whose AdventureGroupHelperCreateTimeLimit passed without a running ritual
-    /// disband (260030), stale invitations and rallies are dropped.</summary>
+    /// disband (260030), stale invitations and rallies are dropped. Each due group disbands under its own keys, the owner
+    /// and the group, as a member's 34001 delete does: the scan held the realm (every map loop) for up to 23 ms with 2000
+    /// players (fatesend 16.12) and found nothing due almost every time.</summary>
     public void Tick(GameTime time)
     {
         long now = Now;
@@ -188,13 +191,21 @@ public sealed partial class AdventureGroupService
         foreach (var (token, invite) in _invites.ToArray()) if (invite.Expires < now) _invites.Remove(token);
         foreach (var (token, rally) in _rallies.ToArray()) if (rally.Expires < now) _rallies.Remove(token);
         foreach (var (id, ritual) in _rituals.ToArray()) if (ritual.Room.Closed && ritual.Step < 3) _rituals.Remove(id);
-        _loop.PostLegacy(ExpireSupportGroupsAsync);
+        foreach (var (id, posted) in _store.SupportGroups())
+            if (posted + HelperLifeSeconds <= now && RitualOf(id) == null)
+                _loop.PostRuntimeOnWorld(() => ExpireSupportGroupAsync(id), "adventure group expiry");
     }
 
-    private async Task ExpireSupportGroupsAsync()
+    private bool ExpiredSupport(AdventureGroupStore.State? g) =>
+        g is { Status: StatusHelper } && !HelperLive(g) && RitualOf(g.Id) == null;
+
+    /// <summary>Re-reads the group under its keys: it may have been founded, deleted or handed over meanwhile.</summary>
+    private async Task ExpireSupportGroupAsync(long id)
     {
-        foreach (var g in _store.List().Where(g => g.Status == StatusHelper && !HelperLive(g) && RitualOf(g.Id) == null))
-            await DisbandAsync(g);
+        if (_store.Get(id) is not { } seen || !ExpiredSupport(seen)) return;
+        using var scope = _loop.Owners is { } owners
+            ? await owners.EnterAsync("advguild/expire", [ReservationKey.Role(seen.Owner), GroupKey(id)]) : null;
+        if (_store.Get(id) is { } g && g.Owner == seen.Owner && ExpiredSupport(g)) await DisbandAsync(g);
     }
 
     // ---------------------------------------------------------------- GM

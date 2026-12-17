@@ -14,7 +14,7 @@ Item duplication, lost currency, and split-brain state happen when a server muta
 4. Persisted `DbPlan` type and field names are pinned by `ReceiptFieldNamesTests` (`Snapshots/receipt-field-names.txt`) so historical receipts remain valid across upgrades.
 5. Ordinary field kills are the second exception (amended 12.2026, architecture stage C): their plain gains (stackable
    drops, currencies, EXP without a level change, and the counters the kill moves) apply in memory and are written per
-   role by a field checkpoint, one receipt every 7.5-12.5 s or 200 kills. Every other write of the role writes the
+   role by a field checkpoint, one receipt every 45-75 s or 200 kills. Every other write of the role writes the
    checkpoint first, and the store refuses one that bypasses it. Measured on 60 farmers: writer time -74%, statements
    per kill -72%. `Ro3Emu:FieldKillCheckpoint:Enabled=false` restores a receipt per kill.
 6. `ReceiptRetention` keeps database size bounded, on the writer's background queue in self-sizing batches: it compacts old receipt payloads, extracts replay keys into `mail_delivery_replay` before compacting old `mail/*` receipts, rolls old `economy_entry` rows into `economy_daily_aggregate` and `economy_owner_daily_aggregate`, and expires single-use receipts with their source claims (`economy_expiry`). Every persisted table must be classified in `EconomySnapshotReader` and covered by an explicit retention policy.
@@ -22,8 +22,8 @@ Item duplication, lost currency, and split-brain state happen when a server muta
 ## Consequences
 
 - Crashes, lost acknowledgements, and concurrent requests cannot duplicate items or currency.
-- A crash can roll back a few seconds of position or settings, up to 30 s of Bonus Time, and the field-kill gains of
-  the last checkpoint window (about 10 s of farming, at most 30 s while the writer is behind).
+- A crash can roll back a few seconds of position or settings, up to 30 s of Bonus Time (80 s while farming), and the field-kill gains of
+  the last checkpoint window (about 60 s of farming, at most 80 s while the writer is behind).
 - A binary from before field checkpoints does not know their receipts: rolling a realm back past this change needs the
   database backup taken before it. Items and currency from anything else (trades, awards, shops,
   mail) are never rolled back, and a checkpoint is never applied in part.

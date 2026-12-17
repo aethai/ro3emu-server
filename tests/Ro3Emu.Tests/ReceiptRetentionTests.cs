@@ -245,6 +245,43 @@ public sealed class ReceiptRetentionTests : IDisposable
         Assert.Equal(LastSequence(), Watermark());
     }
 
+    /// <summary>A receipt about as large as a field kill's (its outcome alone near 3 KB): one fills most of a page.</summary>
+    private string CommitLarge(long exp)
+    {
+        string operation = Guid.NewGuid().ToString("N");
+        byte[] outcome = Encoding.UTF8.GetBytes("{\"drops\":[],\"pad\":\"" + new string('x', 2800) + "\",\"exp\":" + exp + "}");
+        var mutation = new EconomyMutation(operation, "retention-account", _role, "monster-kill", "kill/roll/empty",
+            "monster:" + operation, 1_000_000, [], [], outcome, new EconomyRewardEvidence(1, exp - 10, 1, exp, 1, 0, 1, 0, 10, 0));
+        _roles.Commit(KillTransaction(mutation, exp), "test/retention-kill");
+        return operation;
+    }
+
+    private long Pragma(string name)
+    {
+        using var db = _accounts.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = "PRAGMA " + name;
+        return (long)command.ExecuteScalar()!;
+    }
+
+    /// <summary>48 h soak of 13-15.12: compacted in place, every receipt kept its own page and the file grew as if nothing was
+    /// dropped. Packed, the pages compaction empties take the next receipts, so the file stops growing.</summary>
+    [Fact]
+    public async Task CompactionFreesThePagesItsReceiptsLeaveForNewOnes()
+    {
+        _options.ReceiptRetention.BatchSize = 100;
+        for (int i = 1; i <= 60; i++) CommitLarge(10 * i); // each kill adds 10 EXP to the last
+        Run("UPDATE operation_receipt SET recorded_utc_ms=1");
+        long before = Pragma("page_count");
+
+        Assert.Equal(60, await Retention().CompactAsync());
+        for (int i = 61; i <= 100; i++) CommitLarge(10 * i);
+
+        // In place: about 40 more pages for the new receipts. Packed: they reuse the ones compaction emptied.
+        Assert.True(Pragma("page_count") - before < 10, $"grew from {before} to {Pragma("page_count")} pages");
+        Assert.Equal(40, Scalar<long>("SELECT COUNT(*) FROM operation_receipt WHERE length(outcome)>0", ""));
+    }
+
     /// <summary>A host that booted with a wrong clock: one receipt dated 2100 must not stop compaction for 74 years.</summary>
     [Fact]
     public async Task AReceiptDatedFarInTheFutureDoesNotStopCompactionAndKeepsItsData()

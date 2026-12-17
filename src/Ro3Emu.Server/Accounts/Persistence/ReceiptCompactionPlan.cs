@@ -80,6 +80,7 @@ internal sealed class ReceiptCompactionPlan(long cutoffUtcMs, long futureUtcMs, 
             }
         }
         DropReplayData(db, tx, due);
+        Pack(db, tx, due);
         if (watermark > after)
         {
             using var advance = DbSql.Command(db, tx, """
@@ -124,6 +125,28 @@ internal sealed class ReceiptCompactionPlan(long cutoffUtcMs, long futureUtcMs, 
             advance.ExecuteNonQuery();
         }
         return new Batch(0, 0, 0, More: true, Backfilled: dropped);
+    }
+
+    /// <summary>
+    /// Moves each compacted receipt to the end of the table (a new rowid; nothing reads it, a receipt is found by its
+    /// operation id and commit sequence). A fresh receipt (2-3 KB: intent, outcome, child results) fills most of a 4 KB
+    /// page on its own, and SQLite does not merge the pages a shrinking update leaves mostly empty: compacted in place,
+    /// every receipt kept its own page and the file grew as if nothing was dropped (48 h soak, 13-15.12: 2.7M receipts on
+    /// 2.6M leaf pages, 6.1 GB of them unused). Moved, the compacted rows lie densely at the end and the page each one
+    /// leaves holds nothing, so it goes to the freelist that new rows reuse (or that incremental vacuum returns).
+    /// </summary>
+    private static void Pack(SqliteConnection db, SqliteTransaction tx, List<(string Operation, string Kind)> receipts)
+    {
+        if (receipts.Count == 0) return;
+        using var move = DbSql.Command(db, tx, """
+            UPDATE operation_receipt SET rowid=(SELECT MAX(rowid) FROM operation_receipt)+1 WHERE operation_id=$op
+            """);
+        var op = move.Parameters.Add("$op", SqliteType.Text);
+        foreach (var (id, _) in receipts)
+        {
+            op.Value = id;
+            move.ExecuteNonQuery();
+        }
     }
 
     /// <summary>The child results, revision vectors and owner acknowledgement of compacted receipts; escrow receipts keep

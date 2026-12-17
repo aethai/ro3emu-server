@@ -365,8 +365,8 @@ public sealed partial class TerritoryWarsService
         if (!Active(b) || !Member(s, b)) return false;
         // A war machine of another guild only: the territory relation is the guild's (TerritoryWarsService.WarRooms).
         if (MachineGuild(m) is { } guild) return guild != b.State.Players[s.Role!.Id].Guild;
-        var point = b.Actors.FirstOrDefault(x => x.Value == m);
-        return point.Value == null || b.State.Points[point.Key].Owner != Own(s)!.Id;
+        foreach (var (point, actor) in b.Actors) if (actor == m) return b.State.Points[point].Owner != Own(s)!.Id; // no closure per hit
+        return true;
     }
     private async Task LoadedAsync(GameSession s)
     {

@@ -76,6 +76,24 @@ public sealed class ServerMetricsTests
         Assert.Equal(3, work.GetProperty("ServerMetricsTests." + nameof(FirstPostedWork)).GetProperty("count").GetInt64());
     }
 
+    /// <summary>Every permit carries a new delegate, and Delegate.Method built a reflection stub for each: the largest single
+    /// allocation site with 300 players (17.12). Named by its code pointers, a known method allocates nothing.</summary>
+    [Fact]
+    public void NamingANewDelegateOfAKnownMethodDoesNotAllocate()
+    {
+        using var metrics = new ServerMetrics(observeRuntime: false);
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance, metrics);
+        int seen = 0;
+        Func<Task> Make() { int local = seen++; return () => Task.FromResult(local); }
+        string Name(Func<Task> work) => loop.PermitWork(new GameLoop.WorkPermit(loop, 1, "test", false, 0) { Work = work });
+        Assert.Equal(Name(Make()), Name(Make()));
+        Assert.NotEqual(Name(Make()), Name(FirstPostedWork));
+        var works = Enumerable.Range(0, 100).Select(_ => new GameLoop.WorkPermit(loop, 1, "test", false, 0) { Work = Make() }).ToArray();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        foreach (var permit in works) loop.PermitWork(permit);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
     private readonly TaskCompletionSource<bool> _offLoop = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task<bool> CompletesOffTheLoop() => _offLoop.Task;
 

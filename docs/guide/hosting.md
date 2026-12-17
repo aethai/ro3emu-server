@@ -140,9 +140,9 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   fall inside a measurement window; UTC stays the machine's. `Ro3Emu__Testing__VerifyStatsCache=true` is for the test suite:
   it rebuilds every reused stat sheet to check it, which costs a full build per use.
 - **Field-kill checkpoints** (on by default): an ordinary field kill's stackable drops, currencies and EXP are kept in
-  memory and written per player about every 10 s in one receipt, instead of a database write per kill, which cuts the
-  writer's work by about three quarters on a busy realm. A crash (power loss, a killed process) can lose those last
-  seconds of farming; a normal stop, an update and every trade, award and logout write them first.
+  memory and written per player about once a minute in one receipt, instead of a database write per kill, which cuts the
+  writer's work by about three quarters on a busy realm. A crash (power loss, a killed process) can lose up to the last
+  80 s of farming; a normal stop, an update and every trade, award and logout write them first.
   `Ro3Emu__FieldKillCheckpoint__Enabled=false` writes every kill on its own again.
 - **One session per account:** a second login takes over from the first. The client runs one instance per PC;
   `Ro3Emu.BotCli` can stand in for extra players when you test alone.
