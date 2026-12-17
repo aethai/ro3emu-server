@@ -50,11 +50,12 @@ public sealed partial class CharacterInventoryService
 
     /// <summary>Quest award returns join its detached item/progress snapshot before the one SQLite commit.</summary>
     internal ItemAutoDecomposeTipsNtf StageAutoDecomposeAward(GameSession session, List<InvItem> items, RoleProgress progress,
-        IEnumerable<InvItem> received, IReadOnlyDictionary<long, int> before, List<(int Entry, int Count)> gained)
+        IEnumerable<InvItem> received, IReadOnlyDictionary<long, int> before, List<(int Entry, int Count)> gained, Func<InvItem, InvItem>? own = null)
     {
         var plan = PlanAutoDecompose(session, received, before);
-        foreach (var (item, count) in plan.Sources)
+        foreach (var (source, count) in plan.Sources) // an item the staging shares with the live bag (own) is copied first
         {
+            var item = own?.Invoke(source) ?? source;
             item.Stack -= count;
             if (item.Stack == 0) items.Remove(item);
         }
@@ -70,8 +71,9 @@ public sealed partial class CharacterInventoryService
             int limit = GameData.Int(row, "_iType") == ItemTypeEquip ? 1 : (int)Math.Max(1, GameData.Int(row, "_iStackLimit"));
             int pack = ConfigPack(data, row);
             int left = count;
-            foreach (var item in items.Where(i => CanStackGrant(i, pack, entry, limit, 0)))
+            foreach (var stack in items.Where(i => CanStackGrant(i, pack, entry, limit, 0)).ToList())
             {
+                var item = own?.Invoke(stack) ?? stack;
                 int add = Math.Min(left, limit - item.Stack);
                 item.Stack += add;
                 left -= add;

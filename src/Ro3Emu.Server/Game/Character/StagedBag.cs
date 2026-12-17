@@ -1,0 +1,48 @@
+using Ro3Emu.Server.Accounts;
+
+namespace Ro3Emu.Server.Game;
+
+/// <summary>
+/// The bag an exchange (CharacterInventoryService.ExchangeOwnedCoreAsync) stages its changes on. Copying all of it cost
+/// every kill a copy of the whole bag, the largest allocation of a farming crowd with full bags. An exchange changes items only
+/// by entry (a cost, a picked stack, a good stacked onto its kind), so only the items of those entries are copied and the
+/// rest are the live items, which nothing in the exchange changes; an auto-decompose return, whose entry is known only
+/// once it is planned, copies its stack first (<see cref="Own"/>). A caller's own staging (StageItems, StageAfterGoods)
+/// or a life item use copies all.
+/// </summary>
+internal static class StagedBag
+{
+    internal static List<InvItem> Copy(List<InvItem> items, ExchangeRequest request, List<(int Entry, long Count)> need,
+        List<(InvItem Item, int Count)> picked, bool lifeUse)
+    {
+        if (request.StageItems != null || request.StageAfterGoods != null || lifeUse) return [.. items.Select(item => item.Clone())];
+        var touched = TouchedEntries(request, need, picked);
+        var staged = new List<InvItem>(items.Count);
+        foreach (var item in items) staged.Add(touched.Contains(item.Entry) ? item.Clone() : item);
+        return staged;
+    }
+
+    /// <summary>The staging's own copy of <paramref name="item"/>, put in place of a live item <paramref name="staged"/>
+    /// shares with <paramref name="live"/>.</summary>
+    internal static InvItem Own(List<InvItem> staged, InvItem[] live, InvItem item)
+    {
+        if (Array.IndexOf(live, item) < 0) return item; // a copy already, or new
+        var copy = item.Clone();
+        staged[staged.IndexOf(item)] = copy;
+        return copy;
+    }
+
+    private static HashSet<int> TouchedEntries(ExchangeRequest request, List<(int Entry, long Count)> need,
+        List<(InvItem Item, int Count)> picked)
+    {
+        var entries = new HashSet<int>();
+        foreach (var (entry, _) in need) entries.Add(entry);
+        foreach (var (item, _) in picked) entries.Add(item.Entry);
+        if (request.ItemUpdate is { } update) entries.Add(update.Item.Entry);
+        foreach (var (entry, _) in request.Goods) entries.Add(entry);
+        foreach (var (entry, _, _) in request.BoundGoods ?? []) entries.Add(entry);
+        foreach (var good in request.AttributedGoods ?? []) entries.Add(good.Entry);
+        foreach (var (entry, _) in request.RewardSettlement?.AdditionalGoods ?? []) entries.Add(entry);
+        return entries;
+    }
+}
