@@ -151,7 +151,10 @@ public sealed partial class WildAfkService : IShardTicker
     // Only the player's own map: this runs every second per auto-battling player and several times per kill, and each call
     // walked every unit of the map (about a quarter of the loop's working time at 200 players). The players an MVP or boss targets are
     // collected once per map per tick instead: a target taken within the same 50 ms tick counts from the next one.
-    internal bool MvpAggro(GameSession s) => MvpTargets(s.WorldScene).Contains(s);
+    // A reconcile posted on the player's loop can run after the player left for a map of another loop: that map's targets
+    // are its own loop's (read from here they raced its ticks, a soak 17.12), and the next second's reconcile runs there.
+    internal bool MvpAggro(GameSession s) => (_loop.Shards is not { Enabled: true } shards || shards.Current == shards.ShardOf(s.WorldScene))
+        && MvpTargets(s.WorldScene).Contains(s);
 
     // Cleared when the tick moves on, so a set never keeps a session (or a map nobody visits) past its tick. Kept by the
     // loop of each map (stage E1.3): a loop walks only its own maps' units.
