@@ -42,6 +42,14 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
     /// (4 MB at the default page size), at most 64 steps' worth of pages, once more than 1024 pages are free.</summary>
     internal const int VacuumStepPages = 1024, MaxVacuumSteps = 64;
 
+    /// <summary>The share of the file kept free rather than given back (inferred; server tuning). Compaction frees about an
+    /// hour's worth of receipt pages every hour and new receipts fill them again: giving all of them back would move the
+    /// file's tail into the holes and truncate it each run, only for the next hour's receipts to grow it again.</summary>
+    internal const int FreeReservePercent = 10;
+
+    /// <summary>The free pages a run leaves in the file: <see cref="FreeReservePercent"/> of it.</summary>
+    internal static long ReservePages(RetentionStatusRead.Status status) => status.PageCount * FreeReservePercent / 100;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try { await Task.Delay(FirstRun, clock, stoppingToken); } catch (OperationCanceledException) { return; }
@@ -240,12 +248,12 @@ public sealed partial class ReceiptRetention(IOptions<ServerOptions> options, Ac
         LastPagesReturned = 0;
         const long IncrementalMode = 2;
         if (status.AutoVacuum != IncrementalMode) return;
-        long free = status.FreelistCount;
+        long free = status.FreelistCount, reserve = ReservePages(status);
         var pace = Pacer(VacuumStepPages, MaxVacuumSteps);
-        while (!pace.Spent && free > VacuumStepPages)
+        while (!pace.Spent && free - reserve > VacuumStepPages)
         {
             ct.ThrowIfCancellationRequested();
-            long left = await pace.RunAsync<long>(size => new IncrementalVacuumPlan(size), ct);
+            long left = await pace.RunAsync<long>(size => new IncrementalVacuumPlan((int)Math.Min(size, free - reserve)), ct);
             LastPagesReturned += Math.Max(0, free - left);
             if (left >= free) break; // nothing moved: another writer reused the pages
             free = left;

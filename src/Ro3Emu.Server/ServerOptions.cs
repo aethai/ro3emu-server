@@ -903,7 +903,7 @@ public sealed class FieldKillCheckpointOptions
 {
     public bool Enabled { get; set; } = true;
     /// <summary>A role's deferred kills are written this long after the first of them (60 s, inferred; server tuning). Each
-    /// checkpoint is a receipt of about 2.5 KB: at 10 s a farming realm of 300 wrote 1.35M of them a day (24 h soak, 15.12),
+    /// checkpoint is a receipt of about 2.5 KB: at 10 s a farming realm of 300 wrote about 0.66M of them a day (soak, 13-15.12),
     /// most of its database; a crash loses at most this window plus <see cref="OverdueMs"/> of field gains.</summary>
     public int IntervalMs { get; set; } = 60_000;
     /// <summary>... or once this many kills are waiting.</summary>
