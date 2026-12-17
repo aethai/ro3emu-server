@@ -1,4 +1,6 @@
+using Romsg;
 using Ro3Emu.Server.Data.Config;
+using Ro3Emu.Server.Maps;
 
 namespace Ro3Emu.Server.Game;
 
@@ -50,7 +52,11 @@ public sealed partial class ResonancePassives
     /// <summary>
     /// Hip-Hop Impersonation: "The shadow left by [Move back Shadow Echo] mimics your [Piercing Shadow], dealing @{1}% of the
     /// original damage." While the shadow stands, the cast's channel hits (SkillCastingService.ChannelHits of its own row, at
-    /// their points) strike again at that share on the monsters within the row's radius of the shadow (inferred).
+    /// their points) strike again at that share on the enemies within the row's radius of the shadow, nearest first up to the
+    /// row's _iTargetMax: monsters, and players where the caster may hit them (events, territory wars) (inferred). The shadow
+    /// itself is only the fx_skill_shadowloop effect of Move back Shadow Echo's show (skill_15429), not a unit, and no show
+    /// plays at it: SkillConfig's resonance row 11532901 has no _iScriptShow and Piercing Shadow's only other show, 115420,
+    /// is Encore's form (11533001 switches 15326). So the mimic shows as the hits on its targets, as here.
     /// </summary>
     private Task ShadowMimicAsync(GameSession s, SkillConfig cast)
     {
@@ -66,10 +72,23 @@ public sealed partial class ResonancePassives
             var mimic = hit.WithDamage([.. hit.DamageParam1.Select(v => (long)Math.Round(v * share))], [.. hit.DamageParam2.Select(v => (long)Math.Round(v * share))]);
             LaterHit(s, TimeSpan.FromSeconds(Math.Max(0, point - first)), async () =>
             {
-                var targets = _combat.MonstersNear(s, shadow, radius).Where(m => m.Hp > 0).Take((int)Math.Max(1, own.TargetMax)).ToList();
-                if (targets.Count > 0) await _combat.CastExtraAsync(s, mimic, targets);
+                var (monsters, players) = MimicTargets(s, shadow, radius, (int)Math.Max(1, own.TargetMax));
+                if (monsters.Count > 0) await _combat.CastExtraAsync(s, mimic, monsters);
+                foreach (var player in players)
+                    if (!s.Dead && !player.Dead) await _combat.CastExtraOnPlayerAsync(s, new SkillConfig(mimic), player);
             }, "hip-hop shadow");
         }
         return Task.CompletedTask;
+    }
+
+    /// <summary>The nearest monsters and hostile players around the shadow, at most <paramref name="max"/> together.</summary>
+    private (List<MonsterUnit> Monsters, List<GameSession> Players) MimicTargets(GameSession s, Vec3 shadow, float radius, int max)
+    {
+        var near = _combat.MonstersNear(s, shadow, radius).Where(m => m.Hp > 0)
+            .Select(m => (Distance: CombatService.Distance(shadow, m.Pos), Monster: (MonsterUnit?)m, Player: (GameSession?)null))
+            .Concat(_combat.EnemiesNear(s, shadow, radius)
+                .Select(p => (Distance: CombatService.Distance(shadow, p.Position), Monster: (MonsterUnit?)null, Player: (GameSession?)p)))
+            .OrderBy(t => t.Distance).Take(max).ToList();
+        return ([.. near.Select(t => t.Monster).OfType<MonsterUnit>()], [.. near.Select(t => t.Player).OfType<GameSession>()]);
     }
 }

@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Romsg;
 using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Game;
+using Ro3Emu.Server.Maps;
 
 namespace Ro3Emu.Tests;
 
@@ -81,6 +82,31 @@ public sealed partial class SkillCombatTests
         Assert.True(SpinWait.SpinUntil(() => bot.Inbox.Snapshot().Count(e => e.IsGame(CombatService.SkillHit)
             && SkillHitInfo.Parser.ParseFrom(e.Body).SkillId / 100 == 15326) >= 3, Wait)); // its own two and the shadow's
     }
+    [ClientDataFact] // Hip-Hop Impersonation where Alice may hit Bob: the shadow's Piercing Shadow strikes him, out of her own reach
+    public async Task TheShadowsPiercingShadowHitsAHostilePlayer()
+    {
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        var (a, b) = await HidingDuelAsync(alice, bob, "5400", 15329);
+        await Teach("alice", 15326);
+        a.GmCombat |= GmCombatSwitches.Unlimited;
+        await HoldResonanceAsync(a, MarkOfStage3Rows);
+        var combat = _app.Services.GetRequiredService<CombatService>();
+        await CastAgainAsync(alice, a, 1532901, null); // leave the shadow
+        Assert.True(SpinWait.SpinUntil(() => combat.ShadowAt(a) != null, Wait));
+        var shadow = Assert.IsType<Vec3>(combat.ShadowAt(a));
+        await Loop.InvokeAsync(async () =>
+        {
+            var scenes = _app.Services.GetRequiredService<SceneService>();
+            await scenes.TeleportInMapAsync(b, new MapPoint(shadow.X + 1, shadow.Y, shadow.Z, b.Face));
+            await scenes.TeleportInMapAsync(a, new MapPoint(shadow.X + 20, shadow.Y, shadow.Z, a.Face)); // past Piercing Shadow's 9 m
+        });
+        Assert.True(SpinWait.SpinUntil(() => combat.ShadowAt(a) != null, Wait));
+        await CastAgainAsync(alice, a, 1532601, null);
+        await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser,
+            h => h.SkillId / 100 == 15326 && h.Dsts.Any(d => d.DstID == b.Role?.Id && d.Damage > 0));
+    }
+
     [ClientDataFact] // DJ Reverb: the ring of discs deals the 450% its row's _kDescData and the text give, not its 3750
     public void DiscRingDealsItsDescribedRatio()
     {
