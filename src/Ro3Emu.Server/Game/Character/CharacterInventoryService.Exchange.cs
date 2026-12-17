@@ -162,7 +162,7 @@ public sealed partial class CharacterInventoryService
         public required InvItem[] OriginalItemReferences;
         public required long[] OriginalNewItems;
         public required RoleProgress BeforeProgress;
-        /// <summary>The live items themselves: staging changes clones, a publish keeps what a failed one restores.</summary>
+        /// <summary>The live items themselves: staging changes copies, a publish keeps what a failed one restores.</summary>
         public required InvItem[] BeforeItems;
         public readonly List<(InvItem Live, InvItem Previous)> PublishedChanges = [];
         public required List<InvItem> StagedItems;
@@ -201,6 +201,7 @@ public sealed partial class CharacterInventoryService
         if (FieldCheckpoints != null) await FieldCheckpoints.FlushBeforeAsync(session, request);
         var p = session.Progress!;
         var originalItems = session.Items;
+        var stagedItems = StagedBag.Copy(originalItems, request, need, picked, lifeUse != null);
         var staging = new ExchangeStaging
         {
             Session = session, Request = request, Attachment = session.Attachment, LifeUse = lifeUse,
@@ -208,7 +209,7 @@ public sealed partial class CharacterInventoryService
             OriginalItems = originalItems, OriginalItemReferences = [.. originalItems],
             OriginalNewItems = [.. session.Profile.NewItems],
             BeforeProgress = CloneProgress(p), BeforeItems = [.. originalItems],
-            StagedItems = [.. originalItems.Select(item => item.Clone())], StagedProgress = CloneProgress(p),
+            StagedItems = stagedItems, StagedProgress = CloneProgress(p),
             OriginalProgress = (p.Level, p.Exp, p.JobLevel, p.JobExp),
             Reward = new Romsg.GetRewardNotify { TargetUid = session.Role!.Id },
         };
@@ -276,7 +277,7 @@ public sealed partial class CharacterInventoryService
             if (request.RewardSettlement?.AutoDecompose == true)
             {
                 s.Decomposed = StageAutoDecomposeAward(session, s.StagedItems, s.StagedProgress, s.Granted,
-                    s.BeforeItems.ToDictionary(i => i.Guid, i => i.Stack), s.PostCommitHooks);
+                    s.BeforeItems.ToDictionary(i => i.Guid, i => i.Stack), s.PostCommitHooks, item => StagedBag.Own(s.StagedItems, s.BeforeItems, item));
                 s.Granted.RemoveAll(item => !s.StagedItems.Contains(item));
             }
             // Tower clear goods retain their existing non-auto-decompose rule but join this kill's one commit.
