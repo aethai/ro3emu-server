@@ -27,10 +27,7 @@ public sealed partial class CharacterInventoryService
         var role = session.Role;
         var lease = session.Attachment;
         session.PlanPowers?.Invoke(id, snapshot);
-        var increment = session.Synced.TryGetValue(id, out var before)
-            ? AutoSync.Changes(before, snapshot, NextVersion(session, id))
-            : AutoSync.Full(snapshot, NextVersion(session, id));
-        session.Synced[id] = snapshot;
+        var increment = session.Synced.Advance(id, snapshot, NextVersion(session, id));
         return () => increment == null || !ReferenceEquals(session.Role, role) ||
             !ReferenceEquals(session.Attachment, lease) || lease?.Cancelled == true
                 ? Task.CompletedTask : session.SendGameAsync(id, increment);

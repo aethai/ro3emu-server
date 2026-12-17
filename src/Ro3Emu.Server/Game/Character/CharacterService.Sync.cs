@@ -33,10 +33,7 @@ public sealed partial class CharacterService
     {
         session.Shards?.Touch(session, "sync"); // the sent views and versions are the session's loop's
         session.PlanPowers?.Invoke(msgId, now);
-        var inc = session.Synced.GetValueOrDefault(msgId) is { } before
-            ? AutoSync.Changes(before, now, NextVersion(session, msgId))
-            : AutoSync.Full(now, NextVersion(session, msgId));
-        session.Synced[msgId] = now; // serialized here for a packed dataset (SyncedViews), before the send awaits
+        var inc = session.Synced.Advance(msgId, now, NextVersion(session, msgId)); // kept before the send awaits
         if (inc != null)
         {
             // Optional wire-only initialization for Lua datasets whose full handlers require empty maps.
@@ -74,8 +71,8 @@ public sealed partial class CharacterService
     /// </summary>
     internal static bool ResendItemsWholeIfNeeded(GameSession session, DBItemsInfo now)
     {
-        if (session.Synced.GetValueOrDefault(ItemsSync) is DBItemsInfo sent
-            && (now.StoragePack != null && sent.StoragePack == null || now.PackInfo.Keys.Any(k => !sent.PackInfo.ContainsKey(k))))
+        if (session.Synced.Bag is { } sent
+            && (now.StoragePack != null && !sent.HasStoragePack || now.PackInfo.Keys.Any(k => !sent.Packs.Contains(k))))
         {
             session.Synced.Remove(ItemsSync);
             return true;
@@ -127,7 +124,7 @@ public sealed partial class CharacterService
         foreach (var (entry, used) in CurrentUseTimes(preferences)) info.UseTimes[entry] = used;
         var bag = session.Items.Where(i => i.Grid == 0).ToList();
         var packs = bag.Select(i => i.Pack).ToHashSet();
-        if (session.Synced.GetValueOrDefault(ItemsSync) is DBItemsInfo sent) packs.UnionWith(sent.PackInfo.Keys);
+        if (session.Synced.Bag is { } sent) packs.UnionWith(sent.Packs);
         foreach (var pack in packs.Order())
         {
             var packInfo = FullPack(bag.Where(i => i.Pack == pack), session);
@@ -140,7 +137,7 @@ public sealed partial class CharacterService
         // Cards in equipment sockets: storagePack.cardInfo[grid].cardSlotInfo[socket]. Absent until the
         // first card is inserted; afterwards kept (possibly empty) so a removal travels as map deletions, not a reset.
         var socketed = session.Items.Where(i => i.Grid < 0).ToList();
-        if (socketed.Count > 0 || session.Synced.GetValueOrDefault(ItemsSync) is DBItemsInfo { StoragePack: not null })
+        if (socketed.Count > 0 || session.Synced.Bag is { HasStoragePack: true })
         {
             info.StoragePack = new DBStoragePack();
             foreach (var card in socketed)
