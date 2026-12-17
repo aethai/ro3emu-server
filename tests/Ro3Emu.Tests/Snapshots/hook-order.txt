@@ -284,7 +284,8 @@ CombatService.TakenAsync (7)
   StealthEffects.<.ctor> lambda
 CombatService.TowerPetDied (1)
   TowerService.PetDiedAsync
-DailyActivityService.EventProjections (1)
+DailyActivityService.EventProjections (2)
+  CasualBattleService.Project
   FestivalService.Project
 DungeonService.Completed (3)
   AchievementService.<.ctor> lambda
