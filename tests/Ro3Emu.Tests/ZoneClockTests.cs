@@ -3,18 +3,18 @@ using Ro3Emu.Server.Game;
 
 namespace Ro3Emu.Tests;
 
-public sealed class TestZoneClockTests
+public sealed class ZoneClockTests
 {
     [Fact]
     public void ATestZoneMovesLocalTimeByTheMinuteAndKeepsUtc()
     {
-        var clock = TestZoneClock.For(-125)!;
+        var clock = ZoneClock.For(-125)!;
         Assert.Equal(TimeSpan.FromMinutes(-125), clock.LocalTimeZone.BaseUtcOffset);
         Assert.InRange((DateTimeOffset.UtcNow - clock.GetUtcNow()).Duration(), TimeSpan.Zero, TimeSpan.FromSeconds(5));
         var local = clock.GetLocalNow();
         Assert.Equal(TimeSpan.FromMinutes(-125), local.Offset);
-        Assert.Null(TestZoneClock.For(null));
-        Assert.Throws<ArgumentOutOfRangeException>(() => TestZoneClock.For(15 * 60));
+        Assert.Null(ZoneClock.For((int?)null));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ZoneClock.For(15 * 60));
     }
 
     [Fact]
@@ -22,6 +22,15 @@ public sealed class TestZoneClockTests
     {
         await using var server = await TestServer.StartSyntheticAsync(o => o.Testing.LocalUtcOffsetMinutes = 330);
         Assert.Equal(TimeSpan.FromMinutes(330), server.Service<GameCalendar>().Zone.BaseUtcOffset);
+    }
+
+    [Fact]
+    public async Task ARealmRunsItsGameDayInItsConfiguredZone()
+    {
+        Assert.Null(ZoneClock.For((string?)" "));
+        Assert.Throws<ArgumentException>(() => ZoneClock.For("Nowhere/Atlantis"));
+        await using var server = await TestServer.StartSyntheticAsync(o => o.TimeZone = "Asia/Tokyo");
+        Assert.Equal(TimeSpan.FromHours(9), server.Service<GameCalendar>().Zone.BaseUtcOffset);
     }
 
     [Theory]

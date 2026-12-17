@@ -78,8 +78,8 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         _log = log;
         _metrics = metrics;
         _time = time ?? TimeProvider.System;
-        // A test zone (Ro3Emu:Testing:LocalUtcOffsetMinutes) changes only the local zone: the time is the system's.
-        _systemClock = ReferenceEquals(_time, TimeProvider.System) || _time is TestZoneClock;
+        // A configured zone (Ro3Emu:TimeZone, Ro3Emu:Testing:LocalUtcOffsetMinutes) changes only the local zone: the time is the system's.
+        _systemClock = ReferenceEquals(_time, TimeProvider.System) || _time is ZoneClock;
         _orphan = new WorkPermit(this, 0, "orphan continuation", false, 0) { RefCount = int.MaxValue / 2 };
         _lanes = [NewLane(0)];
     }

@@ -280,7 +280,7 @@ public sealed partial class RiftBattleService
         {
             string maps = string.Join("; ", _riftMapTotals.Keys.Select(m => $"{_data.MapName(m)} {m} {RiftRemaining(m)}/{_riftMapTotals[m]}"));
             await GmCommands.ReplyAsync(s, _riftRound < 0 ? "Rift Crisis is closed (open 10:00-22:00)."
-                : $"Rift round until {DateTimeOffset.FromUnixTimeSeconds(RiftRoundEnd()).ToLocalTime():HH:mm}: {maps}");
+                : $"Rift round until {TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(RiftRoundEnd()), _time.LocalTimeZone):HH:mm}: {maps}");
             return;
         }
         if (args[0].Equals("party", StringComparison.OrdinalIgnoreCase))
