@@ -1,4 +1,5 @@
 using Ro3Emu.Server.Data;
+using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Maps;
 
 namespace Ro3Emu.Server.Game;
@@ -14,10 +15,10 @@ internal static class BossMinions
     /// </summary>
     internal static MonsterTemplate NoStrongerThan(GameData data, MonsterUnit boss, MonsterTemplate minion)
     {
-        if (data.Row("NPCConfig", minion.NpcId) is not { } own || data.Row("NPCConfig", boss.Template.NpcId) is not { } summoner
-            || GameData.Int(own, "_iAttriInheritID") == 0 || GameData.Int(own, "_iAttribute") != 0
-            || GameData.Int(summoner, "_iAttribute") == 0 && minion.Level == boss.Template.Level
-                && GameData.Int(own, "_iAttributeVariated") == GameData.Int(summoner, "_iAttributeVariated")) return minion;
+        if (NPCConfig.Get(data, minion.NpcId) is not { } own || NPCConfig.Get(data, boss.Template.NpcId) is not { } summoner
+            || own.AttriInheritId == 0 || own.Attribute != 0
+            || summoner.Attribute == 0 && minion.Level == boss.Template.Level && own.AttributeVariated == summoner.AttributeVariated)
+            return minion;
         var b = boss.Template;
         return minion with
         {

@@ -752,6 +752,8 @@ public sealed partial class SkillCastingService
     }
 
     private Dictionary<int, int[]>? _pubCdMembers;
+    /// <summary>The catch-all groups of monster and pet rows: 0 (60 members), 1 (996), 2 (204) and 3 (35).</summary>
+    private const int LastCatchAllPubCdGroup = 3;
 
     /// <summary>
     /// The skills a public cooldown group holds. A _iPubCDGroup entry is a group, not a skill: each skill marks the group
@@ -759,7 +761,10 @@ public sealed partial class SkillCastingService
     /// [10000, 0]: it belongs to 15000 and holds group 15303, which the Assassin's Normal Attack (15000) marks as its
     /// own, for 2 s; read as skill ids, 15303 gave Rolling Cutter a 2 s cooldown of its own. The Knight's Basic Attack
     /// holds 14002 (Cleaving Slash's group), not the skill 14002 Signum Crucis. A group no skill marks keeps the old
-    /// reading: its number is a skill (or a SkillConfig row) id, as the mount skills' shared 31101 needs.
+    /// reading: its number is a skill (or a SkillConfig row) id, as the mount skills' shared 31101 needs. (inferred: the
+    /// client reads only _iPubCD's length, LC_AutoAttackHelper; the grouping is the data's symmetric pairs. _iASPDPubCD's
+    /// name suggests the member's share scales with attack speed; that scaling is not applied.) The catch-all groups of
+    /// monster and pet rows (<see cref="LastCatchAllPubCdGroup"/>) are left out: no player cast should fan out to them.
     /// </summary>
     internal IReadOnlyList<int> PubCdMembers(int group)
     {
@@ -768,8 +773,8 @@ public sealed partial class SkillCastingService
             var members = new Dictionary<int, HashSet<int>>();
             foreach (var row in _data.Table("SkillConfig").Values)
             {
-                var marks = Numbers(row, "_iASPDPubCD");
-                var listed = Numbers(row, "_iPubCDGroup");
+                var config = new SkillConfig(row);
+                var (marks, listed) = (config.AspdPubCD, config.PubCDGroup);
                 int skill = (int)GameData.Int(row, "_iSkillID");
                 for (int i = 0; i < Math.Min(marks.Length, listed.Length); i++)
                     if (marks[i] > 0 && skill > 0)
@@ -780,6 +785,7 @@ public sealed partial class SkillCastingService
             }
             _pubCdMembers = members.ToDictionary(m => m.Key, m => m.Value.Order().ToArray());
         }
+        if (group <= LastCatchAllPubCdGroup) return [];
         if (_pubCdMembers.TryGetValue(group, out var held)) return held;
         int sibling = group;
         if (_data.Row("SkillConfig", sibling) is { } siblingRow) sibling = (int)GameData.Int(siblingRow, "_iSkillID");
