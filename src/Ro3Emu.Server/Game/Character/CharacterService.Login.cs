@@ -49,7 +49,6 @@ public sealed partial class CharacterService
         UnequipUnwearable(session);
         session.Profile.AutoDecompose = roles.LoadAutoDecompose(role.Id) is { } setting ? AutoDecomposeSetting.Parser.ParseFrom(setting) : new();
         session.Synced.Clear();
-        session.SyncedPacked.Clear();
         session.Profile.SentPropertyIds.Clear();
         session.Profile.NewItems.Clear();
         session.Profile.SyncVersions.Clear();

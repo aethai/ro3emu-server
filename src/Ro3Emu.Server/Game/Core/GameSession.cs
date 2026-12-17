@@ -436,9 +436,7 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     public List<InvItem> Items { get; set; } = [];
 
     /// <summary>The last version of each AUTO_SYNC dataset the client got (msg id -> DB object), for AutoSync increments.</summary>
-    public Dictionary<uint, Google.Protobuf.IMessage> Synced { get; } = [];
-    /// <summary>The serialized last-sent copy of the large datasets CharacterService keeps packed.</summary>
-    internal Dictionary<uint, byte[]> SyncedPacked { get; } = [];
+    public SyncedViews Synced { get; } = new();
 
     /// <summary>Serializes changes to the role state (game messages vs. GM commands from the HTTP endpoint).</summary>
     public SemaphoreSlim StateLock { get; } = new(1, 1);
