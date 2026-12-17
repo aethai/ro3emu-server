@@ -28,6 +28,7 @@ public sealed class TerritoryWarsClock(GameData data, SeasonService seasons, Tim
     {
         get
         {
+            if (seasons.OpenContent.TerritoryWarAsleep) return [];
             long cycle = Cycle;
             if (_stages == null || _builtCycle != cycle)
             {

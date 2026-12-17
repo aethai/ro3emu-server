@@ -900,6 +900,10 @@ public sealed class OpenContentOptions
     /// </summary>
     public int TerritoryWarCycleDays { get; set; } = 14;
 
+    /// <summary>Turns the Territory War off: no battle stage ever opens (the client's "ended" stage 99). The seasons go on
+    /// turning, so bids still held are refunded at the next one.</summary>
+    public bool TerritoryWarAsleep { get; set; }
+
     public bool Perpetual(long timeLimitId) => Enabled && PerpetualWindows && !KeepTimeLimits.Contains(timeLimitId);
     public bool PerpetualAbsoluteWindow(long timeLimitId) => Enabled && PerpetualWindows && PerpetualAbsolute.Contains(timeLimitId);
     public long TerritoryWarPeriod => Enabled && TerritoryWarCycleDays > 0 ? TerritoryWarCycleDays * 86400L : 0;
