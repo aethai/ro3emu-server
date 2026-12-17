@@ -83,7 +83,8 @@ public sealed partial class StallsService
         public float X { get; set; }
         public float Y { get; set; }
         public float Z { get; set; }
-        /// <summary>The owner's facing when the stall opened (EntityBase.face): the stall stands as its owner did.</summary>
+        /// <summary>The owner's facing when the stall opened (EntityBase.face): the stall stands as its owner did
+        /// (inferred: the client draws the stall from EntityBase.face like any unit; no capture shows the original's value).</summary>
         public float Face { get; set; }
         public long OpenTime { get; set; }
         public long Timeout { get; set; }

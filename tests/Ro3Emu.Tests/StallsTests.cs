@@ -322,6 +322,7 @@ public sealed partial class StallsTests : IAsyncLifetime
             Assert.Equal(0, (await Next(seller, MsgId.SceneLoaded, SceneLoadedResp.Parser)).Result);
             await Next(seller, MsgId.EntitySelf, EntitySelf.Parser);
             sellerId = Id(seller);
+            await Service<GameLoop>().InvokeAsync(() => { Session(seller).Face = 135f; return Task.CompletedTask; });
             Assert.Equal(0, (await Open(seller, Offer(Items(seller).Single(i => i.Entry == 1000100).Guid))).Result);
         }
 
@@ -338,8 +339,9 @@ public sealed partial class StallsTests : IAsyncLifetime
         await buyer.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = line.SceneEntry });
         Assert.Equal(0, (await Next(buyer, MsgId.SceneLoaded, SceneLoadedResp.Parser)).Result);
         await Next(buyer, MsgId.EntitySelf, EntitySelf.Parser);
-        await Next(buyer, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser,
+        var restored = await Next(buyer, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser,
             view => view.Bases.Any(entity => entity.StallsInfo?.StallsID == sellerId));
+        Assert.Equal(135f, restored.Bases.Single(entity => entity.StallsInfo?.StallsID == sellerId).Face); // kept across the restart
         await buyer.SendGameAsync(StallsService.View, new PlayerStallsSyncBuyerStallsInfoReq
         { StallsID = sellerId, SceneEntryID = 10100, SceneLineNum = 2 });
         var listing = await Next(buyer, StallsService.View, PlayerStallsSyncBuyerStallsInfoResp.Parser);
