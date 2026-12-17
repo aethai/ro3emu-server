@@ -234,7 +234,7 @@ public sealed partial class WildAfkService : IShardTicker
     /// change without comparing it, so a change carrying the value the client already has arms it. (inferred) Sent after
     /// each of those full syncs while Bonus Time is on; it also arms the 30-minute tip (37115, Total) the same flag holds.
     /// </summary>
-    private async Task ArmEndNoticeAsync(GameSession s)
+    private static async Task ArmEndNoticeAsync(GameSession s)
     {
         var info = s.Activities.WildAfk!.Info;
         if (!info.IsHighMagnification || s.Synced.GetValueOrDefault(Sync) is not DBWildAFKInfo sent) return;

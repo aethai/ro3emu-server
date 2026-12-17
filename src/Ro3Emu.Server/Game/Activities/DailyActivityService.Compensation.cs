@@ -41,6 +41,13 @@ public sealed partial class DailyActivityService
             .Select(g => new CompensationGood(g.Key.Entry, g.Sum(x => x.Count), g.Key.Bind))];
     }
 
+    /// <summary>
+    /// The delivery key's prefix. A week's epoch (its Monday 05:00) is also that Monday's daily epoch, so the weekly
+    /// letter has its own prefix: an operator switching Ro3Emu:WeeklyActivity must not have one period's letter skipped
+    /// as the other's.
+    /// </summary>
+    private string CompensationKey => WeeklyActivity ? "weekly-compensation" : "daily-compensation";
+
     /// <summary>Delivers every owed compensation letter; each one removes its day from the saved state in its own commit.</summary>
     private async Task SendCompensationAsync(GameSession session)
     {
@@ -55,7 +62,7 @@ public sealed partial class DailyActivityService
             {
                 await _mail.SendTemplateOnceAsync(role.Id, CompensationMail,
                     [.. goods.Select(g => new MailService.Attachment(g.Entry, g.Count, g.Bind))],
-                    $"daily-compensation/{role.Id}/{epoch}", tx => tx.RoleBlob(role.Id, "daily", saved), session.Owners?.Current);
+                    $"{CompensationKey}/{role.Id}/{epoch}", tx => tx.RoleBlob(role.Id, "daily", saved), session.Owners?.Current);
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
