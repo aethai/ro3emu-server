@@ -52,7 +52,8 @@ public sealed partial class ActivityPassService
             source: $"month-card/claim/{day}/{string.Join(',', req.MonthCardId.Order())}");
     }
 
-    /// <summary>Convert owned 701/702 once and advance each card at the realm-local day boundary (inferred).</summary>
+    /// <summary>Convert owned 701/702 once and advance each card at the realm-local day boundary (inferred). Every converted
+    /// card pays its _iBuyAward ("Immediately Obtain"), whichever way the item came: an order, a shop, a gift or a letter.</summary>
     internal async Task ReconcileMonthCardAsync(GameSession session)
     {
         if (session.Activities.NewActivities == null || session.Activities.ActivityRuntime == null || ActivityError(session, 199, 21, allowInitializing: true) != 0) return;
@@ -87,7 +88,9 @@ public sealed partial class ActivityPassService
                 MonthCardId = id, ExpireTs = newExpiry, LastDays = lastDays, DayAward = dayAward,
             };
             var costs = available > 0 ? new[] { (Entry: token, Count: available) } : [];
-            if (await _activities.CommitAsync(session, next, costs: costs, runtime: nextRuntime,
+            long buyAward = new Data.Config.MonthCardConfig(row).BuyAward;
+            var awards = buyAward > 0 ? Enumerable.Repeat(buyAward, available) : [];
+            if (await _activities.CommitAsync(session, next, awards, costs: costs, runtime: nextRuntime,
                 source: $"month-card/convert/{id}/{newExpiry}") != 0) return;
         }
     }

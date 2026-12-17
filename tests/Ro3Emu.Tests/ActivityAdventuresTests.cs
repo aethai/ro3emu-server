@@ -93,6 +93,92 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task SeasonEveWishIsPaidOnceWhenChosenAtLoginOrByTheOperator()
+    {
+        var window = _app.Services.GetRequiredService<ActivityClock>()
+            .Segments(1011, _clock.GetUtcNow().ToUnixTimeSeconds()).Single();
+        _clock.Set(window.End - 3600); // the gauge is full in the last hour
+        var roles = _app.Services.GetRequiredService<RoleStore>();
+        var registry = _app.Services.GetRequiredService<SessionRegistry>();
+        MailService.Letter[] Letters(long id) => roles.LoadMailbox(id) is { } bytes
+            ? [.. JsonSerializer.Deserialize<MailService.Mailbox>(bytes)!.Letters.Where(m => m.TemplateId == 11450)] : [];
+        async Task<string> Operate(long id)
+        {
+            using var client = new HttpClient();
+            var response = await client.PostAsync($"{_http}/ro3emu/eve-wish?role={id}", Operator.Command(""));
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadAsStringAsync();
+        }
+        async Task<(BotClient Bot, long Id)> Enter(string name)
+        {
+            var bot = await InWorld(name);
+            await Gm(name.ToLowerInvariant(), "!lvl 99");
+            return (bot, registry.All().Single(s => s.Role?.Name == name).Role!.Id);
+        }
+        async Task<int> Wish(BotClient bot, long wish)
+        {
+            await bot.SendGameAsync(NewActivityService.Common, new CommonActivityReq
+            { ActivityId = 117, RequestId = 900 + wish, SeasonEveSelectWish = new SeasonEveSelectWishReq { WishId = wish } });
+            return (await Next(bot, NewActivityService.Common, CommonActivityRes.Parser, r => r.RequestId == 900 + wish)).Result;
+        }
+        // A wish saved by a build that did not pay it.
+        async Task OldWish(long id, long wish)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                var tx = roles.NewTransaction();
+                var state = DBNewActivityInfo.Parser.ParseFrom(roles.LoadNewActivities(id));
+                state.ActivityInfo[117].ActivityParam.SeasonEve.SelectWish = wish;
+                tx.RoleBlob(id, "new_activities", state.ToByteArray());
+                try { await roles.CommitAsync(tx, "test/old-wish"); return; }
+                // The role's own logout save may still be under way.
+                catch (Ro3Emu.Server.Accounts.Persistence.OwnerRevisionConflictException) when (attempt < 50) { await Task.Yield(); }
+            }
+        }
+
+        // On its calendar a realm keeps the original letter at the end: the choice pays nothing.
+        var (dan, danId) = await Enter("Dan");
+        Assert.Equal(0, await Wish(dan, 1));
+        Assert.Empty(Letters(danId));
+        await dan.DisposeAsync();
+        _app.Services.GetRequiredService<NewActivityService>().Adventures.EveWishPaysAtChoiceForTest = true; // OpenContent's rule
+
+        var (alice, aliceId) = await Enter("Alice");
+        Assert.Equal("NoWish", await Operate(aliceId));
+        Assert.Equal(0, await Wish(alice, 3)); // the rolled Blue Card
+        Assert.NotEqual(0, await Wish(alice, 1));
+        Assert.Single(Letters(aliceId).Single().Attachments);
+        Assert.Equal("AlreadyPaid", await Operate(aliceId));
+        await alice.DisposeAsync();
+        await using var aliceAgain = await InWorld("Alice", create: false);
+        Assert.Single(Letters(aliceId));
+
+        var (bob, bobId) = await Enter("Bob");
+        await bob.DisposeAsync();
+        await OldWish(bobId, 1);
+        Assert.Empty(Letters(bobId));
+        await using var bobAgain = await InWorld("Bob", create: false);
+        Assert.Contains(Letters(bobId).Single().Attachments, a => a.Entry == 1254013 && a.Count == 2);
+        Assert.Equal("AlreadyPaid", await Operate(bobId));
+
+        var (carol, carolId) = await Enter("Carol");
+        await carol.DisposeAsync();
+        await OldWish(carolId, 2);
+        string[] both = await Task.WhenAll(Operate(carolId), Operate(carolId));
+        Assert.Contains("Paid", both);
+        Assert.Single(Letters(carolId));
+        await using var carolAgain = await InWorld("Carol", create: false);
+        Assert.Single(Letters(carolId));
+
+        // The end of the cycle pays the thresholds only, not the wish again.
+        _clock.Set(window.End + 1);
+        await _app.Services.GetRequiredService<NewActivityService>()
+            .ReconcileAsync(registry.All().Single(s => s.Role?.Id == carolId));
+        Assert.Single(Letters(carolId));
+        Assert.Contains(JsonSerializer.Deserialize<MailService.Mailbox>(roles.LoadMailbox(carolId)!)!.Letters, m => m.TemplateId == 11451);
+    }
+
+    [ClientDataFact]
     public async Task SeasonEveCluesAndCompletedChaptersContributeToOneDurableGlobalCycle()
     {
         var window = _app.Services.GetRequiredService<ActivityClock>()

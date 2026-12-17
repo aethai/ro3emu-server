@@ -265,6 +265,8 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
             await _life.SyncRestrictionsAsync(session);
             _tasks.OnStateChanged(session); // the open activities' quests (TaskService.ActivityTasks.cs)
             ScheduleDeadline(session);
+            if (!_deadlines.IsCurrent(session, lease)) return;
+            await Adventures.PayEveWishAsync(session);
             PassEvent(session, []); // the day played, and any daily activity earned while the pass was not watching
         }
         finally { session.ActivityGate.Release(); ownerScope?.Dispose(); }
@@ -653,6 +655,11 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         { ServerOpenTime = (ulong)_activityClock.ServerOpen, ServerLogicTime = (ulong)Now });
         await _functions.SyncAsync(session);
     }
+
+    /// <summary>The operator's catch-up of a wish that never got its letter (POST /ro3emu/eve-wish).</summary>
+    public Task<EveWishPayment> PayEveWishAsync(long roleId) => Adventures.PayEveWishAsync(roleId);
+
+    internal long ActivityServerOpen => _activityClock.ServerOpen;
 
     internal void QueueRefresh(GameSession session)
     {

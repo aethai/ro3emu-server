@@ -448,6 +448,24 @@ public sealed partial class MailService(AccountStore accounts, RoleStore roles, 
             parentEconomy);
     }
 
+    /// <summary>A template letter delivered once per <paramref name="deliveryKey"/> under the recipient's own key, for a
+    /// source with no state of its own to save (<see cref="WasDeliveredAsync"/> tells whether it went out).</summary>
+    internal Task<string> SendTemplateKeyedAsync(long role, int templateId, IReadOnlyList<Attachment> attachments, string deliveryKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(deliveryKey);
+        if (data.Row("MailConfig", templateId) is not { } row || new Data.Config.MailConfig(row) is not { TimerMethod: 0 } template)
+            throw new ArgumentException($"Unsupported MailConfig {templateId}.", nameof(templateId));
+        int days = (int)template.Times;
+        return DeliverAsync(role, new Letter
+        {
+            TemplateId = templateId, SenderId = "0", DeliveryKey = deliveryKey, Attachments = [.. attachments],
+        }, null, days > 0 ? days : 30);
+    }
+
+    /// <summary>Whether a once-only letter was committed, even if it was claimed, deleted or expired since.</summary>
+    internal Task<bool> WasDeliveredAsync(long role, string deliveryKey) =>
+        accounts.ReadAsync<bool>(new RewardSourceReadPlan(DeliveryEconomySourceKey(role, deliveryKey)!));
+
     /// <summary>A template's fixed _iAward grants (as <see cref="SendTemplateAsync(long, int, DateTimeOffset?, int, int)"/>
     /// resolves them), for a source that delivers the letter once with <see cref="SendTemplateOnceAsync"/>.</summary>
     internal IReadOnlyList<Attachment> TemplateAward(int templateId) => ResolveTemplateAward(templateId);

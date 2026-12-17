@@ -335,7 +335,9 @@ public sealed partial class AdventureActivityService
         var state = next.ActivityInfo[activityId].ActivityParam.SeasonEve;
         if (state.SelectWish != 0) return ErrorCodes.MailAlreadyClaimed;
         state.SelectWish = req.WishId;
-        return await CommitAdventureAsync(session, next);
+        int result = await CommitAdventureAsync(session, next);
+        if (result == 0) await PayEveWishAsync(session);
+        return result;
     }
 
     private async Task<int> FindClueAsync(GameSession session, long activityId, SeasonEveFindClueReq req, SeasonEveFindClueResp res)

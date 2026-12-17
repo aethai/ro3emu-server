@@ -29,6 +29,9 @@ public static class OpsEndpoints
                 return Results.Ok("done");
             });
         }).RequireOperator();
+        // Pay a role's Season Eve wish that never got its letter: POST /ro3emu/eve-wish?role=<id>. Once per role.
+        app.MapPost("/ro3emu/eve-wish", async (long role, NewActivityService activities) =>
+            Results.Text((await activities.PayEveWishAsync(role)).ToString())).RequireOperator();
         // In-game bug reports (docs/guide/feedback.md): GET /ro3emu/reports?since=<id or ISO time>&limit=&format=text
         app.MapGet("/ro3emu/reports", (HttpContext context, FeedbackService feedback) =>
         {

@@ -55,12 +55,14 @@ public sealed partial class AdventureActivityService
             var deliveries = new List<MailService.ActivityTemplateDelivery>();
             if (entered && eve != null)
             {
+                // A wish already paid when it was chosen (PayEveWishAsync) leaves only the unclaimed thresholds.
+                bool paid = EveWishPaysAtChoice && eve.SelectWish > 0 && await EveWishPaidAsync(roleId);
                 long wishAward = eve.SelectWish > 0
                     ? _data.Row("SeasonEveWishConfig", eve.SelectWish) is { } row
                         ? GameData.Int(row, "_iRewardId") : 0
                     : (int)(Data.Config.ActivityConstants.Of(_data).SeasonEveNoWishAward ?? 0);
                 if (wishAward <= 0) throw new InvalidOperationException("Invalid Season Eve wish award.");
-                deliveries.Add(new MailService.ActivityTemplateDelivery(
+                if (!paid) deliveries.Add(new MailService.ActivityTemplateDelivery(
                     (int)(Data.Config.ActivityConstants.Of(_data).SeasonEveWishMailId ?? 0), ResolveEveMailAttachments(session, [wishAward])));
                 var unclaimed = EveProgressAwards()
                     .Where(award => global.Progress >= award.Threshold && !eve.ClaimedReward.ContainsKey(award.Id))
@@ -107,7 +109,11 @@ public sealed partial class AdventureActivityService
     private IReadOnlyList<MailService.Attachment> ResolveEveMailAttachments(GameSession session,
         IReadOnlyList<long> awardGroups)
     {
-        var grants = awardGroups.SelectMany(group => _awards.Resolve(session, group, Playbook(session)).Grants).ToArray();
+        return EveMailAttachments([.. awardGroups.SelectMany(group => _awards.Resolve(session, group, Playbook(session)).Grants)]);
+    }
+
+    private static IReadOnlyList<MailService.Attachment> EveMailAttachments(IReadOnlyList<AwardGrant> grants)
+    {
         if (grants.Any(g => g.BindType != 0 || g.ExpireTimeStamp != 0))
             throw new InvalidOperationException("Season Eve mail requires plain configured item rewards.");
         return [.. grants.GroupBy(g => g.Entry).Select(g => new MailService.Attachment(g.Key, checked(g.Sum(item => item.Count))))];
