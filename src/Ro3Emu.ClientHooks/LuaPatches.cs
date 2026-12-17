@@ -32,6 +32,8 @@ namespace Ro3Emu.ClientHooks
     /// before any scene needs them (MapModules).</item>
     /// <item>Profile cards without stickers parse (LC_DAL_Personal.ParsePersonalInfo walks a nil list; PersonalCards).</item>
     /// <item>A 5006 while the emote widget is closed no longer raises a Lua error (EmoteWidget).</item>
+    /// <item>The party auction panel keeps its close buttons when its _init raises a Lua error (AuctionPanel).</item>
+    /// <item>The market gets Buy tabs for totem skill books, Divine Totems and materials (TradeTabs, injected with PassChallenges).</item>
     /// <item>The Lua info logs that cost frames in Auto-Battle are off (LuaLogs).</item>
     /// <item>Skill displacements keep m_kMovement's position in sync with LC_PerformEffect_Agent so the next skill does not snap back (SkillMoveSync).</item>
     /// <item>LC_TriggerAreaManager_AreaData compares areaId, reason and callback object in addition to mapId so multi-area maps do not drop cutscene triggers (TriggerAreaFix).</item>
@@ -116,6 +118,7 @@ namespace Ro3Emu.ClientHooks
                 PersonalCards.Install((Obf_R.Obf_Cf)env, Module(manager, global, "lc_dal_personal"));
                 LuaLogs.Install(global);
                 EmoteWidget.Install(Module(manager, global, "ui_sys_main_actionwidgetbasectrl"));
+                AuctionPanel.Install(Module(manager, global, "ui_sys_dungeon_auctionpanelctrl"));
                 PayManager.Install(Module(manager, global, "lua_sdk_paymgr"));
                 SkillMoveSync.Install(global.Obf_RuA<Obf_R.Obf_ff>("LC_PerformEffect_Agent")
                     ?? Module(manager, global, "lc_performeffect_agent"));

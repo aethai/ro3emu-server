@@ -179,6 +179,7 @@ namespace Ro3Emu.ClientHooks
                 "_iID", ActivityId, "_iName", List(title), "_iActivityType", 0L,
                 "_kTaskRenew", List(List(0L, TaskType, DailySonType, 0L), List(0L, TaskType, WeeklySonType, 0L))));
             NovicePass.Inject(dbm, texts);
+            TradeTabs.Inject(dbm);
             return Present();
         }
 
