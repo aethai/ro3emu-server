@@ -366,7 +366,7 @@ public static partial class EconomySnapshotReader
                                     EconomyCompartment.TradePreorder, key); break;
                             case "stall":
                                 Fields(row, "Key Owner SystemId Scene LineNumber Title OwnerName Career Sex Level Area Appearance "
-                                    + "X Y Z OpenTime Timeout RestockTime MaxGrid NextItemId Ended EndMailId Stock Records Gains TaxRate");
+                                    + "X Y Z Face OpenTime Timeout RestockTime MaxGrid NextItemId Ended EndMailId Stock Records Gains TaxRate");
                                 long ownerId = Long(row, "Owner"), system = Long(row, "SystemId");
                                 if (ownerId <= 0 && system <= 0) throw new FormatException("Stall has no owner identity.");
                                 var owner = ownerId > 0 ? Role(ownerId, key) : new EconomyOwner(EconomyOwnerKind.System, Id(system));

@@ -83,6 +83,8 @@ public sealed partial class StallsService
         public float X { get; set; }
         public float Y { get; set; }
         public float Z { get; set; }
+        /// <summary>The owner's facing when the stall opened (EntityBase.face): the stall stands as its owner did.</summary>
+        public float Face { get; set; }
         public long OpenTime { get; set; }
         public long Timeout { get; set; }
         public long RestockTime { get; set; }
@@ -433,7 +435,7 @@ public sealed partial class StallsService
             // Stable separate AOI IDs and StallsID=owner are (inferred); DAL compares StallsID with its role UUID.
             Uid = row.SystemId != 0 && runtime.LineNumber > 1 ? nextProjectionId()
                 : row.SystemId != 0 ? 7_100_000_000_000L + row.SystemId : 7_000_000_000_000L + row.Owner;
-            SceneEntry = row.Scene; RuntimeMap = runtime; X = row.X; Y = row.Y; Z = row.Z;
+            SceneEntry = row.Scene; RuntimeMap = runtime; X = row.X; Y = row.Y; Z = row.Z; Face = row.Face;
         }
         public override EntityBase Entity()
         {
@@ -442,8 +444,8 @@ public sealed partial class StallsService
             return new EntityBase
             {
                 Uuid = (ulong)Uid, EntityTemplateID = (ulong)_template, EntityType = 9, Name = Row.Title,
-                State = EntityState.Alive, StallsInfo = stall, NotifyType = EntityBase.Types.NotifyType.All,
-                MovementInfo = new MovementInfo { Pos = Pos, MoveType = MovementType.MoveTypeNone },
+                State = EntityState.Alive, StallsInfo = stall, NotifyType = EntityBase.Types.NotifyType.All, Face = Face,
+                MovementInfo = new MovementInfo { Pos = Pos, Face = Face, MoveType = MovementType.MoveTypeNone },
             };
         }
     }

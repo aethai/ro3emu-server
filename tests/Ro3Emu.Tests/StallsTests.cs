@@ -368,6 +368,21 @@ public sealed partial class StallsTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task StallActorFacesWhereItsSellerFacedWhenOpening()
+    {
+        await using var seller = await InWorld("Facer"); await using var buyer = await InWorld("Watcher");
+        await Ready(seller); await Ready(buyer);
+        await Gm(seller, "!item 1000100 2");
+        long guid = Items(seller).Single(i => i.Entry == 1000100).Guid;
+        await Service<GameLoop>().InvokeAsync(() => { Session(seller).Face = 135f; return Task.CompletedTask; });
+        Assert.Equal(0, (await Open(seller, Offer(guid))).Result);
+        var aoi = await Next(buyer, GameAoiSink.SyncAoiView, AoIViewChangeData.Parser, m => m.Bases.Any(b => b.StallsInfo?.StallsID == Id(seller)));
+        var actor = aoi.Bases.Single(b => b.StallsInfo?.StallsID == Id(seller));
+        Assert.Equal(135f, actor.Face);
+        Assert.Equal(135f, actor.MovementInfo.Face);
+    }
+
+    [ClientDataFact]
     public async Task PlayerPurchasePreservesMetadataAndSettlesThroughMailWithAoiClosure()
     {
         await using var seller = await InWorld("Seller"); await using var buyer = await InWorld("Buyer");

@@ -82,6 +82,7 @@ public sealed partial class StallsService
                     Title = req.StallsTitle,
                     OwnerName = s.Role.Name, Career = s.Progress!.Career, Level = s.Progress.Level, Sex = s.Role.Sex,
                     Area = s.Role.Area, Appearance = WornAppearances(s), X = s.Position.X, Y = s.Position.Y, Z = s.Position.Z,
+                    Face = s.Face,
                     OpenTime = Now, Timeout = Now + (Data.Config.PublicParams.Of(_data).StallsTime ?? 604800), MaxGrid = slots,
                     NextItemId = old?.NextItemId ?? 1, TaxRate = meta.CurTax.Key,
                 };
