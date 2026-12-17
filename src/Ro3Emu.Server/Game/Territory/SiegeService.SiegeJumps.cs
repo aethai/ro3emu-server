@@ -16,15 +16,17 @@ namespace Ro3Emu.Server.Game;
 /// wall top facing it.</item>
 /// <item>The rampart regions of sc_gvg_gongchengzhan_001_dg01 (regionType 2, no action, so the client never reports them
 /// with 31209): group 27 on the wall top (21-23, 49, 51, 52) and group 28 on the ground below (24-26, 62-64), each top
-/// region facing the ground region at the same z. A siege member standing in one is lent the leap to the other
+/// region facing the ground region at the same z. A defender standing in one is lent the leap to the other
 /// (SessionCombatState.DungeonSkills): Jump off the Rampart 4902101 ("Use to leap down from the city wall.") on top,
 /// Jump onto the Rampart 4902001 below. The cast path checks its range and its 30 s and group 49020 cooldowns; it lands
-/// on the facing region's centre. (inferred) Who may leap (every siege member) and the landing point.</item>
+/// on the facing region's centre. (inferred) Who may leap and the landing point: only the defenders, as the skill reads
+/// "leap back onto the city wall" and the ground regions lie on the attackers' side at the wall's foot, so an attacker
+/// lent the leap would pass the gate and the ladders.</item>
 /// </list>
 /// </summary>
 public sealed partial class SiegeService
 {
-    private const int JumpOffSkill = 4902101, JumpOnSkill = 4902001, LadderScanSkill = 4900001;
+    private const int JumpOffSkill = 4902101, JumpOnSkill = 4902001, LadderScanSkill = 4900001, AttackCamp = 1;
 
     /// <summary>Each group 27 (wall top) region with the group 28 (ground) region facing it (the same z, about 10 m off).</summary>
     private static readonly (long Top, long Ground)[] SiegeRampart = [(21, 24), (22, 25), (23, 26), (49, 62), (51, 63), (52, 64)];
@@ -42,16 +44,20 @@ public sealed partial class SiegeService
     private async Task SiegeJumpsClockAsync(SiegeRun battle)
     {
         if (battle.Room.Closed || _maps.Map(SiegeScene) is not { } map) return;
-        await RoleFanout.EachAsync(SiegeLoadedMembers(battle), async s =>
+        // Decided here, on the castle's map loop (the ladders are its); each member's lift, lent skills and 5025 run on the
+        // loop that owns the member, which checks again that it is still in this siege.
+        await RoleFanout.EachOnSessionAsync(SiegeLoadedMembers(battle), async s =>
         {
+            if (s.Instances.SiegeBattle != battle) return;
             if (!s.Dead) await SiegeClimbAsync(battle, map, s);
             await SiegeLendAsync(s, !s.Dead && SiegeRampartLeap(s, map) is { } leap ? [leap.Skill] : []);
         });
     }
 
     /// <summary>The leap the member's spot lends and where it lands, or null outside the rampart regions.</summary>
-    private static (int Skill, MapPoint Landing)? SiegeRampartLeap(GameSession s, MapWorld map)
+    private (int Skill, MapPoint Landing)? SiegeRampartLeap(GameSession s, MapWorld map)
     {
+        if (CampOf(s) == AttackCamp) return null;
         foreach (var (topId, groundId) in SiegeRampart)
         {
             if (!map.Regions.TryGetValue(topId, out var top) || !map.Regions.TryGetValue(groundId, out var ground)) continue;
@@ -66,8 +72,11 @@ public sealed partial class SiegeService
     /// reliable (49/51/52 are "右上", top right, with y 14).</summary>
     private static MapPoint SiegeLayer(MapWorld map, MapRegion region, float probe, float face)
     {
-        var at = map.Grounded(new MapPoint(region.X, probe, region.Z, face));
-        return at.Y == probe ? new MapPoint(region.X, region.Y, region.Z, face) : at;
+        float? best = null;
+        if (map.Nav is { } nav)
+            foreach (var (walkable, h) in nav.Layers(region.X, region.Z))
+                if (walkable && (best == null || (probe > 0 ? h > best : h < best))) best = h;
+        return new MapPoint(region.X, best ?? region.Y, region.Z, face);
     }
 
     /// <summary>Lend <paramref name="skills"/> in place of the current ones; a change resyncs the skill wheel (5025).</summary>
@@ -81,7 +90,10 @@ public sealed partial class SiegeService
     /// <summary>An attacker on the ground within LadderScan's reach of a placed ladder leaps onto the wall top facing it.</summary>
     private async Task SiegeClimbAsync(SiegeRun battle, MapWorld map, GameSession s)
     {
-        if (CampOf(s) != 1 || battle.State.Stage < SiegeGateStage || s.Role is not { } role) return;
+        if (CampOf(s) != AttackCamp || battle.State.Stage < SiegeGateStage || s.Role is not { } role) return;
+        // Not while held in place, chanting or casting, or seated in a war vehicle (it would stay below without its rider).
+        if (_buffs.HasForbidden(s, ForbiddenState.Walk) || _loop.NowMs < s.Combat.CastWalkLockUntilMs
+            || _territory.Machines.RidesVehicle(s)) return;
         float reach = (SkillConfig.Get(_data, LadderScanSkill)?.Range is [> 0 and var cm, ..] ? cm : 0) / 100f;
         var climbs = _climbs.GetOrCreateValue(battle);
         if (climbs.TryGetValue(role.Id, out long last) && _loop.NowMs - last < SiegeClimbAgainMs) return;
@@ -110,7 +122,7 @@ public sealed partial class SiegeService
     {
         int skill = (int)new SkillConfig(row).Id;
         if (skill is not (JumpOffSkill or JumpOnSkill) || s.Instances.SiegeBattle is not { Room.Closed: false } battle
-            || !SiegeMember(s, battle) || _maps.Map(SiegeScene) is not { } map) return;
+            || battle.State.Settled || !SiegeMember(s, battle) || _maps.Map(SiegeScene) is not { } map) return;
         if (SiegeRampartLeap(s, map) is { } leap && leap.Skill == skill) await _scene.JumpWallAsync(s, leap.Landing);
     }
 }

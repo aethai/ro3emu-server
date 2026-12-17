@@ -682,8 +682,8 @@ public sealed partial class SkillService
 
     /// <summary>
     /// The lent skills (<see cref="SessionCombatState.DungeonSkills"/>) as SkillWheel.dungeonSkills. LC_System_Skill
-    /// (lines 257-333) puts each entry with a skillConfigId, whatever its key, in the next free joystick slot from
-    /// SkillWheelMount1, two at most; CombatService.GrantedSkill lets their casts through.
+    /// puts each entry with a skillConfigId, whatever its key, in SkillWheelMount1 / SkillWheelMount2, two at most, and
+    /// skips a slot a flying mount's skill holds; CombatService.GrantedSkill lets their casts through.
     /// </summary>
     private static void ApplyDungeonSkills(GameSession session, DBSkillData state)
     {

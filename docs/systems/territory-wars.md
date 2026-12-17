@@ -550,8 +550,9 @@ Code: `SiegeService.SiegeJumps.cs`, `SceneService.JumpWallAsync`, `SkillService.
   with `PublicParamConfig.JumpUpWallData` when `pos.y` is above the unit, else `JumpDownWallData`
   ([1000, 75, 4902101, 4902102, 4902103, 4902099 / 4902199, 4902098 / 4902198]: initVelocity [1]/100, gravity -[2],
   effects [3..5], start and end audio [6], [7]). The server sends it to the jumper and its viewers and moves it there.
-- **Lent skills.** `LC_System_Skill` (lines 257-333) copies up to two entries of `SkillWheel.dungeonSkills` (5025, any
-  key, `skillConfigId` not 0) into the free `SkillWheelMount1` / `SkillWheelMount2` joystick slots.
+- **Lent skills.** `LC_System_Skill` copies up to two entries of `SkillWheel.dungeonSkills` (5025, any key,
+  `skillConfigId` not 0) into the `SkillWheelMount1` / `SkillWheelMount2` joystick slots; a slot a flying mount's skill
+  already holds is skipped, so the lent skill is then not shown, though still castable.
   `SessionCombatState.DungeonSkills` fills that map; `CombatService.GrantedSkill` lets their casts through, which
   otherwise follow the normal cast path (range, cooldowns).
 - **The rampart.** The scene's `regionType` 2 rectangles of group 27 (wall top: 21-23, 49, 51, 52) and group 28 (the
@@ -564,12 +565,15 @@ Code: `SiegeService.SiegeJumps.cs`, `SceneService.JumpWallAsync`, `SkillService.
   and LadderAction 4900101 (`GVG_S0_LadderAction`), server scripts the client does not hold.
 
 **Inferred:**
-- Every siege member standing on a rampart region's layer is lent the leap to the facing region (4902101 on top,
-  4902001 below), and loses it when it leaves the region or the siege. The leap lands on the facing region's centre,
+- A defender standing on a rampart region's layer is lent the leap to the facing region (4902101 on top, 4902001
+  below), and loses it when it leaves the region or the siege. Attackers are lent none: the ground regions lie at the
+  wall's foot on their side, and the leap up would take them past the gate and the ladders. No leap lands once the
+  run is settled. The leap lands on the facing region's centre,
   on its highest (wall top) or lowest (ground) walkable layer; the regions' own y is not used (49/51/52, "右上", have
   y 14).
 - Each second, an attacker on the ground within LadderScan's 15 m of a ladder standing against the wall leaps onto
-  the wall top facing that ladder (the group 27 region nearest its end: 18 → 22, 30 → 51), not again for 5 s.
+  the wall top facing that ladder (the group 27 region nearest its end: 18 → 22, 30 → 51), not again for 5 s, and
+  not while held in place, chanting or casting, or seated in a war vehicle.
 - `SiegeWalkBridged` (above) stays for a client that walks the lane.
 
 ### Kill time

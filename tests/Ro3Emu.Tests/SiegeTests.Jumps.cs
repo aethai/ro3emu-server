@@ -74,23 +74,33 @@ public sealed partial class SiegeTests
         Assert.True(leap.MovementInfo.Pos.Y > 25, $"landed at y {leap.MovementInfo.Pos.Y}");
         Assert.Equal(map.Regions[22].Z, leap.MovementInfo.Pos.Z, 1);
         Assert.True(a.Position.Y > 25);
-        // On the wall top it is lent the leap down.
+        // The rampart leaps are the defenders' (inferred): an attacker on the wall top is lent none.
         await OnLoop(wars.ReconcileAsync);
-        Assert.Equal([JumpOff], a.Combat.DungeonSkills);
+        Assert.Empty(a.Combat.DungeonSkills);
     }
 
     [ClientDataFact]
     public async Task TheRampartRegionsLendTheLeapsOnlyThereAndTheLeapLandsOnTheFacingRegion()
     {
+        // Two map loops: the castle's clock decides on its map's loop and lends on each member's own loop.
+        _mapLoops = 2;
+        await _app.StopAsync(); await _app.DisposeAsync(); await StartAsync();
         var (attack, defense) = await SeededSiege("J2");
         await using var _ = attack;
         await using var __ = defense;
         var wars = Service<TerritoryWarsService>();
         var map = Service<WorldData>().Map(2230101)!;
         var d = Session(defense);
-        var top = map.Grounded(new MapPoint(map.Regions[22].X, float.MaxValue, map.Regions[22].Z, 90));
-        var ground = map.Grounded(new MapPoint(map.Regions[25].X, float.MinValue, map.Regions[25].Z, 270));
+        var top = Layer(map, map.Regions[22], highest: true, 90);
+        var ground = Layer(map, map.Regions[25], highest: false, 270);
         Assert.True(top.Y > 25 && ground.Y < 20, $"top {top.Y}, ground {ground.Y}");
+
+        // An attacker at the wall's foot is lent nothing: the leap up is the defenders' way back, not a way past the gate.
+        var a = Session(attack);
+        await OnLoop(() => Service<SceneService>().TeleportInMapAsync(a, ground));
+        await OnLoop(wars.ReconcileAsync);
+        Assert.Empty(a.Combat.DungeonSkills);
+        Assert.Equal(ErrorCodes.SkillNotLearned, await CastAt(attack, JumpOn, top));
 
         // Not lent, not castable, away from the regions.
         Assert.Empty(d.Combat.DungeonSkills);
@@ -121,5 +131,13 @@ public sealed partial class SiegeTests
         await OnLoop(wars.ReconcileAsync);
         Assert.Empty(d.Combat.DungeonSkills);
         await Until(() => ClientLent(defense) is []);
+    }
+
+    /// <summary>A region's centre on its highest or lowest walkable layer.</summary>
+    private static MapPoint Layer(MapWorld map, MapRegion region, bool highest, float face)
+    {
+        var heights = new List<float>();
+        foreach (var (walkable, h) in map.Nav!.Layers(region.X, region.Z)) if (walkable) heights.Add(h);
+        return new MapPoint(region.X, highest ? heights.Max() : heights.Min(), region.Z, face);
     }
 }

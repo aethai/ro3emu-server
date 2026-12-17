@@ -25,6 +25,9 @@ public sealed partial class WarMachineService
     private VehicleSeats? _vehicleSeats;
     private VehicleSeats VehicleRiders => _vehicleSeats ??= new VehicleSeats(_data, _world, VehicleRiderSlot, Send);
 
+    /// <summary>Whether the player sits in a war vehicle (moved with it, never on its own).</summary>
+    internal bool RidesVehicle(GameSession s) => VehicleRiders.Riding(s);
+
     /// <summary>
     /// GuildService.WarMachines: the vehicle NPC beside its owner (inferred: 2 m in front, as GVG_S0_BuildMecha is a
     /// server script the client does not hold), with NPCConfig _kBornEventBuff standing on it.
