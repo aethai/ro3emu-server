@@ -27,6 +27,11 @@ public sealed class SyncedBagTests
             var now = Bag(items, capacity, random, sent);
             var expected = sent == null ? AutoSync.Full(now, sync) : AutoSync.Changes(sent, now, sync);
             var copy = now.Clone();
+            if (sent != null && random.Next(40) == 0) // a resend (WorldCoreService.AssetsAsync): forgotten, then sent whole
+            {
+                Assert.True(views.Remove(CharacterService.ItemsSync));
+                expected = AutoSync.Full(now, sync);
+            }
             var actual = views.Advance(CharacterService.ItemsSync, now, sync);
             Assert.Equal(expected, actual);
             Assert.Equal(copy, now); // the bag it was given is left as it was
@@ -67,7 +72,7 @@ public sealed class SyncedBagTests
         {
             var keys = items.Keys.ToArray();
             long guid = keys.Length == 0 ? 0 : keys[random.Next(keys.Length)];
-            switch (random.Next(9))
+            switch (random.Next(10))
             {
                 case 0: items[nextGuid] = (random.Next(1, 5), Item(nextGuid++, random), random.Next(100)); break;
                 case 1 when guid != 0: items.Remove(guid); break;
@@ -81,6 +86,12 @@ public sealed class SyncedBagTests
                 case 5 when guid != 0: items[guid] = items[guid] with { Pack = random.Next(1, 5) }; break;
                 case 6: capacity[random.Next(1, 5)] = random.Next(10, 50); break;
                 case 7: capacity.Remove(random.Next(1, 5)); break;
+                case 8 when guid != 0: // a changed attribute of the item's own map
+                    var attributed = items[guid].Info.Clone();
+                    attributed.ItemInfos[random.Next(1, 3)] = new ItemAttrValue { LongVal = random.Next(3) };
+                    items[guid] = items[guid] with { Info = attributed };
+                    break;
+                case 9 when guid != 0: items[guid] = items[guid] with { Sort = -1 }; break; // an item without a sort entry
                 default: break;
             }
         }
@@ -102,7 +113,7 @@ public sealed class SyncedBagTests
             foreach (var (guid, item) in items.Where(i => i.Value.Pack == pack))
             {
                 info.Items[guid] = item.Info;
-                info.SortedIndex[guid] = item.Sort;
+                if (item.Sort >= 0) info.SortedIndex[guid] = item.Sort;
             }
             bag.PackInfo[pack] = info;
         }

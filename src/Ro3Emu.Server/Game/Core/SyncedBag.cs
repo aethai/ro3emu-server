@@ -33,7 +33,7 @@ internal sealed class SyncedBag
     {
         var bag = new SyncedBag();
         foreach (var (id, pack) in sent.PackInfo) bag._packs[id] = Copy(pack);
-        bag.StoreRest(sent);
+        bag.StoreRest(sent, Rest(sent));
         return bag;
     }
 
@@ -61,9 +61,12 @@ internal sealed class SyncedBag
         {
             foreach (var (id, pack) in whole) now.PackInfo[id] = Changed(id, pack, before);
             var increment = AutoSync.Changes(before, now, version);
+            now.PackInfo.Clear();
+            foreach (var (id, pack) in whole) now.PackInfo[id] = pack;
+            byte[] rest = Rest(now); // before the packs change, so a failure leaves the bag the client has as it was
             foreach (var (id, pack) in whole) Apply(id, pack);
-            foreach (int gone in _packs.Keys.Where(id => whole.TrueForAll(p => p.Key != id)).ToArray()) _packs.Remove(gone);
-            StoreRest(now);
+            if (_packs.Count != whole.Count) RemoveGone(whole); // every pack of now is kept: more means some are gone
+            StoreRest(now, rest);
             return increment;
         }
         finally
@@ -71,6 +74,11 @@ internal sealed class SyncedBag
             now.PackInfo.Clear();
             foreach (var (id, pack) in whole) now.PackInfo[id] = pack;
         }
+    }
+
+    private void RemoveGone(List<KeyValuePair<int, DBPackInfo>> now)
+    {
+        foreach (int gone in _packs.Keys.Where(id => now.TrueForAll(p => p.Key != id)).ToArray()) _packs.Remove(gone);
     }
 
     /// <summary>The pack as the diff should see it: a pack the client lacks whole; else its scalars and the items and
@@ -110,13 +118,13 @@ internal sealed class SyncedBag
         Mirror(sent.Sort, pack.SortedIndex);
     }
 
-    /// <summary>Makes <paramref name="sent"/> equal <paramref name="now"/>, touching only the entries that differ.</summary>
+    /// <summary>Makes <paramref name="sent"/> hold <paramref name="now"/>'s entries. An equal item is taken too: the item
+    /// cache hands out the new object from then on, and the next diff finds it by reference instead of comparing it.</summary>
     private static void Mirror<TValue>(Dictionary<long, TValue> sent, IDictionary<long, TValue> now)
     {
-        if (sent.Keys.Any(guid => !now.ContainsKey(guid)))
+        foreach (var (guid, value) in now) sent[guid] = value;
+        if (sent.Count != now.Count) // sent holds every entry of now: more means some are gone
             foreach (long gone in sent.Keys.Where(guid => !now.ContainsKey(guid)).ToArray()) sent.Remove(gone);
-        foreach (var (guid, value) in now)
-            if (!sent.TryGetValue(guid, out var had) || !EqualityComparer<TValue>.Default.Equals(had, value)) sent[guid] = value;
     }
 
     private static SentPack Copy(DBPackInfo pack)
@@ -129,15 +137,20 @@ internal sealed class SyncedBag
 
     /// <summary>Everything but the packs' items and sort entries, serialized: a later change of an object the bag was
     /// built from (a profile preference) is not what the client got.</summary>
-    private void StoreRest(DBItemsInfo info)
+    private void StoreRest(DBItemsInfo info, byte[] rest)
     {
         HasStoragePack = info.StoragePack != null;
+        _rest = rest;
+    }
+
+    private static byte[] Rest(DBItemsInfo info)
+    {
         var packs = new List<KeyValuePair<int, DBPackInfo>>(info.PackInfo);
         info.PackInfo.Clear();
         try
         {
             foreach (var (id, pack) in packs) info.PackInfo[id] = new DBPackInfo { PackCapacity = pack.PackCapacity };
-            _rest = info.ToByteArray();
+            return info.ToByteArray();
         }
         finally
         {
