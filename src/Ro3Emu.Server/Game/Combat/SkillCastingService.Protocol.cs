@@ -175,9 +175,24 @@ public sealed partial class SkillCastingService
     {
         var info = new SkillCdInfo { SkillId = group, SkillMode = mode };
         // Shield Block's counter mode is ready while the block lives, whatever the block's shared cooldown (CombatService.ShieldBlock).
-        long end = _combat.BlockCounterMode(session, group, mode) ? 0 : CooldownEnd(session, group, mode);
+        long end = _combat.BlockCounterMode(session, group, mode) ? 0
+            // A mode row with no cooldown of its own is told ready (CastReadyAt); the plain key keeps what the server holds.
+            : mode > 0 && session.Progress is { } progress && _skills.Level(progress, group) is > 0 and var level && RowInMode(group, level, mode) is { } row
+                ? CastReadyAt(session, row) : CooldownEnd(session, group, mode);
         if (end > now) { info.CdStartTimestampMs = now; info.CdEndTimestampMs = end; }
         return info;
+    }
+
+    /// <summary>When this row can be cast again. A row without a cooldown of its own (_iCD 0 and no _iPubCD) is never on
+    /// cooldown to the client: its auto-attack asks for it whatever any key holds (LC_AutoAttackHelper.IsSkillInCD, through
+    /// GetRealSKillId in the current mode), and its bar reads only the row's own key, group * 10000 + mode
+    /// (LC_Skill_Function.GetSkillCD). Arm Cannon's enhanced forms (16312 modes 1, 3, 4) under Firepower Loaded were refused
+    /// for the plain row's 7 s, and auto-battle stood still. Every other row waits for <see cref="CooldownEnd"/>.</summary>
+    internal static long CastReadyAt(GameSession session, JsonElement row)
+    {
+        var skill = new SkillConfig(row);
+        bool none = skill.Cd <= 0 && skill.PubCD.All(ms => ms <= 0);
+        return none ? 0 : CooldownEnd(session, (int)skill.SkillId, (int)skill.Mode);
     }
 
     /// <summary>When a cast of this group under this mode is ready again: the group's shared cooldown or the mode's own.</summary>
