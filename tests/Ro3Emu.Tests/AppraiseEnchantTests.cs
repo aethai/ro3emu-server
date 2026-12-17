@@ -411,7 +411,9 @@ public sealed class AppraiseEnchantTests : IAsyncLifetime
         Assert.Single(Service<ItemStore>().Load(Session().Role!.Id).Single(i => i.Guid == gear.Guid).Enchantments);
         await Next(alice, CharacterService.OnePropertyChange, OnePropertyChange.Parser,
             m => m.Property.Propertys.Any(p => p.PropertyId == 1 && p.Data == before[1] + next.Attr[1]));
-        Assert.DoesNotContain(gear.Guid, ((DBItemsInfo)Session().Synced[CharacterService.ItemsSync]).PackInfo[2].Items.Keys);
+        // On the loop: the last-sent bag is kept serialized and a read parses (and caches) it.
+        var sentBag = await Service<GameLoop>().InvokeAsync(() => Task.FromResult(((DBItemsInfo)Session().Synced[CharacterService.ItemsSync]).PackInfo[2].Items.Keys.ToList()));
+        Assert.DoesNotContain(gear.Guid, sentBag);
         string snapshot = Snapshot();
         Assert.Equal(ErrorCodes.ItemMissing, (await Apply(alice, gear.Guid, replacement.Guid)).Result);
         Assert.Equal(snapshot, Snapshot());
