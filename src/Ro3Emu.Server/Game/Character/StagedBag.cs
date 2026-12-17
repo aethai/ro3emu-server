@@ -4,7 +4,7 @@ namespace Ro3Emu.Server.Game;
 
 /// <summary>
 /// The bag an exchange (CharacterInventoryService.ExchangeOwnedCoreAsync) stages its changes on. Copying all of it cost
-/// every kill a copy of the bag (12% of a farming soak's allocations at 500 items, 17.12). An exchange changes items only
+/// every kill a copy of the whole bag, the largest allocation of a farming crowd with full bags. An exchange changes items only
 /// by entry (a cost, a picked stack, a good stacked onto its kind), so only the items of those entries are copied and the
 /// rest are the live items, which nothing in the exchange changes; an auto-decompose return, whose entry is known only
 /// once it is planned, copies its stack first (<see cref="Own"/>). A caller's own staging (StageItems, StageAfterGoods)
