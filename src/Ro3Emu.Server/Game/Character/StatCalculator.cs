@@ -26,7 +26,18 @@ public sealed class StatSheet
     }
 
     /// <summary>A copy with its own <see cref="Data"/>: callers may change what <see cref="CharacterService.Stats"/> hands them.</summary>
-    public StatSheet Clone() => new(new Dictionary<int, long>(Data), Base);
+    public StatSheet Clone()
+    {
+        // With room for what a read adds to a memoized sheet (HP, SP, level, the dynamic properties): a copy at the exact
+        // size grew on the first of them, on every combat read (17.12 profile).
+        var data = new Dictionary<int, long>(Data.Count + Headroom);
+        foreach (var (id, value) in Data) data.Add(id, value);
+        return new(data, Base);
+    }
+
+    /// <summary>Properties set on a sheet after <see cref="StatCalculator.Compute"/> (inferred; HP, SP, level and the
+    /// dynamic properties are well under this).</summary>
+    internal const int Headroom = 16;
 }
 
 /// <summary>
@@ -41,7 +52,7 @@ public static class StatCalculator
     public static StatSheet Compute(IReadOnlyDictionary<int, double> raw, GameData data)
     {
         var metas = Metas(data);
-        var (values, bases) = (new Dictionary<int, long>(raw.Count + 8), new Dictionary<int, long>(raw.Count + 8));
+        var (values, bases) = (new Dictionary<int, long>(raw.Count + StatSheet.Headroom), new Dictionary<int, long>(raw.Count + 8));
         var groups = new Dictionary<int, double[]>();
         foreach (var (id, value) in raw)
         {

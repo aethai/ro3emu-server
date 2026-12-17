@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 namespace Ro3Emu.Server.Game;
 
@@ -12,6 +13,8 @@ public sealed partial class GameLoop
     private readonly ConcurrentDictionary<Type, string?> _resumes = [];
     private readonly ConcurrentDictionary<Type, FieldInfo[]> _delegateFields = [];
     private readonly ConcurrentDictionary<MethodInfo, string> _methodNames = [];
+    private readonly ConcurrentDictionary<(Type? Target, nint Method, nint Aux), (bool Loop, string Name)> _delegateNames = [];
+    private bool _noMethodPointers;
 
     private string WorkName((SendOrPostCallback Callback, object? State, long EnqueuedAt, WorkPermit Permit) item)
     {
@@ -48,18 +51,57 @@ public sealed partial class GameLoop
     /// <summary>The caller's method behind a delegate, through the loop's wrapper closures (their "work" field first).</summary>
     private string DelegateName(Delegate work)
     {
-        for (int depth = 0; depth < 6 && IsLoopType(work.Method.DeclaringType) && work.Target is { } closure; depth++)
+        var (loop, name) = Named(work);
+        for (int depth = 0; depth < 6 && loop && work.Target is { } closure; depth++)
         {
             Delegate? next = null;
             foreach (var field in CachedDelegateFields(closure.GetType()))
                 if (field.GetValue(closure) is Delegate carried && (next == null || field.Name == "work")) next = carried;
             if (next == null) break;
             work = next;
+            (loop, name) = Named(work);
         }
-        if (_methodNames.TryGetValue(work.Method, out var name)) return name;
-        if (_methodNames.Count > 4096) _methodNames.Clear();
-        return _methodNames[work.Method] = Friendly(work.Method.DeclaringType, work.Method.Name);
+        return name;
     }
+
+    /// <summary>
+    /// Whether a delegate is one of the loop's own wrappers, and its method's name. Delegate.Method builds a reflection
+    /// stub for every new delegate, and every permit carries a new one: 200 MB a minute with 300 players (local S10,
+    /// 17.12), the largest single allocation site. So the name is cached by the delegate's code pointers (the runtime's
+    /// _methodPtr/_methodPtrAux, stable per method) and its target's type (shared generic code serves several closed
+    /// types). A multicast delegate (whose pointers are its type's invoke stub) and a runtime without those fields fall back
+    /// to Delegate.Method. Collectible code (a compiled expression) could reuse an address after a GC and keep a stale
+    /// name; the loop posts none.
+    /// </summary>
+    private (bool Loop, string Name) Named(Delegate work)
+    {
+        if (!_noMethodPointers && work.HasSingleTarget)
+        {
+            try
+            {
+                var key = (work.Target?.GetType(), MethodPointer(work), MethodPointerAux(work));
+                if (_delegateNames.TryGetValue(key, out var known)) return known;
+                if (_delegateNames.Count > 4096) _delegateNames.Clear();
+                return _delegateNames[key] = NameOf(work.Method);
+            }
+            catch (MissingFieldException) { _noMethodPointers = true; }
+        }
+        var method = work.Method;
+        if (_methodNames.TryGetValue(method, out var name)) return (IsLoopType(method.DeclaringType), name);
+        if (_methodNames.Count > 4096) _methodNames.Clear();
+        var named = NameOf(method);
+        _methodNames[method] = named.Name;
+        return named;
+    }
+
+    private static (bool Loop, string Name) NameOf(MethodInfo method) =>
+        (IsLoopType(method.DeclaringType), Friendly(method.DeclaringType, method.Name));
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_methodPtr")]
+    private static extern ref nint MethodPointer(Delegate work);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_methodPtrAux")]
+    private static extern ref nint MethodPointerAux(Delegate work);
 
     private FieldInfo[] CachedDelegateFields(Type type)
     {
