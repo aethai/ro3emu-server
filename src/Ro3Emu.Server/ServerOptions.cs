@@ -37,6 +37,10 @@ public sealed class ServerOptions
     /// <summary>The voice relay serves whenever a port is set (the stream is sealed, so off loopback too).</summary>
     public bool VoiceServed() => Voice.Port > 0;
 
+    /// <summary>The game's time zone, an IANA id such as Europe/Warsaw: the 05:00 daily reset, the week and every event
+    /// schedule turn by it. Empty: the machine's own zone. The client shows schedules in the player's own PC zone.</summary>
+    public string? TimeZone { get; set; }
+
     public int HttpPort { get; set; } = 5380;
 
     public int MicroGatePort { get; set; } = 20000;
