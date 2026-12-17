@@ -30,7 +30,8 @@ public sealed partial class MountService : IShardTicker
     private readonly TimeProvider _clock;
     private readonly WardrobeService _wardrobe;
     private const string ExpiryKey = "mount-expiry";
-    private const int SystemSlot = 1;
+    private const int SystemSlot = 1, BattleSlot = 2;
+    private readonly ServerOptions _options;
     private const int FastUseAuto = 3; // enum_FastUseType.AutoUse (Lua_GameDefine.lua)
 
     /// <summary>
@@ -50,10 +51,12 @@ public sealed partial class MountService : IShardTicker
 
     public MountService(GameData data, CharacterService character, RoleStore roles, FunctionService functions,
         World world, GameLoop loop, SessionRegistry sessions, SceneService scenes, Deadlines deadlines, TimeProvider clock,
-        WardrobeService wardrobe, CombatService combat)
+        WardrobeService wardrobe, CombatService combat, Microsoft.Extensions.Options.IOptions<ServerOptions> options)
     {
         this._wardrobe = wardrobe;
         combat.BeforeCast.Subscribe(DismountForCastAsync);
+        this._options = options.Value;
+        combat.PlayerRevived.Subscribe(RemountAfterReviveAsync);
         combat.GrantedSkill.Subscribe((s, id) => FlySkills(data, s) is { } fly && id == (s.WorldState.Flying ? fly.Down : fly.Up));
         this._data = data; this._character = character; this._roles = roles; this._functions = functions;
         this._world = world; this._loop = loop; this._sessions = sessions; this._deadlines = deadlines; this._clock = clock;
@@ -63,6 +66,7 @@ public sealed partial class MountService : IShardTicker
         wardrobe.MountGrant = PlanShopGrant;
         character.JobChanged.Subscribe(ReconcileAsync);
         scenes.BeforeSelf.Subscribe(ReconcileAsync);
+        scenes.Loaded.Subscribe(RemountOnArrivalAsync);
     }
 
     public void Load(GameSession s)
@@ -355,6 +359,45 @@ public sealed partial class MountService : IShardTicker
         }
     }
 
+    /// <summary>
+    /// <see cref="ServerOptions.RemountBattleMountOnRevive"/> (operator feature, not original): a battle mount rider who
+    /// dies gets back on it when revived. <see cref="Tick"/> takes a dead rider off (<see cref="RidingError"/>), so the
+    /// client draws the revived unit on foot and a battle-mount class had to call its mount again after every death.
+    /// <see cref="Normalize"/> marks a battle ride ended by death; the revive (or, for a revive back in town, the arrival
+    /// on the map) puts the rider back on it through the same commit as the HUD button, when it may still ride.
+    /// </summary>
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameSession, object> _fellOff = []; // the role
+
+    private Task RemountAfterReviveAsync(GameSession s)
+    {
+        if (_options.RemountBattleMountOnRevive && !s.SceneLoading && FellOff(s))
+            _loop.PostOwned(s, () => RemountCoreAsync(s));
+        return Task.CompletedTask;
+    }
+
+    private Task RemountOnArrivalAsync(GameSession s)
+    {
+        if (_options.RemountBattleMountOnRevive && !s.Dead && FellOff(s)) _loop.PostOwned(s, () => RemountCoreAsync(s));
+        return Task.CompletedTask;
+    }
+
+    /// <summary>A battle ride this session's current role lost to its death (a role switch since then does not count).</summary>
+    private bool FellOff(GameSession s) => _fellOff.TryGetValue(s, out var role) && ReferenceEquals(role, s.Role);
+
+    private async Task RemountCoreAsync(GameSession s)
+    {
+        if (s.Mounts == null || s.Dead || s.SceneLoading) return;
+        using var gate = await CharacterService.Lock(s);
+        if (s.Mounts == null || s.Dead || s.SceneLoading || !FellOff(s)) return;
+        _fellOff.Remove(s);
+        if (!s.Mounts.MountIds.TryGetValue(BattleSlot, out var ride) || ride.IsRiding || ride.MountId == 0
+            || s.WorldState.Flying || !_functions.IsOpen(s, Function) || OwnedError(s, ride.MountId) != 0
+            || RidingError(s, ride.MountId, BattleSlot) != 0) return;
+        var next = s.Mounts.Clone(); var state = CopyState(s); state.QuestMount = 0;
+        foreach (var (key, value) in next.MountIds) value.IsRiding = key == BattleSlot;
+        await CommitAsync(s, next, state);
+    }
+
     private bool Normalize(GameSession s, DBMountsInfo? target = null)
     {
         var info = target ?? s.Mounts!;
@@ -367,7 +410,10 @@ public sealed partial class MountService : IShardTicker
             if (OwnedError(s, choice.MountId) != 0) { choice.MountId = 0; choice.IsRiding = false; changed = true; }
             // Scene-loading itself does not cancel a saved mount; the destination's actual restrictions do.
             else if (choice.IsRiding && !s.SceneLoading && RidingError(s, choice.MountId, slot) != 0)
-            { choice.IsRiding = false; changed = true; }
+            {
+                if (slot == BattleSlot && s.Dead && target != null && s.Role is { } role) _fellOff.AddOrUpdate(s, role);
+                choice.IsRiding = false; changed = true;
+            }
         }
         return changed;
     }

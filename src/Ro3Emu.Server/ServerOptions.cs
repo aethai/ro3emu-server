@@ -72,6 +72,16 @@ public sealed class ServerOptions
     /// returns false. The projection is (inferred), kept for an operator who wants the pet visible.</summary>
     public bool PetWorldFollower { get; set; }
 
+    /// <summary>A battle mount rider (Peco Peco, dragon, gryphon, Madogear, wolf) who dies is put back on it when revived
+    /// (MountService.RemountAfterReviveAsync). Off by default: a dead rider is taken off its mount and calling it
+    /// again is left to the player; this is the emulator's own addition for an operator who wants it.</summary>
+    public bool RemountBattleMountOnRevive { get; set; }
+
+    /// <summary>Bonus Time a player switched off with time left stays off across the 05:00 reset (WildAfkService.Restore);
+    /// a switch that is off because the time ran out is still turned on. Off by default: the client's UIWords 37014 says
+    /// the switch "will automatically reactivate at 5:00 the next day"; this is the emulator's own addition.</summary>
+    public bool BonusTimeKeepsSwitchOff { get; set; }
+
     /// <summary>An optional night look (NightCycleService, docs/systems/night-cycle.md): each player's client draws a dark
     /// layer over the world by the PC clock (dusk 17-19, night 19-05, dawn 05-06), in towns and fields only. Off by default:
     /// the original game has no day and night (MapConfig _iWeather is 0 on every map and the client has no weather, sky or

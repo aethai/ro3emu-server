@@ -53,6 +53,12 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
 - **Overhead guild names and emblems on all maps** (off by default, as in the client): `Ro3Emu__GuildOverheadAllMaps=true`
   lifts the client's 3-map limit so overhead guild names and emblems appear on every map instead of only the three
   configured maps.
+- **Back on the battle mount after reviving** (not the original game, off by default):
+  `Ro3Emu__RemountBattleMountOnRevive=true` puts a rider who died on a battle mount (Peco Peco, dragon, gryphon,
+  Madogear, wolf) back on it when revived, where it may still ride. In the original a revived rider stands on foot.
+- **Bonus Time stays off across the daily reset** (not the original game, off by default):
+  `Ro3Emu__BonusTimeKeepsSwitchOff=true` keeps Bonus Time off at 05:00 for a player who switched it off with time left,
+  so an overnight auto-battle does not spend the new hour. A switch that is off because the time ran out still turns on.
 - **Faster recovery while meditating** (not the original game, off by default): `Ro3Emu__MeditationRecoveryPercent=300`
   makes a player meditating out of combat (the Meditate emote) recover 300% of its normal HP and SP per 5 s tick. The
   client gives meditation no recovery of its own; accepted values are 100 (the original) to 1000.
