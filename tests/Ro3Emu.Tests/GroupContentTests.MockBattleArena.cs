@@ -134,8 +134,10 @@ public sealed partial class GroupContentTests
         Assert.Equal(0, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser,
             r => r.Req.InteractionId == 4900025)).Result);
         await Next(alice, WorldInteractionService.Change, InteractChangeNtf.Parser, n => n.DataInfo.EType == InteractInfo.Types.EState.Idle);
-        var off = Session(alice).Position; // beside the model (NPCConfig _iPrefabRadius 300 cm), not inside it
-        Assert.InRange(MonsterService.Distance(off.X, off.Z, madogear.X, madogear.Z), 3.5f, 4.5f);
+        // Beside the model (NPCConfig _iPrefabRadius 300 cm), not inside it: the move follows the Idle change.
+        float Off() { var off = Session(alice).Position; return MonsterService.Distance(off.X, off.Z, madogear.X, madogear.Z); }
+        SpinWait.SpinUntil(() => Off() >= 3.5f, Wait);
+        Assert.InRange(Off(), 3.5f, 4.5f);
     }
 
     /// <summary>Pharaoh comes with 5701 and is worth its 148 rows; the death fight doubles every score.</summary>

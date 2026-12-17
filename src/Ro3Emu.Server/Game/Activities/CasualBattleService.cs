@@ -277,13 +277,18 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
     }
 
     /// <summary>The HUD's cancel button (82682, entry 3304) takes the role's whole group out of the queue.</summary>
-    public async Task CancelSignUpAsync(GameSession s)
+    /// <remarks>The queue is the legacy loop's (Tick, FormAsync): the change is posted there.</remarks>
+    public Task CancelSignUpAsync(GameSession s)
     {
-        var group = _queue.Find(g => g.Members.Contains(s));
-        if (group != null) _queue.Remove(group);
-        var answer = new CancelMatchResp { MatchEntryId = ActivityId, CancelPlayer = s.Role?.Id ?? 0 };
-        await s.SendGameAsync(DungeonMatchService.CancelMatch, answer);
-        if (group != null) SendMatch(group.Members.Where(m => m != s), DungeonMatchService.CancelMatch, answer);
+        _loop.PostLegacy(async () =>
+        {
+            var group = _queue.Find(g => g.Members.Contains(s));
+            if (group != null) _queue.Remove(group);
+            var answer = new CancelMatchResp { MatchEntryId = ActivityId, CancelPlayer = s.Role?.Id ?? 0 };
+            await s.SendGameAsync(DungeonMatchService.CancelMatch, answer);
+            if (group != null) SendMatch(group.Members.Where(m => m != s), DungeonMatchService.CancelMatch, answer);
+        }, "casual battle cancel");
+        return Task.CompletedTask;
     }
 
     /// <summary>Ends the HUD search of these groups: the match starts, or (manual) nobody came before the windows ended.</summary>

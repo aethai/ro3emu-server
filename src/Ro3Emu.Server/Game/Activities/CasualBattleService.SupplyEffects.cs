@@ -34,7 +34,7 @@ public sealed partial class CasualBattleService
         int ms = (int)Math.Max(1000, buff.Time), buffId = (int)buff.Id;
         await _buffs.AddAsync(s, buffId, ms, m.Players[s].Id);
         if (!SupplyEffects.TryGetValue((int)skill.Id, out var effect) || effect.Pulse == 0 || _data.Row("SkillConfig", effect.Pulse) is not { } raw) return;
-        var row = effect.Heals ? raw : PulseRow(raw, effect.Radius, effect.Debuff);
+        var row = effect.Heals ? raw : SkillRows.AreaAroundCaster(raw, SkillRelease.FixCircle, SkillRelease.Area, effect.Radius, 10, effect.Debuff);
         var serial = m.Players[s].Pulse = new object();
         long until = _loop.NowMs + ms;
         void Next() => _combat.ScheduleRuntime(s.WorldScene, TimeSpan.FromMilliseconds(effect.EveryMs), async () =>
@@ -59,29 +59,16 @@ public sealed partial class CasualBattleService
             await HealCampMateAsync(s, ally.Session, (int)new SkillConfig(row).Id, amount);
     }
 
-    /// <summary>The SkillConfig row as an area around the caster, with this debuff ([buff, chance, ms]).</summary>
-    private static JsonElement PulseRow(JsonElement row, float radius, long[]? debuff)
-    {
-        var json = JsonNode.Parse(row.GetRawText())!.AsObject();
-        json["_iRelease"] = SkillRelease.FixCircle;
-        json["_iRangeType"] = SkillRelease.Area;
-        json["_iTargetMax"] = 10;
-        json["_kRange"] = new JsonArray((int)(radius * 100));
-        if (debuff != null) json["_kBuff2"] = new JsonArray(new JsonArray([.. debuff.Select(v => (JsonNode)v)]));
-        return JsonSerializer.SerializeToElement(json);
-    }
 
     /// <summary>Strikes the enemies (monsters and players) in the row's area around the caster; shows its Gfx effects.</summary>
     private async Task PulseAsync(GameSession s, JsonElement row)
     {
         if (s.Role == null || s.Dead) return;
         var skill = new SkillConfig(row);
-        if (_data.SkillTemplate(skill.ScriptShow) is { } show && show.TryGetField("m_kShows", out var shows) && shows.ValueKind == JsonValueKind.Object)
-            foreach (var entry in shows.EnumerateObject().Take(1).Where(e => e.Value.ValueKind == JsonValueKind.Array).SelectMany(e => e.Value.EnumerateArray()))
-                if (entry.ValueKind == JsonValueKind.Array && entry.GetArrayLength() == 2 && entry[1].GetInt32() == CombatService.DisplayGfx)
+        foreach (int effect in SkillShow.Effects(_data.SkillTemplate(skill.ScriptShow), CombatService.DisplayGfx))
                     await _combat.SendSkillEffectAsync(s, new SkillEffectDisplayNotify
                     {
-                        SourceId = s.Role.Id, MasterId = s.Role.Id, TargetId = s.Role.Id, EffectId = entry[0].GetInt32(),
+                        SourceId = s.Role.Id, MasterId = s.Role.Id, TargetId = s.Role.Id, EffectId = effect,
                         EffectType = CombatService.DisplayGfx, TargetPos = s.Position.Clone(), SkillId = (int)skill.Id,
                     });
         if (s.Role == null) return;

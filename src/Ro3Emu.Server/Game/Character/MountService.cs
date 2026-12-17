@@ -318,6 +318,7 @@ public sealed partial class MountService : IShardTicker
         var next = s.Mounts.Clone();
         foreach (var choice in next.MountIds.Values) choice.IsRiding = false;
         var state = CopyState(s); state.QuestMount = 0;
+        await FieldGainsService.FlushNowAsync(s); // as DismountForCastAsync: the write carries the bag state
         await CommitAsync(s, next, state);
         return true;
     }

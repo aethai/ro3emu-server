@@ -99,8 +99,11 @@ public sealed partial class CasualBattleService
         else if (await _mounts.DismountAsync(s))
             _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(MountService.DismountMs), async () =>
             {
-                if (Live(s) == m && !s.Dead && !unit.Dead && !unit.Removed && unit.Seats[seat] == null && !MadogearRiders.Riding(s))
-                    await MadogearRiders.BoardAsync(s, unit, seat, req.InteractionId);
+                // The seat is chosen again: a camp-mate may have taken it meanwhile, or the player walked off.
+                if (Live(s) == m && !s.Dead && !unit.Dead && !unit.Removed && !MadogearRiders.Riding(s)
+                    && MadogearRiders.SeatFor(s, unit, req, (p, v) => m.Players.TryGetValue(p, out var who) && who.Camp == v.Camp,
+                        null, out int free) == 0)
+                    await MadogearRiders.BoardAsync(s, unit, free, req.InteractionId);
             });
         else await MadogearRiders.BoardAsync(s, unit, seat, req.InteractionId);
     }
