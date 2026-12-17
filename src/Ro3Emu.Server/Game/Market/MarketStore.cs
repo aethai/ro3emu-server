@@ -71,10 +71,27 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
         Func<MarketTransaction, Task>? afterCommit = null, [CallerMemberName] string command = "maintenance")
         => RunCoreAsync(null, action, afterCommit, command);
 
-    /// <summary>Refresh a post-commit projection while its caller holds the market's Realm scope.</summary>
+    /// <summary>Refresh a post-commit projection while its caller holds the market's Realm scope (no market write commits
+    /// meanwhile).</summary>
     internal T? ReadCurrent<T>(string kind, string key)
     {
         var rows = ReadCachedSnapshot(kind, key).Rows;
+        return rows.Count == 0 ? default : JsonSerializer.Deserialize<T>(rows[0].Data);
+    }
+
+    /// <summary>The same, read off the loop on a miss: the stall projection holds the Realm scope while it reads.</summary>
+    internal async Task<T?> ReadCurrentAsync<T>(string kind, string key)
+    {
+        long generation = _accounts.Caches.Current(WrittenCache.Market);
+        MarketRecordSnapshot? snapshot;
+        lock (_cacheLock)
+            snapshot = _cachedGeneration == generation ? _recordCache.GetValueOrDefault((kind, key)) : null;
+        if (snapshot == null)
+        {
+            snapshot = await _accounts.ReadAsync<MarketRecordSnapshot>(new MarketRecordSnapshotReadPlan(kind, key));
+            Cache(kind, key, generation, snapshot);
+        }
+        var rows = snapshot.Rows;
         return rows.Count == 0 ? default : JsonSerializer.Deserialize<T>(rows[0].Data);
     }
 
@@ -82,7 +99,9 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
     private long _cachedGeneration = -1;
     private readonly Dictionary<(string Kind, string? Key), MarketRecordSnapshot> _recordCache = [];
 
-    internal MarketRecordSnapshot ReadCachedSnapshot(string kind, string? key = null)
+    /// <summary>The market records of a kind (one key, or all), from the cache while no market write ended since they were
+    /// read. A miss inside a run's capture on the loop is read ahead (<see cref="MarketReadNeeded"/>); elsewhere at once.</summary>
+    internal MarketRecordSnapshot ReadCachedSnapshot(string kind, string? key = null, MarketReads? reads = null)
     {
         long generation = _accounts.Caches.Current(WrittenCache.Market);
         lock (_cacheLock)
@@ -90,7 +109,22 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
             if (_cachedGeneration != generation) { _recordCache.Clear(); _cachedGeneration = generation; }
             if (_recordCache.TryGetValue((kind, key), out var hit)) return hit;
         }
-        var snapshot = _accounts.ReadSync<MarketRecordSnapshot>(new MarketRecordSnapshotReadPlan(kind, key));
+        var plan = new MarketRecordSnapshotReadPlan(kind, key);
+        if (reads?.CanDefer(_accounts) == true)
+        {
+            var need = new MarketReadNeeded(plan, value => Cache(kind, key, generation, (MarketRecordSnapshot)value));
+            // A record read by key is usually written next (Put, Delete): its revision comes in the same round.
+            if (key != null) reads.Entity(need, RevisionStore.Entity("market_record:" + kind, key), generation);
+            throw need;
+        }
+        var snapshot = _accounts.ReadSync<MarketRecordSnapshot>(plan);
+        Cache(kind, key, generation, snapshot);
+        return snapshot;
+    }
+
+    /// <summary>Keeps a snapshot read under <paramref name="generation"/> while no market write has ended since.</summary>
+    private void Cache(string kind, string? key, long generation, MarketRecordSnapshot snapshot)
+    {
         lock (_cacheLock)
         {
             if (_accounts.Caches.Current(WrittenCache.Market) == generation)
@@ -99,7 +133,6 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
                 _recordCache[(kind, key)] = snapshot;
             }
         }
-        return snapshot;
     }
 
     /// <summary>The market is the world's (stage E1.5, Q167): its transactions run on the world's loop, the participants'
@@ -130,6 +163,7 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
                 && ReferenceEquals(requester.Attachment, lease) && lease?.Cancelled != true;
             MarketTransaction tx;
             long queuedAt = 0;
+            var reads = new MarketReads();
             while (true)
             {
                 if (!currentRequest()) return ErrorCodes.Unknown;
@@ -140,12 +174,19 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
                     .OrderBy(s => s.Role!.Id).ToList();
                 tx = new MarketTransaction(_accounts, _mail, live, _clock.GetUtcNow(),
                     new EscrowEconomyIntent("market/" + command, requester?.Account ?? "", role?.Id ?? 0,
-                        effectiveUtcMs: _clock.GetUtcNow().ToUnixTimeMilliseconds()), this);
+                        effectiveUtcMs: _clock.GetUtcNow().ToUnixTimeMilliseconds()), this, reads);
                 int code;
                 try
                 {
                     code = action(tx);
                     if (code == 0) tx.StageWrites();
+                }
+                catch (MarketReadNeeded need)
+                {
+                    // The capture stopped before a read it lacked (MarketReadNeeded): read it off the loop and capture again.
+                    await need.ReadAsync(_accounts);
+                    reads.Rounds++;
+                    continue;
                 }
                 catch (OwnerRevisionConflictException) when (boundaryOwners != null)
                 {
@@ -163,10 +204,11 @@ public sealed partial class MarketStore(AccountStore accounts, ItemStore items, 
                 // Stage C3 barrier: a live participant keeps its field kills from deferring for the rest of this operation,
                 // and one that had kills in memory writes them first; the capture is then taken again from that state.
                 if (code == 0 && tx.HasWrites && await HoldParticipantsAsync(tx, holds)) continue;
-                // A successful capture that writes nothing (a query) is final as read. Its reads were
-                // synchronous on the loop, so they saw one committed state; reserving and committing guards for it only
-                // queued queries behind market writers and the writer (32602 p99 0.9 s at 500 players). A refusal still
-                // takes the reservation below: it may rest on live state a predecessor's Apply has not published yet.
+                // A successful capture that writes nothing (a query) is final as read. Its market reads all belong to one
+                // market generation (a read ahead is kept only while no market write has ended since), so they saw one
+                // committed state; reserving and committing guards for it only queued queries behind market writers and
+                // the writer (32602 p99 0.9 s at 500 players). A refusal still takes the reservation below: it may rest on
+                // live state a predecessor's Apply has not published yet.
                 if (code == 0 && !tx.HasWrites)
                 {
                     if (!currentRequest()) return ErrorCodes.Unknown;
@@ -320,16 +362,30 @@ public sealed class MarketTransaction
     private readonly bool _economicCommand;
     public EscrowEconomyIntent Economy { get; }
     private readonly MarketStore? _store;
+    private readonly MarketReads? _reads;
+    private int _ids;
     public IEnumerable<MarketParticipant> Participants => _participants.Values;
     public HashSet<long> MailRecipients { get; } = [];
     public DateTimeOffset Now { get; }
 
     internal MarketTransaction(AccountStore accounts, MailService mail,
-        IReadOnlyList<GameSession> live, DateTimeOffset now, EscrowEconomyIntent? economy = null, MarketStore? store = null)
+        IReadOnlyList<GameSession> live, DateTimeOffset now, EscrowEconomyIntent? economy = null, MarketStore? store = null,
+        MarketReads? reads = null)
     {
-        this._accounts = accounts; this._mail = mail; this._live = live; this._store = store; Now = now; _plan = accounts.NewTransaction();
+        this._accounts = accounts; this._mail = mail; this._live = live; this._store = store; _reads = reads; Now = now;
+        _plan = accounts.NewTransaction();
+        if (reads != null) _plan.EntitySource = key => reads.Entity(key, accounts);
         _economicCommand = economy != null;
         Economy = economy ?? new EscrowEconomyIntent("market/transaction", effectiveUtcMs: now.ToUnixTimeMilliseconds());
+    }
+
+    /// <summary>A new opaque durable id (inferred: the original allocator is unknown). A capture taken again after a read
+    /// ahead gets the same ids in the same order, so the rows it writes under them are the ones it read ahead.</summary>
+    public string NewId()
+    {
+        if (_reads == null) return Guid.NewGuid().ToString("N");
+        if (_ids == _reads.Ids.Count) _reads.Ids.Add(Guid.NewGuid().ToString("N"));
+        return _reads.Ids[_ids++];
     }
 
     /// <summary>Enlist a canonical system template mail in the same escrow transaction.</summary>
@@ -394,7 +450,7 @@ public sealed class MarketTransaction
         if (!_completeKinds.Contains(kind))
         {
             var snapshot = _store != null
-                ? _store.ReadCachedSnapshot(kind, key)
+                ? _store.ReadCachedSnapshot(kind, key, _reads)
                 : _accounts.ReadSync<MarketRecordSnapshot>(new MarketRecordSnapshotReadPlan(kind, key));
             var rows = snapshot.Rows;
             _plan.Guard(new MarketRecordGuardPlan(kind, key, snapshot));
@@ -409,7 +465,7 @@ public sealed class MarketTransaction
         if (_completeKinds.Add(kind))
         {
             var snapshot = _store != null
-                ? _store.ReadCachedSnapshot(kind)
+                ? _store.ReadCachedSnapshot(kind, reads: _reads)
                 : _accounts.ReadSync<MarketRecordSnapshot>(new MarketRecordSnapshotReadPlan(kind));
             var rows = snapshot.Rows;
             _plan.Guard(new MarketRecordGuardPlan(kind, null, snapshot));
@@ -474,8 +530,23 @@ public sealed class MarketTransaction
     public (List<TradeService.Listing> Matured, List<TradeService.Listing> Expired, long NextDueMs, IReadOnlySet<long> DeletedRoles)
         QueryDueListings(long nowMs)
     {
-        var snap = _accounts.ReadSync<TradeListingDueSnapshot>(new TradeListingDueReadPlan(nowMs));
+        var snap = DueSnapshot(nowMs);
         return (DeserializeListings(snap.Matured), DeserializeListings(snap.Expired), snap.NextDueMs, snap.DeletedRoles);
+    }
+
+    /// <summary>The due listings read ahead for this run while no market write has ended since (a listing that matured after
+    /// that read is due again at once: NextDueMs), else read now; inside a run's capture on the loop, read ahead.</summary>
+    private TradeListingDueSnapshot DueSnapshot(long nowMs)
+    {
+        long generation = _accounts.Caches.Current(WrittenCache.Market);
+        if (_reads?.Due is { } due && due.Generation == generation && due.NowMs <= nowMs) return due.Snapshot;
+        var plan = new TradeListingDueReadPlan(nowMs);
+        if (_reads?.CanDefer(_accounts) == true)
+        {
+            var reads = _reads;
+            throw new MarketReadNeeded(plan, value => reads.Due = (generation, nowMs, (TradeListingDueSnapshot)value));
+        }
+        return _accounts.ReadSync<TradeListingDueSnapshot>(plan);
     }
 
     public List<TradeService.Sale> QueryHistoryPage(long? buyerId, long? sellerId, int[] entries, int pageNo, int pageSize)
@@ -582,5 +653,59 @@ public sealed class MarketTransaction
             if (column == "trade_info" && _live.FirstOrDefault(s => s.Role?.Id == role) is { Social.Trade: not null } session)
                 yield return (session, () => session.Social.Trade is { } trade
                     ? CharacterService.CaptureEconomicSync(session, TradeService.TradeSync, trade.Clone()) : () => Task.CompletedTask);
+    }
+}
+
+/// <summary>
+/// A read a market capture needs and does not have. On the loop the capture does not wait for the database (a synchronous
+/// read there holds up every player of the loop: about 1000 waits in a 12 h soak, 17.12): it stops with this, and its run
+/// reads off the loop, keeps the values (<see cref="ReadAsync"/>) and captures again, which then finds them. A capture is
+/// restartable (an owner revision conflict restarts it too): before it is staged it only flushes staged role blobs, which
+/// a second capture would flush anyway, and it takes the same ids again (<see cref="MarketTransaction.NewId"/>).
+/// </summary>
+internal sealed class MarketReadNeeded(DbReadPlan plan, Action<object> keep) : Exception("A market capture needs a read.")
+{
+    private readonly List<(DbReadPlan Plan, Action<object> Keep)> _reads = [(plan, keep)];
+
+    /// <summary>Another read the capture will need, taken in the same round.</summary>
+    internal void Also(DbReadPlan next, Action<object> keepNext) => _reads.Add((next, keepNext));
+
+    internal async Task ReadAsync(AccountStore accounts)
+    {
+        foreach (var (read, keepRead) in _reads) keepRead(await accounts.ReadAsync<object>(read));
+    }
+}
+
+/// <summary>What one market run read ahead (<see cref="MarketReadNeeded"/>).</summary>
+internal sealed class MarketReads
+{
+    /// <summary>Captures restarted for a read; past this many (market writes keep ending between them) the reads are
+    /// synchronous again, so a run always ends.</summary>
+    internal const int MaxRounds = 8;
+    internal int Rounds;
+    internal (long Generation, long NowMs, TradeListingDueSnapshot Snapshot)? Due;
+    /// <summary>The ids a capture allocated (<see cref="MarketTransaction.NewId"/>), the same in every capture of the run.</summary>
+    internal List<string> Ids { get; } = [];
+    private readonly Dictionary<OwnerRevisionKey, (long Generation, OwnerRevisionValue Value)> _entities = [];
+
+    internal bool CanDefer(AccountStore accounts) => accounts.OnLoop && Rounds < MaxRounds;
+
+    /// <summary>A market record's revision read ahead while no market write has ended since (every write of a market record
+    /// ends one: MarketRecordWritePlan), else read ahead now; null where the capture reads it now: another entity (its
+    /// writes do not end a market generation), off the loop, or past MaxRounds.</summary>
+    internal OwnerRevisionValue? Entity(OwnerRevisionKey key, AccountStore accounts)
+    {
+        if (!key.Kind.StartsWith("market_", StringComparison.Ordinal)) return null;
+        long generation = accounts.Caches.Current(WrittenCache.Market);
+        if (_entities.TryGetValue(key, out var kept) && kept.Generation == generation) return kept.Value;
+        if (!CanDefer(accounts)) return null;
+        throw new MarketReadNeeded(new OwnerRevisionReadPlan(key), value => _entities[key] = (generation, (OwnerRevisionValue)value));
+    }
+
+    /// <summary>Adds <paramref name="key"/>'s revision to <paramref name="need"/> unless it is already kept.</summary>
+    internal void Entity(MarketReadNeeded need, OwnerRevisionKey key, long generation)
+    {
+        if (_entities.TryGetValue(key, out var kept) && kept.Generation == generation) return;
+        need.Also(new OwnerRevisionReadPlan(key), value => _entities[key] = (generation, (OwnerRevisionValue)value));
     }
 }

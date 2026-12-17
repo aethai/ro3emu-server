@@ -76,7 +76,6 @@ public sealed partial class TradeService(
     }
 
     private long NowMs => clock.GetUtcNow().ToUnixTimeMilliseconds();
-    private static string NewId() => Guid.NewGuid().ToString("N"); // (inferred) opaque durable ID; original allocator is unknown.
 
     /// <summary>Localization_en 1063/1064 use sparse 1-based slots. UTC text formatting is (inferred).</summary>
     private string[] SaleMailParams(Sale sale, long amount, bool seller)

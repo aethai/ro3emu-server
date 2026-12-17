@@ -41,7 +41,7 @@ public sealed partial class TradeService
             tx.Put("trade_sequence", "preorder", sequence);
             var order = new PreorderRow
             {
-                Id = NewId(), Sku = listing.Sku, Spu = listing.Spu, BuyerId = buyer.RoleId,
+                Id = tx.NewId(), Sku = listing.Sku, Spu = listing.Spu, BuyerId = buyer.RoleId,
                 Entry = listing.Entry, Quantity = req.TotalQuantity, Price = req.Price,
                 Currency = listing.Currency, Item = listing.Item.Clone(), TimeMs = NowMs,
                 Sequence = sequence,
@@ -193,7 +193,7 @@ public sealed partial class TradeService
                         long gross = (long)take * order.Price;
                         var sale = new Sale
                         {
-                            Id = NewId(), Sku = listing.Sku, Spu = listing.Spu, Entry = listing.Entry,
+                            Id = tx.NewId(), Sku = listing.Sku, Spu = listing.Spu, Entry = listing.Entry,
                             SellerId = listing.SellerId, BuyerId = order.BuyerId, Quantity = take,
                             UnitPrice = order.Price, TimeMs = now, Item = item,
                         };
