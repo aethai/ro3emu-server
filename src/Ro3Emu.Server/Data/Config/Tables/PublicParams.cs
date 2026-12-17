@@ -139,6 +139,7 @@ public readonly partial record struct PublicParams(IReadOnlyDictionary<string, J
     [ConfigConstant("LibraryOverviewPointID")] public partial long? LibraryOverviewPointID { get; }
     [ConfigConstant("LifeJobGameCountdown")] public partial long? LifeJobGameCountdown { get; }
     [ConfigConstant("LuckyAwardPreview")] public partial long? LuckyAwardPreview { get; }
+    [ConfigConstant("LuckyMaxQuestionNum")] public partial long? LuckyMaxQuestionNum { get; }
     [ConfigConstant("MinCollisionCircleRadius")] public partial long? MinCollisionCircleRadius { get; }
     [ConfigConstant("MountFlyMaxSpeed")] public partial long? MountFlyMaxSpeed { get; }
     [ConfigConstant("NoviceDungeonReverseDungeonID")] public partial long? NoviceDungeonReverseDungeonID { get; }
