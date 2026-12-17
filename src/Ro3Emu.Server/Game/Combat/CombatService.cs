@@ -458,6 +458,8 @@ public sealed partial class CombatService : IShardTicker
 
     // Totem passives need the row and final target before the existing post-hit event loses that context.
     public AsyncHook<GameSession, JsonElement> CastLanded { get; } = new("Combat.CastLanded");
+    /// <summary>The unit a player's casts show on (the Madogear it drives, its own body being hidden), else null.</summary>
+    internal Func<GameSession, MonsterUnit?>? CastShownOn { get; set; }
     /// <summary>After a player's own cast applied its effects, with the monsters it processed and its published hit (each
     /// target's result, the allies it healed) (TalentProcs).</summary>
     internal AsyncHook<GameSession, ActiveSkillCast, IReadOnlyList<MonsterUnit>, SkillHitInfo> CastResolved { get; } = new("Combat.CastResolved");

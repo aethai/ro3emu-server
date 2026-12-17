@@ -23,6 +23,13 @@ internal static class SkillShow
             .Select(e => ((long)(GameData.Number(e.Entry[0]) ?? 0), times[e.Index]))];
     }
 
+    /// <summary>The effect ids of the show's first m_kShows entries of this display kind ([effect, kind] pairs), in order.</summary>
+    public static int[] Effects(JsonElement? show, int kind) =>
+        show is { } row && First(row, "m_kShows") is { } shows
+            ? [.. shows.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Array && e.GetArrayLength() == 2
+                && e[1].ValueKind == JsonValueKind.Number && e[1].GetInt32() == kind).Select(e => e[0].GetInt32())]
+            : [];
+
     /// <summary>The first array under a state-keyed table (m_kShows, m_kPoints), or null.</summary>
     private static JsonElement? First(JsonElement row, string field) =>
         row.TryGetProperty(field, out var table) && table.ValueKind == JsonValueKind.Object

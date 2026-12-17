@@ -310,6 +310,19 @@ public sealed partial class MountService : IShardTicker
         return DismountMs;
     }
 
+    /// <summary>Gets a grounded rider off every mount (boarding a vehicle). False when nobody rode.</summary>
+    internal async Task<bool> DismountAsync(GameSession s)
+    {
+        using var gate = await CharacterService.Lock(s);
+        if (s.Mounts == null || Rider(s) == 0 || s.WorldState.Flying) return false;
+        var next = s.Mounts.Clone();
+        foreach (var choice in next.MountIds.Values) choice.IsRiding = false;
+        var state = CopyState(s); state.QuestMount = 0;
+        await FieldGainsService.FlushNowAsync(s); // as DismountForCastAsync: the write carries the bag state
+        await CommitAsync(s, next, state);
+        return true;
+    }
+
     private SavedState CopyState(GameSession s) => JsonSerializer.Deserialize<SavedState>(Encode(s))!;
 
     /// <param name="look">The linked wardrobe change (WardrobeService.Mounts.cs) committed in the same transaction.</param>

@@ -113,7 +113,15 @@ public sealed class ActivitiesMessages(
         });
         routes.Map<CancelMatchReq>(DungeonMatchService.CancelMatch, "dungeonMatches", RouteAdmission.Default, async (session, cancelMatch) =>
         {
-            if (dungeonMatches.Owns(session) || dungeonMatches.WantsEntry(cancelMatch.MatchEntryId) || cancelMatch.MatchData?.MultiDungeon != null)
+            if (cancelMatch.MatchEntryId == CasualBattleService.ActivityId)
+            {
+                await casual.CancelSignUpAsync(session);
+                // Cancelling one search to start another (as for the timed battles below).
+                if (dungeonMatches.WantsEntry(cancelMatch.NextMatchEntry) || cancelMatch.NextMatchData?.MultiDungeon != null)
+                    await dungeonMatches.StartMatchAsync(session, new StartMatchReq
+                    { MatchEntryId = cancelMatch.NextMatchEntry, MatchData = cancelMatch.NextMatchData?.Clone() });
+            }
+            else if (dungeonMatches.Owns(session) || dungeonMatches.WantsEntry(cancelMatch.MatchEntryId) || cancelMatch.MatchData?.MultiDungeon != null)
                 await dungeonMatches.CancelMatchAsync(session, cancelMatch);
             else if (await timedBattles.CancelMatchAsync(session, cancelMatch)
                 && (dungeonMatches.WantsEntry(cancelMatch.NextMatchEntry) || cancelMatch.NextMatchData?.MultiDungeon != null))

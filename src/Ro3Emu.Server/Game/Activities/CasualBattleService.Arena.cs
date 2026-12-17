@@ -49,6 +49,9 @@ public sealed partial class CasualBattleService
     private const int ObjectiveBoss = 1, ObjectiveEdge = 2, ObjectiveCenter = 3, ObjectiveWait = 4, ObjectiveCrush = 5,
         ObjectiveFinal = 6;
     private const int QuestVar = 10001, AirWallListVar = 133;
+    /// <summary>Metres: the client offers a supply within its _iInteractDistance (2 or 4 m); the server's position of a running
+    /// player lags (FRO, precaution).</summary>
+    private const int SupplyReach = 7;
     private static readonly long[] PrepareWalls = [35, 36];
     private const int StartChat = 5703, OuterChat = 5704, CentralChat = 5705, OuterSoonChat = 5706, CentralSoonChat = 5707,
         BossSoonChat = 5708, DeathmatchSoonChat = 5709, ClosingChat = 5710, SoonChat = 5711, BegunChat = 5712;
@@ -130,8 +133,10 @@ public sealed partial class CasualBattleService
         combat.CastLanded.Subscribe(CastLandedAsync);
         combat.GrantedSkill.Subscribe((s, skill) => Live(s) is { } m && m.Players[s].Battlefield == skill);
         combat.GrantedSkill.Subscribe((s, skill) => Live(s) != null && MadogearRiders.SeatSkill(s, skill));
+        combat.CastShownOn = s => MadogearRiders.TryGetRider(s, out var rider) && !rider.Unit.Dead && !rider.Unit.Removed ? rider.Unit : null;
         combat.ReviveInfoOwners.Subscribe(s => Live(s) != null);
         _scene.Leaving.Subscribe(s => MadogearRiders.GetOffAsync(s, interrupt: true, beside: false));
+        _scene.CampWalkBlocked = PrepareWallCrossed;
         _world.PlayerEntered.Add(MadogearRiderSeenAsync);
     }
 
@@ -289,11 +294,53 @@ public sealed partial class CasualBattleService
     /// sc_pm_leaguematches_002_dg04 stand between each camp's born point and the field; (inferred) they hold both camps
     /// in during the preparation and fall at Battle Starts. The walls 81/82 "阵营空气墙" further in stay off.
     /// </summary>
+    /// <remarks>The walls belong to a camp group nobody is in (groupType 1, camp 9): LC_SceneCom_AirWall then draws them in its
+    /// "cannot pass" red. Once they fall the list still holds <see cref="RestWall"/>, no wall of this arena: a client was seen
+    /// to ignore an empty list (FRO's server, in game), and the handler takes the group's missing walls down before it looks
+    /// that id up (it then logs "airWallConfig is nil", inferred from the script).</remarks>
     private static DungeonVar PrepareWallsVar(Match m)
     {
-        var walls = new DungeonVar { VarId = AirWallListVar, GroupType = 0, GroupId = 0 };
+        var walls = new DungeonVar { VarId = AirWallListVar, GroupType = WallCampGroup, GroupId = WallCamp };
         if (m.Stage == 0 && !m.Ending) walls.Vi64.Add(PrepareWalls);
+        walls.Vi64.Add(RestWall);
         return walls;
+    }
+
+    private const int WallCampGroup = 1, WallCamp = 9;
+    private const long RestWall = 900;
+
+    /// <summary>SceneService.CampWalkBlocked: the straight walk enters a standing preparation wall (sampled every quarter
+    /// metre). A wall already holding the start never blocks.</summary>
+    private bool PrepareWallCrossed(GameSession s, Vec3 from, Vec3 to)
+    {
+        if (Waiting(s) == null || _worldData.Map(Scene) is not { } map) return false;
+        float dx = to.X - from.X, dz = to.Z - from.Z;
+        int steps = Math.Max(1, (int)MathF.Ceiling(MathF.Sqrt(dx * dx + dz * dz) / 0.25f));
+        foreach (long id in PrepareWalls)
+        {
+            if (!map.AirWalls.TryGetValue(id, out var wall) || wall.Contains(from.X, from.Z)) continue;
+            for (int i = 1; i <= steps; i++)
+                if (wall.Contains(from.X + dx * i / steps, from.Z + dz * i / steps)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>The match this player waits in, before the battle starts.</summary>
+    private Match? Waiting(GameSession s) =>
+        _active.TryGetValue(s, out var m) && m.Stage == 0 && !m.Ending && s.InstanceId == m.Room.Id ? m : null;
+
+    /// <summary>Whoever got past its wall another way (a dash, a teleport) is put back at its camp's start (camp 1 west of
+    /// wall 35, camp 2 east of wall 36).</summary>
+    private async Task KeepInCampAsync(Match m)
+    {
+        if (m.Stage != 0 || m.Ending || _worldData.Map(Scene) is not { } map) return;
+        foreach (var p in m.Players.Values.Where(p => !p.Left && m.Loaded.Contains(p.Session) && Waiting(p.Session) == m).ToArray())
+        {
+            if (!map.AirWalls.TryGetValue(PrepareWalls[p.Camp - 1], out var wall) || wall.Cells.Count == 0
+                || !map.Points.TryGetValue(CampPoints[p.Camp - 1], out var start)) continue;
+            bool outside = p.Camp == 1 ? p.Session.Position.X > wall.Cells.Max(c => c.X) + 1 : p.Session.Position.X < wall.Cells.Min(c => c.X);
+            if (outside) await _scene.TeleportInMapAsync(p.Session, start);
+        }
     }
 
     /// <summary>5710 to the players still in the arena: the 30 s it stays open after the result.</summary>
@@ -385,15 +432,19 @@ public sealed partial class CasualBattleService
         int code = m == null || !m.Arena.Supplies.TryGetValue(req.NpcUid, out var unit) ? ErrorCodes.NpcMissing
             : PickupError(s, m, unit, req);
         await s.SendGameAsync(id, new NpcInteractionRsp { Result = code, Req = req });
-        if (code == 0) await PickUpAsync(s, m!, m!.Arena.Supplies[req.NpcUid]);
+        if (code == 0)
+        {
+            await PickUpAsync(s, m!, m!.Arena.Supplies[req.NpcUid]);
+            await _mounts.DismountAsync(s); // the skill it gives is cast on foot
+        }
         return true;
     }
 
     private int PickupError(GameSession s, Match m, SupplyUnit unit, NpcInteractionReq req) =>
         unit.Taken || m.Stage == 0 || s.Dead ? ErrorCodes.NpcMissing
         : NPCConfig.Get(_data, unit.NpcId)?.InteractId.Contains(req.InteractionId) != true ? ErrorCodes.NpcParameter
-        : MonsterService.Distance(s.Position.X, s.Position.Z, unit.X, unit.Z) > 5 ? ErrorCodes.NpcTooFar
-        // Conditions 7000083 / 7000085: not while holding buff 16300001 (one battlefield skill at a time).
+        : MonsterService.Distance(s.Position.X, s.Position.Z, unit.X, unit.Z) > SupplyReach ? ErrorCodes.NpcTooFar
+        // Conditions 7000083 / 7000085: not while holding a buff of tag 16300001 (one battlefield skill at a time).
         : m.Players[s].Battlefield != 0 || s.Buffs.Any(b => b.ConfigId == HoldBuff) ? ErrorCodes.NpcParameter : 0;
 
     private async Task PickUpAsync(GameSession s, Match m, SupplyUnit unit)
@@ -444,7 +495,7 @@ public sealed partial class CasualBattleService
         int cast = me.Battlefield;
         await SpendAsync(s, me);
         if (cast == SummonMadogear) await SummonMadogearAsync(s, m);
-        else if (SupplyBuff(new SkillConfig(skill)) is { } buff) await _buffs.AddAsync(s, (int)buff.Id, (int)buff.Time, me.Id);
+        else await SupplyEffectAsync(s, m, new SkillConfig(skill));
     }
 
     private const string BuffScript = "GVG_Relax_BUFF_", SkillIcon = "icon_skill_gvgrelax_", BuffIcon = "icon_buff_gvgrelax_";
@@ -505,10 +556,15 @@ public sealed partial class CasualBattleService
             await s.SendGameAsync(CombatService.Relive, new EntityReliveAck { Result = ErrorCodes.FeatureUnavailable, EntityID = (ulong)me.Id });
             return true;
         }
-        if (await combat.ReviveAsync(s, req)
-            && _worldData.Map(Scene)?.Points.TryGetValue(CampPoints[me.Camp - 1], out var start) == true)
-            await _scene.TeleportInMapAsync(s, start);
+        await ReviveAtCampAsync(s, me.Camp, req, combat);
         return true;
+    }
+
+    private async Task ReviveAtCampAsync(GameSession s, int camp, EntityReliveReq? req = null, CombatService? combat = null)
+    {
+        if (await (combat ?? _combat).ReviveAsync(s, req ?? new EntityReliveReq())
+            && _worldData.Map(Scene)?.Points.TryGetValue(CampPoints[camp - 1], out var start) == true)
+            await _scene.TeleportInMapAsync(s, start);
     }
 
     // ---- before the match ----

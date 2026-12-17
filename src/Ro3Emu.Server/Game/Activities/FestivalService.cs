@@ -401,6 +401,7 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
         try
         {
             await EnsureRoundAsync();
+            var before = _current;
             if (_current is { Complete: false } currentRound && Now >= currentRound.AnswerStart)
             {
                 var r = Clone(currentRound);
@@ -426,6 +427,7 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
             }
             if (_room is { Closed: false } && _current != null)
             {
+                if (before != null) await QuestionOpenedAsync(before, _current);
                 var snapshot = Snapshot();
                 await RoleFanout.EachAsync(_room.ActiveMembers
                     .Where(member => member.Session.InstanceId == _room.Id && !member.Session.SceneLoading)

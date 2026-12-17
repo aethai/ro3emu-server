@@ -107,6 +107,8 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
         /// <summary>The automatic revive of this death is queued.</summary>
         public bool Reviving;
         public bool Left;
+        /// <summary>The running pulses of a supply skill; a newer one replaces them.</summary>
+        public object? Pulse;
         /// <summary>Who hit this player when, for assists.</summary>
         public readonly Dictionary<GameSession, long> HitBy = [];
     }
@@ -160,13 +162,15 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
     public CasualBattleService(GameData data, ActivityClock activityClock, TimeProvider time, FunctionService functions,
         TeamService teams, SessionRegistry sessions, InstanceService instances, SceneService scene, WorldData worldData,
         CharacterService character, RewardService rewards, DungeonService dungeons, GameLoop loop, RoleStore roles,
-        AccountStore accounts, BuffService buffs, MonsterService monsters, World world, ILogger<CasualBattleService> log)
+        AccountStore accounts, BuffService buffs, MonsterService monsters, World world, DailyActivityService daily,
+        ILogger<CasualBattleService> log)
     {
         this._data = data; this._activityClock = activityClock; this._time = time; this._functions = functions; this._teams = teams;
         this._sessions = sessions; this._instances = instances; this._scene = scene; this._worldData = worldData;
         this._character = character; this._rewards = rewards;
         this._loop = loop; this._roles = roles; this._accounts = accounts; this._dungeons = dungeons; this._log = log;
-        this._buffs = buffs; this._monsters = monsters; this._world = world;
+        this._buffs = buffs; this._monsters = monsters; this._world = world; this._daily = daily;
+        daily.EventProjections.Subscribe(Project);
         _obligations = new RoleObligations<CasualBattleObligationRow>("Mock Battle payout", accounts, loop, time, Online,
             s => s.Instances.TimedBattle != null && s.Progress != null, PayAsync, ObligationRetry.TickWithBackoff, log);
         scene.Loaded.Subscribe(LoadedAsync);
@@ -174,8 +178,42 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
         dungeons.CurrentStatisticsOwner = s => Live(s) is { } m ? Statistics(m) : null;
     }
 
-    internal void WireBattleHooks(CombatService combat, PraiseService praise, TimedBattleService timedBattles, SkillService skills)
+    private readonly DailyActivityService _daily;
+    private string? _lastPhase;
+
+    private ActivityClock.Window? Phase => _activityClock.Segments(TimeLimit, Now).FirstOrDefault(w => w.Contains(Now));
+
+    /// <summary>The phase inside the role's 5004 row. The client enables the panel's match button only while this
+    /// state is "Matching" (LC_DailyActivityHelper:CheckDailyActivityInServerState).</summary>
+    private void Project(GameSession session, DBDailyActivityInfo info)
     {
+        if (!info.ActivityData.TryGetValue(ActivityId, out var row)) return;
+        var phase = Phase;
+        row.ActivityInfo = new PlayerActivityInfo
+        {
+            ActivityKey = ActivityId.ToString(System.Globalization.CultureInfo.InvariantCulture), Playbook = 101, State = phase?.State ?? "_close",
+            ActivityInstance = phase?.Start ?? 0, CurStartTime = phase?.Start ?? 0, CurEndTime = phase?.End ?? 0,
+            IsEnterComplete = phase != null, ActivityParam = new()
+        };
+    }
+
+    /// <summary>A phase boundary reaches the online players at once; a login sends its own projection.</summary>
+    private void SyncPhase()
+    {
+        var phase = Phase;
+        string key = phase == null ? "" : $"{phase.State}/{phase.Start}/{phase.End}";
+        if (key == _lastPhase) return;
+        _lastPhase = key;
+        foreach (var session in _sessions.Players().Where(s => s.Role != null && s.Activities.DailyReady))
+            _loop.PostOwned(session, () => _daily.SyncEventsAsync(session), "casual battle projection");
+    }
+
+    private MountService _mounts = null!;
+
+    internal void WireBattleHooks(CombatService combat, PraiseService praise, TimedBattleService timedBattles, SkillService skills,
+        MountService mounts)
+    {
+        _mounts = mounts;
         _praise = praise;
         _timedBattles = timedBattles;
         _skills = skills;
@@ -225,7 +263,38 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
         if (error == 0) _queue.Add(new Group([.. members], window?.Start ?? -1));
         await s.SendGameAsync(DailyActivityService.RingAccept, new CommonDailyActivityRes
         { Result = error, ActivityId = req.ActivityId, RequestId = req.RequestId, CasualBattleSignUp = new CasualBattleRes() });
+        if (error == 0)
+            SendMatch(members, DungeonMatchService.StartMatch, new StartMatchResp { MatchEntryId = ActivityId, MatchStartTime = Now });
     }
+
+    // The client ignores the 43504 answer. Its HUD search timer and cancel button (UI_Sys_Main_MatchingTimerWidget)
+    // follow the shared match messages, sent here with the activity id as the match entry; no MatchConfig row has it.
+    private void SendMatch(IEnumerable<GameSession> members, uint message, Google.Protobuf.IMessage body)
+    {
+        var targets = members.Where(m => m.Role != null && _sessions.Contains(m)).ToArray();
+        if (targets.Length > 0)
+            _loop.PostLegacy(() => RoleFanout.EachOnSessionAsync(targets, m => m.SendGameAsync(message, body)), "casual battle search");
+    }
+
+    /// <summary>The HUD's cancel button (82682, entry 3304) takes the role's whole group out of the queue.</summary>
+    /// <remarks>The queue is the legacy loop's (Tick, FormAsync): the change is posted there.</remarks>
+    public Task CancelSignUpAsync(GameSession s)
+    {
+        _loop.PostLegacy(async () =>
+        {
+            var group = _queue.Find(g => g.Members.Contains(s));
+            if (group != null) _queue.Remove(group);
+            var answer = new CancelMatchResp { MatchEntryId = ActivityId, CancelPlayer = s.Role?.Id ?? 0 };
+            await s.SendGameAsync(DungeonMatchService.CancelMatch, answer);
+            if (group != null) SendMatch(group.Members.Where(m => m != s), DungeonMatchService.CancelMatch, answer);
+        }, "casual battle cancel");
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Ends the HUD search of these groups: the match starts, or (manual) nobody came before the windows ended.</summary>
+    private void EndSearch(IEnumerable<Group> groups, bool expired)
+        => SendMatch(groups.SelectMany(g => g.Members), DungeonMatchService.CancelNotify,
+            new CancelMatchNotify { MatchEntryId = ActivityId, ManualCancel = expired });
 
     public void Tick(GameTime time)
     {
@@ -237,17 +306,24 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
             _formedWindow = battling.Start;
             _loop.PostLegacy(FormAsync, "casual battle start");
         }
-        else if (_queue.Count > 0 && !OpenForTest && Window("Matching") == null && Window("Battling") == null) _queue.Clear();
+        else if (_queue.Count > 0 && !OpenForTest && Window("Matching") == null && Window("Battling") == null)
+        {
+            EndSearch(_queue, expired: true);
+            _queue.Clear();
+        }
         foreach (var match in _matches.ToArray())
             _loop.PostLegacy(() => AdvanceAsync(match), "casual battle timeline");
         Announce();
+        SyncPhase();
         _obligations.Tick();
     }
 
     /// <summary>The queued groups become two camps (whole groups to the smaller camp, at most 40 each) and enter.</summary>
     private async Task FormAsync()
     {
-        _queue.RemoveAll(g => g.Members.Any(m => !_sessions.Contains(m) || m.InstanceId != 0 || m.Dead || m.SceneLoading));
+        var absent = _queue.Where(g => g.Members.Any(m => !_sessions.Contains(m) || m.InstanceId != 0 || m.Dead || m.SceneLoading)).ToArray();
+        _queue.RemoveAll(absent.Contains);
+        EndSearch(absent, expired: true);
         var camps = new Dictionary<int, List<GameSession>> { [1] = [], [2] = [] };
         foreach (var group in _queue.OrderByDescending(g => g.Members.Length).ToArray())
         {
@@ -264,6 +340,7 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
             return;
         }
         var everyone = camps[1].Concat(camps[2]).ToArray();
+        EndSearch([new Group(everyone, -1)], expired: false);
         var room = _instances.Create(Scene, everyone);
         var match = new Match { Room = room, Open = Now };
         foreach (var (camp, members) in camps)
@@ -665,6 +742,7 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
         if (Now >= match.Deadline) { await SettleAsync(match); return; }
         if (match.Loaded.Count == 0 && elapsed >= 60) { await SettleAsync(match); return; } // nobody arrived
         if (stage != match.Stage) { match.Stage = stage; await BroadcastAsync(match); }
+        await KeepInCampAsync(match);
         await ArenaTickAsync(match);
     }
 
@@ -794,8 +872,11 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
             _loop.ScheduleLegacy(TimeSpan.FromSeconds(ExitSeconds), async () =>
             {
                 foreach (var p in match.Players.Values)
-                    if (p.Session.InstanceId == match.Room.Id) await _instances.LeaveAsync(p.Session);
+                    if (p.Session.InstanceId == match.Room.Id) await _instances.LeaveAsync(p.Session, recoverDeadOnReturn: p.Session.Dead);
             });
+            // The revive tick stops with the match: whoever is down at the result stands up at its camp for the exit window.
+            foreach (var p in match.Players.Values.Where(p => !p.Left && p.Session.Dead && p.Session.InstanceId == match.Room.Id).ToArray())
+                await ReviveAtCampAsync(p.Session, p.Camp);
         }
         match.Persisting = true;
         try
