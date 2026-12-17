@@ -168,13 +168,13 @@ public sealed partial class StallsService
                         }
                         verified.Add(row.Key);
                     }
-                    if (!taxChanged && _activeLines.Contains(Ro3Emu.Server.Maps.RuntimeMapKey.Public(row.Scene, row.LineNumber))
+                    if (!taxChanged && _activeLines.ContainsKey(Ro3Emu.Server.Maps.RuntimeMapKey.Public(row.Scene, row.LineNumber))
                         && !_actors.ContainsKey((row.Key, row.LineNumber))) restore.Add(row);
                 }
             }
             PopulateSystems(tx, sceneEntries, changed);
             foreach (var row in tx.All<StallRow>(Kind).Where(r => r.SystemId > 0 && r.Timeout > Now))
-                if (_activeLines.Any(line => line.SceneEntry == row.Scene && !_actors.ContainsKey((row.Key, line.LineNumber)))
+                if (_activeLines.Keys.Any(line => line.SceneEntry == row.Scene && !_actors.ContainsKey((row.Key, line.LineNumber)))
                     && changed.All(r => r.Key != row.Key)) restore.Add(row);
             return 0;
         });
