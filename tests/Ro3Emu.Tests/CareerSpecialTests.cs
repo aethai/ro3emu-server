@@ -267,7 +267,7 @@ public sealed class CareerSpecialTests : IAsyncLifetime
 
     /// <summary>A 5012 for the battle slot sent after <paramref name="before"/> (earlier ones, the lease's and the
     /// ride's, are still unread in the inbox).</summary>
-    private static Task RidingSyncAsync(BotClient a, IReadOnlyList<BotEvent> before, bool riding)
+    private static Task<BotEvent> RidingSyncAsync(BotClient a, IReadOnlyList<BotEvent> before, bool riding)
     {
         var old = new HashSet<BotEvent>(before, ReferenceEqualityComparer.Instance);
         return a.Inbox.WaitAsync(e => !old.Contains(e) && e.IsGame(MountService.Sync)
