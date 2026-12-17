@@ -48,6 +48,10 @@ namespace Ro3Emu.Server.Game;
 public sealed partial class CasualBattleService : IGameTicker, ICombatRule
 {
     bool ICombatRule.CanEventFight(GameSession attacker, GameSession defender) => CanFight(attacker, defender);
+    // A camp's own Madogear is an ally: its camp's hits pass through it (it is the camp's vehicle, NPCConfig 16300008 a
+    // vehicle with the camp's entity camp), only the other camp's hurt it.
+    bool ICombatRule.CanHitMonster(GameSession attacker, MonsterUnit target) => target is not MadogearUnit madogear
+        || !_active.TryGetValue(attacker, out var m) || !m.Players.TryGetValue(attacker, out var me) || me.Camp != madogear.Camp;
     Task ICombatRule.OnEventPlayerKilledAsync(GameSession killer, GameSession victim) => PlayerKilledAsync(killer, victim);
     public const uint Sync = 5070, ResultNotify = 30132, SetFlag = 30442, FlagNotify = 30443, Rally = 30444,
         RallyNotify = 30445, RallyReply = 30446, RallyReplyNotify = 30447, Follow = 30448, FollowNotify = 30449,
@@ -74,6 +78,7 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
     private readonly RewardService _rewards;
     private TimedBattleService _timedBattles = null!;
     private PraiseService _praise = null!;
+    private SkillService _skills = null!;
     private readonly GameLoop _loop;
     private readonly RoleStore _roles;
     private readonly AccountStore _accounts;
@@ -99,6 +104,8 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
         public int Battlefield;
         /// <summary>The second the revive countdown ends.</summary>
         public long DeadUntil;
+        /// <summary>The automatic revive of this death is queued.</summary>
+        public bool Reviving;
         public bool Left;
         /// <summary>Who hit this player when, for assists.</summary>
         public readonly Dictionary<GameSession, long> HitBy = [];
@@ -167,10 +174,12 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
         dungeons.CurrentStatisticsOwner = s => Live(s) is { } m ? Statistics(m) : null;
     }
 
-    internal void WireBattleHooks(CombatService combat, PraiseService praise, TimedBattleService timedBattles)
+    internal void WireBattleHooks(CombatService combat, PraiseService praise, TimedBattleService timedBattles, SkillService skills)
     {
         _praise = praise;
         _timedBattles = timedBattles;
+        _skills = skills;
+        skills.InteractionWheel = BattlefieldWheel;
         combat.PvpDealt.Subscribe(Dealt);
         combat.Healed.Subscribe((s, n) => { if (Live(s) is { } m) m.Players[s].Healing += n; });
         HookArena(combat);
@@ -306,6 +315,7 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
         prepare.Vi64.Add(prepareEnd * 1000); // a countdown timestamp in ms (DungeonCountDownTimeStamp)
         info.Vars.Add(prepare);
         info.Vars.Add(ObjectiveVar(match));
+        info.Vars.Add(PrepareWallsVar(match));
         return info;
     }
 

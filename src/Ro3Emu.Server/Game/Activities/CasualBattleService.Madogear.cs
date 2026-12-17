@@ -20,13 +20,15 @@ namespace Ro3Emu.Server.Game;
 public sealed partial class CasualBattleService
 {
     private const int Madogear = 16300008, SummonMadogear = 16305501, TypeSummonCast = 149;
-    private const long MadogearUidBase = (1L << 53) | (1L << 52);
+    /// <summary>Below 2^53 like the supply crates (the client's interaction scan holds unit ids as doubles).</summary>
+    private const long MadogearUidBase = (1L << 52) | (1L << 50), MadogearUidEnd = MadogearUidBase + (1L << 49);
     private long _madogearSerial;
     private long _madogearBuffGuid = (1L << 56) | (1L << 53);
     private static readonly SessionSlot<VehicleSeats.Rider> MadogearRiderSlot = new(clearOnRoleReset: false);
     private VehicleSeats? _madogearSeats;
     private VehicleSeats MadogearRiders => _madogearSeats ??=
-        new VehicleSeats(_data, _world, MadogearRiderSlot, (s, id, msg) => s.SendGameAsync(id, msg));
+        new VehicleSeats(_data, _world, MadogearRiderSlot, (s, id, msg) => s.SendGameAsync(id, msg), _scene.TeleportInMapAsync,
+            (s, a, b) => _scene.WalkBlocked?.Invoke(s, a, b) == true);
 
     /// <summary>A Madogear of a camp; its health shows as a monster's.</summary>
     internal sealed class MadogearUnit : SeatedVehicle

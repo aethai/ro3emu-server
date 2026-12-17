@@ -23,7 +23,8 @@ public sealed partial class WarMachineService
     internal ConcurrentDictionary<long, (VehicleUnit Unit, InstanceService.Room Room)> Vehicles => _vehicles;
     private static readonly SessionSlot<VehicleSeats.Rider> VehicleRiderSlot = new(clearOnRoleReset: false);
     private VehicleSeats? _vehicleSeats;
-    private VehicleSeats VehicleRiders => _vehicleSeats ??= new VehicleSeats(_data, _world, VehicleRiderSlot, Send);
+    private VehicleSeats VehicleRiders => _vehicleSeats ??= new VehicleSeats(_data, _world, VehicleRiderSlot, Send, _scene.TeleportInMapAsync,
+            (s, a, b) => _scene.WalkBlocked?.Invoke(s, a, b) == true);
 
     /// <summary>Whether the player sits in a war vehicle (moved with it, never on its own).</summary>
     internal bool RidesVehicle(GameSession s) => VehicleRiders.Riding(s);
@@ -131,9 +132,9 @@ public sealed partial class WarMachineService
     }
 
     /// <summary>Gets off the rider's seat (VehicleSeats.GetOffAsync).</summary>
-    private Task GetOffAsync(GameSession s, bool interrupt) => VehicleRiders.GetOffAsync(s, interrupt);
+    private Task GetOffAsync(GameSession s, bool interrupt, bool beside = true) => VehicleRiders.GetOffAsync(s, interrupt, beside);
 
-    private Task VehicleLeavingAsync(GameSession s) => GetOffAsync(s, interrupt: true);
+    private Task VehicleLeavingAsync(GameSession s) => GetOffAsync(s, interrupt: true, beside: false);
 
     /// <summary>A role that leaves the game (disconnect, character select) lets go of its cannon, seat and platform as a
     /// scene change does: SceneService.Leaving does not run on leave (leave step LeaveWarMachines).</summary>

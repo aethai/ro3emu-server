@@ -509,7 +509,7 @@ public sealed partial class CasualBattleService : IRoleLifecycle
         builder.OnLoginKeys(RoleLifecycleOrder.LoginKeysCasual, "CasualBattleService.LoginKeys", LoginKeysAsync);
         builder.OnMove(RoleLifecycleOrder.MoveCasualMadogear, "CasualBattleService.MadogearMoved", MadogearMovedAsync);
         builder.OnLeave(RoleLifecycleOrder.LeaveMadogear, "madogear", "CasualBattleService.MadogearLeave",
-            s => MadogearRiders.GetOffAsync(s, interrupt: true), kind: LeaveStepKind.Optional);
+            s => MadogearRiders.GetOffAsync(s, interrupt: true, beside: false), kind: LeaveStepKind.Optional);
     }
 }
 

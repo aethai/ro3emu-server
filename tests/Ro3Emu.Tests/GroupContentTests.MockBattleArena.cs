@@ -31,6 +31,9 @@ public sealed partial class GroupContentTests
         throw new TimeoutException("no arena monster " + string.Join(',', npcs));
     }
 
+    private Task<DBSkillData> Shown(BotClient bot) =>
+        Service<GameLoop>().InvokeAsync(() => Task.FromResult(Service<SkillService>().Shown(Session(bot))));
+
     private static async Task Notice(BotClient bot, int chat) =>
         await Next(bot, SystemBroadcast, SystemBoardCastMsgNtf.Parser, n => n.ChatId == chat);
 
@@ -53,11 +56,12 @@ public sealed partial class GroupContentTests
         await Gm(alice, "!casual start"); // one camp alone, as the test aid allows
         var (instance, info) = await Load(alice, CasualBattleService.Scene);
         Assert.Equal([4L], info.Vars.Single(v => v.VarId == 10001).Vi64); // "Waiting for the battle to start"
+        Assert.Equal([35L, 36L], info.Vars.Single(v => v.VarId == 133).Vi64); // the preparation air walls stand
 
         _clock.Advance(TimeSpan.FromSeconds(61));
         await Tick();
         await Notice(alice, 5703); // Battle Starts!
-        await Objective(alice, 2); // the edge monsters and supplies
+        Assert.Empty((await Objective(alice, 2)).Vars.Single(v => v.VarId == 133).Vi64); // the edge monsters and supplies; walls down
         await MonsterOf(instance, 16300009, 16300010, 16300011); // an elite of the edge elite group
 
         _clock.Advance(TimeSpan.FromSeconds(10));
@@ -71,6 +75,9 @@ public sealed partial class GroupContentTests
         var slot = await Next(alice, CombatService.SkillSlotModify, SkillSlotModifyNotify.Parser);
         Assert.Equal((2, 900), (slot.Type, slot.Slot)); // Add, in the interaction slot
         Assert.Contains(Session(alice).Buffs, b => b.ConfigId == 16300001);
+        // The button comes from the skill wheel's interaction entry (UI_Sys_MainRoleSkillWidgetCtrl._onSkillSlotModify).
+        var wheel = (await Shown(alice)).SkillWheel.WhellSkills[900];
+        Assert.Equal((slot.SkillId, true), (wheel.SkillConfigId, wheel.IsInteraction));
 
         var monster = await MonsterOf(instance, 16300001, 16300002, 16300003, 16300004); // NpcTag 16300001: 41012 +5
         await Kill(alice, monster);
@@ -102,9 +109,12 @@ public sealed partial class GroupContentTests
         await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq
         { SkillId = 16305501, TargetPos = new Vec3 { X = at.X, Y = at.Y, Z = at.Z } });
         Assert.Equal(0, (await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
-        await Notice(alice, 5702); // "${1} Adamantine Madogear Pilot has respawned."
+        await Notice(alice, 5702);
+        Assert.False((await Shown(alice)).SkillWheel.WhellSkills.ContainsKey(900)); // the cast spent the button // "${1} Adamantine Madogear Pilot has respawned."
         await CampScore(alice, 1); // 41031
         var madogear = (await UnitsIn(instance, 16300008)).Single();
+        Assert.False(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(((ICombatRule)Service<CasualBattleService>())
+            .CanHitMonster(Session(alice), (MonsterUnit)madogear)))); // its own camp's Madogear is an ally
 
         await alice.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq { NpcUid = madogear.Uid, InteractionId = 1630000801 });
         Assert.Equal(0, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
@@ -117,6 +127,8 @@ public sealed partial class GroupContentTests
         Assert.Equal(0, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser,
             r => r.Req.InteractionId == 4900025)).Result);
         await Next(alice, WorldInteractionService.Change, InteractChangeNtf.Parser, n => n.DataInfo.EType == InteractInfo.Types.EState.Idle);
+        var off = Session(alice).Position; // beside the model (NPCConfig _iPrefabRadius 300 cm), not inside it
+        Assert.InRange(MonsterService.Distance(off.X, off.Z, madogear.X, madogear.Z), 3.5f, 4.5f);
     }
 
     /// <summary>Pharaoh comes with 5701 and is worth its 148 rows; the death fight doubles every score.</summary>
@@ -149,15 +161,16 @@ public sealed partial class GroupContentTests
         await Kill(alice, await MonsterOf(instance, 16300001, 16300002, 16300003, 16300004)); // +5, doubled
         await CampScore(alice, 210);
 
-        // Accelerate Revive: the death fight's countdown is 15 s, not 30.
+        // Accelerate Revive: the death fight halves ReviveConfig 2220104's 10 s countdown.
         await OnLoop(() => Service<CombatService>().EnvironmentDamageAsync(Session(alice), long.MaxValue / 4));
         var dead = await Next(alice, CombatService.ReviveInfo, SyncClientPlayerReviveInfoNtf.Parser, n => n.BDead);
         long at = await Service<GameLoop>().InvokeAsync(() => Task.FromResult(_clock.Now.ToUnixTimeSeconds()));
-        Assert.Equal(at + 15, dead.ReviveTime);
+        Assert.Equal(at + 5, dead.ReviveTime);
         await alice.SendGameAsync(CombatService.Relive, new EntityReliveReq());
         Assert.Equal(ErrorCodes.FeatureUnavailable, (await Next(alice, CombatService.Relive, EntityReliveAck.Parser)).Result);
-        _clock.Advance(TimeSpan.FromSeconds(15));
-        await alice.SendGameAsync(CombatService.Relive, new EntityReliveReq());
+        // AutoRevive: the client sends nothing when the countdown ends; the server revives.
+        _clock.Advance(TimeSpan.FromSeconds(5));
+        await Tick();
         Assert.Equal(0, (await Next(alice, CombatService.Relive, EntityReliveAck.Parser)).Result);
     }
 }

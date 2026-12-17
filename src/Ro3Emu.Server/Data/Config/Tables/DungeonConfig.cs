@@ -18,6 +18,8 @@ public readonly partial record struct DungeonConfig(JsonElement Row)
     [ConfigField("_iPerformanceForbidden")] public partial long PerformanceForbidden { get; }
     [ConfigField("_iPlaneMapID")] public partial long PlaneMapId { get; }
     [ConfigField("_iReviveTrigger")] public partial long ReviveTrigger { get; }
+    /// <summary>The revive trigger's parameters; for AutoRevive (1) [[seconds]] (LC_Scene_Sync.LoadReviveConfig).</summary>
+    [ConfigField("_kTriggerParm")] public partial long[][] TriggerParm { get; }
     [ConfigField("_iRoleCntLimit")] public partial long RoleCntLimit { get; }
     [ConfigField("_iSameDupLoadingType")] public partial long SameDupLoadingType { get; }
     [ConfigField("_kAdventureGroupWhitelist")] public partial long[] AdventureGroupWhitelist { get; }

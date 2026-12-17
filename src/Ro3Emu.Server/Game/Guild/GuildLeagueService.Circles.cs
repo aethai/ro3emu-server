@@ -18,7 +18,8 @@ public sealed partial class GuildLeagueService
     private const int CircleNpc = 4800000;
     /// <summary>LC_DunGeon_VarDefine 10103 PGuildLeagueOccupyNpcId: the circle the player stands in (the BattleVS bar).</summary>
     private const int OccupyNpcVar = 10103;
-    private const long CircleUidBase = 1L << 54;
+    /// <summary>Below 2^53: the client holds unit ids as doubles (see DungeonService.SceneActorUidBase).</summary>
+    private const long CircleUidBase = (1L << 52) | (1L << 49);
     private long _circleSerial;
 
     /// <summary>GuildSettingConfig GuildLeagueOccupyNoticeType [[42,1],[43,2],[44,0]]: region -> circle 0-2, the a/b/c of

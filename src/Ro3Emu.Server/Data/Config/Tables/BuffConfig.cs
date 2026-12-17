@@ -32,6 +32,7 @@ public readonly partial record struct BuffConfig(JsonElement Row)
     [ConfigField("_kDamageParamExtra")] public partial long[][] DamageParamExtra { get; }
     [ConfigField("_kData1")] public partial long[] Data1 { get; }
     [ConfigField("_kDescData")] public partial string[] DescData { get; }
+    [ConfigField("_kIcon")] public partial string Icon { get; }
     [ConfigField("_kLogicData")] public partial long[] LogicData { get; }
     [ConfigField("_kMaxMultiSourceCount")] public partial long[] MaxMultiSourceCount { get; }
     [ConfigField("_kSkillAttributeList")] public partial JsonElement? SkillAttributeList { get; }
