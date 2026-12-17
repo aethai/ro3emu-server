@@ -775,7 +775,7 @@ public sealed partial class SkillCastingService
             {
                 var config = new SkillConfig(row);
                 var (marks, listed) = (config.AspdPubCD, config.PubCDGroup);
-                int skill = (int)GameData.Int(row, "_iSkillID");
+                int skill = (int)config.SkillId;
                 for (int i = 0; i < Math.Min(marks.Length, listed.Length); i++)
                     if (marks[i] > 0 && skill > 0)
                     {
