@@ -364,7 +364,7 @@ public sealed partial class CombatEffectsService
         foreach (var ground in rt.Grounds.ToArray()) await RemoveGroundAsync(rt, ground);
     }
 
-    private const long GroundUidBase = (1L << 55) | (1L << 54);
+    private const long GroundUidBase = (1L << 52) | (1L << 47); // below 2^53, see DungeonService.SceneActorUidBase
     private long _groundSerial;
 
     /// <summary>A skill's ground object (BossSkill.GroundNpc): the field MVPs' coffin-less props such as Osiris's Horong,

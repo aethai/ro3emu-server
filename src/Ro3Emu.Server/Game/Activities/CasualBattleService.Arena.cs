@@ -37,7 +37,7 @@ namespace Ro3Emu.Server.Game;
 /// _kSkillCategory 16300101): Large Combat Supplies 16305501 "Summon Madogear Pilot", Combat Supplies one of the
 /// others at random; it sits in slot 900 with buff 16300001 while held, and casting it or dying spends it. A killing
 /// hit on a monster scores the NPC's own 148 rows, else its tag's 107 rows; every full 1% of Pharaoh's HP a player
-/// deals scores the 156 rows. The death fight doubles every score and halves the 30 s revive countdown. The Adamantine
+/// deals scores the 156 rows. The death fight doubles every score and halves the revive countdown (ReviveConfig 2220104, 10 s). The Adamantine
 /// Madogear is in CasualBattleService.Madogear.cs.
 /// </summary>
 public sealed partial class CasualBattleService
@@ -48,14 +48,17 @@ public sealed partial class CasualBattleService
     private const int TypeDefeat = 107, TypeKillingHit = 148, TypeDamage = 156, TypeStreak = 114, TypeSpawn = 3001;
     private const int ObjectiveBoss = 1, ObjectiveEdge = 2, ObjectiveCenter = 3, ObjectiveWait = 4, ObjectiveCrush = 5,
         ObjectiveFinal = 6;
-    private const int QuestVar = 10001;
+    private const int QuestVar = 10001, AirWallListVar = 133;
+    private static readonly long[] PrepareWalls = [35, 36];
     private const int StartChat = 5703, OuterChat = 5704, CentralChat = 5705, OuterSoonChat = 5706, CentralSoonChat = 5707,
         BossSoonChat = 5708, DeathmatchSoonChat = 5709, ClosingChat = 5710, SoonChat = 5711, BegunChat = 5712;
     private const uint SystemBroadcast = 1022;
     private const int LeisureForty = 28; // BattleEventPointConfig _kGameType, DungeonConfig _iGamePlayType
-    private const long ReviveSeconds = 30, SoonSeconds = 10, MonsterRespawn = 30, SupplyRespawn = 60, BossRespawn = 120;
+    private const long SoonSeconds = 10, MonsterRespawn = 30, SupplyRespawn = 60, BossRespawn = 120;
     private const long OuterAt = 10, CentralAt = 130, BossAt = 250;
-    private const long SupplyUidBase = 1L << 53, SupplyUidEnd = 1L << 54;
+    /// <summary>Supply crate UIDs, below 2^53: the client's interaction scan (LC_InteractManager._calAllUnitInDistance) keeps
+    /// unit ids in a double array, and a crate above it never resolves, so it cannot be picked up.</summary>
+    private const long SupplyUidBase = (1L << 52) | (1L << 51), SupplyUidEnd = SupplyUidBase + (1L << 50);
 
     // Scene groups of sc_pm_leaguematches_002_dg04 (m_kGroups ids).
     private static readonly int[] EdgeGroups = [24, 44, 55, 65];
@@ -116,8 +119,11 @@ public sealed partial class CasualBattleService
         }
     }
 
+    private CombatService _combat = null!;
+
     private void HookArena(CombatService combat)
     {
+        _combat = combat;
         combat.Killed.Subscribe(MonsterKilledAsync);
         combat.Dealt.Subscribe(BossDealt);
         combat.PlayerDied.Subscribe(DiedAsync);
@@ -125,7 +131,7 @@ public sealed partial class CasualBattleService
         combat.GrantedSkill.Subscribe((s, skill) => Live(s) is { } m && m.Players[s].Battlefield == skill);
         combat.GrantedSkill.Subscribe((s, skill) => Live(s) != null && MadogearRiders.SeatSkill(s, skill));
         combat.ReviveInfoOwners.Subscribe(s => Live(s) != null);
-        _scene.Leaving.Subscribe(s => MadogearRiders.GetOffAsync(s, interrupt: true));
+        _scene.Leaving.Subscribe(s => MadogearRiders.GetOffAsync(s, interrupt: true, beside: false));
         _world.PlayerEntered.Add(MadogearRiderSeenAsync);
     }
 
@@ -135,6 +141,7 @@ public sealed partial class CasualBattleService
     private async Task ArenaTickAsync(Match m)
     {
         if (m.Ending || m.Stage == 0) return;
+        AutoRevive(m);
         long t = Now - m.Open - PrepareSeconds;
         if (Once(m, "start")) await StartArenaAsync(m);
         if (t >= OuterAt - SoonSeconds && Once(m, "outer-soon")) await ChatAsync(m, OuterSoonChat);
@@ -277,6 +284,18 @@ public sealed partial class CasualBattleService
         return v;
     }
 
+    /// <summary>
+    /// Var 133 CAirWallList (LC_SceneCom_AirWall, as the siege's walls): the walls 35 "空气墙" and 36 "空气墙2" of
+    /// sc_pm_leaguematches_002_dg04 stand between each camp's born point and the field; (inferred) they hold both camps
+    /// in during the preparation and fall at Battle Starts. The walls 81/82 "阵营空气墙" further in stay off.
+    /// </summary>
+    private static DungeonVar PrepareWallsVar(Match m)
+    {
+        var walls = new DungeonVar { VarId = AirWallListVar, GroupType = 0, GroupId = 0 };
+        if (m.Stage == 0 && !m.Ending) walls.Vi64.Add(PrepareWalls);
+        return walls;
+    }
+
     /// <summary>5710 to the players still in the arena: the 30 s it stays open after the result.</summary>
     private static Task ClosingAsync(Match m) => ChatAsync(m, ClosingChat,
         ExitSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -351,12 +370,12 @@ public sealed partial class CasualBattleService
 
     // ---- supplies and battlefield skills ----
 
-    /// <summary>32700 on a supply box; anything else goes on to its usual owner.</summary>
+    /// <summary>32700 on a supply box or a Madogear; anything else goes on to its usual owner.</summary>
     public async Task<bool> SupplySharedAsync(GameSession s, uint id, ReadOnlyMemory<byte> body)
     {
         if (id != SceneService.NpcInteraction) return false;
         var req = NpcInteractionReq.Parser.ParseFrom(body.Span);
-        if (req.NpcUid < SupplyUidBase || req.NpcUid >= SupplyUidEnd) return false;
+        if (req.NpcUid is (< SupplyUidBase or >= SupplyUidEnd) and (< MadogearUidBase or >= MadogearUidEnd)) return false;
         var m = Live(s);
         if (m != null && m.Arena.Madogears.TryGetValue(req.NpcUid, out var madogear))
         {
@@ -390,8 +409,20 @@ public sealed partial class CasualBattleService
         m.Players[s].Battlefield = skill;
         await _buffs.AddAsync(s, HoldBuff, (int)Math.Max(1000, (m.Deadline - Now) * 1000), unit.Uid);
         await s.SendGameAsync(CombatService.SkillSlotModify, new SkillSlotModifyNotify
-        { Type = 2, SkillId = skill, Slot = BattlefieldSlot, Enable = true }); // enum_SkillSlotModifyType.Add
+        { Type = 2, SkillId = skill, Slot = BattlefieldSlot, Enable = true, Interaction = true }); // enum_SkillSlotModifyType.Add
+        await SyncWheelAsync(s);
     }
+
+    /// <summary>The skill wheel again, for the battlefield button; not for a session that left its role (a match end or
+    /// leave posts the spend after the role may be gone, and a reload would read another role).</summary>
+    private Task SyncWheelAsync(GameSession s) =>
+        s.Role != null && s.Combat.SkillPlans != null ? _skills.SyncAsync(s) : Task.CompletedTask;
+
+    /// <summary>The held battlefield skill as an interaction button in the skill wheel, under the slot its pickup names
+    /// (NPCInteractConfig 1630000701 _iInteractSkillSlot 900; the wheel key is inferred from it).</summary>
+    private (int Slot, SkillWheelSlot Skill)? BattlefieldWheel(GameSession s) =>
+        Live(s) is { } m && m.Players.TryGetValue(s, out var me) && me.Battlefield > 0
+            ? (BattlefieldSlot, new SkillWheelSlot { SkillConfigId = me.Battlefield, Enable = true, IsInteraction = true }) : null;
 
     /// <summary>The held battlefield skill is spent: its slot and the holding buff go.</summary>
     private async Task SpendAsync(GameSession s, Player me)
@@ -400,8 +431,9 @@ public sealed partial class CasualBattleService
         if (skill == 0) return;
         me.Battlefield = 0;
         await s.SendGameAsync(CombatService.SkillSlotModify, new SkillSlotModifyNotify
-        { Type = 4, SkillId = skill, Slot = BattlefieldSlot }); // enum_SkillSlotModifyType.Remove
+        { Type = 4, SkillId = skill, Slot = BattlefieldSlot, Interaction = true }); // enum_SkillSlotModifyType.Remove
         if (s.Buffs.FirstOrDefault(b => b.ConfigId == HoldBuff) is { } buff) await _buffs.RemoveAsync(s, buff);
+        await SyncWheelAsync(s);
     }
 
     /// <summary>The held battlefield skill was cast: it is spent, and Summon Madogear Pilot brings the Madogear.</summary>
@@ -412,7 +444,21 @@ public sealed partial class CasualBattleService
         int cast = me.Battlefield;
         await SpendAsync(s, me);
         if (cast == SummonMadogear) await SummonMadogearAsync(s, m);
+        else if (SupplyBuff(new SkillConfig(skill)) is { } buff) await _buffs.AddAsync(s, (int)buff.Id, (int)buff.Time, me.Id);
     }
+
+    private const string BuffScript = "GVG_Relax_BUFF_", SkillIcon = "icon_skill_gvgrelax_", BuffIcon = "icon_buff_gvgrelax_";
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, BuffConfig?> _supplyBuffs = new();
+
+    /// <summary>
+    /// The buff of a GVG_Relax_BUFF battlefield skill (Blazing Formation, Tornado Incarnation, Soul Recall Ring, Protective
+    /// Shield, Focused Blade): the skill row names no buff, its script does; the BuffConfig row of the same name carries the
+    /// skill's icon as a buff icon (icon_skill_gvgrelax_defend / icon_buff_gvgrelax_defend: 16304501 / 16303101 DMG
+    /// reduction, 60 s), so the pair is read by icon (inferred). The buff's _kChangeAttri does the rest.
+    /// </summary>
+    private BuffConfig? SupplyBuff(SkillConfig skill) => _supplyBuffs.GetOrAdd(skill.Id, _ =>
+        skill.ScriptLogic.StartsWith(BuffScript, StringComparison.Ordinal) && skill.Icon.StartsWith(SkillIcon, StringComparison.Ordinal)
+        && BuffConfig.All(_data).FirstOrDefault(b => b.Icon == BuffIcon + skill.Icon[SkillIcon.Length..]) is { Time: > 0 } buff ? buff : null);
 
     // ---- death and revive ----
 
@@ -422,11 +468,31 @@ public sealed partial class CasualBattleService
         if (Live(s) is not { } m) return;
         var me = m.Players[s];
         me.Streak = 0;
-        me.DeadUntil = Now + (m.Stage == 2 ? ReviveSeconds / 2 : ReviveSeconds);
+        me.Reviving = false;
+        long revive = ReviveSeconds();
+        me.DeadUntil = Now + (m.Stage == 2 ? revive / 2 : revive);
         await SpendAsync(s, me);
         await MadogearRiders.GetOffAsync(s, interrupt: true);
         await s.SendGameAsync(CombatService.ReviveInfo, new SyncClientPlayerReviveInfoNtf
         { BDead = true, ReviveTime = me.DeadUntil, SceneEntry = s.SceneEntry });
+    }
+
+    /// <summary>DungeonConfig 2220104 _iReviveTrigger 1 (enum_ReviveTriggerType.AutoRevive), a countdown of _kTriggerParm
+    /// [[10]] seconds (LC_Scene_Sync.LoadReviveConfig). 30 s only if the row is missing (inferred).</summary>
+    private long ReviveSeconds() =>
+        DungeonConfig.Get(_data, Scene) is { ReviveTrigger: 1, TriggerParm: [[var seconds, ..], ..] } && seconds > 0 ? seconds : 30;
+
+    /// <summary>AutoRevive: the client only counts down (LC_SceneCom_Revive sends no 31013 unless OnClickRevive and hides the
+    /// button), so the server revives each player whose countdown ended, at the camp's born point.</summary>
+    private void AutoRevive(Match m)
+    {
+        foreach (var (s, me) in m.Players)
+            if (!me.Left && !me.Reviving && s.Dead && me.DeadUntil > 0 && me.DeadUntil <= Now && s.InstanceId == m.Room.Id)
+            {
+                me.Reviving = true;
+                _loop.PostOwned(s, async () => { if (Live(s) == m && s.Dead) await ReviveAsync(s, new EntityReliveReq(), _combat); },
+                    "casual battle revive");
+            }
     }
 
     /// <summary>31013 in a match: after the countdown, back at the camp's born point.</summary>

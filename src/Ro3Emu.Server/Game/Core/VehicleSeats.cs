@@ -58,6 +58,9 @@ internal abstract class SeatedVehicle : MonsterUnit
                 Pos = Pos, Face = Face, ServerTime = NowMs, MoveType = MovementType.MoveTypeNone
             },
         };
+        // Its move speed (attribute 113, NPCConfig _iSpeed), as every monster's entity carries it: the driver moves the
+        // vehicle at it (LC_PassengerComponent ChangeControlUnit), so without it the vehicle stood still.
+        entity.Property.Add(new AoIProperty { Idx = AttributeId.Speed, Data = SpeedCm(NowMs), BaseData = SpeedCm(NowMs) });
         if (Buffs.Count > 0) entity.BuffData = new AoIBuffInfo { AddBuffs = { Buffs.Select(b => b.Clone()) } };
         var carries = new AoICarryInfo();
         for (int seat = 0; seat < Seats.Length; seat++)
@@ -85,10 +88,14 @@ internal abstract class SeatedVehicle : MonsterUnit
 /// seat's enum_PassengerType} and the vehicle's all/add/remove_carries; the driver then controls the vehicle
 /// (LC_PassengerComponent: ChangeControlUnit), so its 31082 walks are the vehicle's positions. Each owner passes its
 /// own static slot for its riders (two games, two tables), kept through role reset: getting off cleans the seat.
+/// <paramref name="place"/> puts a rider who got off beside the vehicle (SceneService.TeleportInMapAsync).
 /// </summary>
 internal sealed class VehicleSeats(GameData data, World world, SessionSlot<VehicleSeats.Rider> riders,
-    Func<GameSession, uint, IMessage, Task> send)
+    Func<GameSession, uint, IMessage, Task> send, Func<GameSession, MapPoint, Task> place, Func<GameSession, Vec3, Vec3, bool>? blocked = null)
 {
+    /// <summary>How far past the vehicle's model edge (NPCConfig _iPrefabRadius, cm) a rider who gets off stands (inferred).</summary>
+    private const float ExitClearance = 1f;
+
     public const int StatusType = 3;
     /// <summary>LC_ConditionDefine: VehicleHasEmptySeat, CheckTakeOnVehicleSeat, InStatus; LC_CommonCondition.CheckCamp.</summary>
     public const long HasEmptySeat = 12002, TakeOnSeat = 12003, InStatus = 12001, CheckCamp = 2200;
@@ -211,7 +218,9 @@ internal sealed class VehicleSeats(GameData data, World world, SessionSlot<Vehic
     /// info that ends the ride (be_carried with id 0, LC_PassengerComponent.ExitVehicle). (inferred) the order and the
     /// empty offset that keeps be_carried non-empty for LC_VehicleHelper.ProcessVehicle.
     /// </summary>
-    public async Task GetOffAsync(GameSession s, bool interrupt)
+    /// <param name="beside">Place the rider beside the vehicle; false on the way out of the scene or the game, where
+    /// the rider leaves from where it stands.</param>
+    public async Task GetOffAsync(GameSession s, bool interrupt, bool beside = true)
     {
         if (!_riders.Remove(s, out var rider)) return;
         var unit = rider.Unit;
@@ -229,6 +238,23 @@ internal sealed class VehicleSeats(GameData data, World world, SessionSlot<Vehic
         await StateAsync(s, null, interrupt);
         var change = CarryChange(s, gone, unit, new AoICarryInfo { RemoveCarries = { carry } });
         foreach (var viewer in CarryAudience(s, unit)) await send(viewer, WorldCoreService.AoiInfo, change);
+        // The rider's own unit stayed hidden where it boarded while the vehicle drove: it gets off beside the vehicle
+        // as it stands now, on its right or else its left past the model's edge (inferred), never across an air wall
+        // (SceneService.WalkBlocked); with both sides walled off, where the vehicle stands. Without this the client shows
+        // it back at the boarding spot.
+        if (!beside || s.Dead || s.Handoff != null) return;
+        float offset = (NPCConfig.Get(data, unit.NpcId)?.PrefabRadius ?? 0) / 100f + ExitClearance;
+        var from = new Vec3 { X = unit.X, Y = unit.Y, Z = unit.Z };
+        var spot = new MapPoint(unit.X, unit.Y, unit.Z, unit.Face);
+        foreach (float side in (float[])[90, -90])
+        {
+            float a = (unit.Face + side) * MathF.PI / 180f;
+            var to = new Vec3 { X = unit.X + offset * MathF.Sin(a), Y = unit.Y, Z = unit.Z + offset * MathF.Cos(a) };
+            if (blocked?.Invoke(s, from, to) == true) continue;
+            spot = new MapPoint(to.X, to.Y, to.Z, unit.Face);
+            break;
+        }
+        await place(s, spot);
     }
 
     /// <summary>A player who rides is shown on its seat to a new viewer (its AOI base carries no carry info).</summary>

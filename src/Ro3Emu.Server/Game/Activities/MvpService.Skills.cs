@@ -64,7 +64,7 @@ public sealed partial class MvpService
     private const int SummonCount = 3;        // descriptions: "summons three", 10110300447 @{1} = 3
     private const int SelfDestructBuff = 5002801; // BuffConfig "Summoned Unit Self-Destruct", its born time is the life
     private const int DefaultMinionLifeMs = 15_000;
-    private const long FieldUidBase = 1L << 55;
+    private const long FieldUidBase = (1L << 52) | (1L << 48); // below 2^53, see DungeonService.SceneActorUidBase
     private long _fieldSerial;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, IReadOnlyList<BossSkillPlan>> _plans = []; // shared by the map loops
     private HashSet<int>? _frenzyNpcs;
