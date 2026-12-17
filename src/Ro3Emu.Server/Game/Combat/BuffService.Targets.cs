@@ -96,7 +96,13 @@ public sealed partial class BuffService
 
     private void ExpireUnitBuffs(WorldUnit unit, TargetBuffs target, long now)
     {
-        if (target.Buffs is not { } list || !AnyExpired(list, now)) return;
+        if (target.Buffs is { } list && AnyExpired(list, now)) ExpireUnitBuffs(unit, target, list, now);
+    }
+
+    // Apart from the check above: its lambdas capture unit and now, and C# allocates that closure on entry to the method
+    // that declares them, so every buffed unit paid for one on every tick (89 MB a minute with 300 players, 17.12).
+    private void ExpireUnitBuffs(WorldUnit unit, TargetBuffs target, List<ActiveBuff> list, long now)
+    {
         // A unit's buff lives only in memory (RemoveUnitBuffAsync writes nothing): no role or realm reservation.
         foreach (var buff in list.Where(b => b.ExpireMs <= now).ToList())
             ExpireOnce(target, buff, "unit buff expiration", () => RemoveUnitBuffAsync(unit, buff), runtime: true, map: unit.WorldScene);
