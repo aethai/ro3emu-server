@@ -20,6 +20,10 @@ updates:
       # The runtime and the generator of the protobuf code move together.
       protobuf:
         patterns: ['Google.Protobuf', 'Grpc.Tools']
+    # The source generator must not reference a newer Roslyn than the SDK's compiler (CS9057), so these move
+    # with the SDK band in global.json, by hand.
+    ignore:
+      - dependency-name: 'Microsoft.CodeAnalysis.*'
 
   # global.json pins the SDK feature band, which also fixes the formatter CI checks the layout with; a new band
   # arrives as its own pull request, so a formatter change shows up there and not on an unrelated one.
