@@ -66,11 +66,11 @@ public sealed partial class CasualBattleService
         if (s.Role == null || s.Dead) return;
         var skill = new SkillConfig(row);
         foreach (int effect in SkillShow.Effects(_data.SkillTemplate(skill.ScriptShow), CombatService.DisplayGfx))
-                    await _combat.SendSkillEffectAsync(s, new SkillEffectDisplayNotify
-                    {
-                        SourceId = s.Role.Id, MasterId = s.Role.Id, TargetId = s.Role.Id, EffectId = effect,
-                        EffectType = CombatService.DisplayGfx, TargetPos = s.Position.Clone(), SkillId = (int)skill.Id,
-                    });
+            await _combat.SendSkillEffectAsync(s, new SkillEffectDisplayNotify
+            {
+                SourceId = s.Role.Id, MasterId = s.Role.Id, TargetId = s.Role.Id, EffectId = effect,
+                EffectType = CombatService.DisplayGfx, TargetPos = s.Position.Clone(), SkillId = (int)skill.Id,
+            });
         if (s.Role == null) return;
         await _combat.ApplyEffectsAsync(s, new ActiveSkillCast
         {
