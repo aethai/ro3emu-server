@@ -191,7 +191,7 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
         var phase = Phase;
         row.ActivityInfo = new PlayerActivityInfo
         {
-            ActivityKey = ActivityId.ToString(), Playbook = 101, State = phase?.State ?? "_close",
+            ActivityKey = ActivityId.ToString(System.Globalization.CultureInfo.InvariantCulture), Playbook = 101, State = phase?.State ?? "_close",
             ActivityInstance = phase?.Start ?? 0, CurStartTime = phase?.Start ?? 0, CurEndTime = phase?.End ?? 0,
             IsEnterComplete = phase != null, ActivityParam = new()
         };

@@ -241,7 +241,7 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
         var segment = Segment;
         var state = new PlayerActivityInfo
         {
-            ActivityKey = ActivityId.ToString(), Playbook = 101,
+            ActivityKey = ActivityId.ToString(System.Globalization.CultureInfo.InvariantCulture), Playbook = 101,
             State = segment?.State ?? "_close", ActivityInstance = _current?.Cycle ?? 0,
             CurStartTime = segment?.Start ?? 0, CurEndTime = segment?.End ?? 0,
             CycleStartTime = _current?.Cycle ?? 0, CycleEndTime = _current?.End ?? 0,
