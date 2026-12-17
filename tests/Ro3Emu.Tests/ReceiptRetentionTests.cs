@@ -264,7 +264,7 @@ public sealed class ReceiptRetentionTests : IDisposable
         return (long)command.ExecuteScalar()!;
     }
 
-    /// <summary>24 h soak of 15.12: compacted in place, every receipt kept its own page and the file grew as if nothing was
+    /// <summary>48 h soak of 13-15.12: compacted in place, every receipt kept its own page and the file grew as if nothing was
     /// dropped. Packed, the pages compaction empties take the next receipts, so the file stops growing.</summary>
     [Fact]
     public async Task CompactionFreesThePagesItsReceiptsLeaveForNewOnes()

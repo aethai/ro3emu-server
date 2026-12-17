@@ -131,7 +131,7 @@ internal sealed class ReceiptCompactionPlan(long cutoffUtcMs, long futureUtcMs, 
     /// Moves each compacted receipt to the end of the table (a new rowid; nothing reads it, a receipt is found by its
     /// operation id and commit sequence). A fresh receipt (2-3 KB: intent, outcome, child results) fills most of a 4 KB
     /// page on its own, and SQLite does not merge the pages a shrinking update leaves mostly empty: compacted in place,
-    /// every receipt kept its own page and the file grew as if nothing was dropped (24 h soak, 15.12: 2.7M receipts on
+    /// every receipt kept its own page and the file grew as if nothing was dropped (48 h soak, 13-15.12: 2.7M receipts on
     /// 2.6M leaf pages, 6.1 GB of them unused). Moved, the compacted rows lie densely at the end and the page each one
     /// leaves holds nothing, so it goes to the freelist that new rows reuse (or that incremental vacuum returns).
     /// </summary>

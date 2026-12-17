@@ -56,9 +56,26 @@ public sealed class DatabaseVacuumTests : IDisposable
         Assert.True(before.FreelistCount > ReceiptRetention.VacuumStepPages);
         await retention.ReturnFreePagesAsync(before);
         var after = await retention.ReadStatusAsync();
-        Assert.True(after.FreelistCount <= ReceiptRetention.VacuumStepPages);
+        // Down to the reserve the next hour's receipts fill, and not below it.
+        long reserve = ReceiptRetention.ReservePages(before);
+        Assert.InRange(after.FreelistCount, reserve, reserve + ReceiptRetention.VacuumStepPages);
         Assert.True(after.PageCount < before.PageCount);
         Assert.True(retention.LastPagesReturned >= before.FreelistCount - after.FreelistCount);
+    }
+
+    [Fact]
+    public async Task FreePagesWithinTheReserveStayInTheFile()
+    {
+        using var accounts = Store();
+        FillAndFree(accounts);
+        var retention = new ReceiptRetention(Options.Create(new ServerOptions { DataDir = _dir }), accounts, TimeProvider.System,
+            NullLogger<ReceiptRetention>.Instance);
+        var before = await retention.ReadStatusAsync();
+        // The same free pages in a file large enough that they are its reserve: an hour of compaction on a big realm.
+        long large = (before.FreelistCount + ReceiptRetention.VacuumStepPages) * 100 / ReceiptRetention.FreeReservePercent;
+        await retention.ReturnFreePagesAsync(before with { PageCount = large });
+        Assert.Equal(0, retention.LastPagesReturned);
+        Assert.Equal(before.FreelistCount, (await retention.ReadStatusAsync()).FreelistCount);
     }
 
     [Fact]
