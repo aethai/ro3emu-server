@@ -118,7 +118,6 @@ namespace Ro3Emu.ClientHooks
                 PersonalCards.Install((Obf_R.Obf_Cf)env, Module(manager, global, "lc_dal_personal"));
                 LuaLogs.Install(global);
                 EmoteWidget.Install(Module(manager, global, "ui_sys_main_actionwidgetbasectrl"));
-                AuctionPanel.Install(Module(manager, global, "ui_sys_dungeon_auctionpanelctrl"));
                 PayManager.Install(Module(manager, global, "lua_sdk_paymgr"));
                 SkillMoveSync.Install(global.Obf_RuA<Obf_R.Obf_ff>("LC_PerformEffect_Agent")
                     ?? Module(manager, global, "lc_performeffect_agent"));
@@ -128,6 +127,9 @@ namespace Ro3Emu.ClientHooks
                 NpcActComponents.Install((Obf_R.Obf_Cf)env, global, global.Obf_RuA<Obf_R.Obf_ff>("LC_Unit_NPC")
                     ?? Module(manager, global, "lc_unit_npc"), Module(manager, global, "lua_unitactconfig"));
                 GraphicsEnhancer.Install(global);
+                // Last: requiring the panel's module pulls in lc_auctionserver and friends, and a throw there must not skip
+                // the installs above.
+                AuctionPanel.Install(Module(manager, global, "ui_sys_dungeon_auctionpanelctrl"));
                 Debug.Log("[Ro3Emu.LuaPatches] lc_itemshowfunc: " + added + " card show-func method(s) added; stall name limit "
                     + (param != null ? StallNameMaxLength.ToString() : "not set (publicparamconfig missing)"));
             }

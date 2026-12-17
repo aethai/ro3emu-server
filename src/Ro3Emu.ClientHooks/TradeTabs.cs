@@ -11,7 +11,9 @@ namespace Ro3Emu.ClientHooks
     /// (0 for type 2 and 9, 1/2 for unappraised/appraised totems, as TradeService.SpecialTypeOf stores them).
     /// The names are the client's own unused UIWords (21223-21226, 63014), translated in every language.
     /// Rows carry every field: the config's own rows fall back to row 1 for missing ones, these must not need to.
-    /// Injected with the pass challenge rows (PassChallenges), so a config reload puts them back.
+    /// The client does not say where these tabs go: the ids 6-9, their order, the totem split by appraisal and the
+    /// skill book tab's 211/222 are (inferred) from the unused, contiguous UIWords and the TradeConfig rows above.
+    /// Injected before the pass challenge rows (PassChallenges), on its own, so a config reload puts them back.
     /// </summary>
     internal static class TradeTabs
     {
