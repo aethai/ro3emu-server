@@ -50,6 +50,19 @@ public sealed partial class SkillCastingService
         return null;
     }
 
+    /// <summary>One Firepower Loaded at a time: the two (1631701 and Melody 1631501) each add to Arm Cannon 16312's mode through their
+    /// _kLogicData (1632001 +1, 1631901 +2, SkillAttributeList type 15). Both with Melody Cannon's own +2 make mode 5, and the ArmCannon rows
+    /// stop at 4, so the cast had no row. The newer replaces the other with its mode buff (inferred: no row says which wins).</summary>
+    private async Task DropOtherFirepowerAsync(GameSession s, int firepower)
+    {
+        foreach (var other in s.Buffs.Where(b => b.ConfigId != firepower && b.ConfigId / 100 is FirepowerGroup or MelodyFirepowerGroup).ToArray())
+        {
+            long enhance = BuffConfig.Get(_data, other.ConfigId)?.LogicData is [var e, ..] ? e : CannonEnhanceBuff;
+            await _buffs.RemoveAsync(s, other);
+            foreach (var mode in s.Buffs.Where(b => b.ConfigId == enhance).ToArray()) await _buffs.RemoveAsync(s, mode);
+        }
+    }
+
     /// <summary>Vulcan Arm and Flame Launcher name Firepower Loaded in _kBuff1, and it comes "Every ${2} casts" and on Flame Launcher: <see cref="ClassLoopsOnCastAsync"/> gives it.
     /// AxeLeapAttack2's shield came with the flight; Tetra Vortex's resonance form names Elemental Attunement, which Mixed Accompaniment grants after the
     /// cast (ResonancePassives).</summary>
@@ -102,6 +115,7 @@ public sealed partial class SkillCastingService
                 int firepower = FirepowerOf(skill);
                 long caster = s.Role!.Id;
                 await _buffs.AddUntilSpentAsync(s, firepower, caster, FirepowerAttacks);
+                await DropOtherFirepowerAsync(s, firepower);
                 await _buffs.AddUntilSpentAsync(s, BuffConfig.Get(_data, firepower)?.LogicData is [var enhance, ..] ? (int)enhance : CannonEnhanceBuff, caster);
                 break;
         }

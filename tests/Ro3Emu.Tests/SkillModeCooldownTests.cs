@@ -48,6 +48,22 @@ public sealed class SkillModeCooldownTests
         Assert.DoesNotContain(ended.Infos, i => i.SkillMode == 0);
     });
 
+    [Fact] // LC_AutoAttackHelper.IsSkillInCD: a row with no _iCD and no _iPubCD is never on cooldown to the client
+    public async Task ARowWithoutACooldownOfItsOwnIsReadyWhileTheGroupCoolsDown() => await InWorld(async (host, _, session) =>
+    {
+        static System.Text.Json.JsonElement Row(string json) => System.Text.Json.JsonDocument.Parse(json).RootElement;
+        long far = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 60_000;
+        var (free, own) = await host.Service<GameLoop>().InvokeAsync(() =>
+        {
+            session.Combat.SkillCds[Group] = far;
+            return Task.FromResult((
+                SkillCastingService.CastReadyAt(session, Row($$"""{"_iSkillID":{{Group}},"_iMode":2,"_iCD":0}""")),
+                SkillCastingService.CastReadyAt(session, Row($$"""{"_iSkillID":{{Group}},"_iMode":2,"_iCD":500}"""))));
+        });
+        Assert.Equal(0, free);
+        Assert.Equal(far, own);
+    });
+
     [ClientDataFact]
     public async Task UnlimitedShootingSendsCooldownAndAffectedParamsBeforeSkillWheelSync()
     {
@@ -139,7 +155,7 @@ public sealed class SkillModeCooldownTests
         File.WriteAllText(Path.Combine(root, "config", "SkillConfig.json"), $$"""
             {
               "{{PlainRow}}":{"_iID":{{PlainRow}},"_iSkillID":{{Group}},"_iLevel":1,"_iMaxLevel":1,"_iMode":0,"_iBasicType":1},
-              "{{ModeRow}}":{"_iID":{{ModeRow}},"_iSkillID":{{Group}},"_iLevel":1,"_iMaxLevel":1,"_iMode":{{Mode}},"_iBasicType":1}
+              "{{ModeRow}}":{"_iID":{{ModeRow}},"_iSkillID":{{Group}},"_iLevel":1,"_iMaxLevel":1,"_iMode":{{Mode}},"_iBasicType":1,"_iCD":1000}
             }
             """);
         File.WriteAllText(Path.Combine(root, "config", "BuffConfig.json"), $$"""

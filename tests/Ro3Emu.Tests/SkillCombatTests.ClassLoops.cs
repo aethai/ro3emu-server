@@ -116,4 +116,41 @@ public sealed partial class SkillCombatTests
         }
         Assert.Equal(3, a.Buffs.Single(b => b.ConfigId == FirepowerLoaded).PileCount);
     }
+
+    [ClientDataFact] // Melody Firepower Loaded and the plain one together would ask Arm Cannon for mode 5, which has no row: the newer replaces the other
+    public async Task FirepowerLoadedReplacesTheMelodyOne()
+    {
+        await using var alice = await InWorld("Alice");
+        var (bot, a, dummy) = await ReadyAsync(alice, 6400, FlameLauncherGroup, FlameLauncherRow);
+        var buffs = _app.Services.GetRequiredService<BuffService>();
+        await Loop.InvokeAsync(async () =>
+        {
+            await buffs.AddUntilSpentAsync(a, 1631501, a.Role!.Id, 3);
+            await buffs.AddUntilSpentAsync(a, 1631901, a.Role!.Id);
+        });
+        await CastAndWait(bot, FlameLauncherRow, dummy);
+        Assert.True(SpinWait.SpinUntil(() => a.Buffs.Any(b => b.ConfigId == CannonEnhance), Wait));
+        Assert.DoesNotContain(a.Buffs, b => b.ConfigId is 1631501 or 1631901);
+        Assert.Equal(3, a.Buffs.Single(b => b.ConfigId == FirepowerLoaded).PileCount);
+    }
+
+    [ClientDataFact] // The client reads only the row's own cooldown key (group * 10000 + mode): the enhanced Arm Cannon (_iCD 0) is ready while the plain one cools down
+    public async Task EnhancedArmCannonIgnoresThePlainCooldown()
+    {
+        await using var alice = await InWorld("Alice");
+        var (_, a, _) = await ReadyAsync(alice, 6400, ArmCannonGroup, 1631201);
+        var data = _app.Services.GetRequiredService<Ro3Emu.Server.Data.GameData>();
+        long far = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 60000;
+        var (plain, enhanced, melody) = await Loop.InvokeAsync(() =>
+        {
+            a.Combat.SkillCds[ArmCannonGroup] = far;
+            a.Combat.SkillModeCds[(ArmCannonGroup, 0)] = far;
+            return Task.FromResult((SkillCastingService.CastReadyAt(a, data.Row("SkillConfig", 1631201)!.Value),
+                SkillCastingService.CastReadyAt(a, data.Row("SkillConfig", 1631211)!.Value),
+                SkillCastingService.CastReadyAt(a, data.Row("SkillConfig", 1631221)!.Value)));
+        });
+        Assert.Equal(far, plain);
+        Assert.Equal(0, enhanced);
+        Assert.Equal(far, melody); // Melody Cannon (mode 2) has a cooldown of its own: the group's holds
+    }
 }
