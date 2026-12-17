@@ -160,18 +160,50 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
     public CasualBattleService(GameData data, ActivityClock activityClock, TimeProvider time, FunctionService functions,
         TeamService teams, SessionRegistry sessions, InstanceService instances, SceneService scene, WorldData worldData,
         CharacterService character, RewardService rewards, DungeonService dungeons, GameLoop loop, RoleStore roles,
-        AccountStore accounts, BuffService buffs, MonsterService monsters, World world, ILogger<CasualBattleService> log)
+        AccountStore accounts, BuffService buffs, MonsterService monsters, World world, DailyActivityService daily,
+        ILogger<CasualBattleService> log)
     {
         this._data = data; this._activityClock = activityClock; this._time = time; this._functions = functions; this._teams = teams;
         this._sessions = sessions; this._instances = instances; this._scene = scene; this._worldData = worldData;
         this._character = character; this._rewards = rewards;
         this._loop = loop; this._roles = roles; this._accounts = accounts; this._dungeons = dungeons; this._log = log;
-        this._buffs = buffs; this._monsters = monsters; this._world = world;
+        this._buffs = buffs; this._monsters = monsters; this._world = world; this._daily = daily;
+        daily.EventProjections.Subscribe(Project);
         _obligations = new RoleObligations<CasualBattleObligationRow>("Mock Battle payout", accounts, loop, time, Online,
             s => s.Instances.TimedBattle != null && s.Progress != null, PayAsync, ObligationRetry.TickWithBackoff, log);
         scene.Loaded.Subscribe(LoadedAsync);
         scene.Leaving.Subscribe(LeavingAsync);
         dungeons.CurrentStatisticsOwner = s => Live(s) is { } m ? Statistics(m) : null;
+    }
+
+    private readonly DailyActivityService _daily;
+    private string? _lastPhase;
+
+    private ActivityClock.Window? Phase => _activityClock.Segments(TimeLimit, Now).FirstOrDefault(w => w.Contains(Now));
+
+    /// <summary>The phase inside the role's 5004 row. The client enables the panel's match button only while this
+    /// state is "Matching" (LC_DailyActivityHelper:CheckDailyActivityInServerState).</summary>
+    private void Project(GameSession session, DBDailyActivityInfo info)
+    {
+        if (!info.ActivityData.TryGetValue(ActivityId, out var row)) return;
+        var phase = Phase;
+        row.ActivityInfo = new PlayerActivityInfo
+        {
+            ActivityKey = ActivityId.ToString(), Playbook = 101, State = phase?.State ?? "_close",
+            ActivityInstance = phase?.Start ?? 0, CurStartTime = phase?.Start ?? 0, CurEndTime = phase?.End ?? 0,
+            IsEnterComplete = phase != null, ActivityParam = new()
+        };
+    }
+
+    /// <summary>A phase boundary reaches the online players at once; a login sends its own projection.</summary>
+    private void SyncPhase()
+    {
+        var phase = Phase;
+        string key = phase == null ? "" : $"{phase.State}/{phase.Start}/{phase.End}";
+        if (key == _lastPhase) return;
+        _lastPhase = key;
+        foreach (var session in _sessions.Players().Where(s => s.Role != null && s.Activities.DailyReady))
+            _loop.PostOwned(session, () => _daily.SyncEventsAsync(session), "casual battle projection");
     }
 
     internal void WireBattleHooks(CombatService combat, PraiseService praise, TimedBattleService timedBattles, SkillService skills)
@@ -241,6 +273,7 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
         foreach (var match in _matches.ToArray())
             _loop.PostLegacy(() => AdvanceAsync(match), "casual battle timeline");
         Announce();
+        SyncPhase();
         _obligations.Tick();
     }
 
