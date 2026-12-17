@@ -208,8 +208,12 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
             _loop.PostOwned(session, () => _daily.SyncEventsAsync(session), "casual battle projection");
     }
 
-    internal void WireBattleHooks(CombatService combat, PraiseService praise, TimedBattleService timedBattles, SkillService skills)
+    private MountService _mounts = null!;
+
+    internal void WireBattleHooks(CombatService combat, PraiseService praise, TimedBattleService timedBattles, SkillService skills,
+        MountService mounts)
     {
+        _mounts = mounts;
         _praise = praise;
         _timedBattles = timedBattles;
         _skills = skills;

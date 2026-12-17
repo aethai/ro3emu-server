@@ -49,6 +49,9 @@ public sealed partial class CasualBattleService
     private const int ObjectiveBoss = 1, ObjectiveEdge = 2, ObjectiveCenter = 3, ObjectiveWait = 4, ObjectiveCrush = 5,
         ObjectiveFinal = 6;
     private const int QuestVar = 10001, AirWallListVar = 133;
+    /// <summary>Metres: the client offers a supply within its _iInteractDistance (2 or 4 m); the server's position of a running
+    /// player lags (FRO, precaution).</summary>
+    private const int SupplyReach = 7;
     private static readonly long[] PrepareWalls = [35, 36];
     private const int StartChat = 5703, OuterChat = 5704, CentralChat = 5705, OuterSoonChat = 5706, CentralSoonChat = 5707,
         BossSoonChat = 5708, DeathmatchSoonChat = 5709, ClosingChat = 5710, SoonChat = 5711, BegunChat = 5712;
@@ -130,6 +133,7 @@ public sealed partial class CasualBattleService
         combat.CastLanded.Subscribe(CastLandedAsync);
         combat.GrantedSkill.Subscribe((s, skill) => Live(s) is { } m && m.Players[s].Battlefield == skill);
         combat.GrantedSkill.Subscribe((s, skill) => Live(s) != null && MadogearRiders.SeatSkill(s, skill));
+        combat.CastShownOn = s => MadogearRiders.TryGetRider(s, out var rider) && !rider.Unit.Dead && !rider.Unit.Removed ? rider.Unit : null;
         combat.ReviveInfoOwners.Subscribe(s => Live(s) != null);
         _scene.Leaving.Subscribe(s => MadogearRiders.GetOffAsync(s, interrupt: true, beside: false));
         _scene.CampWalkBlocked = PrepareWallCrossed;
@@ -428,14 +432,18 @@ public sealed partial class CasualBattleService
         int code = m == null || !m.Arena.Supplies.TryGetValue(req.NpcUid, out var unit) ? ErrorCodes.NpcMissing
             : PickupError(s, m, unit, req);
         await s.SendGameAsync(id, new NpcInteractionRsp { Result = code, Req = req });
-        if (code == 0) await PickUpAsync(s, m!, m!.Arena.Supplies[req.NpcUid]);
+        if (code == 0)
+        {
+            await PickUpAsync(s, m!, m!.Arena.Supplies[req.NpcUid]);
+            await _mounts.DismountAsync(s); // the skill it gives is cast on foot
+        }
         return true;
     }
 
     private int PickupError(GameSession s, Match m, SupplyUnit unit, NpcInteractionReq req) =>
         unit.Taken || m.Stage == 0 || s.Dead ? ErrorCodes.NpcMissing
         : NPCConfig.Get(_data, unit.NpcId)?.InteractId.Contains(req.InteractionId) != true ? ErrorCodes.NpcParameter
-        : MonsterService.Distance(s.Position.X, s.Position.Z, unit.X, unit.Z) > 5 ? ErrorCodes.NpcTooFar
+        : MonsterService.Distance(s.Position.X, s.Position.Z, unit.X, unit.Z) > SupplyReach ? ErrorCodes.NpcTooFar
         // Conditions 7000083 / 7000085: not while holding a buff of tag 16300001 (one battlefield skill at a time).
         : m.Players[s].Battlefield != 0 || s.Buffs.Any(b => b.ConfigId == HoldBuff) ? ErrorCodes.NpcParameter : 0;
 

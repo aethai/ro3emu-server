@@ -77,7 +77,7 @@ internal static class ActivitiesComposition
         app.Services.GetRequiredService<CasualBattleService>().WireBattleHooks(
             app.Services.GetRequiredService<CombatService>(),
             app.Services.GetRequiredService<PraiseService>(),
-            timedBattles, app.Services.GetRequiredService<SkillService>());
+            timedBattles, app.Services.GetRequiredService<SkillService>(), app.Services.GetRequiredService<MountService>());
         app.Services.GetRequiredService<FestivalService>();
         app.Services.GetRequiredService<TrainingService>();
     }

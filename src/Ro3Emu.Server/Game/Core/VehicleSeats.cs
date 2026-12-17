@@ -14,6 +14,8 @@ namespace Ro3Emu.Server.Game;
 /// </summary>
 internal abstract class SeatedVehicle : MonsterUnit
 {
+    /// <summary>Metres a boarder may stand past the NPC's own interaction distance.</summary>
+    public virtual int ReachSlack => 1;
     public required int NpcId { get; init; }
     public required long Owner { get; init; }
     public required long Camp { get; init; }
@@ -127,7 +129,7 @@ internal sealed class VehicleSeats(GameData data, World world, SessionSlot<Vehic
             || NPCInteractConfig.Get(data, req.InteractionId) is not { } interaction
             || GameplayStatusConfig.Get(data, interaction.StatusId) is not { StatusType: StatusType })
             return ErrorCodes.NpcParameter;
-        if (MonsterService.Distance(s.Position.X, s.Position.Z, unit.X, unit.Z) > Math.Max(npc.InteractDistance, 3) + 1)
+        if (MonsterService.Distance(s.Position.X, s.Position.Z, unit.X, unit.Z) > Math.Max(npc.InteractDistance, 3) + unit.ReachSlack)
             return ErrorCodes.NpcTooFar;
         seat = (int)interaction.StatusLocation - 1;
         if (seat < 0 || seat >= unit.Seats.Length || unit.Seats[seat] != null) return ErrorCodes.NpcParameter;

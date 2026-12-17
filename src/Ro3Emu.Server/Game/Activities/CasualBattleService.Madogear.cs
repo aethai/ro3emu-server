@@ -33,6 +33,7 @@ public sealed partial class CasualBattleService
     /// <summary>A Madogear of a camp; its health shows as a monster's.</summary>
     internal sealed class MadogearUnit : SeatedVehicle
     {
+        public override int ReachSlack => 4; // a running player's server position lags (FRO)
         public override EntityBase Entity()
         {
             var entity = SeatedEntity();
@@ -93,6 +94,14 @@ public sealed partial class CasualBattleService
         await s.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionRsp { Result = code, Req = req });
         if (code != 0) return;
         if (exit) await MadogearRiders.GetOffAsync(s, interrupt: false);
+        // A mounted player first gets off its mount: boarding while the client still changes the rider's model left the body
+        // beside the Madogear and its controls blocked (FRO, in game).
+        else if (await _mounts.DismountAsync(s))
+            _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(MountService.DismountMs), async () =>
+            {
+                if (Live(s) == m && !s.Dead && !unit.Dead && !unit.Removed && unit.Seats[seat] == null && !MadogearRiders.Riding(s))
+                    await MadogearRiders.BoardAsync(s, unit, seat, req.InteractionId);
+            });
         else await MadogearRiders.BoardAsync(s, unit, seat, req.InteractionId);
     }
 

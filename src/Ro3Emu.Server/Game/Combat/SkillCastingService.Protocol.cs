@@ -239,7 +239,18 @@ public sealed partial class SkillCastingService
         if (caster.Role == null || (info.SrcID != caster.Role.Id && !ownedSource) || info.SessionId <= 0
             || _data.Row("SkillConfig", info.SkillID) == null) return Task.CompletedTask;
         uint route = extra ? highLevel ? ExtraUseInSkillHigh : ExtraUseInSkill : highLevel ? UseInSkillHigh : UseInSkill;
+        if (!extra && _combat.CastShownOn?.Invoke(caster) is { } shown)
+        {
+            info.SrcID = shown.Uid; // LC_Scene_Sync._useInSkill plays the cast on the unit srcID names
+            return ToUnitAudienceAsync(caster, shown, route, info);
+        }
         return ToPlayerAndViewersAsync(caster, route, info);
+    }
+
+    /// <summary>The caster and everyone who sees the unit that shows its cast.</summary>
+    private static async Task ToUnitAudienceAsync(GameSession caster, MonsterUnit shown, uint msgId, IMessage message)
+    {
+        foreach (var viewer in shown.Viewers.Append(caster).Distinct().ToArray()) await viewer.SendGameAsync(msgId, message);
     }
 
     /// <summary>

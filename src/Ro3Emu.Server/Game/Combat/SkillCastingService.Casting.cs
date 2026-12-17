@@ -1079,11 +1079,17 @@ public sealed partial class SkillCastingService
             && SkillShow.MoveInterruptOffset(_data.SkillTemplate(new SkillConfig(action.Row).ScriptShow), action.ChantMs, action.ActionMs) is { } moveMs)
             s.SwingLockUntilMs = action.StartMs + moveMs;
         s.WalkAllowance.Release(s.UtcNow);
-        await ToPlayerAndViewersAsync(s, SkillEnd, new SkillEndNotify
+        var end = new SkillEndNotify
         {
             SrcID = action.SourceId, SessionId = action.Id, Type = SkillEndNotify.Types.SkillEndType.Interrupted,
             ClearEffect = true, InterruptedInfo = new SkillInterruptedInfo { Type = cause },
-        });
+        };
+        if (action.Operator == null && _combat.CastShownOn?.Invoke(s) is { } shown)
+        {
+            end.SrcID = shown.Uid;
+            await ToUnitAudienceAsync(s, shown, SkillEnd, end);
+        }
+        else await ToPlayerAndViewersAsync(s, SkillEnd, end);
     }
 
     /// <summary>A skill row the server casts for the player on its next walk (Swift Warg after Warg Strike or Warg Hunt, TalentProcs).</summary>

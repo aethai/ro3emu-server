@@ -116,12 +116,19 @@ public sealed partial class GroupContentTests
         Assert.False(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(((ICombatRule)Service<CasualBattleService>())
             .CanHitMonster(Session(alice), (MonsterUnit)madogear)))); // its own camp's Madogear is an ally
 
+        await OnLoop(() => { Session(alice).Profile.MountState.QuestMount = 1; return Task.CompletedTask; }); // A rider gets off first
         await alice.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq { NpcUid = madogear.Uid, InteractionId = 1630000801 });
         Assert.Equal(0, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
         await Next(alice, WorldInteractionService.Change, InteractChangeNtf.Parser,
             n => n.DataInfo.EType == InteractInfo.Types.EState.Vehicle && n.DataInfo.ActiveObjId == madogear.Uid);
         Assert.True(await Service<GameLoop>().InvokeAsync(() => Task.FromResult(
             Service<CombatService>().GrantedSkill.Handlers.Any(granted => granted(Session(alice), 16301001))))); // Hammer Strike
+        Assert.Equal(0, MountService.Rider(Session(alice)));
+        await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq
+        { SkillId = 16301001, TargetPos = new Vec3 { X = at.X, Y = at.Y, Z = at.Z } });
+        Assert.Equal(0, (await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
+        // The Madogear plays its driver's cast.
+        Assert.Equal(madogear.Uid, (await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, c => c.SkillID == 16301001)).SrcID);
 
         await alice.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq { NpcUid = madogear.Uid, InteractionId = 4900025 });
         Assert.Equal(0, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser,
