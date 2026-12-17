@@ -658,6 +658,9 @@ public sealed partial class SceneService(
     /// switched on (dungeon var 133); the nav grid does not hold them.</summary>
     public Func<GameSession, Vec3, Vec3, bool>? WalkBlocked { get; set; }
 
+    /// <summary>Set by CasualBattleService: whether a walk crosses a standing preparation wall of the Mock Battle.</summary>
+    internal Func<GameSession, Vec3, Vec3, bool>? CampWalkBlocked { get; set; }
+
     /// <summary>Set by TerritoryWarsService: whether a walk crosses something the nav grid does not hold that carries it
     /// over blocked cells (a siege ladder against the city wall); such a walk is not held to the grid.</summary>
     public Func<GameSession, Vec3, Vec3, bool>? WalkBridged { get; set; }

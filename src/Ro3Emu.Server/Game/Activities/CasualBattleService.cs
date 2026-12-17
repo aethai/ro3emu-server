@@ -107,6 +107,8 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
         /// <summary>The automatic revive of this death is queued.</summary>
         public bool Reviving;
         public bool Left;
+        /// <summary>The running pulses of a supply skill; a newer one replaces them.</summary>
+        public object? Pulse;
         /// <summary>Who hit this player when, for assists.</summary>
         public readonly Dictionary<GameSession, long> HitBy = [];
     }
@@ -731,6 +733,7 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
         if (Now >= match.Deadline) { await SettleAsync(match); return; }
         if (match.Loaded.Count == 0 && elapsed >= 60) { await SettleAsync(match); return; } // nobody arrived
         if (stage != match.Stage) { match.Stage = stage; await BroadcastAsync(match); }
+        await KeepInCampAsync(match);
         await ArenaTickAsync(match);
     }
 
@@ -860,8 +863,11 @@ public sealed partial class CasualBattleService : IGameTicker, ICombatRule
             _loop.ScheduleLegacy(TimeSpan.FromSeconds(ExitSeconds), async () =>
             {
                 foreach (var p in match.Players.Values)
-                    if (p.Session.InstanceId == match.Room.Id) await _instances.LeaveAsync(p.Session);
+                    if (p.Session.InstanceId == match.Room.Id) await _instances.LeaveAsync(p.Session, recoverDeadOnReturn: p.Session.Dead);
             });
+            // The revive tick stops with the match: whoever is down at the result stands up at its camp for the exit window.
+            foreach (var p in match.Players.Values.Where(p => !p.Left && p.Session.Dead && p.Session.InstanceId == match.Room.Id).ToArray())
+                await ReviveAtCampAsync(p.Session, p.Camp);
         }
         match.Persisting = true;
         try

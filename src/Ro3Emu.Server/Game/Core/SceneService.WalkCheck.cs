@@ -80,7 +80,7 @@ public sealed partial class SceneService
         if (!InBlockedPocket(nav, from.X, from.Z, from.Y, StandStillRescueRadius)) return null;
         var rescue = map.Standable(point, StandStillRescueRadius);
         var rescuePos = new Vec3 { X = rescue.X, Y = rescue.Y, Z = rescue.Z };
-        return WalkBlocked?.Invoke(s, from, rescuePos) == true ? null : rescue;
+        return WalkBlocked?.Invoke(s, from, rescuePos) == true || CampWalkBlocked?.Invoke(s, from, rescuePos) == true ? null : rescue;
     }
 
     /// <summary>
@@ -122,7 +122,7 @@ public sealed partial class SceneService
         bool bridged = WalkBridged?.Invoke(s, from, to) == true;
         if (!bridged && worldData.Map(s.SceneEntry)?.Nav is { } nav && NavProblem(nav, from, to, available, surface, ref spend) is { } blocked)
             return blocked;
-        if (WalkBlocked?.Invoke(s, from, to) == true) return "path crosses an air wall";
+        if (WalkBlocked?.Invoke(s, from, to) == true || CampWalkBlocked?.Invoke(s, from, to) == true) return "path crosses an air wall";
         return spend > available + 1e-3 ? $"too fast ({spend:F1} m, {available:F1} m allowed at {speed:F1} m/s)" : null;
     }
 

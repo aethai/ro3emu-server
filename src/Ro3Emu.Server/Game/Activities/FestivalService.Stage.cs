@@ -21,7 +21,7 @@ public sealed partial class FestivalService
     private const uint SystemBroadcast = 1022;
     /// <summary>ChatConfig: 5409 "That's correct!", 5410 "Sorry, that's the wrong answer~" (Bobo), 5412 "Congratulations to
     /// ${1} for winning First Place", 5413 "no one took first place".</summary>
-    private const int CorrectChat = 5409, WrongChat = 5410, WinnerChat = 5412, NoWinnerChat = 5413;
+    private const int CorrectChat = 5409, WrongChat = 5410, QuestionChat = 5411, WinnerChat = 5412, NoWinnerChat = 5413;
     /// <summary>Below 2^53: the client's interaction scan holds unit ids as doubles (see DungeonService.SceneActorUidBase).</summary>
     private const long CircleUidBase = (1L << 52) | (1L << 45);
     private long _circleSerial;
@@ -72,6 +72,16 @@ public sealed partial class FestivalService
             .Select(s => s.Position).ToArray();
         if (circles.True != 0) result.Vars.Add(Var(InTrueCircleVar, circles.True, standing.Count(_zones[CountTrue].Contains), cap));
         if (circles.False != 0) result.Vars.Add(Var(InFalseCircleVar, circles.False, standing.Count(_zones[CountFalse].Contains), cap));
+    }
+
+    /// <summary>Bobo's 5411 "Here comes the question" to each candidate still answering, when a question opens.</summary>
+    private async Task QuestionOpenedAsync(Round before, Round now)
+    {
+        if (_room is not { Closed: false } room || now.Cycle != before.Cycle || now is not { Phase: 1, Complete: false }
+            || before.Phase == 1 && before.Question == now.Question) return;
+        foreach (var s in room.ActiveMembers.Select(m => m.Session).Where(s => s.InstanceId == room.Id && !s.SceneLoading).ToArray())
+            if (s.Role is { } role && now.Candidates.TryGetValue(role.Id, out var c) && c.Entered && !c.Eliminated && !c.GiveUp)
+                await s.SendGameAsync(SystemBroadcast, new SystemBoardCastMsgNtf { Source = MsgSource.System, ChatId = QuestionChat });
     }
 
     /// <summary>Bobo's verdict to each candidate judged this question.</summary>
