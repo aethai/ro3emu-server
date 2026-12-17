@@ -154,13 +154,10 @@ public sealed partial class OwnerRegistry
         // Commits of different parts of one role can come from two lanes: the copy and the replace in one step.
         lock (owner.Sync)
         {
-            var next = owner.Revisions.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
             // Revisions only grow within a lifecycle. A lazy write's continuation can run after a later synchronous write of the
             // same part already recorded a newer revision; taking its own "before + 1" then moved the cache back, and the next
             // write expecting it failed its revision check (a field kill's reward, #484).
-            foreach (string part in written)
-                next[part] = Math.Max(next.GetValueOrDefault(part), checked(before.Revision(part) + 1));
-            owner.Revisions = next;
+            owner.Revisions = owner.RaisedRevisions(written.Select(part => (part, checked(before.Revision(part) + 1))));
         }
     }
     internal OwnerContext? Current => _loop.CurrentWork?.Ownership is { Active: true } context ? context : null;

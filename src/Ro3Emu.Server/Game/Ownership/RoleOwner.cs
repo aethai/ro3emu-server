@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 namespace Ro3Emu.Server.Game.Ownership;
 
 public enum RoleOwnerState { Detached, Loading, Attached, Quiescing, Deleting, Deleted, RecoveryRequired }
@@ -22,7 +24,25 @@ public sealed class RoleOwner(long roleId, long lifecycleEpoch)
     /// <summary>Tells the registry when the role enters or leaves RecoveryRequired, wherever that was decided.</summary>
     internal Action<RoleOwner, bool>? RecoveryChanged;
     public AttachmentLease? Attachment { get; internal set; }
-    public IReadOnlyDictionary<string, long> Revisions { get; internal set; } = new Dictionary<string, long>();
+    private static readonly ImmutableDictionary<string, long> NoRevisions = ImmutableDictionary.Create<string, long>(StringComparer.Ordinal);
+    private ImmutableDictionary<string, long> _revisions = NoRevisions;
+    /// <summary>The role's committed part revisions, replaced whole (readers on other lanes hold no lock). Immutable, so
+    /// a commit of one part copies a few tree nodes instead of all ~80 parts: the copy lives until the role's next
+    /// commit and was the largest gen0 survivor of the ownership layer (S10 300-player soak trace).</summary>
+    public IReadOnlyDictionary<string, long> Revisions
+    {
+        get => _revisions;
+        internal set => _revisions = value as ImmutableDictionary<string, long> is { } same && same.KeyComparer == StringComparer.Ordinal
+            ? same : value.Count == 0 ? NoRevisions : value.ToImmutableDictionary(StringComparer.Ordinal);
+    }
+    /// <summary>The revisions with these parts raised to at least the given values (revisions only grow).</summary>
+    internal ImmutableDictionary<string, long> RaisedRevisions(IEnumerable<(string Part, long Revision)> parts)
+    {
+        var next = _revisions;
+        foreach (var (part, revision) in parts)
+            if (!next.TryGetValue(part, out long held) || revision > held) next = next.SetItem(part, revision);
+        return next;
+    }
     /// <summary>Stage E2.3: operations on several loop threads pin and finish on one owner, and a handover on another
     /// waits for them. Pinning (its admission check with the add), finishing, quiescing and the revision cache's
     /// replace each run under this lock.</summary>

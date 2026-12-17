@@ -68,6 +68,35 @@ public sealed class InvItem
         return true;
     }
 
+    /// <summary>A 64-bit digest of the persisted value without the stack: equal values give equal digests (dictionary
+    /// order does not count). An in-memory guard only (string hashes are per process), never stored.</summary>
+    internal static ulong PersistedFingerprint(InvItem item)
+    {
+        ulong h = Mix(0x9E3779B97F4A7C15UL, (ulong)item.Guid);
+        h = Mix(h, (ulong)item.Entry); h = Mix(h, (ulong)item.Pack); h = Mix(h, (ulong)item.Sort); h = Mix(h, (ulong)item.Grid);
+        h = Mix(h, item.IsLocked ? 1UL : 0UL); h = Mix(h, (ulong)item.BindType); h = Mix(h, (ulong)item.BindExpire);
+        ulong attrs = 0, strings = 0, enchants = 0;
+        if (item.Attrs != null) foreach (var (k, v) in item.Attrs) attrs += Mix((ulong)k, (ulong)v);
+        if (item.StringAttrs != null) foreach (var (k, v) in item.StringAttrs) strings += Mix((ulong)k, (ulong)StringComparer.Ordinal.GetHashCode(v));
+        foreach (var (k, v) in item.Enchantments)
+        {
+            ulong attr = 0;
+            foreach (var (a, b) in v.Attr) attr += Mix((ulong)a, (ulong)b);
+            enchants += Mix(Mix((ulong)k, (ulong)v.GetTime), Mix(attr, (ulong)v.Attr.Count));
+        }
+        h = Mix(h, Mix(attrs, (ulong)(item.Attrs?.Count ?? 0)));
+        h = Mix(h, Mix(strings, (ulong)(item.StringAttrs?.Count ?? 0)));
+        return Mix(h, Mix(enchants, (ulong)item.Enchantments.Count));
+    }
+
+    private static ulong Mix(ulong h, ulong v)
+    {
+        ulong z = h ^ (v + 0x9E3779B97F4A7C15UL + (h << 6) + (h >> 2));
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+        return z ^ (z >> 31);
+    }
+
     private static bool SameDict<TValue>(Dictionary<int, TValue>? a, Dictionary<int, TValue>? b)
     {
         int ac = a?.Count ?? 0, bc = b?.Count ?? 0;
