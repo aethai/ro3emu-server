@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Romsg;
+using Ro3Emu.Server.Data;
 using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Maps;
 
@@ -15,7 +16,7 @@ public sealed partial class SkillCastingService
     private const int EmpoweredWargStrikeBuff = 1333101, BladeMeter = 540002, DarkIllusionMarkGroup = 15301, CrossRipperGroup = 15302;
     private const int FirepowerPilesGroup = 16313, FirepowerGroup = 16317, FirepowerBuff = 1631701, CannonEnhanceBuff = 1632001;
     // Melody Vulcan's form (VulcanArmS1BD2/3) names its own Firepower Loaded, 1631501, whose _kLogicData 1631901 adds 2 to Arm Cannon's mode.
-    private const int MelodyFirepowerGroup = 16315;
+    private const int ArmCannonGroup = 16312, MelodyFirepowerGroup = 16315, MelodyFirepowerBuff = 1631501, MelodyCannonEnhanceBuff = 1631901;
     private const int FirepowerAttacks = 3, EnergyReleaseShield = 1635101, EnergyReleaseRow = 1635201, ControlImmunity = 903201;
     private const int JointBeatGroup = 11221, ShatteredPartGroups = 11222, JetAccelerationBuff = 1634901, UltraBashGroup = 11631;
 
@@ -50,17 +51,30 @@ public sealed partial class SkillCastingService
         return null;
     }
 
-    /// <summary>One Firepower Loaded at a time: the two (1631701 and Melody 1631501) each add to Arm Cannon 16312's mode through their
-    /// _kLogicData (1632001 +1, 1631901 +2, SkillAttributeList type 15). Both with Melody Cannon's own +2 make mode 5, and the ArmCannon rows
-    /// stop at 4, so the cast had no row. The newer replaces the other with its mode buff (inferred: no row says which wins).</summary>
-    private async Task DropOtherFirepowerAsync(GameSession s, int firepower)
+    /// <summary>
+    /// One Firepower Loaded at a time, the one the standing Arm Cannon has an enhanced form for. The two kinds add 1 and 2 to the cannon's
+    /// mode: held together over Melody Cannon (mode 2) they named mode 5, which has no row, and the Melody one over the plain cannon
+    /// names mode 2, Melody Cannon with its 7 s cooldown. The cannon then cooled with its charges unspent, and the client's auto battle
+    /// stood idle: Vulcan Arm's tree yields to the cannon while either buff shows. A held Melody one is not downgraded (inferred).
+    /// </summary>
+    private async Task GrantFirepowerAsync(GameSession s, int named)
     {
-        foreach (var other in s.Buffs.Where(b => b.ConfigId != firepower && b.ConfigId / 100 is FirepowerGroup or MelodyFirepowerGroup).ToArray())
+        long caster = s.Role!.Id;
+        int Enhance(int firepower) => BuffConfig.Get(_data, firepower)?.LogicData is [var enhance, ..] ? (int)enhance : CannonEnhanceBuff;
+        bool Holds(int buff) => s.Buffs.Any(b => b.ConfigId == buff && b.ExpireMs > Now);
+        int chosen = named;
+        int level = s.Progress is { } progress ? _skills.Level(progress, ArmCannonGroup) : 0;
+        if (level > 0 && RowInMode(ArmCannonGroup, level, 0) is { } plain)
         {
-            long enhance = BuffConfig.Get(_data, other.ConfigId)?.LogicData is [var e, ..] ? e : CannonEnhanceBuff;
-            await _buffs.RemoveAsync(s, other);
-            foreach (var mode in s.Buffs.Where(b => b.ConfigId == enhance).ToArray()) await _buffs.RemoveAsync(s, mode);
+            int standing = SkillParameterRules.Mode(ArmCannonGroup, SkillParameterRules.CategoriesOf(_data, plain), SkillParameterRules.Active(s, _data))
+                - (Holds(CannonEnhanceBuff) ? 1 : 0) - (Holds(MelodyCannonEnhanceBuff) ? 2 : 0);
+            bool melodyFits = RowInMode(ArmCannonGroup, level, standing + 2) is { } row && new SkillConfig(row).Cd == 0;
+            chosen = melodyFits && (named == MelodyFirepowerBuff || Holds(MelodyFirepowerBuff)) ? MelodyFirepowerBuff : FirepowerBuff;
         }
+        int other = chosen == MelodyFirepowerBuff ? FirepowerBuff : MelodyFirepowerBuff;
+        foreach (var old in s.Buffs.Where(b => b.ConfigId == other || b.ConfigId == Enhance(other)).ToArray()) await _buffs.RemoveAsync(s, old);
+        await _buffs.AddUntilSpentAsync(s, chosen, caster, FirepowerAttacks);
+        await _buffs.AddUntilSpentAsync(s, Enhance(chosen), caster);
     }
 
     /// <summary>Vulcan Arm and Flame Launcher name Firepower Loaded in _kBuff1, and it comes "Every ${2} casts" and on Flame Launcher: <see cref="ClassLoopsOnCastAsync"/> gives it.
@@ -112,11 +126,7 @@ public sealed partial class SkillCastingService
             case var vulcan when vulcan.StartsWith("VulcanArm", StringComparison.Ordinal) && FirepowerCasts(skill) is var casts and > 0
                 && _buffs.HasBuffPiles(s, FirepowerPilesGroup, casts) && await _buffs.ConsumeBuffPilesAsync(s, FirepowerPilesGroup, casts):
             case "FlameLauncher":
-                int firepower = FirepowerOf(skill);
-                long caster = s.Role!.Id;
-                await _buffs.AddUntilSpentAsync(s, firepower, caster, FirepowerAttacks);
-                await DropOtherFirepowerAsync(s, firepower);
-                await _buffs.AddUntilSpentAsync(s, BuffConfig.Get(_data, firepower)?.LogicData is [var enhance, ..] ? (int)enhance : CannonEnhanceBuff, caster);
+                await GrantFirepowerAsync(s, FirepowerOf(skill));
                 break;
         }
         if (script.StartsWith("AxeTornado", StringComparison.Ordinal)) await HighEnergyPulsesAsync(s, skill);
