@@ -263,13 +263,14 @@ public sealed partial class CombatEffectsService
     {
         rt.Summons.RemoveAll(m => m.Removed);
         if (rt.Summons.Count(m => !m.Dead) >= skill.SummonCount * 3 || _monsters.Template(skill.SummonNpc) is not { } template) return;
+        template = BossMinions.NoStrongerThan(_data, boss, template);
         var blast = skill.SummonBlast > 0 ? _data.Row("SkillConfig", skill.SummonBlast) : null;
         if (blast != null) template = template with { SpeedCm = 0, AttackRange = 0, RoamDistance = 0 };
         for (int i = 0; i < skill.SummonCount; i++)
         {
             double angle = Random.Shared.NextDouble() * Math.PI * 2;
             var at = new MapPoint(boss.X + (float)Math.Cos(angle) * 3, boss.Y, boss.Z + (float)Math.Sin(angle) * 3, boss.Face);
-            if (await _monsters.SpawnSingleAsync(boss.RuntimeMap, skill.SummonNpc, at, customTemplate: template) is not { } minion) continue;
+            if (await _monsters.SpawnSingleAsync(boss.RuntimeMap, skill.SummonNpc, at, damageRatio: boss.DamageRatio, customTemplate: template) is not { } minion) continue;
             if (boss.Dead || !ReferenceEquals(boss.BossSkills, rt))
             {
                 minion.Dead = true;

@@ -238,6 +238,27 @@ public sealed class BossSkillSchedulerTests : IAsyncLifetime
         Assert.DoesNotContain(alice.Inbox.Snapshot().Where(e => e.IsGame(CombatService.SkillHit)), e => SkillHitInfo.Parser.ParseFrom(e.Body).SessionId == ring.SessionId);
     }
 
+    /// <summary>The Pet Tower's Drake runs the field MVP's script: his tornados came with the MVP's 100 439 360 HP and 13 298 ATK.</summary>
+    [ClientDataTheory]
+    [InlineData(24000147, 2_591_200, 2280)]
+    [InlineData(5020008, 100_439_360, 13298)] // the field MVP's own keep their row
+    public async Task ASummonIsNoStrongerThanItsBoss(int bossNpc, long hp, long atk)
+    {
+        await using var alice = await InWorld("Alice");
+        Options.FirstCastDelayMs = 60_000;
+        var drake = await Boss("alice", bossNpc);
+        await Gm("alice", "!boss cast 5213101");
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SrcID == drake.Uid && u.SkillID == 5213101);
+        (long Hp, long Atk, long Matk)[] tornados = [];
+        for (int i = 0; i < 100 && tornados.Length < 3; i++)
+        {
+            await _server.AdvanceAsync(TimeSpan.FromMilliseconds(50));
+            tornados = await Loop.InvokeAsync(() => Task.FromResult(_server.Service<World>().AllUnits().OfType<MonsterUnit>()
+                .Where(m => m.Template.NpcId == 5001037).Select(m => (m.Template.MaxHp, m.Template.Atk, m.Template.Matk)).ToArray()));
+        }
+        Assert.Equal([(hp, atk, atk), (hp, atk, atk), (hp, atk, atk)], tornados);
+    }
+
     [ClientDataFact]
     public async Task TheGmListsABossSkillSchedule()
     {

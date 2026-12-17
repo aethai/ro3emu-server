@@ -94,7 +94,7 @@ public sealed class LifeJobTests : IAsyncLifetime
         Assert.Equal(_server.Service<GameData>().Table("LifeJobConfig").Count, life.LifeJobInfoMap.Count);
         Assert.All(life.LifeJobInfoMap.Values, v => { Assert.Equal(0, v.All.JobLevel); Assert.NotNull(v.All.TitleInfo); });
         var energy = await Next(b, LifeJobService.RestrictSync, DBRestrictInfoIncrement.Parser);
-        Assert.Equal(500, energy.RestrictCount[1004].All.Count); Assert.Equal(1000, energy.RestrictCount[1004].All.LimitCount);
+        Assert.Equal(500, energy.RestrictCount[1004].All.Count); Assert.Equal(5000, energy.RestrictCount[1004].All.LimitCount);
         var health = await Next(b, LifeJobService.HealthNotify, GetHealthCostNtf.Parser);
         Assert.Equal(20, health.CollectHealthCost[100100]); Assert.Equal(20, health.ForgeHealthCost[20001]);
         await b.SendGameAsync(LifeJobService.HealthOne, new GetHealthCostReq { Id = 20001, Type = 0 });
@@ -149,13 +149,30 @@ public sealed class LifeJobTests : IAsyncLifetime
         Assert.Equal(money, await OnLoop("alice", s => s.Progress!.Currency.GetValueOrDefault(2)));
         await b.SendGameAsync(LifeJobService.StartForge, new StartForgeReq { ItemUniqueId = 20001, ItemNum = -1 });
         Assert.Equal(ErrorCodes.Parameter, (await Next(b, LifeJobService.StartForge, StartForgeResp.Parser)).Result);
-        await b.SendGameAsync(LifeJobService.ForgeTime, new GetForgeCostTimeReq { ForgeID = 20001 });
-        Assert.Equal(0, (await Next(b, LifeJobService.ForgeTime, GetForgeCostTimeResp.Parser)).Result);
+        // Without a quoted presentation there is nothing to settle.
         await b.SendGameAsync(LifeJobService.StartForge, new StartForgeReq { ItemUniqueId = 20001, ItemNum = 1 });
         Assert.Equal(ErrorCodes.Parameter, (await Next(b, LifeJobService.StartForge, StartForgeResp.Parser)).Result);
         var failed = await Craft(b, 2); Assert.NotEqual(0, failed.Result);
         Assert.Equal(500, await OnLoop("alice", s => s.Season.Restrictions!.RestrictCount[1004].Count));
         Assert.Equal(8, await OnLoop("alice", s => s.Items.Where(i => i.Entry == 1293022).Sum(i => i.Stack)));
+    }
+
+    [ClientDataFact]
+    public async Task ForgeRightAfterTheQuoteIsServed()
+    {
+        // The real client sends 33504 when its cooking animation ends or the player taps it away, without waiting for the
+        // quoted time; refusing it showed "Client Parameter error" to players who skipped the animation.
+        await using var b = await InWorld("Alice"); await Cooker(b, "alice");
+        await b.SendGameAsync(LifeJobService.ForgeTime, new GetForgeCostTimeReq { ForgeID = 20001 });
+        var time = await Next(b, LifeJobService.ForgeTime, GetForgeCostTimeResp.Parser);
+        Assert.Equal(0, time.Result); Assert.True(time.CostTime > 0);
+        await b.SendGameAsync(LifeJobService.StartForge, new StartForgeReq { ItemUniqueId = 20001, ItemNum = 1 });
+        var made = await Next(b, LifeJobService.StartForge, StartForgeResp.Parser);
+        Assert.Equal(0, made.Result); Assert.Equal(1, made.ForgeNum);
+        Assert.Equal(0, await OnLoop("alice", s => s.Items.Where(i => i.Entry == 1293022).Sum(i => i.Stack)));
+        // The presentation is single-use: another settlement needs a new quote.
+        await b.SendGameAsync(LifeJobService.StartForge, new StartForgeReq { ItemUniqueId = 20001, ItemNum = 1 });
+        Assert.Equal(ErrorCodes.Parameter, (await Next(b, LifeJobService.StartForge, StartForgeResp.Parser)).Result);
     }
 
     [ClientDataFact]
@@ -451,6 +468,10 @@ public sealed class LifeJobTests : IAsyncLifetime
             s.Season.Restrictions!.RestrictCount[LifeJobService.VigorId].Count = 0;
             await life.SyncRestrictionsAsync(s);
             Assert.Equal(5000, ((DBRestrictInfo)s.Synced[LifeJobService.RestrictSync]).RestrictCount[LifeJobService.VigorId].Count);
+            s.Season.Restrictions.RestrictCount[LifeJobService.VigorId].LimitCount = 1030; // title skills' Max Vigor +30
+            await life.SyncRestrictionsAsync(s);
+            var raised = ((DBRestrictInfo)s.Synced[LifeJobService.RestrictSync]).RestrictCount[LifeJobService.VigorId];
+            Assert.Equal((5030, 5030), (raised.Count, raised.LimitCount));
             Assert.Equal(0, await life.CompleteGatherAsync(s, 100100, sceneEntry: 10522, pointId: 312));
         });
 

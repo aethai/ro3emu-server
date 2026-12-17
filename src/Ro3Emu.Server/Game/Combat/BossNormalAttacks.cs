@@ -37,6 +37,9 @@ public sealed class BossNormalAttacks(GameData data)
         // ("TreasureHunt1", "TreasureHunt2") and list no skills; they wear Phreeoni's and Drake's UnitConfig models
         // (33011, 33008), so they swing those MVPs' normal attacks.
         [80000001] = 5204801, [80000002] = 5215401,
+        // (inferred) The Guild Hunting Challenge Baphomet (AI "GuildBossRace", server-only) lists no skills; its block
+        // 16320x01 holds the GveHunting_BaphometSkill rows, 16320101 named "Baphomet Normal Attack" (physical, arena-wide).
+        [16320001] = 16320101,
     }.Concat(RiftBossNormalAttacks()).ToDictionary();
 
     /// <summary>
