@@ -143,7 +143,7 @@ public sealed partial class ActivityPassService
         return (result, grants, 0);
     }
 
-    /// <summary>The month cards whose item the product grants, below their day limit; their _iBuyAward joins the order.</summary>
+    /// <summary>The month cards whose item the product grants, below their day limit. The conversion pays their _iBuyAward (ReconcileMonthCardAsync).</summary>
     private int MonthCardRoom(GameSession session, List<AwardGrant> grants)
     {
         if (ActivityError(session, MonthCardActivity, MonthCardType) is var error and not 0) return error;
@@ -157,12 +157,6 @@ public sealed partial class ActivityPassService
             lastDays += Owned(session, (int)card.Item) * card.Day;
             if (lastDays + card.Day >= card.DayLimit) return ErrorCodes.TopUpLimit;
         }
-        try
-        {
-            foreach (var card in cards.Where(c => c.BuyAward > 0))
-                grants.AddRange(_awards.Resolve(session, card.BuyAward, Playbook(session)).Grants);
-        }
-        catch (AwardResolutionException) { return ErrorCodes.RewardMissing; }
         return 0;
     }
 

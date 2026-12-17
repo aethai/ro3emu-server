@@ -139,6 +139,26 @@ public sealed class PaidProductsTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task AMonthCardItemFromAnotherSourcePaysItsBuyAwardToo()
+    {
+        await StartAsync();
+        await using var bot = await InWorld("Gifted");
+        await Gm(bot, "!lvl 20");
+        await Reconcile(bot);
+        var card = MonthCardConfig.All(Service<GameData>()).First();
+        long crystal = Count(bot, 3);
+        Assert.Equal(0, (await Buy(bot, 2, card.Product)).Result);
+        long paid = Count(bot, 3) - crystal;
+        Assert.True(paid > 0);
+        await Gm(bot, $"!item {card.Item} 2");
+        await Reconcile(bot);
+        Assert.Equal(0, Count(bot, (int)card.Item));
+        Assert.Equal(crystal + 3 * paid, Count(bot, 3));
+        await Reconcile(bot);
+        Assert.Equal(crystal + 3 * paid, Count(bot, 3)); // once
+    }
+
+    [ClientDataFact]
     public async Task ThePassProductOpensThePremiumTrackOnceAndTheGiftTokenIsOneAtATime()
     {
         await StartAsync();

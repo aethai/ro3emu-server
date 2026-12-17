@@ -30,7 +30,7 @@ off answers every order "feature unavailable", as before). `NewActivityService.P
   after (the panel shows "First Purchase Bonus" for the ids 2003 returns, else "Extra Bonus"), and sends 2004 with the
   package id when the first-purchase bonus was paid;
 - for a product grants its `_iAward` (a MultiverseGroupConfig id, or for the gift pack an AwardConfig id), plus the
-  month card's `_iBuyAward`; the pass and the month cards then take their entitlement items 703 / 701 / 702 exactly as
+  month card's `_iBuyAward` (paid when the card item converts, so a card from a shop or a letter pays it too); the pass and the month cards then take their entitlement items 703 / 701 / 702 exactly as
   for a gift (see [battle pass and month card](activities-battlepass-monthcard.md));
 - answers 2003 with the PC packages whose first-purchase bonus is still open, and 2002 with 0 for an order it issued.
 
