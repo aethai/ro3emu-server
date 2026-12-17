@@ -241,7 +241,6 @@ public sealed partial class CombatService : IShardTicker
     internal JsonElement ExtraRow(GameSession s, JsonElement row) => Effects.ExtraRow(s, row);
     internal List<GameSession> AlliesNear(GameSession s, Vec3 center, float radius) => Effects.AlliesNear(s, center, radius);
     internal List<MonsterUnit> MonstersNear(GameSession s, Vec3 center, float radius) => Effects.MonstersNear(s, center, radius);
-    internal List<GameSession> EnemiesNear(GameSession s, Vec3 center, float radius) => Effects.EnemiesNear(s, center, radius);
     internal bool RollBuff(JsonElement tuple, out int id, out int duration) => Effects.RollBuff(tuple, out id, out duration);
     internal bool RollHostileBuff(JsonElement tuple, GameSession? sourcePlayer, WorldUnit? sourceUnit,
         GameSession? targetPlayer, MonsterUnit? targetMonster, out int id, out int duration) =>

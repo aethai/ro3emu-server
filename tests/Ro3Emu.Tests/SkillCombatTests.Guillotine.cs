@@ -107,6 +107,38 @@ public sealed partial class SkillCombatTests
             h => h.SkillId / 100 == 15326 && h.Dsts.Any(d => d.DstID == b.Role?.Id && d.Damage > 0));
     }
 
+    [ClientDataFact] // Hip-Hop with a monster beside the shadow and Alice within her own reach of Bob: one mimic hit a point, not two
+    public async Task TheShadowStrikesAHostilePlayerOnceAPointBesideAMonster()
+    {
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        var (a, b) = await HidingDuelAsync(alice, bob, "5400", 15329);
+        await Teach("alice", 15326);
+        a.GmCombat |= GmCombatSwitches.Unlimited;
+        await HoldResonanceAsync(a, MarkOfStage3Rows);
+        var combat = _app.Services.GetRequiredService<CombatService>();
+        var dummy = await Target("alice", stationary: true, npcId: 5000002);
+        await CastAgainAsync(alice, a, 1532901, null); // leave the shadow
+        Assert.True(SpinWait.SpinUntil(() => combat.ShadowAt(a) != null, Wait));
+        var shadow = Assert.IsType<Vec3>(combat.ShadowAt(a));
+        await Loop.InvokeAsync(async () =>
+        {
+            dummy.StaysOutOfBattle = true; dummy.Hp = 1000000;
+            dummy.X = shadow.X - 1; dummy.Y = shadow.Y; dummy.Z = shadow.Z;
+            var scenes = _app.Services.GetRequiredService<SceneService>();
+            await scenes.TeleportInMapAsync(b, new MapPoint(shadow.X + 1, shadow.Y, shadow.Z, b.Face));
+            await scenes.TeleportInMapAsync(a, new MapPoint(shadow.X + 6, shadow.Y, shadow.Z, a.Face)); // Bob within her 9 m too
+        });
+        var data = _app.Services.GetRequiredService<Ro3Emu.Server.Data.GameData>();
+        var own = SkillConfig.Get(data, 1532601)!.Value;
+        int points = Math.Max(1, CombatService.ChannelHits(own.Row, data.SkillTemplate(own.ScriptShow)).Length);
+        int OnBob() => alice.Inbox.Snapshot().Count(e => e.IsGame(CombatService.SkillHit)
+            && SkillHitInfo.Parser.ParseFrom(e.Body) is { } h && h.SkillId / 100 == 15326 && h.Dsts.Any(d => d.DstID == b.Role?.Id));
+        await CastAgainAsync(alice, a, 1532601, null);
+        Assert.True(SpinWait.SpinUntil(() => OnBob() >= 2 * points, Wait)); // her own hits and the shadow's
+        Assert.False(SpinWait.SpinUntil(() => OnBob() > 2 * points, TimeSpan.FromSeconds(2)));
+    }
+
     [ClientDataFact] // DJ Reverb: the ring of discs deals the 450% its row's _kDescData and the text give, not its 3750
     public void DiscRingDealsItsDescribedRatio()
     {
