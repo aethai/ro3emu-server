@@ -10,7 +10,13 @@ internal static class ActivitiesComposition
         void AddLifecycle<T>() where T : class, IRoleLifecycle =>
             services.AddSingleton<IRoleLifecycle>(sp => sp.GetRequiredService<T>());
 
-        services.AddSingleton<DailyActivityService>();
+        // Ro3Emu:WeeklyActivity is set here rather than taken by the constructor, which is at the dependency ratchet.
+        services.AddSingleton(sp =>
+        {
+            var daily = ActivatorUtilities.CreateInstance<DailyActivityService>(sp);
+            daily.WeeklyActivity = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ServerOptions>>().Value.WeeklyActivity;
+            return daily;
+        });
         services.AddSingleton<TestingSwitches>();
         services.AddSingleton<ActivityClock>();
         services.AddSingleton<NewActivityService>();

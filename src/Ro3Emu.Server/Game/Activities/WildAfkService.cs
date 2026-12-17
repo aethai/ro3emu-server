@@ -99,7 +99,11 @@ public sealed partial class WildAfkService : IShardTicker
         daily.PlanAfkRollover = PlanDailyRollover;
     }
     private long DailySeconds => (Data.Config.PublicParams.Of(_data).OnHookDailyFightTime ?? 60) * 60;
-    private long CapSeconds => (Data.Config.PublicParams.Of(_data).OnHookFightTimeLimit ?? 180) * 60;
+    /// <summary>OnHookFightTimeLimit; with Ro3Emu:WeeklyActivity (not original) <see cref="WeeklyCapDays"/> daily allowances
+    /// (inferred: the weekly client shows 420 minutes a week, 7 x 60, and a cap of 840).</summary>
+    private long CapSeconds => _daily.WeeklyActivity ? WeeklyCapDays * DailySeconds
+        : (Data.Config.PublicParams.Of(_data).OnHookFightTimeLimit ?? 180) * 60;
+    private const int WeeklyCapDays = 2 * DailyActivityService.DaysPerWeek;
     private long MonitorMs => (Data.Config.PublicParams.Of(_data).OnHookConditionMonito ?? 10) * 1000;
     private long Now => _loop.NowMs;
     // A queued operation may acquire the old role's gate after logout or a role switch replaced this state.
@@ -215,7 +219,30 @@ public sealed partial class WildAfkService : IShardTicker
         Save(s);
     }
 
-    public Task LoginAsync(GameSession s) => SyncAsync(s);
+    public async Task LoginAsync(GameSession s)
+    {
+        await SyncAsync(s);
+        await ArmEndNoticeAsync(s);
+    }
+
+    /// <summary>
+    /// Lets the client show "Bonus Time used up" (UIWords 37116, enum_OnHookTipsID.End) when running Bonus Time runs
+    /// out. UI_Sys_Main_MainMenuHintWidgetCtrl.OnRefreshOnHookTime shows it as the clock reaches 0 only while the asset
+    /// StartHighHook holds End, and only LC_DAL_OnHook.OnWildAFKInfoUpdate sets it, from a 5035 change carrying
+    /// isHighMagnification true: the full 5035 (_onProcessWildAFKInfo) and the 43409 reply (OnProcessStartHighMagnification)
+    /// do not, and this server sends 5035 whole at login and after a toggle. LC_PbHelper applies a present scalar of a
+    /// change without comparing it, so a change carrying the value the client already has arms it. (inferred) Sent after
+    /// each of those full syncs while Bonus Time is on; it also arms the 30-minute tip (37115, Total) the same flag holds.
+    /// </summary>
+    private static async Task ArmEndNoticeAsync(GameSession s)
+    {
+        var info = s.Activities.WildAfk!.Info;
+        if (!info.IsHighMagnification || s.Synced.GetValueOrDefault(Sync) is not DBWildAFKInfo sent) return;
+        var unarmed = sent.Clone();
+        unarmed.IsHighMagnification = false;
+        s.Synced[Sync] = unarmed; // the change then carries isHighMagnification alone
+        await CharacterService.SyncAsync(s, Sync, info.Clone());
+    }
     /// <summary>
     /// Writes the persisted part of the AFK state when it changed. The per-second reconcile of an idle role produced
     /// the same bytes every time (AccountedAtMs is not persisted) and still committed them: one durable UPDATE per
@@ -632,6 +659,7 @@ public sealed partial class WildAfkService : IShardTicker
             // The recovered handlers test `if result` (Lua's 0 is truthy), even on refusals: always correct the asset.
             s.Synced.Remove(Sync);
             await SyncAsync(s);
+            if (error == 0 && enabled) await ArmEndNoticeAsync(s);
         }
         finally { state.Gate.Release(); }
     }

@@ -16,7 +16,7 @@ public sealed partial class ActivityPassService
     private readonly NewActivityService _activities;
     private readonly MailService _mail;
     private readonly TeamService _teams;
-    private readonly bool _freePremiumPass, _passPlay, _freeProducts;
+    private readonly bool _freePremiumPass, _passPlay, _freeProducts, _weeklyActivity;
     private readonly int _freeTopUpsPerDay;
 
     public ActivityPassService(NewActivityService activities, MailService mail, CombatService combat, DungeonService dungeons,
@@ -28,6 +28,7 @@ public sealed partial class ActivityPassService
         _freePremiumPass = options.Value.Pass.FreePremium;
         _passPlay = options.Value.Pass.Play;
         _freeProducts = options.Value.Shop.FreeProducts;
+        _weeklyActivity = options.Value.WeeklyActivity; // the pass watches the Activity points (PassPlay)
         _freeTopUpsPerDay = options.Value.Shop.FreeTopUpsPerDay;
         if (_passPlay) InitializePassPlay(combat, dungeons, mvps, _tasks, chat);
     }

@@ -259,6 +259,33 @@ public partial class WildAfkTests : IAsyncLifetime
         Assert.Equal(3600, await Query(bot));
     }
 
+    /// <summary>LC_DAL_OnHook arms the "Bonus Time used up" tip (StartHighHook) only from a 5035 change carrying
+    /// isHighMagnification true, never from the full 5035 a login or a start sends: such a change follows them.</summary>
+    [ClientDataFact]
+    public async Task LoginAndStartArmTheEndOfBonusTimeNotice()
+    {
+        static bool Arms(DBWildAFKInfoIncrement x) => !x.SyncAllMark && x.HasIsHighMagnification && x.IsHighMagnification;
+        await using var bot = await InWorld();
+        var full = await Next(bot, WildAfkService.Sync, DBWildAFKInfoIncrement.Parser);
+        Assert.True(full.SyncAllMark && full.IsHighMagnification);
+        var armed = await Next(bot, WildAfkService.Sync, DBWildAFKInfoIncrement.Parser, x => !x.SyncAllMark);
+        Assert.True(Arms(armed));
+        Assert.False(armed.HasHighMultiplierTimeSeconds); // the change carries the flag alone
+        await Eligible(bot);
+        await Warp(bot, 10141);
+        await bot.SendGameAsync(WildAfkService.Pause, new PauseHighMultiplierTimeReq());
+        Assert.Equal(0, (await Next(bot, WildAfkService.Pause, PauseHighMultiplierTimeRsp.Parser)).Result);
+        await OnOwnedLoop(bot, "AFK toggle cooldown fixture", s => // past OnHookPauseButtonCD
+        {
+            s.Activities.WildAfk!.LastToggleMs = 0;
+            return Task.CompletedTask;
+        });
+        await bot.SendGameAsync(WildAfkService.Start, new StartHighMultiplierTimeReq());
+        Assert.Equal(0, (await Next(bot, WildAfkService.Start, StartHighMultiplierTimeRsp.Parser)).Result);
+        await Next(bot, WildAfkService.Sync, DBWildAFKInfoIncrement.Parser, x => x.SyncAllMark && x.IsHighMagnification);
+        await Next(bot, WildAfkService.Sync, DBWildAFKInfoIncrement.Parser, Arms);
+    }
+
     [ClientDataFact]
     public async Task FavoritesValidateCapDuplicatesRemovalAndSurviveReconnect()
     {
