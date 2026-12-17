@@ -339,7 +339,8 @@ public sealed class ServerOptions
     public int? GuildLeagueMinMembers { get; set; }
 
     /// <summary>Turns the Guild League off: no draw, no letters, the ladder unchanged; a tournament under way stops after the
-    /// matches already fought are rewarded. Default false, the original calendar.</summary>
+    /// matches already fought are rewarded. Default false, the original calendar. Turned off again, the League wakes at the
+    /// next tournament's registration.</summary>
     public bool GuildLeagueAsleep { get; set; }
 
     /// <summary>With fewer registered guilds than this the Guild League sleeps the same way until the next registration.
@@ -901,7 +902,8 @@ public sealed class OpenContentOptions
     public int TerritoryWarCycleDays { get; set; } = 14;
 
     /// <summary>Turns the Territory War off: no battle stage ever opens (the client's "ended" stage 99). The seasons go on
-    /// turning, so bids still held are refunded at the next one.</summary>
+    /// turning; bids still held are not settled, so the next one refunds them. A round already settled before the switch
+    /// keeps its winners' bids. Set it between seasons.</summary>
     public bool TerritoryWarAsleep { get; set; }
 
     public bool Perpetual(long timeLimitId) => Enabled && PerpetualWindows && !KeepTimeLimits.Contains(timeLimitId);

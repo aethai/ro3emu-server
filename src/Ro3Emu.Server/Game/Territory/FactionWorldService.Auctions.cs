@@ -269,7 +269,9 @@ public sealed partial class FactionWorldService
         var stage = _clock.Current;
         if (stage.Type is 3 or 4 or 7 or 8 or 11 or 12 or 16 or 17 or 18 && !state.Rounds.ContainsKey(stage.Round))
         { var next = Copy(state); next.Rounds[stage.Round] = NewRound(stage.Round); await CommitAsync(next); }
-        foreach (var r in state.Rounds.Values.Where(r => !r.Settled && _clock.Now >= r.FinalEnd).ToArray())
+        // Asleep, a round is not settled: without its war stage the result rule refunds nothing, and the season's turn refunds
+        // the bids of every round still open.
+        foreach (var r in state.Rounds.Values.Where(r => !_clock.Asleep && !r.Settled && _clock.Now >= r.FinalEnd).ToArray())
         {
             var next = Copy(state); next.Rounds[r.Round].Settled = true;
             var refunds = ApplyAuctionResultRule(next, next.Rounds[r.Round]);

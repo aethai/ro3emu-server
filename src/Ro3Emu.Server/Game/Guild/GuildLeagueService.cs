@@ -465,8 +465,12 @@ public sealed partial class GuildLeagueService : IGameTicker, ICombatRule, IStar
     }
 
     /// <summary>A tournament drawn before the League was put to sleep.</summary>
-    private bool CupAsleep => _state.Cup is { Settled: false, Groups.Count: > 0 } cup
-        && Asleep(CupGuilds(cup).Count()) && _matches.Values.All(m => m.Committed);
+    private bool CupAsleep => (_options.Value.GuildLeagueAsleep || _options.Value.GuildLeagueMinGuilds > 0)
+        && _state.Cup is { Settled: false, Groups.Count: > 0 } cup && Asleep(CupGuilds(cup).Count()) && _matches.Values.All(m => m.Committed);
+
+    /// <summary>No new match starts in a tournament that is to stop.</summary>
+    private bool CupStopping(Cup cup) => (_options.Value.GuildLeagueAsleep || _options.Value.GuildLeagueMinGuilds > 0)
+        && Asleep(CupGuilds(cup).Count());
 
     /// <summary>Stops that tournament. Matches already played were rewarded just before (RewardPendingAsync); the rounds left
     /// are not played, nobody is ranked or mailed, and the next registration finds the League asleep.</summary>
@@ -474,10 +478,11 @@ public sealed partial class GuildLeagueService : IGameTicker, ICombatRule, IStar
     {
         var next = Copy(_state);
         int index = next.Cup!.Index;
+        var drawn = CupGuilds(next.Cup).ToHashSet();
         next.Cup.Groups.Clear();
         next.Cup.SettledRound = 3;
         next.Cup.Settled = true;
-        foreach (var standing in next.Guilds.Values) standing.Group = standing.Place = standing.Lift = 0;
+        foreach (var (id, standing) in next.Guilds) if (drawn.Contains(id)) standing.Group = standing.Place = standing.Lift = 0;
         await CommitAsync(next, "register", _ => { });
         _log.LogInformation("Guild League tournament {Index} stopped: the League sleeps", index);
     }
