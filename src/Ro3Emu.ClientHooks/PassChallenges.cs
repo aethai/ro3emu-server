@@ -147,6 +147,9 @@ namespace Ro3Emu.ClientHooks
                 Debug.LogWarning("[Ro3Emu.Pass] Lua_DBManager not found; the pass challenges stay hidden");
                 return false;
             }
+            // First and on its own, so a missing pass challenge table does not also hide the market's Buy tabs.
+            try { TradeTabs.Inject(dbm); }
+            catch (Exception e) { Debug.LogWarning("[Ro3Emu.TradeTabs] " + e.GetType().Name + ": " + e.Message); }
             var tasks = Values(dbm, "m_kCFG_TaskConfig");
             var activities = Values(dbm, "m_kCFG_NewActivityConfig");
             var types = Values(dbm, "m_kCFG_TypeConfig");
