@@ -44,12 +44,16 @@ public sealed partial class SiegeService
     private async Task SiegeJumpsClockAsync(SiegeRun battle)
     {
         if (battle.Room.Closed || _maps.Map(SiegeScene) is not { } map) return;
-        // Decided here, on the castle's map loop (the ladders are its); each member's lift, lent skills and 5025 run on the
-        // loop that owns the member, which checks again that it is still in this siege.
-        await RoleFanout.EachOnSessionAsync(SiegeLoadedMembers(battle), async s =>
+        // The ladders are the castle's: which member a ladder lifts, and where, is decided here on its map loop. The lift,
+        // the lent skills and 5025 then run on the loop that owns the member, which checks again that it is still in this
+        // siege and free to move.
+        var members = SiegeLoadedMembers(battle).ToArray();
+        var lifts = members.Where(s => !s.Dead).Select(s => (s, Top: SiegeClimbTop(battle, map, s)))
+            .Where(c => c.Top != null).ToDictionary(c => c.s, c => c.Top!.Value);
+        await RoleFanout.EachOnSessionAsync(members, async s =>
         {
             if (s.Instances.SiegeBattle != battle) return;
-            if (!s.Dead) await SiegeClimbAsync(battle, map, s);
+            if (lifts.TryGetValue(s, out var top) && !s.Dead) await SiegeClimbAsync(s, top);
             await SiegeLendAsync(s, !s.Dead && SiegeRampartLeap(s, map) is { } leap ? [leap.Skill] : []);
         });
     }
@@ -87,25 +91,32 @@ public sealed partial class SiegeService
         if (_skills != null) await _skills.SyncAsync(s);
     }
 
-    /// <summary>An attacker on the ground within LadderScan's reach of a placed ladder leaps onto the wall top facing it.</summary>
-    private async Task SiegeClimbAsync(SiegeRun battle, MapWorld map, GameSession s)
+    /// <summary>On the member's loop: the lift, unless it is held in place, chanting or casting, or seated in a war vehicle
+    /// (the vehicle would stay below without its rider).</summary>
+    private async Task SiegeClimbAsync(GameSession s, MapPoint top)
     {
-        if (CampOf(s) != AttackCamp || battle.State.Stage < SiegeGateStage || s.Role is not { } role) return;
-        // Not while held in place, chanting or casting, or seated in a war vehicle (it would stay below without its rider).
         if (_buffs.HasForbidden(s, ForbiddenState.Walk) || _loop.NowMs < s.Combat.CastWalkLockUntilMs
             || _territory.Machines.RidesVehicle(s)) return;
+        await _scene.JumpWallAsync(s, top);
+    }
+
+    /// <summary>On the castle's map loop: the wall top an attacker on the ground within LadderScan's reach of a placed ladder
+    /// leaps onto, or null.</summary>
+    private MapPoint? SiegeClimbTop(SiegeRun battle, MapWorld map, GameSession s)
+    {
+        if (CampOf(s) != AttackCamp || battle.State.Stage < SiegeGateStage || s.Role is not { } role) return null;
         float reach = (SkillConfig.Get(_data, LadderScanSkill)?.Range is [> 0 and var cm, ..] ? cm : 0) / 100f;
         var climbs = _climbs.GetOrCreateValue(battle);
-        if (climbs.TryGetValue(role.Id, out long last) && _loop.NowMs - last < SiegeClimbAgainMs) return;
+        if (climbs.TryGetValue(role.Id, out long last) && _loop.NowMs - last < SiegeClimbAgainMs) return null;
         foreach (var ladder in SiegeLadders)
         {
             if (!battle.State.PlacedLadders.Contains(ladder.Point) || battle.Objects.GetValueOrDefault(ladder.Point) is not { Dead: false } unit
                 || MonsterService.Distance(unit, s) > reach || SiegeLadderTop(map, ladder, s.Face) is not { } top
                 || s.Position.Y > top.Y - SiegeLayerSlack) continue;
             climbs[role.Id] = _loop.NowMs;
-            await _scene.JumpWallAsync(s, top);
-            return;
+            return top;
         }
+        return null;
     }
 
     /// <summary>The wall top a ladder leans on: the group 27 region nearest its end (18 → 22, 30 → 51).</summary>

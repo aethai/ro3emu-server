@@ -574,6 +574,7 @@ Code: `SiegeService.SiegeJumps.cs`, `SceneService.JumpWallAsync`, `SkillService.
 - Each second, an attacker on the ground within LadderScan's 15 m of a ladder standing against the wall leaps onto
   the wall top facing that ladder (the group 27 region nearest its end: 18 → 22, 30 → 51), not again for 5 s, and
   not while held in place, chanting or casting, or seated in a war vehicle.
+- An attacker the ladder lifted has no leap back down: it walks.
 - `SiegeWalkBridged` (above) stays for a client that walks the lane.
 
 ### Kill time
