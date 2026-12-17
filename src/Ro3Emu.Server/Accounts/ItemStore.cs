@@ -84,8 +84,8 @@ public sealed class InvItem
             foreach (var (a, b) in v.Attr) attr += Mix((ulong)a, (ulong)b);
             enchants += Mix(Mix((ulong)k, (ulong)v.GetTime), Mix(attr, (ulong)v.Attr.Count));
         }
-        h = Mix(h, Mix(attrs, (ulong)(item.Attrs?.Count ?? -1)));
-        h = Mix(h, Mix(strings, (ulong)(item.StringAttrs?.Count ?? -1)));
+        h = Mix(h, Mix(attrs, (ulong)(item.Attrs?.Count ?? 0)));
+        h = Mix(h, Mix(strings, (ulong)(item.StringAttrs?.Count ?? 0)));
         return Mix(h, Mix(enchants, (ulong)item.Enchantments.Count));
     }
 

@@ -793,28 +793,6 @@ public sealed partial class WildAfkService : IShardTicker
         );
     }));
 
-    private readonly record struct AfkKill(long Day, bool Today, int Npc, int Keep, long At, (int Entry, long Count)[] Drops);
-
-    /// <summary>A field kill's change to an AFK state: applied in place to the live state when the kill joins the field journal
-    /// (no copy), or to a copy whose bytes the reward writes (a durable kill). A whole copy per kill, kept as the new live
-    /// state, was among the largest gen0 survivors of a 300-player soak.</summary>
-    private static void ApplyKill(State target, AfkKill k)
-    {
-        if (k.Today) target.Info.TodayKillCount++;
-        if (!target.Info.DailyDropRecords.TryGetValue(k.Day, out var record))
-            target.Info.DailyDropRecords[k.Day] = record = new DailyAFKDropRecord();
-        foreach (long key in target.Info.DailyDropRecords.Keys.OrderDescending().Skip(k.Keep).ToArray())
-            target.Info.DailyDropRecords.Remove(key);
-        record.MonsterKillCount[k.Npc] = record.MonsterKillCount.GetValueOrDefault(k.Npc) + 1;
-        target.Info.CurrentSnapshot ??= new AFKDropSnapshot { Timestamp = k.At / 1000 };
-        target.Info.PreviousSnapshot ??= new AFKDropSnapshot { Timestamp = k.At / 1000 };
-        foreach (var (entry, count) in k.Drops)
-        {
-            record.ItemDropCount[entry] = checked(record.ItemDropCount.GetValueOrDefault(entry) + count);
-            target.TotalDrops[entry] = checked(target.TotalDrops.GetValueOrDefault(entry) + count);
-        }
-    }
-
     private void StageAfkKill(GameSession s, MonsterUnit monster, RewardSettlement settlement,
         IReadOnlyList<(int Entry, int Count)> items, long baseExp, long jobExp)
     {
@@ -834,26 +812,28 @@ public sealed partial class WildAfkService : IShardTicker
         long at = Now;
         // The record below captures the whole current state: once it commits, every change made so far is durable.
         long version = _lazySave.Version(s), capturedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        var next = JsonSerializer.Deserialize<State>(JsonSerializer.SerializeToUtf8Bytes(state))!;
         long day = Math.Min(state.DailyEpoch, Epoch(at));
         if (day <= 0) throw new InvalidOperationException("AFK kill has no reconciled day.");
-        bool today = day == state.DailyEpoch;
-        int npc = monster.Template.NpcId, keep = (int)Math.Max(1, Data.Config.PublicParams.Of(_data).OnHookRecordLimit ?? 8);
+        if (day == state.DailyEpoch) next.Info.TodayKillCount++;
+        if (!next.Info.DailyDropRecords.TryGetValue(day, out var record))
+            next.Info.DailyDropRecords[day] = record = new DailyAFKDropRecord();
+        foreach (long key in next.Info.DailyDropRecords.Keys.OrderDescending()
+            .Skip((int)Math.Max(1, (Data.Config.PublicParams.Of(_data).OnHookRecordLimit ?? 8))).ToArray())
+            next.Info.DailyDropRecords.Remove(key);
+        record.MonsterKillCount[monster.Template.NpcId] = record.MonsterKillCount.GetValueOrDefault(monster.Template.NpcId) + 1;
+        next.Info.CurrentSnapshot ??= new AFKDropSnapshot { Timestamp = at / 1000 };
+        next.Info.PreviousSnapshot ??= new AFKDropSnapshot { Timestamp = at / 1000 };
         var drops = items.Select(x => (x.Entry, Count: (long)x.Count))
             .Concat(baseExp > 0 ? [(100, baseExp)] : [])
             .Concat(jobExp > 0 ? [(101, jobExp)] : []).Where(x => x.Count > 0).ToArray();
-        var kill = new AfkKill(day, today, npc, keep, at, drops);
-        void Apply(State target) => ApplyKill(target, kill);
-        State? next = null;
-        byte[]? after = null;
-        // Built when the reward writes it: the state as it is then (a superset of what it was at staging) plus this kill.
-        byte[] After()
+        foreach (var (entry, count) in drops)
         {
-            if (after != null) return after;
-            next = JsonSerializer.Deserialize<State>(JsonSerializer.SerializeToUtf8Bytes(state))!;
-            Apply(next);
-            return after = JsonSerializer.SerializeToUtf8Bytes(next);
+            record.ItemDropCount[entry] = checked(record.ItemDropCount.GetValueOrDefault(entry) + count);
+            next.TotalDrops[entry] = checked(next.TotalDrops.GetValueOrDefault(entry) + count);
         }
         bool renewMonitor = drops.Length > 0 && !MvpAggro(s);
+        byte[] after = JsonSerializer.SerializeToUtf8Bytes(next);
         var priorEnlist = settlement.Enlist;
         var priorApplied = settlement.Applied;
         settlement.Enlist = builder =>
@@ -863,18 +843,17 @@ public sealed partial class WildAfkService : IShardTicker
             // clock): every write of the part comes from that state, so `after` contains whatever is stored.
             if (_roles.ReadWildAfk(builder, s.Role.Id) == null)
                 throw new InvalidOperationException("AFK kill record has no stored state.");
-            builder.RoleBlob(s.Role.Id, "wild_afk", After());
+            builder.RoleBlob(s.Role.Id, "wild_afk", after);
         };
         settlement.Applied = () =>
         {
             priorApplied?.Invoke();
             state.KillsStaged = Math.Max(0, state.KillsStaged - 1);
             if (!Owns(s, state)) return;
-            if (next != null) (state.Info, state.TotalDrops) = (next.Info, next.TotalDrops);
-            else Apply(state);
+            state.Info = next.Info;
+            state.TotalDrops = next.TotalDrops;
             if (renewMonitor) state.LastKillAtMs = at;
             if (settlement.Deferred && s.FieldGains is { } journal) { JournalPart(s, state, journal); return; }
-            if (after == null) return; // nothing of this kill was written: the part stays dirty for its lazy save
             state.Persisted = after;
             state.LazyMarked = null;
             // Without this the part stayed dirty since before the kill and its 30 s deadline wrote the clock again.

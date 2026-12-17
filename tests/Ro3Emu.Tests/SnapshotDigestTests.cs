@@ -22,10 +22,13 @@ public sealed class SnapshotDigestTests
         b.Stack = 5;
         b.Attrs = new() { [2] = 20, [1] = 10 };
         Assert.Equal(InvItem.PersistedFingerprint(a), InvItem.PersistedFingerprint(b));
+        var none = Gear(); none.Attrs = null; var empty = Gear(); empty.Attrs = [];
+        Assert.True(InvItem.SamePersistedValue(none, empty, ignoreStack: true)); // as the old guard: null equals empty
+        Assert.Equal(InvItem.PersistedFingerprint(none), InvItem.PersistedFingerprint(empty));
         Action<InvItem>[] changes =
         [
             i => i.Sort = 4, i => i.Pack = 2, i => i.Grid = 1, i => i.IsLocked = true, i => i.BindType = 1, i => i.BindExpire = 1,
-            i => i.Attrs![1] = 11, i => i.Attrs = null, i => i.StringAttrs![5] = "y", i => i.Enchantments[1].GetTime = 100,
+            i => i.Attrs![1] = 11, i => i.Attrs!.Remove(2), i => i.StringAttrs![5] = "y", i => i.Enchantments[1].GetTime = 100,
             i => i.Enchantments[1].Attr[7] = 4, i => i.Enchantments[1].Attr = new() { [7] = 4, [8] = 3 }, i => i.Enchantments.Clear(),
         ];
         foreach (var change in changes)
