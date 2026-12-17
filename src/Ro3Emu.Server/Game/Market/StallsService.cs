@@ -339,7 +339,7 @@ public sealed partial class StallsService
         {
             // Under a world request the scope already captures into the request's batch.
             using var capture = scope is not { Context.Notices: null } ? null : notices = new(scope.Context);
-            row = _market.ReadCurrent<StallRow>(Kind, row.Key)
+            row = await _market.ReadCurrentAsync<StallRow>(Kind, row.Key)
                 ?? throw new InvalidOperationException("Committed stall is missing before actor publication.");
             Pin(row);
             if (beforeProjection != null) await beforeProjection(row);

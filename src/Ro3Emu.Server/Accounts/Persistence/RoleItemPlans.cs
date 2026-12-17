@@ -84,6 +84,10 @@ public sealed class RoleItemPlanBuilder
     private EventEconomyMutation? _eventEconomy;
     private bool _asyncSubmitted;
 
+    /// <summary>An entity revision this capture already has (a market capture reads them ahead, MarketReadNeeded), or null to
+    /// read it now.</summary>
+    internal Func<OwnerRevisionKey, OwnerRevisionValue?>? EntitySource { get; set; }
+
     public RoleItemPlanBuilder() { }
     /// <summary>The parts staged so far (stage C3 decides from them whether a kill can be deferred).</summary>
     internal IReadOnlyList<DbPlan> StagedParts => _parts;
@@ -148,7 +152,7 @@ public sealed class RoleItemPlanBuilder
             if (source is { } captured && captured != prior) throw new OwnerRevisionConflictException();
             return prior;
         }
-        var value = source ?? (_accounts ?? throw new InvalidOperationException("Entity capture needs a bound AccountStore."))
+        var value = source ?? EntitySource?.Invoke(key) ?? (_accounts ?? throw new InvalidOperationException("Entity capture needs a bound AccountStore."))
             .ReadSync<OwnerRevisionValue>(new OwnerRevisionReadPlan(key));
         _entities.Add(key, value);
         return value;

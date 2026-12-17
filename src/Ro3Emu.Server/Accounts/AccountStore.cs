@@ -224,7 +224,7 @@ public sealed partial class AccountStore : IDisposable
     /// account has the name and the sign-in was told not to register it (ServerOptions.RefuseUnknownAccounts).</summary>
     public enum LoginResult { Ok, Registered, BadPassword, Banned, Unknown }
 
-    private bool OnLoop => _loop?.IsOnLoop == true || _metrics != null && ReferenceEquals(ServerMetrics.LoopOwner, _metrics);
+    internal bool OnLoop => _loop?.IsOnLoop == true || _metrics != null && ReferenceEquals(ServerMetrics.LoopOwner, _metrics);
     private DbWriter Writer { get { lock (_runtimeGate) { ObjectDisposedException.ThrowIf(_disposed, this); return _writer.Value; } } }
     /// <summary>Whether <paramref name="plan"/>'s own statements ran in a committed transaction (not a receipt replay).</summary>
     internal bool RanStatements(DbPlan plan) => Writer.RanStatements(plan);
