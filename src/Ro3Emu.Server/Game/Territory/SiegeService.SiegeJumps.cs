@@ -59,7 +59,7 @@ public sealed partial class SiegeService
     }
 
     /// <summary>The leap the member's spot lends and where it lands, or null outside the rampart regions.</summary>
-    private (int Skill, MapPoint Landing)? SiegeRampartLeap(GameSession s, MapWorld map)
+    private static (int Skill, MapPoint Landing)? SiegeRampartLeap(GameSession s, MapWorld map)
     {
         if (CampOf(s) == AttackCamp) return null;
         foreach (var (topId, groundId) in SiegeRampart)

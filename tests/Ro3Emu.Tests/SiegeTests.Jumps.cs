@@ -38,7 +38,7 @@ public sealed partial class SiegeTests
         return [.. held.Values];
     }
 
-    private async Task<int> CastAt(BotClient bot, int skill, MapPoint at)
+    private static async Task<int> CastAt(BotClient bot, int skill, MapPoint at)
     {
         await bot.SendGameAsync(CombatService.UseSkill, new CastSkillReq
         { SkillId = skill, Face = at.Face, TargetPos = new Vec3 { X = at.X, Y = at.Y, Z = at.Z } });
