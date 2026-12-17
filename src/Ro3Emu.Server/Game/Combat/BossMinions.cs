@@ -22,8 +22,11 @@ internal static class BossMinions
         var b = boss.Template;
         return minion with
         {
-            MaxHp = Math.Min(minion.MaxHp, b.MaxHp), Atk = Math.Min(minion.Atk, b.Atk), Matk = Math.Min(minion.Matk, b.Matk),
-            Def = Math.Min(minion.Def, b.Def), Mdef = Math.Min(minion.Mdef, b.Mdef),
+            MaxHp = Math.Min(minion.MaxHp, b.MaxHp),
+            Atk = Math.Min(minion.Atk, b.Atk),
+            Matk = Math.Min(minion.Matk, b.Matk),
+            Def = Math.Min(minion.Def, b.Def),
+            Mdef = Math.Min(minion.Mdef, b.Mdef),
         };
     }
 }
