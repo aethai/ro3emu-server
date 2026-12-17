@@ -8,6 +8,7 @@ public readonly partial record struct NPCConfig(JsonElement Row)
 {
     [ConfigField("_iAI")] public partial long Ai { get; }
     [ConfigField("_iAISpecial")] public partial string AISpecial { get; }
+    [ConfigField("_iAttriInheritID")] public partial long AttriInheritId { get; }
     [ConfigField("_iAttribute")] public partial long Attribute { get; }
     [ConfigField("_iAttributeVariated")] public partial long AttributeVariated { get; }
     [ConfigField("_iBattleAttributeVariated")] public partial long BattleAttributeVariated { get; }

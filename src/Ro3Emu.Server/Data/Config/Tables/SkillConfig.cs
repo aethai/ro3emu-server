@@ -59,6 +59,7 @@ public readonly partial record struct SkillConfig(JsonElement Row)
     /// <summary>The skill's icon (a sprite name, "icon_skill_swordman_bash.png").</summary>
     [ConfigField("_kIcon")] public partial string Icon { get; }
     [ConfigField("_iPassBlock")] public partial long PassBlock { get; }
+    [ConfigField("_iASPDPubCD")] public partial long[] AspdPubCD { get; }
     [ConfigField("_iPubCD")] public partial long[] PubCD { get; }
     [ConfigField("_iPubCDGroup")] public partial long[] PubCDGroup { get; }
     [ConfigField("_iQueue")] public partial long Queue { get; }

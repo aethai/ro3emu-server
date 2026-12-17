@@ -744,11 +744,52 @@ public sealed partial class SkillCastingService
         // Parallel arrays, e.g. BackSlide [15104,15330,15329] / [1000,15000,0] (inferred server application).
         for (int i = 0; i < Math.Min(shared.Length, groups.Length); i++)
         {
-            int sibling = (int)groups[i];
-            if (_data.Row("SkillConfig", sibling) is { } siblingRow) sibling = (int)GameData.Int(siblingRow, "_iSkillID");
-            if (sibling > 0) Set(sibling, 0, ReducedCooldown((long)shared[i], stats[AttributeId.PerPubCd]), true, 0);
+            long ms = ReducedCooldown((long)shared[i], stats[AttributeId.PerPubCd]);
+            if (ms <= 0) continue;
+            foreach (int member in PubCdMembers((int)groups[i])) Set(member, 0, ms, true, 0);
         }
         if (notice.Infos.Count > 0) await s.SendGameAsync(SkillCdUpdate, notice);
+    }
+
+    private Dictionary<int, int[]>? _pubCdMembers;
+    /// <summary>The catch-all groups of monster and pet rows: 0 (60 members), 1 (996), 2 (204) and 3 (35).</summary>
+    private const int LastCatchAllPubCdGroup = 3;
+
+    /// <summary>
+    /// The skills a public cooldown group holds. A _iPubCDGroup entry is a group, not a skill: each skill marks the group
+    /// it belongs to with _iASPDPubCD 10000 in the same place. Rolling Cutter (15303) lists [15000, 15303] / [0, 2000] /
+    /// [10000, 0]: it belongs to 15000 and holds group 15303, which the Assassin's Normal Attack (15000) marks as its
+    /// own, for 2 s; read as skill ids, 15303 gave Rolling Cutter a 2 s cooldown of its own. The Knight's Basic Attack
+    /// holds 14002 (Cleaving Slash's group), not the skill 14002 Signum Crucis. A group no skill marks keeps the old
+    /// reading: its number is a skill (or a SkillConfig row) id, as the mount skills' shared 31101 needs. (inferred: the
+    /// client reads only _iPubCD's length, LC_AutoAttackHelper; the grouping is the data's symmetric pairs. _iASPDPubCD's
+    /// name suggests the member's share scales with attack speed; that scaling is not applied.) The catch-all groups of
+    /// monster and pet rows (<see cref="LastCatchAllPubCdGroup"/>) are left out: no player cast should fan out to them.
+    /// </summary>
+    internal IReadOnlyList<int> PubCdMembers(int group)
+    {
+        if (_pubCdMembers == null)
+        {
+            var members = new Dictionary<int, HashSet<int>>();
+            foreach (var row in _data.Table("SkillConfig").Values)
+            {
+                var config = new SkillConfig(row);
+                var (marks, listed) = (config.AspdPubCD, config.PubCDGroup);
+                int skill = (int)config.SkillId;
+                for (int i = 0; i < Math.Min(marks.Length, listed.Length); i++)
+                    if (marks[i] > 0 && skill > 0)
+                    {
+                        if (!members.TryGetValue((int)listed[i], out var set)) members[(int)listed[i]] = set = [];
+                        set.Add(skill);
+                    }
+            }
+            _pubCdMembers = members.ToDictionary(m => m.Key, m => m.Value.Order().ToArray());
+        }
+        if (group <= LastCatchAllPubCdGroup) return [];
+        if (_pubCdMembers.TryGetValue(group, out var held)) return held;
+        int sibling = group;
+        if (_data.Row("SkillConfig", sibling) is { } siblingRow) sibling = (int)GameData.Int(siblingRow, "_iSkillID");
+        return sibling > 0 ? [sibling] : [];
     }
 
     private Dictionary<(int Group, int CdModeGroup), int[]>? _sharedCdModes;

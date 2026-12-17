@@ -434,10 +434,11 @@ public sealed class RewardService
             yield return info;
         }
         if (count > 0)
-            yield return new ItemBaseInfo
-            {
-                ItemEntry = entry, Stack = count, ItemInfos = { [10001] = new ItemAttrValue { LongVal = 0 } }
-            };
+        {
+            var info = _character.NoticeItem(entry, count);
+            info.ItemInfos[10001] = new ItemAttrValue { LongVal = 0 };
+            yield return info;
+        }
     }
 
     /// <summary>MultiverseGroupConfig id â†’ the playbook's value, else _iValue_default (playbook 0 here).</summary>
