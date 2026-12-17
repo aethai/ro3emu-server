@@ -32,6 +32,9 @@ public sealed partial class SiegeService
     /// <summary>(inferred) A lifted climber is not lifted again before its leap is over.</summary>
     private const long SiegeClimbAgainMs = 5000;
 
+    /// <summary>Per siege run: role id → when a ladder last lifted it. Kept beside the run, gone with it.</summary>
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<SiegeRun, Dictionary<long, long>> _climbs = [];
+
     /// <summary>How far from a layer's height a player still stands on it (the leap's ends are 15 m apart).</summary>
     private const float SiegeLayerSlack = 3f;
 
@@ -80,13 +83,14 @@ public sealed partial class SiegeService
     {
         if (CampOf(s) != 1 || battle.State.Stage < SiegeGateStage || s.Role is not { } role) return;
         float reach = (SkillConfig.Get(_data, LadderScanSkill)?.Range is [> 0 and var cm, ..] ? cm : 0) / 100f;
-        if (battle.ClimbMs.TryGetValue(role.Id, out long last) && _loop.NowMs - last < SiegeClimbAgainMs) return;
+        var climbs = _climbs.GetOrCreateValue(battle);
+        if (climbs.TryGetValue(role.Id, out long last) && _loop.NowMs - last < SiegeClimbAgainMs) return;
         foreach (var ladder in SiegeLadders)
         {
             if (!battle.State.PlacedLadders.Contains(ladder.Point) || battle.Objects.GetValueOrDefault(ladder.Point) is not { Dead: false } unit
                 || MonsterService.Distance(unit, s) > reach || SiegeLadderTop(map, ladder, s.Face) is not { } top
                 || s.Position.Y > top.Y - SiegeLayerSlack) continue;
-            battle.ClimbMs[role.Id] = _loop.NowMs;
+            climbs[role.Id] = _loop.NowMs;
             await _scene.JumpWallAsync(s, top);
             return;
         }
@@ -104,7 +108,7 @@ public sealed partial class SiegeService
     /// <summary>CombatService.CastLanded: a rampart leap the member still stands for lands on the facing region.</summary>
     private async Task SiegeLeapLandedAsync(GameSession s, JsonElement row)
     {
-        int skill = (int)GameData.Int(row, "_iID");
+        int skill = (int)new SkillConfig(row).Id;
         if (skill is not (JumpOffSkill or JumpOnSkill) || s.Instances.SiegeBattle is not { Room.Closed: false } battle
             || !SiegeMember(s, battle) || _maps.Map(SiegeScene) is not { } map) return;
         if (SiegeRampartLeap(s, map) is { } leap && leap.Skill == skill) await _scene.JumpWallAsync(s, leap.Landing);
