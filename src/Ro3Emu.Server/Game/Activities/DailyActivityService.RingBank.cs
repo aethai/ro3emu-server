@@ -23,6 +23,14 @@ public sealed partial class DailyActivityService
         else if (days > 0) state.RingBank = (int)Math.Min(cap, state.RingBank.Value + (long)days * RingRuns);
     }
 
+    /// <summary>
+    /// A weekly row whose quest reads a counter of the game day (the Genesis client's 106 Bonus Time hour and 107 vigor,
+    /// DailyActivityConfig _iCount 7 with _iResetTimeType 105) completes once per game day: re-issued at once, the quest
+    /// would find the day's counter already past its target and complete the week's count in one day. (inferred) Seven a
+    /// week is one a day, as the daily data had it.
+    /// </summary>
+    private bool OncePerDay(ActivityDef def, long taskId) => def.Reset == WeeklyReset && _tasks.CountsTheDay(taskId);
+
     /// <summary>With a bank, a period reset keeps the running chain's nodes, so the chain can still end.</summary>
     private bool KeepsRingNode(DailyState state, int activity, long taskId) => activity == RingActivity
         && RingBankCap != null && state.ActiveRingStart > 0 && taskId >= state.ActiveRingStart && taskId < state.ActiveRingStart + 10;

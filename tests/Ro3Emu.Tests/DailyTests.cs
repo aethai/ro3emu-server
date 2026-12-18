@@ -926,6 +926,25 @@ public sealed class DailyTests : IAsyncLifetime
     }
 
     [WeeklyDataFact]
+    public async Task AWeeklyRowCountedFromTheDaysCounterCompletesOncePerDay()
+    {
+        await using var bot = await InWorld("Alice");
+        await Gm("alice", "!lvl 37");
+        await Gm("alice", "!quest done 10105090");
+        const long hour = 500130; // DailyActivityConfig 106: [106901,3600], _iCount 7 a week
+        Assert.True(await State(s => TaskService.IsActive(s, hour)));
+        await Gm("alice", $"!quest done {hour}");
+        Assert.Equal(1, await State(s => s.Activities.DailyRows!.ActivityData[106].TaskCompleteTimes));
+        await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() =>
+            _app.Services.GetRequiredService<TaskService>().RefreshAsync(
+                _app.Services.GetRequiredService<SessionRegistry>().All().Single(x => x.Role != null)));
+        Assert.False(await State(s => TaskService.IsActive(s, hour))); // not again today
+        await NextDayAsync();
+        Assert.True(await State(s => TaskService.IsActive(s, hour)));
+        Assert.Equal(1, await State(s => s.Activities.DailyRows!.ActivityData[106].TaskCompleteTimes)); // the week's count stays
+    }
+
+    [WeeklyDataFact]
     public async Task ABankedChainOnItsLastNodeEndsAfterTheWeeklyReset()
     {
         await using var bot = await InWorld("Alice");

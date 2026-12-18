@@ -820,7 +820,7 @@ public partial class WildAfkTests : IAsyncLifetime
         Assert.Equal(ErrorCodes.AfkNotActive, (await Next(bot, WildAfkService.Pause, PauseHighMultiplierTimeRsp.Parser)).Result);
     }
 
-    [DailyDataFact]
+    [ClientDataFact]
     public async Task ConsumedHourCompletesDailyRowAndAwardsLivenessExactlyOnce()
     {
         await using var bot = await InWorld();

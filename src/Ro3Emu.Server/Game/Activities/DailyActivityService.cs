@@ -181,6 +181,11 @@ public sealed partial class DailyActivityService : IGameTicker
                 foreach (long id in def.Tasks.Where(id => !KeepsRingNode(state, def.Id, id)))
                 { taskInfo.Infos.Remove(id); taskInfo.CompleteTaskNum.Remove(id); }
             }
+            // A weekly row counted from a day's counter gets its quest back with the next day (OncePerDay).
+            if (resetDaily && !resetWeekly)
+                foreach (var def in Defs().Values.Where(d => d.Reset == WeeklyReset))
+                    foreach (long id in def.Tasks.Where(id => OncePerDay(def, id)))
+                    { taskInfo.Infos.Remove(id); taskInfo.CompleteTaskNum.Remove(id); }
             // With a bank a chain is a spent request, kept across the day (inferred); without, the day's chain ends.
             if (resetDaily && RingBankCap == null)
             {
@@ -270,7 +275,7 @@ public sealed partial class DailyActivityService : IGameTicker
         .Where(d => d.Id != RingActivity && d.Count > 0 && Available(session, d) && ParticipationOpen(d.Id) && _functions.IsOpen(session, TodoFunction)
             && _functions.IsOpen(session, d.Function)
             && Rows(session).ActivityData.TryGetValue(d.Id, out var row) && row.TaskCompleteTimes < d.Count)
-        .SelectMany(d => d.Tasks).Distinct();
+        .SelectMany(d => d.Tasks.Where(id => !OncePerDay(d, id) || !TaskService.IsDelivered(session, id))).Distinct();
 
     /// <summary>Preview an accepted daily tracking quest or any node of the active Dodo chain for atomic settlement.</summary>
     private DeliveryPlan? PrepareDelivery(GameSession session, long taskId)
@@ -301,7 +306,7 @@ public sealed partial class DailyActivityService : IGameTicker
             row.Tasks[taskId] = row.Tasks.GetValueOrDefault(taskId) + 1;
             row.ActivityState = row.TaskCompleteTimes >= def.Count ? (EDailyState)2 : (EDailyState)1;
             if (id == RingActivity) next.ActiveRingStart = 0;
-            repeat |= id != RingActivity && row.TaskCompleteTimes < def.Count;
+            repeat |= id != RingActivity && row.TaskCompleteTimes < def.Count && !OncePerDay(def, taskId);
             changed = true;
         }
         if (changed) next.Rows = rows.ToByteArray();
