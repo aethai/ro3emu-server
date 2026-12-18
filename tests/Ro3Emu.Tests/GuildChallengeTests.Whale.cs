@@ -55,14 +55,14 @@ public sealed partial class GuildChallengeTests
     public async Task IlmatasTempleOfMelodyBringsAlmagiaAndLope()
     {
         await using var alice = await InWorld("Alice");
-        Service<IOptions<ServerOptions>>().Value.ScriptedScenePacePercent = 10; // the Lope prompt comes at 1.5 s
-        await Guild(alice);
-        await Gm(alice, "!guildchallenge open");
-        Assert.Equal(0, await Open(alice, 1));
-        Assert.Equal(0, await Enter(alice, 3011130)); await Load(alice, 3011130);
-        await Command(alice, "DungeonStart");
-        var a = Session(alice).DungeonAttempt!;
+        Service<IOptions<ServerOptions>>().Value.ScriptedScenePacePercent = 10; // the 90 % hold lasts 3.5 s
+        var a = await MelodyAsync(alice);
         Assert.DoesNotContain(a.Room.Monsters, m => m.Template.NpcId == 6000043); // Almagia comes with the Lope prompt
+        var boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
+        Assert.Equal(boss.Template.MaxHp * 9000 / 10000, boss.GuardHp); // the first hold
+        await OnLoop(() => { boss.Wound(boss.Template.MaxHp); return Task.CompletedTask; }); // test aid: one hit through 90 %
+        await Until(() => boss.Hp == boss.Template.MaxHp * 9000 / 10000); // held at the threshold itself
+        await Next(alice, ScriptedDungeonService.SystemBroadcast, SystemBoardCastMsgNtf.Parser, c => c.ChatId == 4200001);
         await Until(() => a.Room.Monsters.Any(m => m.Template.NpcId == 6000043 && m.Invulnerable));
         var almagia = a.Room.Monsters.Single(m => m.Template.NpcId == 6000043); // Kun_GVE_Easy
         Assert.True(almagia.Invulnerable);
@@ -77,15 +77,15 @@ public sealed partial class GuildChallengeTests
         bool before = true;
         await OnLoop(() => { before = combat.EvadesBossHit?.Invoke(almagia, Session(alice)) == true; return Task.CompletedTask; });
         Assert.False(before);
-        var boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
+        long held = boss.Hp;
         await OnLoop(() => { Session(alice).Position = boss.Pos.Clone(); return Task.CompletedTask; }); // test aid: jump at the boss
         await Fire(alice, 1001101); // a normal attack: in the form, the Lope
         await Until(() => combat.EvadesBossHit?.Invoke(almagia, Session(alice)) == true);
-        Assert.Equal(boss.Template.MaxHp, boss.Hp); // a dodge, not a 2000 % blow
+        Assert.Equal(held, boss.Hp); // a dodge, not a 2000 % blow
         await Until(() => Session(alice).Buffs.Any(b => b.ConfigId == 6000501)); // the double jump buff
         await Fire(alice, 1001101); // the second press: mode 1, Player_GVE_S0_Jump1
         await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SrcID == Session(alice).Role!.Id && u.SkillID == 4122202);
-        Assert.Equal(boss.Template.MaxHp, boss.Hp);
+        Assert.Equal(held, boss.Hp);
 
         var clock = Service<GameLoop>();
         await Until(() => Session(alice).SkillCast is not { Cancelled: false } jump || clock.NowMs >= jump.StartMs + jump.ChantMs + jump.ActionMs);
@@ -93,8 +93,45 @@ public sealed partial class GuildChallengeTests
         await Until(() => !Session(alice).Buffs.Any(b => b.ConfigId == 6000001)); // the window ends: the bar is back
         await Until(() => !a.Room.Monsters.Contains(almagia));
         Assert.Equal(0, combat.FormSkill?.Invoke(Session(alice), new CastSkillReq { SkillId = 1001101, ComboIndex = 1 }));
+        await Until(() => !boss.Invulnerable && boss.GuardHp == boss.Template.MaxHp * 4830 / 10000); // the hold is over
+        await OnLoop(() => { boss.GuardHp = 0; return Task.CompletedTask; }); // test aid: past the later holds
         await Kill(alice);
         Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
+    }
+
+    /// <summary>The Temple of Melody's thresholds: one hit through 70 % stops at the 48.3 % hold, after the Water Wall's
+    /// prompt and the Shadows, and the hold brings Almagia's Kun Water Vortex.</summary>
+    [ClientDataFact]
+    public async Task IlmatasTempleOfMelodyFollowsTheBosssHealth()
+    {
+        await using var alice = await InWorld("Alice");
+        // At 1 % of its pace, with Alice beside the boss (it does not walk home whole) and outlasting its blows.
+        Service<IOptions<ServerOptions>>().Value.ScriptedScenePacePercent = 1;
+        var a = await MelodyAsync(alice);
+        var boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
+        await OnLoop(() => { Session(alice).GmCombat |= GmCombatSwitches.Unlimited; return Task.CompletedTask; }); // test aid
+        await Fight(alice, boss);
+        await OnLoop(() => { boss.Wound(boss.Template.MaxHp); return Task.CompletedTask; }); // to the 90 % hold
+        await Until(() => !boss.Invulnerable && boss.GuardHp == boss.Template.MaxHp * 4830 / 10000);
+        await OnLoop(() => { boss.Wound(boss.Template.MaxHp); return Task.CompletedTask; }); // one hit through 70 %
+        Assert.True(boss.Invulnerable);
+        await Next(alice, ScriptedDungeonService.SystemBroadcast, SystemBoardCastMsgNtf.Parser, c => c.ChatId == 4200005);
+        await Until(() => a.Room.Monsters.Any(m => m.Template.NpcId == 6000040)); // the Shadows
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6024001); // Kun Water Vortex - Easy
+        await Until(() => !boss.Invulnerable && boss.GuardHp == boss.Template.MaxHp * 3000 / 10000);
+    }
+
+    /// <summary>Alice's guild opens the Easy Temple of Melody and she starts it.</summary>
+    private async Task<DungeonService.Attempt> MelodyAsync(BotClient alice)
+    {
+        await Guild(alice);
+        await Gm(alice, "!guildchallenge open");
+        Assert.Equal(0, await Open(alice, 1));
+        Assert.Equal(0, await Enter(alice, 3011130)); await Load(alice, 3011130);
+        await Command(alice, "DungeonStart");
+        var a = Session(alice).DungeonAttempt!;
+        await Until(() => a.Room.Monsters.Any(m => !a.ScriptSpawned.Contains(m.Uid) && m.GuardHp > 0)); // the script watches the boss
+        return a;
     }
 
     /// <summary>

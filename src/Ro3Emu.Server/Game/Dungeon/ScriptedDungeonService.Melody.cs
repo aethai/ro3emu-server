@@ -12,25 +12,15 @@ namespace Ro3Emu.Server.Game;
 /// (camp 3) the stage's NpcLevelPointRespawnConfig rows of its difficulty place camp-2 units (campRelationshipConfig 1:
 /// hostile to the players, allied to the boss): Almagia (6000005/6000043/6000044, not selectable, "Kun_GVE"), the
 /// whale circling the arena whose waves Lope jumps, and the Shadows of Irmata (6000021/6000040, AI 25000009, their own
-/// laser 6003300/6003301) at the arena's edge points. The script that ran them is server-only. What a recording of
-/// an Easy run shows (inferred, the whole schedule): from the boss's appearance the prompts come in a cycle of 376 s,
-/// ChatConfig 4200001 "Use Lope to avoid damage from the ripples on the ground." at 15 s, 4200005 "Watch out for the
-/// spirits' attacks." at 130 s and 4200002 "Ilmatar's Shadow will appear at the edge. Defeat it quickly!" at 260 s and
-/// 388 s, the Shadows with the last three. The Lope prompt opens a window of about 32 s in which the skill bar's first
-/// slot answers the jump key and the others are dark: the Lope form (TransformConfig 12), from BuffConfig 6000001 "Adds
-/// a Lope button". Almagia flies over the arena for that window; its waves (its own skills) hurt no one in the air of
-/// a Lope (skill 4122201, its 667 ms action).
+/// laser 6003300/6003301) at the arena's edge points. The script that ran them is server-only; the boss's health leads
+/// it (ScriptedDungeonService.MelodyPhases). The Lope prompt opens a window in which the skill bar's first slot answers
+/// the jump key and the others are dark: the Lope form (TransformConfig 12), from BuffConfig 6000001 "Adds a Lope
+/// button". Almagia flies over the arena for that window; the waves of the window hurt no one in the air of a Lope
+/// (skill 4122201, its 667 ms action).
 /// </summary>
 public sealed partial class ScriptedDungeonService
 {
     private const int ChatLopeRipples = 4200001, ChatSpirits = 4200005, ChatShadow = 4200002;
-
-    /// <summary>(inferred) The prompts' cycle and the moments in it, from the recording.</summary>
-    private const int MelodyCycleMs = 376_000, LopeWindowMs = 32_000;
-    private static readonly (int AtMs, int Chat, bool Shadows)[] MelodyBeats =
-    [
-        (15_000, ChatLopeRipples, false), (130_000, ChatSpirits, true), (260_000, ChatShadow, true), (388_000, ChatShadow, true),
-    ];
 
     /// <summary>(inferred) How long after its start a Lope keeps its jumper above the waves: its action time and a margin.</summary>
     private const int LopeAirMs = 900;
@@ -59,34 +49,6 @@ public sealed partial class ScriptedDungeonService
     /// <summary>The fight the beats belong to is still on.</summary>
     private static bool MelodyLive(Attempt a, int fight) => a.FightGeneration == fight && a.Started && !a.Settled && !a.Room.Closed;
 
-    /// <summary>The boss is out: the stage's beats are set.</summary>
-    internal Task BeginMelodyAsync(Attempt a)
-    {
-        int fight = a.FightGeneration;
-        if (MelodyUnits(a).Length > 0 && MelodyLive(a, fight) && a.StartMs > 0) ScheduleBeat(a, fight, 0, 0);
-        return Task.CompletedTask;
-    }
-
-    private void ScheduleBeat(Attempt a, int fight, int cycle, int beat)
-    {
-        if (!MelodyLive(a, fight) || a.StartMs == 0) return;
-        long at = a.StartMs + (long)Paced(MelodyCycleMs).TotalMilliseconds * cycle + (long)Paced(MelodyBeats[beat].AtMs).TotalMilliseconds;
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(Math.Max(0, at - _loop.NowMs)), () => BeatAsync(a, fight, cycle, beat), "ilmata melody");
-    }
-
-    private async Task BeatAsync(Attempt a, int fight, int cycle, int beat)
-    {
-        if (!MelodyLive(a, fight)) return;
-        var (_, chat, shadows) = MelodyBeats[beat];
-        await SayAsync(a, chat);
-        if (chat == ChatLopeRipples) await LopeWindowAsync(a, fight);
-        if (shadows)
-            foreach (var (npc, point, hidden) in MelodyUnits(a))
-                if (MelodyLive(a, fight) && !hidden && !Standing(a, npc, point)) await SpawnMelodyUnitAsync(a, fight, npc, point);
-        int next = (beat + 1) % MelodyBeats.Length;
-        ScheduleBeat(a, fight, next == 0 ? cycle + 1 : cycle, next);
-    }
-
     /// <summary>A unit of the stage, set on the nearest player; one that came up after its fight ended goes again.</summary>
     private async Task<MonsterUnit?> SpawnMelodyUnitAsync(Attempt a, int fight, int npc, long point)
     {
@@ -109,26 +71,42 @@ public sealed partial class ScriptedDungeonService
 
     /// <summary>The Lope prompt: Almagia comes over the arena and everyone in it has the Lope button (BuffConfig 6000001;
     /// a scene change clears it, _iSceneClear) for the window; then Almagia goes.</summary>
-    private async Task LopeWindowAsync(Attempt a, int fight)
+    private async Task LopeWindowAsync(Attempt a, int fight, TimeSpan window)
     {
-        var window = Paced(LopeWindowMs);
-        _lopeWindows[a] = (fight, _loop.NowMs + (long)window.TotalMilliseconds);
+        long end = _loop.NowMs + (long)window.TotalMilliseconds;
+        _lopeWindows[a] = (fight, end);
         ForgetGoneJumpers();
+        await AlmagiaAsync(a, fight, window);
+        foreach (var s in Present(a)) await GiveLopeAsync(s);
+        _loop.ScheduleLegacy(window, () =>
+        {
+            // not a later window (a restart's, or the one a late Harp Performance stretched)
+            if (_lopeWindows.TryGetValue(a, out var open) && (open.Fight != a.FightGeneration || open.EndMs <= end)) _lopeWindows.Remove(a);
+            ForgetGoneJumpers();
+            return Task.CompletedTask;
+        }, "ilmata lope window");
+    }
+
+    /// <summary>Almagia (the stage's hidden, invulnerable unit) over the arena for <paramref name="stay"/>, then gone; with
+    /// no stay, its caller sends it away.</summary>
+    private async Task<MonsterUnit[]> AlmagiaAsync(Attempt a, int fight, TimeSpan? stay)
+    {
         var almagias = new List<MonsterUnit>();
         foreach (var (npc, point, hidden) in MelodyUnits(a))
-            if (hidden && MelodyLive(a, fight) && await SpawnMelodyUnitAsync(a, fight, npc, point) is { } almagia)
+            if (hidden && a.Room.Monsters.FirstOrDefault(m => !m.Dead && m.Template.NpcId == npc && a.ScriptSpawned.Contains(m.Uid)) is { } over)
+                almagias.Add(over); // still over the arena from an earlier threshold: not doubled
+            else if (hidden && MelodyLive(a, fight) && await SpawnMelodyUnitAsync(a, fight, npc, point) is { } almagia)
             {
                 almagia.Invulnerable = true;
                 almagias.Add(almagia);
             }
-        foreach (var s in Present(a)) await GiveLopeAsync(s);
-        _loop.ScheduleLegacy(window, async () =>
+        if (stay is not { } time) return [.. almagias];
+        _loop.ScheduleLegacy(time, async () =>
         {
-            if (_lopeWindows.TryGetValue(a, out var open) && open.Fight == fight) _lopeWindows.Remove(a);
-            ForgetGoneJumpers();
             foreach (var almagia in almagias.Where(u => !a.Room.Closed && a.Room.Monsters.Contains(u)))
                 await _instances.RemoveMonsterAsync(a.Room, almagia);
         }, "ilmata almagia");
+        return [.. almagias];
     }
 
     /// <summary>(inferred) A Lope window another stage of Ilmata opens for its waves (ChaosCourtService: the harp's
@@ -226,8 +204,8 @@ public sealed partial class ScriptedDungeonService
             await _buffs.AddAsync(s, DoubleJumpBuff, (int)time, role.Id);
     }
 
-    /// <summary>Almagia's waves pass under a player in the air of a Lope.</summary>
+    /// <summary>Almagia's waves and the boss's Harp Performance pass under a player in the air of a Lope.</summary>
     private bool EvadesMelodyWave(MonsterUnit caster, GameSession p) =>
-        _lopeUntil.TryGetValue(p, out long until) && _loop.NowMs <= until && caster.Invulnerable
-        && Active(p) is { } a && a.ScriptSpawned.Contains(caster.Uid);
+        _lopeUntil.TryGetValue(p, out long until) && _loop.NowMs <= until && Active(p) is { } a
+        && (caster.Invulnerable && a.ScriptSpawned.Contains(caster.Uid) || HarpPlaying(a, caster));
 }
