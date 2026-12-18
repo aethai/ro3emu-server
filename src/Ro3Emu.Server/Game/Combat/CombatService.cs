@@ -116,7 +116,11 @@ public sealed partial class CombatService : IShardTicker
         public Dictionary<(long Target, bool White, int Tag), bool> SkillSelection { get; } = [];
     }
 
-    public Task CastAsync(GameSession s, CastSkillReq request) => Casting.CastAsync(s, request);
+    public Task CastAsync(GameSession s, CastSkillReq request)
+    {
+        if (FormSkill?.Invoke(s, request) is int form and > 0) request.SkillId = form;
+        return Casting.CastAsync(s, request);
+    }
     public Task InterruptAsync(GameSession s, SkillInterruptReq? req = null) => Casting.InterruptAsync(s, req);
     internal Task RefuseCastAsync(GameSession s, CastSkillReq req, int error, long parameter) => Casting.RefuseCastAsync(s, req, error, parameter);
     internal static bool CastYields(long interruptedType, bool sameSkill, long elapsedMs, int? interruptOffsetMs) =>
@@ -633,6 +637,9 @@ public sealed partial class CombatService : IShardTicker
 
     /// <summary>A boss's area or targeted hit passes this player by (Ilmata's Almagia under a Lope, ScriptedDungeonService.Melody).</summary>
     internal Func<MonsterUnit, GameSession, bool>? EvadesBossHit { get; set; }
+
+    /// <summary>The skill a player's form casts for the one asked (TransformConfig _kTransformBaseSkill), 0 to keep it.</summary>
+    internal Func<GameSession, CastSkillReq, int>? FormSkill { get; set; }
 
     /// <summary>A boss's hit misses this player: in the air (a flight) or passed by (<see cref="EvadesBossHit"/>).</summary>
     internal bool EvadesHit(MonsterUnit boss, GameSession p) => Airborne(p) || EvadesBossHit?.Invoke(boss, p) == true;

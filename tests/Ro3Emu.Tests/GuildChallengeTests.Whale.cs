@@ -1,5 +1,7 @@
+using Microsoft.Extensions.Options;
 using Romsg;
 using Ro3Emu.Bot;
+using Ro3Emu.Server;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Game;
 
@@ -47,31 +49,40 @@ public sealed partial class GuildChallengeTests
     public async Task IlmatasTempleOfMelodyBringsAlmagiaAndLope()
     {
         await using var alice = await InWorld("Alice");
+        Service<IOptions<ServerOptions>>().Value.ScriptedScenePacePercent = 10; // the Lope prompt comes at 1.5 s
         await Guild(alice);
         await Gm(alice, "!guildchallenge open");
         Assert.Equal(0, await Open(alice, 1));
         Assert.Equal(0, await Enter(alice, 3011130)); await Load(alice, 3011130);
         await Command(alice, "DungeonStart");
         var a = Session(alice).DungeonAttempt!;
-        await Until(() => a.Room.Monsters.Any(m => m.Template.NpcId == 6000043));
+        Assert.DoesNotContain(a.Room.Monsters, m => m.Template.NpcId == 6000043); // Almagia comes with the Lope prompt
+        await Until(() => a.Room.Monsters.Any(m => m.Template.NpcId == 6000043 && m.Invulnerable));
         var almagia = a.Room.Monsters.Single(m => m.Template.NpcId == 6000043); // Kun_GVE_Easy
         Assert.True(almagia.Invulnerable);
         Assert.Contains(almagia.Uid, a.ScriptSpawned);
         Assert.DoesNotContain(a.Room.Monsters, m => m.Template.NpcId == 6000040); // the Shadows come with the beats
+        await Next(alice, CombatService.AoiAttrChange, AOIAttrChange.Parser, // the button: TransformMark 2706, form 12
+            c => c.EntityUuid == (ulong)Session(alice).Role!.Id && c.Property.Any(p => p.Idx == 2706 && p.Data == 12));
         await Until(() => Session(alice).Buffs.Any(b => b.ConfigId == 6000001));
 
         var combat = Service<CombatService>();
+        Assert.Equal(4122201, combat.FormSkill?.Invoke(Session(alice), new CastSkillReq { SkillId = 1001101, ComboIndex = 1 })); // a normal attack
         bool before = true;
         await OnLoop(() => { before = combat.EvadesBossHit?.Invoke(almagia, Session(alice)) == true; return Task.CompletedTask; });
         Assert.False(before);
         var boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
         await OnLoop(() => { Session(alice).Position = boss.Pos.Clone(); return Task.CompletedTask; }); // test aid: jump at the boss
-        await Fire(alice, 4122201); // Lope
+        await Fire(alice, 1001101); // a normal attack: in the form, the Lope
         await Until(() => combat.EvadesBossHit?.Invoke(almagia, Session(alice)) == true);
         Assert.Equal(boss.Template.MaxHp, boss.Hp); // a dodge, not a 2000 % blow
 
         var clock = Service<GameLoop>();
         await Until(() => Session(alice).SkillCast is not { Cancelled: false } jump || clock.NowMs >= jump.StartMs + jump.ChantMs + jump.ActionMs);
+        await OnLoop(() => { Session(alice).GmCombat |= GmCombatSwitches.Unlimited; return Task.CompletedTask; }); // test aid: outlast the waves
+        await Until(() => !Session(alice).Buffs.Any(b => b.ConfigId == 6000001)); // the window ends: the bar is back
+        await Until(() => !a.Room.Monsters.Contains(almagia));
+        Assert.Equal(0, combat.FormSkill?.Invoke(Session(alice), new CastSkillReq { SkillId = 1001101, ComboIndex = 1 }));
         await Kill(alice);
         Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
     }
@@ -106,6 +117,8 @@ public sealed partial class GuildChallengeTests
         var slide = await Next(bot, DungeonService.Event, DungeonEventNotify.Parser, e => e.CliFuncname == "SyncWhaleBackState");
         Assert.Equal(1, slide.Params[0].IntParams[0]);
         await Until(() => Session(bot).Buffs.Any(b => b.ConfigId == 6000001));
+        // the Chute keeps its slide controls: the button's buff is no Lope form there
+        Assert.Equal(0, Service<CombatService>().FormSkill?.Invoke(Session(bot), new CastSkillReq { SkillId = 1001101, ComboIndex = 1 }));
 
         await At(bot, whale.Chute, 19);
         foreach (var b in bots) await Load(b, whale.Head, stage: 1);

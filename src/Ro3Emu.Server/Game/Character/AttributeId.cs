@@ -50,4 +50,5 @@ internal static class AttributeId
     internal const int Hp = 2000; // hp
     internal const int Sp = 2001; // sp
     internal const int Level = 2002; // lv
+    internal const int TransformMark = 2706; // Lua_GameDefine enum_unitAttrMap.TransformMark: a TransformConfig id
 }
