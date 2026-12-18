@@ -51,7 +51,7 @@ public sealed partial class GuildChallengeTests
     private async Task PlayWhale(WhaleRun whale, params BotClient[] bots)
     {
         var bot = bots[0];
-        await Cannons(bot, whale, phase: 1);
+        await Cannons(bots, whale, phase: 1);
         Assert.Equal((2, 3), (whale.Phase, whale.Passed));
 
         await HitDown(bot, whale);
@@ -78,14 +78,15 @@ public sealed partial class GuildChallengeTests
         foreach (var b in bots) await Load(b, whale.Head, stage: 1);
         Assert.DoesNotContain(Session(bot).Buffs, b => b.ConfigId is 6000001 or 6003001);
         Assert.Equal((6, 4), (whale.Phase, whale.Passed));
-        await Cannons(bot, whale, phase: 6);
+        await Cannons(bots, whale, phase: 6);
         Assert.Equal((7, 7), (whale.Phase, whale.Passed));
         await Kill(bot);
     }
 
     /// <summary>A cannon phase: ten HeavyGun shots, one HookGun shot, then the line's marker.</summary>
-    private async Task Cannons(BotClient bot, WhaleRun whale, int phase)
+    private async Task Cannons(BotClient[] bots, WhaleRun whale, int phase)
     {
+        var bot = bots[0];
         Assert.Equal(phase, whale.Phase);
         var a = Session(bot).DungeonAttempt!;
         var heavy = a.SceneActors.Where(u => u.NpcId == 6100012).ToArray();
@@ -110,6 +111,7 @@ public sealed partial class GuildChallengeTests
         await OnLoop(() => Service<WorldInteractionService>().PutDownFromSceneActorAsync(Session(bot), a.Riders[Session(bot)]));
         Assert.Equal(0, await Interact(bot, marker, 6000017));
         await Until(() => whale.Boarded && a.Room.Monsters.Count == 1);
+        foreach (var other in bots.Skip(1)) Assert.Equal(0, await Interact(other, marker, 6000017)); // the line stays up for all
     }
 
     private async Task<int> Interact(BotClient bot, SceneActorUnit actor, long interaction)

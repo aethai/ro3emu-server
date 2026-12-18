@@ -756,14 +756,17 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         await BeginFightAsync(a);
     }
 
-    internal async Task BeginFightAsync(Attempt a)
+    /// <summary>The stage's wave and its time limit. <paramref name="keepClock"/>: a fight of a run already under way (an
+    /// Ilmata stage's fights after its cannons, ScriptedDungeonService.Whale) keeps the clock DungeonStart set.</summary>
+    internal async Task BeginFightAsync(Attempt a, bool keepClock = false)
     {
-        a.StartedAt = _loop.Now; a.StartMs = _loop.NowMs;
+        if (!keepClock) { a.StartedAt = _loop.Now; a.StartMs = _loop.NowMs; }
         await BroadcastAsync(a, BaseInfo, Snapshot(a));
         await SpawnWaveAsync(a);
         StartRaidTrials(a);
         int fight = a.FightGeneration;
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(a.Plan.DurationMs),
+        long left = Math.Max(0, a.StartMs + a.Plan.DurationMs - _loop.NowMs);
+        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(left),
             () => a.Settled || a.Room.Closed || a.FightGeneration != fight ? Task.CompletedTask : SettleAsync(a, false));
     }
 

@@ -66,7 +66,7 @@ public sealed partial class ScriptedDungeonService
     private const int WeakPerShot = 10, WeakTarget = 100;
 
     /// <summary>(inferred) The boss's health, in basis points, at which phase II and phase IV end.</summary>
-    private static readonly IReadOnlyDictionary<int, int> EscapeHpBp = new Dictionary<int, int> { [2] = 7000, [4] = 4000 };
+    private static readonly Dictionary<int, int> EscapeHpBp = new() { [WhalePhase.Fight] = 7000, [WhalePhase.Rally] = 4000 };
 
     /// <summary>The Wastes' finish line: 02_c region 28 at the course's far end (z 448.3).</summary>
     private const long BoneyardFinishRegion = 28;
@@ -91,7 +91,7 @@ public sealed partial class ScriptedDungeonService
 
     /// <summary>The player slides down the Chute: its client moves it faster than it walks.</summary>
     internal static bool WhaleSliding(GameSession s) =>
-        Whale(s.DungeonAttempt) is { Phase: 5 } whale && s.SceneEntry == whale.Chute;
+        Whale(s.DungeonAttempt) is { Phase: WhalePhase.Chute } whale && s.SceneEntry == whale.Chute;
 
     internal void WireWhale()
     {
@@ -109,7 +109,7 @@ public sealed partial class ScriptedDungeonService
         if (Whale(a) is not { } whale || a.Plan.SceneEntry != whale.Head) return false;
         whale.Weak = whale.Passed = 0;
         whale.BossHp = 0;
-        await BeginCannonsAsync(a, whale, phase: 1);
+        await BeginCannonsAsync(a, whale, WhalePhase.Cannons);
         await BroadcastAsync(a, DungeonService.BaseInfo, _dungeons.Snapshot(a));
         await SayAsync(a, ChatFireAtAlmagia);
         return true;
@@ -136,7 +136,7 @@ public sealed partial class ScriptedDungeonService
         if (a.Room.Closed) return;
         await _dungeons.SendToRoomAsync(a, DungeonService.Event, new DungeonEventNotify
         {
-            DungeonEntry = a.Plan.SceneEntry, EventType = (DungeonEventType)4, // DungeonEventDungeonVarChange
+            DungeonEntry = a.Plan.SceneEntry, EventType = DungeonEventType.DungeonEventDungeonVarChange,
             StageNum = 1, LevelNum = 1, Vars = { new DungeonVar { VarId = WhaleStageVar, Vi64 = { phase } } },
         });
     }
@@ -156,7 +156,7 @@ public sealed partial class ScriptedDungeonService
         {
             HeavyGunInteraction => actor.Buffs.Any(b => b.ConfigId == HeavyGunGate),
             HookGunInteraction => actor.Buffs.Any(b => b.ConfigId == HookGunGate),
-            LineMarkerInteraction => whale.Hooked && whale.Phase is 1 or 6,
+            LineMarkerInteraction => whale.Hooked, // until the next cannon phase: everyone may follow the line
             _ => true,
         };
         return open ? 0 : ErrorCodes.NpcParameter;
@@ -176,7 +176,7 @@ public sealed partial class ScriptedDungeonService
 
     /// <summary>A gunner seated on a gun of the head's running cannon phase fires that gun's skill.</summary>
     private bool FiresWhaleGun(GameSession s, int skill) => skill is HookGunFire or HeavyGunFire
-        && Active(s) is { } a && Whale(a) is { Phase: 1 or 6 } whale && a.Plan.SceneEntry == whale.Head
+        && Active(s) is { } a && Whale(a) is { Phase: WhalePhase.Cannons or WhalePhase.CannonsAgain } whale && a.Plan.SceneEntry == whale.Head
         && _vehicles.CannonNpc(s) == (skill == HookGunFire ? HookGunNpc : HeavyGunNpc);
 
     /// <summary>The skills the stage lends: its guns while seated, Lope on the Chute.</summary>
@@ -223,50 +223,70 @@ public sealed partial class ScriptedDungeonService
         if (whale.Boarded || a.Settled || a.Room.Closed) return;
         whale.Boarded = true;
         whale.Passed++;
-        await SetPhaseAsync(a, whale, whale.Phase == 1 ? 2 : 7);
+        await SetPhaseAsync(a, whale, whale.Phase == WhalePhase.Cannons ? WhalePhase.Fight : WhalePhase.Final);
         await FightBossAsync(a, whale);
         TrackWhale(a, whale);
     }
 
-    /// <summary>The boss appears (the stage's wave) with the health it had when the run left the head scene.</summary>
+    /// <summary>The boss appears (the stage's wave) with the health it had when the run left the head scene, on the
+    /// stage's clock (the time limit runs from DungeonStart over every scene). In phase II and IV it cannot drop below the
+    /// health that ends the phase, whatever hurts it (<see cref="MonsterUnit.GuardHp"/>), and the room is watched for it.</summary>
     private async Task FightBossAsync(Attempt a, WhaleRun whale)
     {
-        await _dungeons.BeginFightAsync(a);
-        if (whale.BossHp > 0 && Boss(a) is { } boss)
+        await _dungeons.BeginFightAsync(a, keepClock: true);
+        if (Boss(a) is not { } boss) return;
+        if (whale.BossHp > 0)
         {
             boss.Hp = Math.Clamp(whale.BossHp, 1, boss.Template.MaxHp);
             _monsters.SendHealth(boss);
         }
+        if (!EscapeHpBp.ContainsKey(whale.Phase)) return;
+        boss.GuardHp = EscapeFloor(boss, whale);
+        int generation = whale.Generation;
+        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(WhaleWatchMs), () => WatchAsync(a, whale, generation), "ilmata escape watch");
     }
+
+    /// <summary>The health that ends phase II or IV; 0 in any other phase.</summary>
+    private static long EscapeFloor(MonsterUnit boss, WhaleRun whale) =>
+        EscapeHpBp.TryGetValue(whale.Phase, out int bp) ? Math.Max(1, boss.Template.MaxHp * bp / 10000) : 0;
 
     private static MonsterUnit? Boss(Attempt a) => a.Room.Monsters.FirstOrDefault(m => !m.Dead && !a.ScriptSpawned.Contains(m.Uid));
 
     /// <summary>While phase II or IV runs the boss does not drop below the health that ends it.</summary>
     private long WhaleBossDamage(GameSession s, MonsterUnit m, JsonElement row, DamageHitResult hit, long damage)
     {
-        if (Active(s) is not { } a || Whale(a) is not { } whale || !EscapeHpBp.TryGetValue(whale.Phase, out int bp)
-            || a.Plan.SceneEntry != whale.Head || a.ScriptSpawned.Contains(m.Uid)) return damage;
-        long floor = Math.Max(1, m.Template.MaxHp * bp / 10000);
-        return Math.Clamp(m.Hp - floor, 0, damage);
+        if (Active(s) is not { } a || Whale(a) is not { } whale || a.Plan.SceneEntry != whale.Head || a.ScriptSpawned.Contains(m.Uid))
+            return damage;
+        long floor = EscapeFloor(m, whale);
+        return floor > 0 ? Math.Clamp(m.Hp - floor, 0, damage) : damage;
     }
 
     /// <summary>The hit that ends phase II or IV: the run leaves once the hit is published (a scene change is not run
     /// inside the hit's resolution).</summary>
     private Task WhaleBossHitAsync(GameSession s, MonsterUnit m, JsonElement row, long damage)
     {
-        if (Active(s) is not { } a || Whale(a) is not { Moving: false } whale || !EscapeHpBp.TryGetValue(whale.Phase, out int bp)
-            || a.Plan.SceneEntry != whale.Head || a.ScriptSpawned.Contains(m.Uid) || a.Settled || a.Room.Closed
-            || m.Hp > Math.Max(1, m.Template.MaxHp * bp / 10000)) return Task.CompletedTask;
-        whale.Moving = true;
-        int phase = whale.Phase;
-        _loop.PostLegacy(() => whale.Phase == phase && !a.Settled && !a.Room.Closed
-            ? EscapeAsync(a, whale, phase == 2 ? whale.Boneyard : whale.Chute) : Unmove(whale), "ilmata escape");
+        if (Active(s) is { } a && Whale(a) is { } whale && !a.ScriptSpawned.Contains(m.Uid)) TryEscape(a, whale, m);
         return Task.CompletedTask;
     }
 
-    private static Task Unmove(WhaleRun whale)
+    /// <summary>The boss is down to the health that ends phase II or IV: the run leaves for the Wastes or the Chute.</summary>
+    private void TryEscape(Attempt a, WhaleRun whale, MonsterUnit boss)
+    {
+        long floor = EscapeFloor(boss, whale);
+        if (whale.Moving || a.Plan.SceneEntry != whale.Head || a.Settled || a.Room.Closed || floor <= 0
+            || boss.Hp > floor && !boss.Invulnerable) return;
+        whale.Moving = true;
+        int phase = whale.Phase;
+        _loop.PostLegacy(() => whale.Phase == phase && !a.Settled && !a.Room.Closed
+            ? EscapeAsync(a, whale, phase == WhalePhase.Fight ? whale.Boneyard : whale.Chute) : Unmove(a, whale), "ilmata escape");
+    }
+
+    /// <summary>A posted escape that no longer applies; a stop asked for meanwhile is carried out.</summary>
+    private Task Unmove(Attempt a, WhaleRun whale)
     {
         whale.Moving = false;
-        return Task.CompletedTask;
+        if (!whale.StopPending) return Task.CompletedTask;
+        whale.StopPending = false;
+        return a.Settled || a.Room.Closed ? Task.CompletedTask : _dungeons.SettleAsync(a, false);
     }
 }

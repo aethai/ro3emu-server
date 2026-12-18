@@ -17,7 +17,7 @@ internal sealed class WhaleRun(long head, long boneyard, long chute)
     /// <summary>The Whaleback Chute, phase V's slide (3011111, 3011123).</summary>
     public long Chute { get; } = chute;
 
-    /// <summary>Var 142: 0 the preparation, then DungeonPhaseConfig 1-7.</summary>
+    /// <summary>Var 142: <see cref="WhalePhase"/>.</summary>
     public int Phase { get; set; }
 
     /// <summary>Almagia's Weak value of the running cannon phase, 0-100.</summary>
@@ -38,9 +38,27 @@ internal sealed class WhaleRun(long head, long boneyard, long chute)
     /// <summary>The run is moving to another scene; nothing else starts a move meanwhile.</summary>
     public bool Moving { get; set; }
 
+    /// <summary>The manager gave up (or the window closed) while the run was moving: the run ends where it arrives.</summary>
+    public bool StopPending { get; set; }
+
     /// <summary>Bumped by every move and reset: a scene's watch of an older one stops.</summary>
     public int Generation { get; set; }
 
     /// <summary>The members already set up in the current scene (the slide started for them).</summary>
     public HashSet<GameSession> Ready { get; } = [];
+}
+
+/// <summary>The values of var 142 CDungeonCurStage: 0 the preparation, then DungeonPhaseConfig 1-7.</summary>
+internal static class WhalePhase
+{
+    public const int Preparation = 0, Cannons = 1, Fight = 2, Wastes = 3, Rally = 4, Chute = 5, CannonsAgain = 6, Final = 7;
+}
+
+/// <summary>Steps of the head scene's task chain (9000002, 9000013-19; 9000022-29) passed at the run's milestones.</summary>
+internal static class WhaleStep
+{
+    /// <summary>Back from the Wastes: 9000015 Defeat Ilmata is next.</summary>
+    public const int AfterWastes = 3;
+    /// <summary>Back from the Chute: 9000016, the cannon again, is next.</summary>
+    public const int AfterChute = 4;
 }

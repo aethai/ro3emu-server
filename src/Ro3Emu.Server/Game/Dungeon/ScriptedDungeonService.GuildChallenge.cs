@@ -73,7 +73,16 @@ public sealed partial class ScriptedDungeonService
             if (NewSceneActor(a, spec) is { } unit && await _instances.AddPropAsync(a.Room, unit)) a.SceneActors.Add(unit);
         }
     }
-    internal Task StopGuildChallengeAsync(Attempt a) => SettleAsync(a, false);
+    internal Task StopGuildChallengeAsync(Attempt a)
+    {
+        // A run between two scenes stops where it arrives (ScriptedDungeonService.WhaleEscapes.ArrivedAsync).
+        if (Whale(a) is { Moving: true } whale)
+        {
+            whale.StopPending = true;
+            return Task.CompletedTask;
+        }
+        return SettleAsync(a, false);
+    }
 
     /// <summary>
     /// A won stage played over several scenes ends in its group's flats (DungeonCatalog.WhaleLobby): the members who
