@@ -101,6 +101,8 @@ public sealed partial class ScriptedDungeonService
         _combat.CastLanded.Subscribe(WhaleShotAsync);
         _combat.DamageAdjusters.Subscribe(WhaleBossDamage);
         _combat.DealtAsync.Subscribe(WhaleBossHitAsync);
+        var evades = _combat.EvadesBossHit;
+        _combat.EvadesBossHit = (m, p) => evades?.Invoke(m, p) == true || EvadesMelodyWave(m, p);
     }
 
     /// <summary>The head scene's DungeonStart: phase I. False for any other stage.</summary>
@@ -179,12 +181,15 @@ public sealed partial class ScriptedDungeonService
         && Active(s) is { } a && Whale(a) is { Phase: WhalePhase.Cannons or WhalePhase.CannonsAgain } whale && a.Plan.SceneEntry == whale.Head
         && _vehicles.CannonNpc(s) == (skill == HookGunFire ? HookGunNpc : HeavyGunNpc);
 
-    /// <summary>The skills the stage lends: its guns while seated, Lope on the Chute.</summary>
-    private bool WhaleSkill(GameSession s, int skill) => FiresWhaleGun(s, skill) || skill == LopeSkill && WhaleSliding(s);
+    /// <summary>The skills the stage lends: its guns while seated, Lope while its button buff is on (the Chute, the Temple
+    /// of Melody).</summary>
+    private bool WhaleSkill(GameSession s, int skill) => FiresWhaleGun(s, skill)
+        || skill == LopeSkill && s.Buffs.Any(b => b.ConfigId == LopeButtonBuff) && Active(s) != null;
 
     private async Task WhaleShotAsync(GameSession s, JsonElement row)
     {
         int skill = (int)new SkillConfig(row).Id;
+        if (skill == LopeSkill) Jumped(s);
         if (!FiresWhaleGun(s, skill) || Active(s) is not { } a || Whale(a) is not { } whale) return;
         if (skill == HeavyGunFire && whale.Weak < WeakTarget)
         {
@@ -255,6 +260,8 @@ public sealed partial class ScriptedDungeonService
     /// <summary>While phase II or IV runs the boss does not drop below the health that ends it.</summary>
     private long WhaleBossDamage(GameSession s, MonsterUnit m, JsonElement row, DamageHitResult hit, long damage)
     {
+        // (inferred) Lope (SkillConfig 4122201, _kDamageParam1 200000) is the stage's dodge, not an attack: it hurts no one.
+        if (new SkillConfig(row).Id == LopeSkill) return 0;
         if (Active(s) is not { } a || Whale(a) is not { } whale || a.Plan.SceneEntry != whale.Head || a.ScriptSpawned.Contains(m.Uid))
             return damage;
         long floor = EscapeFloor(m, whale);

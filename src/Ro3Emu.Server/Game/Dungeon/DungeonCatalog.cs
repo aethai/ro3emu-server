@@ -140,7 +140,7 @@ public sealed class DungeonCatalog(GameData data, WorldData worldData, MonsterSe
     /// is not exported. A map without an authored combat target is refused, never auto-cleared.
     /// </summary>
     /// <summary>DungeonConfig _iGamePlayType of the Guild Challenge stages (enum_DungeonGameplayType.Whale).</summary>
-    private const int WhaleGamePlay = 19;
+    internal const int WhaleGamePlay = 19;
 
     internal Plan? GuildChallenge(long scene, int limit)
     {
