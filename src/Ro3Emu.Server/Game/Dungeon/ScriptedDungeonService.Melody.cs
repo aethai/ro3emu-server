@@ -111,6 +111,8 @@ public sealed partial class ScriptedDungeonService
     private async Task LopeWindowAsync(Attempt a, int fight)
     {
         var window = Paced(LopeWindowMs);
+        _lopeWindows[a] = (fight, _loop.NowMs + (long)window.TotalMilliseconds);
+        ForgetGoneJumpers();
         var almagias = new List<MonsterUnit>();
         foreach (var (npc, point, hidden) in MelodyUnits(a))
             if (hidden && MelodyLive(a, fight) && await SpawnMelodyUnitAsync(a, fight, npc, point) is { } almagia)
@@ -118,34 +120,61 @@ public sealed partial class ScriptedDungeonService
                 almagia.Invulnerable = true;
                 almagias.Add(almagia);
             }
-        foreach (var s in Present(a))
-            if (MelodyLive(a, fight) && s.Role is { } role && !s.SceneLoading)
-                await _buffs.AddAsync(s, LopeButtonBuff, (int)window.TotalMilliseconds, role.Id);
+        foreach (var s in Present(a)) await GiveLopeAsync(s);
         _loop.ScheduleLegacy(window, async () =>
         {
+            if (_lopeWindows.TryGetValue(a, out var open) && open.Fight == fight) _lopeWindows.Remove(a);
+            ForgetGoneJumpers();
             foreach (var almagia in almagias.Where(u => !a.Room.Closed && a.Room.Monsters.Contains(u)))
                 await _instances.RemoveMonsterAsync(a.Room, almagia);
         }, "ilmata almagia");
     }
 
-    // Lua_GameDefine enum_unitAttrMap.TransformMark (AttributeConfig 2706): LC_UnitBase takes it as a TransformConfig id.
+    /// <summary>The open Lope window of each Melody attempt: its fight and when it ends.</summary>
+    private readonly Dictionary<Attempt, (int Fight, long EndMs)> _lopeWindows = [];
+
+    /// <summary>The window of the player's attempt, while its fight is on.</summary>
+    private long LopeWindowEnd(GameSession s) => Active(s) is { } a && _lopeWindows.TryGetValue(a, out var open)
+        && MelodyLive(a, open.Fight) && open.EndMs > _loop.NowMs ? open.EndMs : 0;
+
+    /// <summary>The Lope button for the rest of the window, to a living member in the scene; one still loading gets it
+    /// when the scene is loaded (SceneService.Loaded).</summary>
+    private async Task GiveLopeAsync(GameSession s)
+    {
+        long end = LopeWindowEnd(s);
+        if (end > 0 && s.Role is { } role && !s.Dead && !s.SceneLoading && !s.Buffs.Any(b => b.ConfigId == LopeButtonBuff))
+            await _buffs.AddAsync(s, LopeButtonBuff, (int)(end - _loop.NowMs), role.Id);
+    }
+
+    /// <summary>Players no longer in a dungeon (gone, or another role selected) are not kept.</summary>
+    private void ForgetGoneJumpers()
+    {
+        foreach (var s in _lopeForm.Where(s => Active(s) == null).ToArray()) _lopeForm.Remove(s);
+        foreach (var s in _lopeUntil.Keys.Where(s => Active(s) == null).ToArray()) _lopeUntil.Remove(s);
+    }
+
+    // AttributeId.TransformMark: LC_UnitBase takes it as a TransformConfig id.
     // (inferred) BuffConfig 6000001 "Adds a Lope button" shows the button through TransformConfig 12, the one form whose
     // _kTransformBaseSkill is the Lope (4122201): no table links the two, and the buff alone adds nothing to the bar.
-    private const int TransformMark = 2706, LopeTransform = 12, NormalAttackSlot = 1;
+    private const int LopeTransform = 12, NormalAttackSlot = 1;
 
     /// <summary>The players whose client was last told they wear the Lope form.</summary>
     private readonly HashSet<GameSession> _lopeForm = [];
 
-    /// <summary>The Lope button comes and goes with its buff (BuffService.Changed: added, removed, expired, scene-cleared).</summary>
+    /// <summary>In the form: the button's buff in an open window of a Melody fight (not the Whale's Chute, which has the
+    /// buff for its slide), alive (a ghost's client does not leave a form: LC_UnitBase skips IsGhostState).</summary>
+    private bool InLopeForm(GameSession s) => !s.Dead && s.Buffs.Any(b => b.ConfigId == LopeButtonBuff) && LopeWindowEnd(s) > 0;
+
+    /// <summary>The form comes and goes with the button's buff (BuffService.Changed: added, removed, expired, scene-cleared).</summary>
     private async Task LopeFormAsync(GameSession s)
     {
-        bool on = s.Buffs.Any(b => b.ConfigId == LopeButtonBuff);
+        bool on = InLopeForm(s);
         if (s.Role is not { } role || on == _lopeForm.Contains(s)) return;
         if (on) _lopeForm.Add(s);
         else _lopeForm.Remove(s);
         await _combat.ToPlayerAndViewersAsync(s, CombatService.AoiAttrChange, new AOIAttrChange
         {
-            EntityUuid = (ulong)role.Id, Property = { new AoIProperty { Idx = TransformMark, Data = on ? LopeTransform : 0 } },
+            EntityUuid = (ulong)role.Id, Property = { new AoIProperty { Idx = AttributeId.TransformMark, Data = on ? LopeTransform : 0 } },
         });
     }
 
@@ -153,7 +182,7 @@ public sealed partial class ScriptedDungeonService
     /// client keeps that slot's icon (as the recording shows): TransformConfig 12 _kTransformBaseSkill [[1, 4122201]]
     /// makes the normal attack (slot 1) the Lope.</summary>
     private int LopeFormSkill(GameSession s, CastSkillReq req) =>
-        _lopeForm.Contains(s) && SkillConfig.Get(_data, req.SkillId) is { IsNormalAtk: 1 }
+        InLopeForm(s) && SkillConfig.Get(_data, req.SkillId) is { IsNormalAtk: 1 }
         && TransformConfig.Get(_data, LopeTransform)?.TransformBaseSkill.FirstOrDefault(b => b is [NormalAttackSlot, _]) is [_, var skill]
             ? (int)skill : 0;
 

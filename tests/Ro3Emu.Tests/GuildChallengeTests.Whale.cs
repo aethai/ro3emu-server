@@ -73,7 +73,7 @@ public sealed partial class GuildChallengeTests
         Assert.False(before);
         var boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
         await OnLoop(() => { Session(alice).Position = boss.Pos.Clone(); return Task.CompletedTask; }); // test aid: jump at the boss
-        await Fire(alice, 4122201); // Lope
+        await Fire(alice, 1001101); // a normal attack: in the form, the Lope
         await Until(() => combat.EvadesBossHit?.Invoke(almagia, Session(alice)) == true);
         Assert.Equal(boss.Template.MaxHp, boss.Hp); // a dodge, not a 2000 % blow
 

@@ -421,9 +421,10 @@ SceneService.Leaving (29)
   EmojiService.LeavingAsync
 SceneService.LineSwitchChecks (1)
   WorldInteractionService.<.ctor> lambda
-SceneService.Loaded (28)
+SceneService.Loaded (29)
   MountService.RemountOnArrivalAsync
   DungeonService.LoadedAsync
+  ScriptedDungeonService.GiveLopeAsync
   PronteraDefenseService.ApplyPrepBuffAsync
   AdventureActivityService.OnTreasureSceneLoadedAsync
   AdventureActivityService.ReloadConchesAsync
