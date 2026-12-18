@@ -117,6 +117,25 @@ internal static class EquipmentStunts
         }
     }
 
+    /// <summary>Active cards' SpecialEffectConfig Skill(3) grants use the highest row level of each SkillConfig group.</summary>
+    internal static Dictionary<int, int> GrantedCardSkills(GameSession session, GameData data)
+    {
+        const long SkillOperation = 3; // enum_SpecialEffectType.Skill
+        Dictionary<int, int> granted = [];
+        foreach (var (_, id) in CardEffects(session, data))
+            if (SpecialEffectConfig.Get(data, id) is { } effect)
+                foreach (var op in effect.SpecialEffect)
+                    if (op is [SkillOperation, var row] && SkillConfig.Get(data, row) is { SkillId: > 0 } skill)
+                        granted[(int)skill.SkillId] = Math.Max(granted.GetValueOrDefault((int)skill.SkillId), (int)skill.Level);
+        return granted;
+    }
+
+    internal static void ApplyGrantedCardSkills(RoleProgress progress, IReadOnlyDictionary<int, int> granted)
+    {
+        progress.GrantedSkills.Clear();
+        foreach (var (group, level) in granted) progress.GrantedSkills[group] = level;
+    }
+
     private static IEnumerable<(InvItem Card, long[] Op)> CardOperations(GameSession session, GameData data)
     {
         foreach (var (card, id) in CardEffects(session, data))
