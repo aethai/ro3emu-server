@@ -461,7 +461,7 @@ public sealed partial class GuildLeagueService : IGameTicker, ICombatRule, IStar
             t.Semifinal.Start, t.Semifinal.End, t.Final.Start, t.Final.End]
         };
         await CommitAsync(next, "register", _ => { });
-        _log.LogInformation("Guild League tournament {Index} sleeps: {Guilds} guilds", t.Index, guilds);
+        LogSleeps(_log, t.Index, guilds);
     }
 
     /// <summary>A tournament drawn before the League was put to sleep.</summary>
@@ -484,8 +484,14 @@ public sealed partial class GuildLeagueService : IGameTicker, ICombatRule, IStar
         next.Cup.Settled = true;
         foreach (var (id, standing) in next.Guilds) if (drawn.Contains(id)) standing.Group = standing.Place = standing.Lift = 0;
         await CommitAsync(next, "register", _ => { });
-        _log.LogInformation("Guild League tournament {Index} stopped: the League sleeps", index);
+        LogStopped(_log, index);
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Guild League tournament {Index} sleeps: {Guilds} guilds")]
+    private static partial void LogSleeps(ILogger logger, int index, int guilds);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Guild League tournament {Index} stopped: the League sleeps")]
+    private static partial void LogStopped(ILogger logger, int index);
 
     private GuildLeagueCalendar.Tournament? RegistrationDue(long now) =>
         _calendar.Current(now) is { } t && (_state.Index < t.Index || _state.Season != _seasons.SeasonId && _state.Index > 0)
