@@ -49,6 +49,18 @@ public sealed partial class BossSkillSets
         return null;
     }
 
+    /// <summary>A phase no boss reaches: the row stays in the set for a script's forced cast and out of the rotation.</summary>
+    internal const int ScriptOnly = int.MaxValue;
+
+    /// <summary>(inferred) The rows the Temple of Melody's script casts at its HP thresholds (ScriptedDungeonService.Melody):
+    /// Harp Performance (S01_gve01_skill08), Opening Movement (skill09), Kun Water Wall (kun_skill03) and Kun Water Vortex
+    /// (kun_skill04). A recording of an Easy run shows each only at its threshold, never in the rotation.</summary>
+    internal static readonly string[] IlmataScriptStems =
+        ["S01_gve01_skill08_", "S01_gve01_skill09_", "S01_gve01kun_skill03_", "S01_gve01kun_skill04_"];
+
+    private static bool IlmataScriptOwned(string family, string logic) =>
+        family.StartsWith(IlmataFamily, StringComparison.Ordinal) && IlmataScriptStems.Any(s => logic.StartsWith(s, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>"_2"/"_3" when the logic is a lower stage's version of another row, else "".</summary>
     private static string IlmataVariant(string logic, HashSet<string> bases) =>
         logic.Length > 2 && logic[^2] == '_' && logic[^1] is '2' or '3' && bases.Contains(logic[..^2]) ? logic[^2..] : "";

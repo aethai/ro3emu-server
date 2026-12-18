@@ -146,7 +146,7 @@ public class MonsterUnit : WorldUnit
     {
         if (Invulnerable || damage <= 0) return 0;
         long after = Math.Max(0, Hp - damage);
-        if (GuardHp > 0 && after <= GuardHp)
+        if (GuardHp > 0 && Hp > GuardHp && after <= GuardHp) // from above it: HP set below it (a GM) is not guarded
         {
             Invulnerable = true;
             after = Math.Max(1, after);

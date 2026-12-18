@@ -319,6 +319,7 @@ public sealed partial class BossSkillSets(GameData data, BossSkillOptions option
             }
             bool isOnce = skill.Cd >= OnceCooldownMs;
             if (isOnce) from = Math.Min(1, phases - 1);
+            if (IlmataScriptOwned(family, logic)) (from, to, isOnce) = (ScriptOnly, ScriptOnly, false);
             skills.Add(Build((int)id, skill, logic, placeholder, from, to, isOnce));
         }
         var thresholds = options.PhaseHpPercents.Select(p => Math.Clamp(p, 1, 99) * 100).OrderDescending().Take(phases - 1).ToArray();
