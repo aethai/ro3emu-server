@@ -117,7 +117,7 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
         StatSheet sheet;
         if (reuse && session.StatsMemo is StatsMemoEntry memo && Unchanged(memo, session, p, now))
         {
-            sheet = memo.Sheet.Clone();
+            sheet = memo.Sheet.Share();
             readsHp = memo.ReadHp;
             if (_verifyMemo) VerifyMemo(session, p, sheet, memo);
         }
@@ -130,8 +130,12 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
             sheet = TrackedBuild(session, p, out readsHp, mode: mode);
             if (_verifyMemo && mode != BaseMode.Off && session.StatsBaseReused) VerifyBaseSheet(session, p, sheet, readsHp, now);
             // A Survivor Battle build reads the match's own career and pack, which the memo does not track.
+            // The memo keeps the built sheet and the caller writes on a share of it (StatSheet.Share).
             if ((reuse || fresh && !nested) && character.MatchAttributes?.Invoke(session) == null)
-                session.StatsMemo = Memo(session, p, now, readsHp, sheet.Clone());
+            {
+                session.StatsMemo = Memo(session, p, now, readsHp, sheet);
+                sheet = sheet.Share();
+            }
         }
         ApplyHpSp(session, sheet);
         foreach (var provider in character.DynamicProperties.Handlers)
@@ -356,7 +360,7 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
     }
 
     /// <summary>The self property list: the fixed set plus every member attribute the sheet carries (1031 ...).</summary>
-    private static IEnumerable<int> PropertyIds(StatSheet sheet) => SelfProperties.Union(sheet.Data.Keys).Order();
+    private static IEnumerable<int> PropertyIds(StatSheet sheet) => SelfProperties.Union(sheet.Ids).Order();
 
     /// <summary>
     /// ENTITYSELF's property list with the same baseData as 31008: the client files both through
