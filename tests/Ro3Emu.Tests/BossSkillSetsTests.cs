@@ -405,4 +405,24 @@ public sealed class BossSkillSetsTests(ITestOutputHelper output)
                 }
         }
     }
+    /// <summary>Ilmata's Temple of Melody: the boss and Almagia cast their stage's version of a row ("_2" Easy, "_3"
+    /// Normal) and the base row elsewhere; the Hard stage casts only the base rows.</summary>
+    [ClientDataFact]
+    public void IlmatasTempleOfMelodyCastsItsStagesVersions()
+    {
+        foreach (int npc in new[] { 6000041, 6000042, 6000004, 6000043, 6000044, 6000005 })
+        {
+            var book = Book(npc);
+            output.WriteLine($"{npc} {book?.Family} swing {new BossNormalAttacks(Data).For(npc)} phases {book?.Phases}: "
+                + string.Join(", ", book?.Skills.Select(k => $"{k.Id}:{k.Area}/{k.Radius}/{k.CdMs}") ?? []));
+        }
+        Assert.Equal(6000000, new BossNormalAttacks(Data).For(6000042));
+        Assert.Contains(6008001, Ids(6000041)); // Harp Performance-Easy
+        Assert.DoesNotContain(6008000, Ids(6000041));
+        Assert.Contains(6008002, Ids(6000042)); // Harp Performance-Normal
+        Assert.Contains(6008000, Ids(6000004));
+        Assert.DoesNotContain(6008001, Ids(6000004));
+        Assert.Contains(6024001, Ids(6000043)); // Kun Water Vortex - Easy
+        Assert.Contains(6023000, Ids(6000005)); // Kun Water Wall
+    }
 }

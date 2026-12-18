@@ -101,6 +101,8 @@ public sealed partial class ScriptedDungeonService
         _combat.CastLanded.Subscribe(WhaleShotAsync);
         _combat.DamageAdjusters.Subscribe(WhaleBossDamage);
         _combat.DealtAsync.Subscribe(WhaleBossHitAsync);
+        var evades = _combat.EvadesBossHit;
+        _combat.EvadesBossHit = (m, p) => evades?.Invoke(m, p) == true || EvadesMelodyWave(m, p);
     }
 
     /// <summary>The head scene's DungeonStart: phase I. False for any other stage.</summary>
@@ -179,12 +181,15 @@ public sealed partial class ScriptedDungeonService
         && Active(s) is { } a && Whale(a) is { Phase: WhalePhase.Cannons or WhalePhase.CannonsAgain } whale && a.Plan.SceneEntry == whale.Head
         && _vehicles.CannonNpc(s) == (skill == HookGunFire ? HookGunNpc : HeavyGunNpc);
 
-    /// <summary>The skills the stage lends: its guns while seated, Lope on the Chute.</summary>
-    private bool WhaleSkill(GameSession s, int skill) => FiresWhaleGun(s, skill) || skill == LopeSkill && WhaleSliding(s);
+    /// <summary>The skills the stage lends: its guns while seated, Lope while its button buff is on (the Chute, the Temple
+    /// of Melody).</summary>
+    private bool WhaleSkill(GameSession s, int skill) => FiresWhaleGun(s, skill)
+        || skill == LopeSkill && s.Buffs.Any(b => b.ConfigId == LopeButtonBuff) && Active(s) != null;
 
     private async Task WhaleShotAsync(GameSession s, JsonElement row)
     {
         int skill = (int)new SkillConfig(row).Id;
+        if (skill == LopeSkill) Jumped(s);
         if (!FiresWhaleGun(s, skill) || Active(s) is not { } a || Whale(a) is not { } whale) return;
         if (skill == HeavyGunFire && whale.Weak < WeakTarget)
         {

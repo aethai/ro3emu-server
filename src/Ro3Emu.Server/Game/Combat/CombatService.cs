@@ -631,6 +631,12 @@ public sealed partial class CombatService : IShardTicker
     /// </summary>
     internal static bool Airborne(GameSession p) => p.WorldState.Flying;
 
+    /// <summary>A boss's area or targeted hit passes this player by (Ilmata's Almagia under a Lope, ScriptedDungeonService.Melody).</summary>
+    internal Func<MonsterUnit, GameSession, bool>? EvadesBossHit { get; set; }
+
+    /// <summary>A boss's hit misses this player: in the air (a flight) or passed by (<see cref="EvadesBossHit"/>).</summary>
+    internal bool EvadesHit(MonsterUnit boss, GameSession p) => Airborne(p) || EvadesBossHit?.Invoke(boss, p) == true;
+
     private async Task MonsterAttackAsync(MonsterUnit m, GameSession p)
     {
         if (m.Dead || m.Hp <= 0 || _buffs.UnitForbidden(m, ForbiddenState.NormalAttack) || Stealthed(p) || Airborne(p)

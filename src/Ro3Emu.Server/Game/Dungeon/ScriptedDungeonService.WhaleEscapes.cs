@@ -189,9 +189,10 @@ public sealed partial class ScriptedDungeonService
     private async Task StopWhaleSlideAsync(GameSession s)
     {
         // The scene change may have cleared the buffs first (BuffConfig _iSceneClear): the Chute itself still counts.
-        if (s.Role == null || !s.Buffs.Any(b => b.ConfigId is SlideLookBuff or LopeButtonBuff)
-            && Whale(s.DungeonAttempt)?.Chute != s.SceneEntry) return;
-        if (!s.SceneLoading)
+        _lopeUntil.Remove(s);
+        bool chute = s.Buffs.Any(b => b.ConfigId == SlideLookBuff) || Whale(s.DungeonAttempt)?.Chute == s.SceneEntry;
+        if (s.Role == null || !chute && !s.Buffs.Any(b => b.ConfigId == LopeButtonBuff)) return;
+        if (chute && !s.SceneLoading)
             await SendQuietAsync(s, DungeonService.Event, DungeonService.InvokeClientFunc(s.SceneEntry, WhaleBackState,
                 new EventParams { IntParams = { WhaleBackStanding } }));
         foreach (var buff in s.Buffs.Where(b => b.ConfigId is SlideLookBuff or LopeButtonBuff).ToArray()) await _buffs.RemoveAsync(s, buff);

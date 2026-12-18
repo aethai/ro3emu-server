@@ -754,6 +754,7 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         }
         if (await Scripted.BeginWhaleAsync(a)) return; // an Ilmata stage over several scenes opens with its cannons
         await BeginFightAsync(a);
+        await Scripted.BeginMelodyAsync(a); // Ilmata's Temple of Melody: Almagia, Lope and the Shadows
     }
 
     /// <summary>The stage's wave and its time limit. <paramref name="keepClock"/>: a fight of a run already under way (an

@@ -88,6 +88,9 @@ public sealed class BossNormalAttacks(GameData data)
         ["Raid_S01_Boss02"] = 14740100, // Nessa, Raid_S01_Boss02_Attack01
         ["Model_AI_Test_Boss3"] = 14761000, // s01_boss03_attack01
         ["Raid_S01_Boss04"] = 14781101, // s1_4_attack1
+        // God of Nature - Ilmata (Ilmata stage 1): 6000000 "Normal Attack", S01_gve01_skill00_1. Its two siblings _2/_3
+        // (6000100/6000200) are other swings of the same script; which one a stage uses is unknown (inferred).
+        ["KunBenBoss_GVE"] = 6000000,
     };
 
     /// <summary>Story AI scripts named in pinyin whose swing is named in English.</summary>
@@ -96,8 +99,8 @@ public sealed class BossNormalAttacks(GameData data)
         ["HuangJinChong"] = "GoldenBug", ["BaFengTe"] = "Baphomet", ["DevilBoss"] = "EvilBoss",
     };
 
-    /// <summary>A difficulty or tier variant of an AI script: "_easy", "EZ", "Eazy", "_Test_Easy", "_Peak", "_emeng", "_3".</summary>
-    private static readonly Regex Variant = new(@"^(_?(easy|eazy|ez|test|peak|simple|hard|emeng|\d+))*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    /// <summary>A difficulty or tier variant of an AI script: "_easy", "EZ", "Eazy", "_Test_Easy", "_Normal", "_Peak", "_emeng", "_3".</summary>
+    private static readonly Regex Variant = new(@"^(_?(easy|eazy|ez|test|peak|simple|normal|hard|emeng|\d+))*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>A script logic named as a swing: "...NormalAttack1", "..._Attacking", "..._atk", "..._PG".</summary>
     private static readonly Regex SwingName = new(@"(NormalAttack\d*|Attack(ing)?\d*|_atk\d*|_PG)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

@@ -166,7 +166,7 @@ public sealed partial class GuildChallengeTests : IAsyncLifetime
     private async Task Kill(BotClient bot)
     {
         var a = Session(bot).DungeonAttempt!;
-        var actor = Assert.Single(a.Room.Monsters);
+        var actor = Assert.Single(a.Room.Monsters, m => !a.ScriptSpawned.Contains(m.Uid)); // not the stage's own units
         Vec3 pos = null!;
         await OnLoop(() =>
         {
@@ -270,7 +270,7 @@ public sealed partial class GuildChallengeTests : IAsyncLifetime
         long aliceZeny = Session(alice).Progress!.Currency.GetValueOrDefault(1);
         long bobZeny = Session(bob).Progress!.Currency.GetValueOrDefault(1);
         await Command(alice, "DungeonStart");
-        Assert.Equal(6000041, Assert.Single(Session(alice).DungeonAttempt!.Room.Monsters).Template.NpcId);
+        Assert.Equal(6000041, Assert.Single(Session(alice).DungeonAttempt!.Room.Monsters, m => !m.Invulnerable).Template.NpcId); // beside Almagia
         Assert.True((await Info(alice)).Data.LockState);
         Assert.Equal(ErrorCodes.DungeonBusy, await Enter(carol));
         await Command(alice, "DungeonWin");
@@ -759,7 +759,7 @@ public sealed partial class GuildChallengeTests : IAsyncLifetime
         var a = Session(alice).DungeonAttempt!;
         Assert.True(a.Started);
         long boss = 0;
-        await OnLoop(() => { boss = a.Room.Monsters.Single().Uid; return Task.CompletedTask; });
+        await OnLoop(() => { boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid)).Uid; return Task.CompletedTask; });
         await OnLoop(async () =>
         {
             var s = Session(bob); s.Dead = true; // test aid: the death itself is CombatService's
@@ -777,7 +777,7 @@ public sealed partial class GuildChallengeTests : IAsyncLifetime
         await Command(alice, "DungeonStart");
         Assert.True(a.Started);
         long again = 0;
-        await OnLoop(() => { again = a.Room.Monsters.Single().Uid; return Task.CompletedTask; });
+        await OnLoop(() => { again = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid)).Uid; return Task.CompletedTask; }); // not Almagia
         Assert.NotEqual(boss, again);
     }
 

@@ -43,6 +43,35 @@ public sealed partial class GuildChallengeTests
         await Load(alice, 3011114, stage: 2); // the last stage's flats; the victory panel opens there
     }
 
+    [ClientDataFact]
+    public async Task IlmatasTempleOfMelodyBringsAlmagiaAndLope()
+    {
+        await using var alice = await InWorld("Alice");
+        await Guild(alice);
+        await Gm(alice, "!guildchallenge open");
+        Assert.Equal(0, await Open(alice, 1));
+        Assert.Equal(0, await Enter(alice, 3011130)); await Load(alice, 3011130);
+        await Command(alice, "DungeonStart");
+        var a = Session(alice).DungeonAttempt!;
+        await Until(() => a.Room.Monsters.Any(m => m.Template.NpcId == 6000043));
+        var almagia = a.Room.Monsters.Single(m => m.Template.NpcId == 6000043); // Kun_GVE_Easy
+        Assert.True(almagia.Invulnerable);
+        Assert.Contains(almagia.Uid, a.ScriptSpawned);
+        Assert.DoesNotContain(a.Room.Monsters, m => m.Template.NpcId == 6000040); // the Shadows come with the beats
+        await Until(() => Session(alice).Buffs.Any(b => b.ConfigId == 6000001));
+
+        var combat = Service<CombatService>();
+        bool before = true;
+        await OnLoop(() => { before = combat.EvadesBossHit?.Invoke(almagia, Session(alice)) == true; return Task.CompletedTask; });
+        Assert.False(before);
+        await Fire(alice, 4122201); // Lope
+        await Until(() => combat.EvadesBossHit?.Invoke(almagia, Session(alice)) == true);
+
+        await OnLoop(() => { Session(alice).SkillCast = null; return Task.CompletedTask; }); // test aid: past the jump
+        await Kill(alice);
+        Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
+    }
+
     /// <summary>
     /// The seven phases, played by the first bot while every bot follows the run's moves: I the cannons and the line,
     /// II the fight to 70 %, III the Wastes to their finish line, IV the fight to 40 %, V the Chute to its bottom, VI the
