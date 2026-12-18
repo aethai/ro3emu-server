@@ -743,7 +743,8 @@ public sealed partial class TaskService
                 FactionDay = session.Activities.TaskRuntime.FactionDay, FactionPoints = session.Activities.TaskRuntime.FactionPoints,
             };
             string awardSource = $"task/{session.Role!.Id}/{id}/{next.CompleteTaskNum[id]}/" +
-                $"{session.Activities.Daily?.DailyEpoch ?? 0}/{session.Activities.Daily?.WeeklyEpoch ?? 0}";
+                $"{session.Activities.Daily?.DailyEpoch ?? 0}/{session.Activities.Daily?.WeeklyEpoch ?? 0}"
+                + DailyActivityService.RingAwardSuffix(session, id);
             if (!await _character.ApplyAwardAsync(session, plan, def.Exp, costs, next.ToByteArray(),
                 JsonSerializer.SerializeToUtf8Bytes(runtime), expectedDaily: daily?.Before, nextDaily: daily?.After,
                 expectedTasks: expectedTasks, persist: questMount is { } ride ? tx => _mounts.PersistQuestRide(session, ride, tx) : null,

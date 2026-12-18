@@ -101,10 +101,13 @@ public sealed class ServerOptions
     /// <summary>
     /// The To-Do panel's Activity (item 5) builds up over the game week and resets on Monday 05:00, with its five
     /// boxes (GenericStageRewardsConfig type 7) at seven times their _iScore and claimable once a week, and a Bonus Time
-    /// bank of two weeks of daily allowance (DailyActivityService, WildAfkService). Off by default: the client data has
-    /// no weekly mode (UI_Sys_ActivityCalenderWidgetCtrl reads the type-7 rows' _iScore as they are, the bar caps at
-    /// PublicMaxActivityLevel 120 and Localization_en says Bonus Time is restored daily). The emulator's own choice for a
-    /// client modified to show the week (inferred: 140-700 and 840 minutes are such a client's figures, not the tables').
+    /// bank of two weeks of daily allowance (DailyActivityService, WildAfkService). Off by default: the original client
+    /// data has no weekly mode (UI_Sys_ActivityCalenderWidgetCtrl reads the type-7 rows' _iScore as they are, the bar
+    /// caps at PublicMaxActivityLevel 120 and Localization_en says Bonus Time is restored daily). The emulator's own
+    /// choice for a client modified to show the week (inferred: 140-700 and 840 minutes are such a client's figures, not
+    /// the tables'). Data that is already weekly (the Genesis client since 2026-12: every point-paying DailyActivityConfig
+    /// row resets on 105, boxes 7011-7015 score 140-700, PublicParamConfig OnHookPointsLimit) gets the week from the
+    /// tables whatever this says, and the scores and the bank are then the tables' own (DailyActivityService.WeeklyData).
     /// </summary>
     public bool WeeklyActivity { get; set; }
 

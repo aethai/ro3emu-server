@@ -78,6 +78,7 @@ public readonly partial record struct PublicParams(IReadOnlyDictionary<string, J
     [ConfigConstant("CreditBooth")] public partial long? CreditBooth { get; }
     [ConfigConstant("DailyTaskCompensationMail")] public partial long? DailyTaskCompensationMail { get; }
     [ConfigConstant("DiscountMerchantSkill")] public partial long? DiscountMerchantSkill { get; }
+    [ConfigConstant("DodoBankCap")] public partial long? DodoBankCap { get; }
     [ConfigConstant("DraculaNpcConfigId")] public partial long? DraculaNpcConfigId { get; }
     [ConfigConstant("DraculaWeddingDynamicStoryIdArr")] public partial long[]? DraculaWeddingDynamicStoryIdArr { get; }
     [ConfigConstant("DragonCeremonyAround")] public partial long? DragonCeremonyAround { get; }
@@ -142,6 +143,8 @@ public readonly partial record struct PublicParams(IReadOnlyDictionary<string, J
     [ConfigConstant("LuckyMaxQuestionNum")] public partial long? LuckyMaxQuestionNum { get; }
     [ConfigConstant("MinCollisionCircleRadius")] public partial long? MinCollisionCircleRadius { get; }
     [ConfigConstant("MountFlyMaxSpeed")] public partial long? MountFlyMaxSpeed { get; }
+    [ConfigConstant("MvpJoinBankCap")] public partial long? MvpJoinBankCap { get; }
+    [ConfigConstant("MvpSideBankCap")] public partial long? MvpSideBankCap { get; }
     [ConfigConstant("NoviceDungeonReverseDungeonID")] public partial long? NoviceDungeonReverseDungeonID { get; }
     [ConfigConstant("OnePieceMapBoxId")] public partial long? OnePieceMapBoxId { get; }
     [ConfigConstant("OnePieceMapBoxReId")] public partial long? OnePieceMapBoxReId { get; }
@@ -154,6 +157,7 @@ public readonly partial record struct PublicParams(IReadOnlyDictionary<string, J
     [ConfigConstant("OnHookDailyFightTime")] public partial long? OnHookDailyFightTime { get; }
     [ConfigConstant("OnHookDailyRefreshTime")] public partial long? OnHookDailyRefreshTime { get; }
     [ConfigConstant("OnHookFightTimeLimit")] public partial long? OnHookFightTimeLimit { get; }
+    [ConfigConstant("OnHookPointsLimit")] public partial long? OnHookPointsLimit { get; }
     [ConfigConstant("OnHookMonsterNum")] public partial long? OnHookMonsterNum { get; }
     [ConfigConstant("OnHookPauseButtonCD")] public partial long? OnHookPauseButtonCD { get; }
     [ConfigConstant("OnHookRecordLimit")] public partial long? OnHookRecordLimit { get; }
@@ -281,6 +285,8 @@ public readonly partial record struct PublicParams(IReadOnlyDictionary<string, J
     [ConfigConstant("TotemRefineAttrItem")] public partial long[]? TotemRefineAttrItem { get; }
     [ConfigConstant("TotemRefineNumPerMultiverse")] public partial long? TotemRefineNumPerMultiverse { get; }
     [ConfigConstant("TotemSkillInitMax")] public partial long[][]? TotemSkillInitMax { get; }
+    [ConfigConstant("TowerSweepBankCap")] public partial long? TowerSweepBankCap { get; }
+    [ConfigConstant("TowerSweepDailyGrant")] public partial long? TowerSweepDailyGrant { get; }
     [ConfigConstant("TradeConcernNum")] public partial long? TradeConcernNum { get; }
     [ConfigConstant("TradeCreditDefault")] public partial long? TradeCreditDefault { get; }
     [ConfigConstant("TradeCreditMin")] public partial long? TradeCreditMin { get; }

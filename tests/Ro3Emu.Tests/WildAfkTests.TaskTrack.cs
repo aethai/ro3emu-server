@@ -42,7 +42,7 @@ public partial class WildAfkTests
     /// completes the daily [106901] quest 500130 and pays its liveness. That award takes the role's state lock, so the
     /// wing must not still hold it from the item use.
     /// </summary>
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task AButterflyWingOutOfAFieldThatEndsTheBonusTimeHourArrivesAndPays()
     {
         const int City = 10100, ButterflyWing = 1002000;

@@ -820,7 +820,7 @@ public partial class WildAfkTests : IAsyncLifetime
         Assert.Equal(ErrorCodes.AfkNotActive, (await Next(bot, WildAfkService.Pause, PauseHighMultiplierTimeRsp.Parser)).Result);
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task ConsumedHourCompletesDailyRowAndAwardsLivenessExactlyOnce()
     {
         await using var bot = await InWorld();
@@ -919,7 +919,7 @@ public partial class WildAfkTests : IAsyncLifetime
         Assert.True(await OnAfterResetAsync(0));     // off because it ran out
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task DailyRestoreAddsSixtyMinutesCapsBankAndDoesNotReplayOnRelog()
     {
         long remaining;
@@ -957,7 +957,7 @@ public partial class WildAfkTests : IAsyncLifetime
         Assert.Equal(remaining, await Query(again));
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task FinalSecondBeforeDailyBoundarySettlesBeforeQuestReset()
     {
         await using var bot = await InWorld();
@@ -1042,7 +1042,7 @@ public partial class WildAfkTests : IAsyncLifetime
     private Task<T> Stored<T>(BotClient bot, Func<long, RoleStore, T> read) =>
         State(bot, s => read(s.Role!.Id, Service<RoleStore>()));
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task FailedDailyResetCommitKeepsTheWholeOldPeriodAndRetriesAsOneTransaction()
     {
         await using var bot = await InWorld();
@@ -1081,7 +1081,7 @@ public partial class WildAfkTests : IAsyncLifetime
         Assert.Equal(4800, await Query(bot)); // no second restore after the committed one
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task DailyTickAfkTickAndClaimAtTheBoundaryResetThePeriodExactlyOnce()
     {
         await using var bot = await InWorld();
@@ -1230,7 +1230,7 @@ public partial class WildAfkTests : IAsyncLifetime
         Assert.False(stored.Info.IsSuspended);
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task DailyQuestResetCannotReplayYesterdayBeforeAfkTickerRestores()
     {
         await using var bot = await InWorld();
@@ -1259,7 +1259,7 @@ public partial class WildAfkTests : IAsyncLifetime
         Assert.Equal(0, await State(bot, s => s.Progress!.Currency.GetValueOrDefault(5)));
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task PendingOldDayAwardSurvivesLogoutAndSettlesOnLoginExactlyOnce()
     {
         long role, old = 0;
@@ -1308,7 +1308,7 @@ public partial class WildAfkTests : IAsyncLifetime
 
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task FailedDailyAwardRetriesWhileIdleAndBeforePeriodReset()
     {
         await using var bot = await InWorld();

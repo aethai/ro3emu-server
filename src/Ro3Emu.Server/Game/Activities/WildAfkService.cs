@@ -101,10 +101,13 @@ public sealed partial class WildAfkService : IShardTicker
         daily.PlanAfkRollover = PlanDailyRollover;
     }
     private long DailySeconds => (Data.Config.PublicParams.Of(_data).OnHookDailyFightTime ?? 60) * 60;
-    /// <summary>OnHookFightTimeLimit; with Ro3Emu:WeeklyActivity (not original) <see cref="WeeklyCapDays"/> daily allowances
-    /// (inferred: the weekly client shows 420 minutes a week, 7 x 60, and a cap of 840).</summary>
-    private long CapSeconds => _daily.WeeklyActivity ? WeeklyCapDays * DailySeconds
-        : (Data.Config.PublicParams.Of(_data).OnHookFightTimeLimit ?? 180) * 60;
+    /// <summary>The Bonus Time bank's cap: OnHookPointsLimit (seconds), the cap the client's gauge and its Full marker
+    /// read (UI_Sys_OnHookContentWidgetCtrl; 10800 = OnHookFightTimeLimit's 180 minutes in the original data, 50400 = 840
+    /// minutes in the Genesis client's). With Ro3Emu:WeeklyActivity (not original) on daily data, <see cref="WeeklyCapDays"/>
+    /// daily allowances (inferred: the weekly client shows 420 minutes a week, 7 x 60, and a cap of 840).</summary>
+    private long CapSeconds => _daily.WeeklyActivity && !_daily.DataIsWeekly ? WeeklyCapDays * DailySeconds
+        : Data.Config.PublicParams.Of(_data) is var p && p.OnHookPointsLimit is > 0 and var points ? points
+        : (p.OnHookFightTimeLimit ?? 180) * 60;
     private const int WeeklyCapDays = 2 * DailyActivityService.DaysPerWeek;
     private long MonitorMs => (Data.Config.PublicParams.Of(_data).OnHookConditionMonito ?? 10) * 1000;
     private long Now => _loop.NowMs;

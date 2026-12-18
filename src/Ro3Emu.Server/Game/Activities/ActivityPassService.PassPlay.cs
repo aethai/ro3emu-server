@@ -153,7 +153,7 @@ public sealed partial class ActivityPassService
             play.DailyDone.Clear();
             play.KillExpToday = play.DungeonsToday = play.MvpsToday = 0;
             // Ro3Emu:WeeklyActivity keeps the points over the day; their Monday reset is seen as a drop (PassEvent).
-            if (!_weeklyActivity) play.LivenessSeen = 0;
+            if (!_weeklyActivity && !DailyActivityService.WeeklyData(_data)) play.LivenessSeen = 0;
             changed = true;
         }
         if (play.Week != week)

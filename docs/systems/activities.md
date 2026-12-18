@@ -93,6 +93,20 @@ balance (5062 `useNumber` shows 0); MVP awards ignore and do not count the daily
 team score decays for being capped); the Commendation Vault pays its extra award past the daily count and the weekly item
 caps without spending them; Dodo's Request keeps `remainRingCount` 1, so a new chain can be accepted after the last one ends.
 
+### Weekly client data
+
+The Genesis client (release 140104, 2026-12) ships weekly To-Do data, and the server follows the tables when they are:
+
+- Activity points: every `DailyActivityConfig` row with `_iPerTaskPoint` resets on 105 (Monday 05:00), so Activity
+  (item 5) and the type-7 boxes (7011-7015, `_iScore` 140-700) run for the week (`DailyActivityService.WeeklyData`).
+  `WeeklyActivity` then multiplies nothing: the scores are already the week's.
+- Dodo's Request: `PublicParamConfig` `DodoBankCap` saves the unused requests. Each daily reset adds one per game day
+  up to the cap, an accepted chain spends one, and the dialog shows "Saved requests x/cap" from `remainRingCount`.
+  A running chain survives the daily reset. (inferred) A new bank starts with one request.
+- Bonus Time: the bank's cap is `OnHookPointsLimit` (seconds, 840 minutes), the client's "save up to 840 minutes".
+
+Data without these fields keeps the daily behaviour above.
+
 Not covered: the To-Do's own completion counts (`_iCount`, the liveness points), the Guild Caravan's five daily rounds,
 AFK time, Life Skill energy, shop purchase limits, function unlocks by level or server day (`OpenContent` handles those),
 and the Guild League / Territory Wars / Royal City War calendars.
