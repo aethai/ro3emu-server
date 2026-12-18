@@ -154,6 +154,8 @@ public sealed class GuildChallengeTests : IAsyncLifetime
         Assert.Equal(0, snapshot.StageModuleData.Stage); // Whale Prepare=0
         Assert.Contains(snapshot.Vars, v => v.VarId == 901);
         Assert.Contains(snapshot.Vars, v => v.VarId == 902);
+        Assert.Contains(snapshot.Vars, v => v.VarId == 127 && v.Vi64[0] >= 1); // CCurPlayerCount
+        Assert.Contains(snapshot.Vars, v => v.VarId == 128 && v.Vi64[0] > 0); // CMaxPlayerCount
         return change.SceneID;
     }
     private static async Task Command(BotClient bot, string command)
@@ -643,7 +645,8 @@ public sealed class GuildChallengeTests : IAsyncLifetime
         Service<GuildChallengeStore>().Save(guild, state);
         await Gm(alice, "!guildchallenge open");
         Assert.Equal(2, (await Info(alice)).Data.DataInfo.CurTimeMaxDiffiulty);
-        Assert.Equal(ErrorCodes.Parameter, await Open(alice, 2, 2));
+        // "Skip stage" opens a stage past the guild's progress (LC_WhaleHelper.GetFitStage); stage 1 again after it.
+        Assert.Equal(0, await Open(alice, 2, 2));
         Assert.Equal(0, await Open(alice, 2));
         long zeny = Session(alice).Progress!.Currency.GetValueOrDefault(1);
         long bobZeny = Session(bob).Progress!.Currency.GetValueOrDefault(1);
@@ -683,6 +686,34 @@ public sealed class GuildChallengeTests : IAsyncLifetime
         Assert.All((await Info(alice)).Data.DataInfo.DifficultyInfo[2].StageReward.Values, Assert.True);
         Assert.Equal(2, Service<GuildChallengeStore>().Load(guild).PassedDifficulty);
         Assert.Equal(2, (await Info(alice)).Data.DataInfo.CurTimeMaxDiffiulty); // next occurrence unlock policy
+    }
+
+    [ClientDataFact]
+    public async Task AWipedRoomCountsItsMembersAndPromptsTheManagerOnceToLowerTheDifficulty()
+    {
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        await Guild(alice, bob);
+        await Gm(alice, "!guildchallenge open");
+        Assert.Equal(0, await Open(alice));
+        Assert.Equal(0, await Enter(alice)); long room = await Load(alice);
+        Assert.Equal(0, await Enter(bob));
+        var counted = await Next(alice, DungeonService.Event, DungeonEventNotify.Parser, e => e.Vars.Any(v => v.VarId == 127 && v.Vi64[0] == 2));
+        Assert.Equal(2, counted.Vars.Single(v => v.VarId == 127).Vi64[0]);
+        Assert.Equal(room, await Load(bob));
+        await Command(alice, "DungeonStart");
+        async Task Die(BotClient bot) => await OnLoop(async () =>
+        {
+            var s = Session(bot); s.Dead = true; // test aid: the death itself is CombatService's
+            await Service<CombatService>().PlayerDied.InvokeAsync(s);
+        });
+        await Die(bob);
+        Assert.False(Session(alice).DungeonAttempt!.Mode is GuildChallengeService.Run { DifficultyTipSent: true });
+        await Die(alice);
+        Assert.Equal(DungeonRes.Fail, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res); // NoRevive: the wipe lost the stage
+        var tip = await Next(alice, DungeonService.Event, DungeonEventNotify.Parser, e => e.CliFuncname == "CReduceDifficultyPopTips");
+        Assert.Equal(DungeonEventType.DungeonEventInvokeClientFunc, tip.EventType);
+        Assert.True(Session(alice).DungeonAttempt!.Mode is GuildChallengeService.Run { DifficultyTipSent: true });
     }
 
     private sealed class ManualClock(DateTimeOffset now) : TimeProvider

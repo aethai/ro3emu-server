@@ -223,13 +223,14 @@ CombatService.MonsterDamageApplied (2)
   ResonancePassives.BubblesTakeDamageAsync
 CombatService.PlayerDamageAdjusters (1)
   CardEffects.AdjustDamageTaken
-CombatService.PlayerDied (16)
+CombatService.PlayerDied (17)
   RaidTrialsService.SpinFellAsync
   DungeonService.PlayerDiedAsync
   AdventureActivityService.InterruptConchAsync
   ChickenBattleService.ChickenDiedAsync
   RiftBattleService.OnePieceDiedAsync
   CasualBattleService.DiedAsync
+  GuildChallengeService.WipedAsync
   WildAfkService.<.ctor> lambda
   TerritoryWarsService.DiedAsync
   FactionWorldService.WorldDiedAsync
