@@ -34,7 +34,7 @@ public sealed partial class MvpService
         [MVP_AWARD_TYPE.Join, MVP_AWARD_TYPE.Team, MVP_AWARD_TYPE.First, MVP_AWARD_TYPE.End];
 
     /// <summary>The rewards of <paramref name="tp"/> the player can still take: the bank, or what is left of today's count.</summary>
-    private long Remaining(MVPPlayerInfo info, MVP_AWARD_TYPE tp) => info.MvpBankInitialized
+    private static long Remaining(MVPPlayerInfo info, MVP_AWARD_TYPE tp) => info.MvpBankInitialized
         ? Bank(info, tp) : DailyCount(tp) - Used(info, tp);
 
     private static long Used(MVPPlayerInfo info, MVP_AWARD_TYPE tp) => tp switch
@@ -91,7 +91,7 @@ public sealed partial class MvpService
     }
 
     /// <summary>Spends one reward of <paramref name="tp"/>: from the bank, and in today's used count.</summary>
-    private void Spend(MVPPlayerInfo info, MVP_AWARD_TYPE tp)
+    private static void Spend(MVPPlayerInfo info, MVP_AWARD_TYPE tp)
     {
         if (info.MvpBankInitialized) SetBank(info, tp, Math.Max(0, Bank(info, tp) - 1));
         switch (tp)
