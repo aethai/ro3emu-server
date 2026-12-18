@@ -35,11 +35,13 @@ public sealed partial class ScriptedDungeonService(DungeonService dungeons, Worl
     internal void WireScene()
     {
         // A rider's client reports the carrier's walk; a sliding client moves faster than it walks (ScriptedDungeonService.Slide).
-        _scenes.WalkOnRide = s => _vehicles.IsSeatedOnSceneActor(s) || Sliding(s);
+        _scenes.WalkOnRide = s => _vehicles.IsSeatedOnSceneActor(s) || Sliding(s) || WhaleSliding(s);
         _vehicles.ExitHeld = RideHolds;
         _scenes.Loaded.Subscribe(_dungeons.LoadedAsync);
         _scenes.Leaving.Subscribe(_dungeons.AbandonAsync);
         _scenes.Leaving.Subscribe(StopSlideAsync);
+        _scenes.Leaving.Subscribe(StopWhaleSlideAsync);
+        WireWhale();
     }
 
     internal void EngageMonster(MonsterUnit monster, GameSession target) => _monsters.Engage(monster, target);

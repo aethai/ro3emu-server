@@ -69,9 +69,11 @@ public sealed partial class TaskDomainService
         {
             // R is each target's last parameter (the ${1} of its text).
             var targets = chain[step].Targets;
+            // An Ilmata cannon phase counts Almagia's Weak value as it builds (ScriptedDungeonService.Whale).
             var counts = targets.Select(t => t[0] is TDungeonRating or TDungeonAssists
                 ? Math.Clamp(DungeonRunValue?.Invoke(s, (int)t[0]) ?? 0, 0, t[^1])
-                : step < passed ? t[^1] : 0).ToArray();
+                : step < passed ? t[^1]
+                : t[0] == TWeakValue && step == passed && s.DungeonAttempt?.Mode?.Whale is { } whale ? Math.Clamp(whale.Weak, 0, t[^1]) : 0).ToArray();
             if (counts.Zip(targets, (n, t) => n == t[^1]).All(met => met)) continue;
             return [new TaskInfo { TaskId = chain[step].Id, Status = TaskState.Running, CompleteNum = { counts } }];
         }

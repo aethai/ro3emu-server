@@ -154,8 +154,16 @@ public sealed partial class GuildChallengeService : IGameTicker
         public required long End { get; init; }
         /// <summary>The difficulty prompt went out for this attempt (<see cref="WipedAsync"/>).</summary>
         public bool DifficultyTipSent { get; set; }
+        /// <summary>The stage is played over several scenes (ScriptedDungeonService.Whale).</summary>
+        public WhaleRun? Whale { get; init; }
+        WhaleRun? IDungeonMode.Whale => Whale;
+        void IDungeonMode.OnMoved(DungeonService.Attempt to) => Owner._runs[Guild] = to;
+        /// <summary>901/902/903 and the people counter; a stage over several scenes adds 142 CDungeonCurStage, its phase.
+        /// 125 CDungeonDifficulty is not sent: the stage widget looks the phases up under it, and the stages' lists are
+        /// keyed -1, its default (UI_Sys_GVE_StageWidgetCtrl, DungeonConfig _kDungeonStageOrder [-1,1..7]).</summary>
         public IEnumerable<DungeonVar> Vars(DungeonService.Attempt attempt) => [new() { VarId = 901, Vi64 = { Challenge } },
-            new() { VarId = 902, Vi64 = { Stage } }, new() { VarId = 903, Vi64 = { End } }, .. Counts(attempt)];
+            new() { VarId = 902, Vi64 = { Stage } }, new() { VarId = 903, Vi64 = { End } }, .. Counts(attempt),
+            .. Whale is { } whale ? [new DungeonVar { VarId = ScriptedDungeonService.WhaleStageVar, Vi64 = { whale.Phase } }] : Array.Empty<DungeonVar>()];
 
         /// <summary>DungeonVariableConfig 127 CCurPlayerCount and 128 CMaxPlayerCount: the people counter of the challenge's
         /// command panel (UI_Sys_GVEGameManagePanelCtrl binds both). A leaver still listed in the room (a disconnect,
@@ -169,7 +177,8 @@ public sealed partial class GuildChallengeService : IGameTicker
         bool IDungeonMode.SuppressesStandardKillObligation => true;
         bool IDungeonMode.WaitsForManualStart => true;
         bool IDungeonMode.SuppressesDungeonReturn => true;
-        int IDungeonMode.TrackerStep(DungeonService.Attempt attempt) => attempt.Settled ? TaskService.RunOver : TaskService.FinalStep;
+        int IDungeonMode.TrackerStep(DungeonService.Attempt attempt) => attempt.Settled ? TaskService.RunOver
+            : Whale is { } whale ? (attempt.Plan.SceneEntry == whale.Head ? whale.Passed : 0) : TaskService.FinalStep;
         void IDungeonMode.PopulateSnapshot(DungeonService.Attempt attempt, DungeonBaseInfoNotify snapshot)
         {
             snapshot.Vars.Add(Vars(attempt));
@@ -528,9 +537,11 @@ public sealed partial class GuildChallengeService : IGameTicker
             if (code == 0 && plan == null) code = ErrorCodes.DungeonDataMissing;
             await s.SendGameAsync(DungeonService.Enter, new EnterDungeonRsp { Result = code });
             if (code != 0) return true;
+            var escapes = _catalog.WhaleEscapes(req.SceneEntry);
             var run = RunOf(live) ?? new Run
             {
                 Owner = this, Guild = g!.Id, Cycle = state!.Cycle,
+                Whale = escapes.Boneyard != 0 ? new WhaleRun(req.SceneEntry, escapes.Boneyard, escapes.Chute) : null,
                 Challenge = (int)GameData.Int(c!.Value, "_iGuildChallengeId"), Difficulty = state.Difficulty, Stage = state.Stage,
                 End = _schedule.CurrentOrNext(Activity)!.End
             };

@@ -182,4 +182,8 @@ internal interface IDungeonMode
     Task SettleAsync(DungeonService.Attempt attempt, bool won);
     int InteractionError(DungeonService.Attempt attempt, GameSession session, int npcId) => 0;
     Task OnInteractedAsync(DungeonService.Attempt attempt, GameSession session, int npcId) => Task.CompletedTask;
+    /// <summary>An Ilmata stage played over several scenes keeps its state here, across its rooms.</summary>
+    WhaleRun? Whale => null;
+    /// <summary>The run went on in <paramref name="to"/>, a room of another scene of its play group.</summary>
+    void OnMoved(DungeonService.Attempt to) { }
 }

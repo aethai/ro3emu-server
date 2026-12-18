@@ -1,0 +1,165 @@
+using Romsg;
+using Ro3Emu.Bot;
+using Ro3Emu.Server.Accounts;
+using Ro3Emu.Server.Game;
+
+namespace Ro3Emu.Tests;
+
+public sealed partial class GuildChallengeTests
+{
+    [ClientDataFact]
+    public async Task IlmatasSevenPhasesPlayOverTheAirshipTheWastesAndTheChute()
+    {
+        await using var alice = await InWorld("Alice");
+        long guild = await Guild(alice);
+        var store = Service<GuildChallengeStore>();
+        var state = store.Load(guild);
+        state.Season = Service<SeasonService>().SeasonId; state.PassedDifficulty = 2;
+        store.Save(guild, state);
+        await Gm(alice, "!guildchallenge open");
+        Assert.Equal(0, await Open(alice, 3));
+        Assert.Equal(0, await Enter(alice, 3011107)); await Load(alice, 3011107);
+        await Command(alice, "DungeonStart"); await Kill(alice);
+        Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
+        Assert.Equal(0, await Enter(alice, 3011108)); await Load(alice, 3011108);
+        var whale = Session(alice).DungeonAttempt!.Mode!.Whale!;
+        Assert.Equal((3011112, 3011111), (whale.Boneyard, whale.Chute));
+        await Command(alice, "DungeonStart");
+        await PlayWhale(whale, alice);
+        Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
+
+        // The result is shown in the flats, whose Kafra (editor point 19) leads on to 3011110 and, won, its own flats.
+        long flats = await Load(alice, 3011109, stage: 2);
+        var lobby = Session(alice).DungeonAttempt!;
+        Assert.Equal(flats, lobby.Room.Id);
+        Assert.True(lobby.Settled);
+        var guide = Assert.Single(lobby.SceneActors, u => u.NpcId == 4115001);
+        Assert.Equal(19, guide.Point);
+        Assert.Equal(0, await Interact(alice, guide, 411500101));
+        Assert.Equal(0, await Enter(alice, 3011110)); await Load(alice, 3011110);
+        Assert.Null(Session(alice).DungeonAttempt!.Mode!.Whale); // one scene and its flats: an ordinary boss fight
+        await Command(alice, "DungeonStart"); await Kill(alice);
+        Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
+        await Load(alice, 3011114, stage: 2); // the last stage's flats; the victory panel opens there
+    }
+
+    /// <summary>
+    /// The seven phases, played by the first bot while every bot follows the run's moves: I the cannons and the line,
+    /// II the fight to 70 %, III the Wastes to their finish line, IV the fight to 40 %, V the Chute to its bottom, VI the
+    /// cannons again, VII the fight, up to the boss's last hit (the result is the caller's to read).
+    /// </summary>
+    private async Task PlayWhale(WhaleRun whale, params BotClient[] bots)
+    {
+        var bot = bots[0];
+        await Cannons(bot, whale, phase: 1);
+        Assert.Equal((2, 3), (whale.Phase, whale.Passed));
+
+        await HitDown(bot, whale);
+        foreach (var b in bots) await Load(b, whale.Boneyard, stage: 1);
+        Assert.Equal(3, whale.Phase);
+        var wastes = Session(bot).DungeonAttempt!;
+        Assert.NotEmpty(wastes.ScriptSpawned);
+        Assert.Contains(wastes.Room.Monsters, m => m.Template.NpcId is 6090005); // the guardian behind
+        long kept = whale.BossHp;
+
+        await At(bot, whale.Boneyard, 28);
+        foreach (var b in bots) await Load(b, whale.Head, stage: 1);
+        Assert.Equal((4, 3), (whale.Phase, whale.Passed));
+        Assert.Equal(kept, Assert.Single(Session(bot).DungeonAttempt!.Room.Monsters).Hp);
+
+        await HitDown(bot, whale);
+        foreach (var b in bots) await Load(b, whale.Chute, stage: 1);
+        Assert.Equal(5, whale.Phase);
+        var slide = await Next(bot, DungeonService.Event, DungeonEventNotify.Parser, e => e.CliFuncname == "SyncWhaleBackState");
+        Assert.Equal(1, slide.Params[0].IntParams[0]);
+        await Until(() => Session(bot).Buffs.Any(b => b.ConfigId == 6000001));
+
+        await At(bot, whale.Chute, 19);
+        foreach (var b in bots) await Load(b, whale.Head, stage: 1);
+        Assert.DoesNotContain(Session(bot).Buffs, b => b.ConfigId is 6000001 or 6003001);
+        Assert.Equal((6, 4), (whale.Phase, whale.Passed));
+        await Cannons(bot, whale, phase: 6);
+        Assert.Equal((7, 7), (whale.Phase, whale.Passed));
+        await Kill(bot);
+    }
+
+    /// <summary>A cannon phase: ten HeavyGun shots, one HookGun shot, then the line's marker.</summary>
+    private async Task Cannons(BotClient bot, WhaleRun whale, int phase)
+    {
+        Assert.Equal(phase, whale.Phase);
+        var a = Session(bot).DungeonAttempt!;
+        var heavy = a.SceneActors.Where(u => u.NpcId == 6100012).ToArray();
+        Assert.Equal(5, heavy.Length);
+        Assert.All(heavy, gun => Assert.Contains(gun.Buffs, b => b.ConfigId == 6101501));
+        var hook = a.SceneActors.First(u => u.NpcId == 6100011);
+        Assert.DoesNotContain(hook.Buffs, b => b.ConfigId == 6101301);
+        Assert.Equal(ErrorCodes.NpcParameter, await Interact(bot, hook, 6000014)); // its gate is shut until Weak
+        Assert.Equal(0, await Interact(bot, heavy[0], 6000015));
+        for (int shot = 1; shot <= 10; shot++)
+        {
+            await Fire(bot, 6109201);
+            await Until(() => whale.Weak == shot * 10);
+        }
+        await Until(() => hook.Buffs.Any(b => b.ConfigId == 6101301) && whale.Passed == (phase == 1 ? 1 : 5));
+        Assert.DoesNotContain(heavy[0].Buffs, b => b.ConfigId == 6101501);
+        await OnLoop(() => Service<WorldInteractionService>().PutDownFromSceneActorAsync(Session(bot), a.Riders[Session(bot)]));
+        Assert.Equal(0, await Interact(bot, hook, 6000014));
+        await Fire(bot, 6109101);
+        await Until(() => whale.Hooked && a.SceneActors.Any(u => u.NpcId == 6100016));
+        var marker = Assert.Single(a.SceneActors, u => u.NpcId == 6100016);
+        await OnLoop(() => Service<WorldInteractionService>().PutDownFromSceneActorAsync(Session(bot), a.Riders[Session(bot)]));
+        Assert.Equal(0, await Interact(bot, marker, 6000017));
+        await Until(() => whale.Boarded && a.Room.Monsters.Count == 1);
+    }
+
+    private async Task<int> Interact(BotClient bot, SceneActorUnit actor, long interaction)
+    {
+        await OnLoop(() => { Session(bot).Position = new Vec3 { X = actor.X, Y = actor.Y, Z = actor.Z }; return Task.CompletedTask; });
+        await bot.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq { NpcUid = actor.Uid, InteractionId = (int)interaction });
+        return (await Next(bot, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result;
+    }
+
+    private async Task Fire(BotClient bot, int skill)
+    {
+        var s = Session(bot);
+        await OnLoop(() => { s.Combat.SkillCds.Clear(); s.Combat.SkillModeCds.Clear(); s.SkillCast = null; return Task.CompletedTask; });
+        await bot.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = skill, OpUnitId = s.Role!.Id, TargetPos = s.Position.Clone() });
+        Assert.Equal(0, (await Next(bot, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
+    }
+
+    /// <summary>Takes the boss one hit above the health that ends the phase, then swings until the run moves on.</summary>
+    private async Task HitDown(BotClient bot, WhaleRun whale)
+    {
+        int phase = whale.Phase;
+        var boss = Assert.Single(Session(bot).DungeonAttempt!.Room.Monsters);
+        Vec3 pos = null!;
+        await OnLoop(() =>
+        {
+            Service<MonsterService>().Engage(boss, Session(bot));
+            boss.Hp = boss.Template.MaxHp * (phase == 2 ? 7000 : 4000) / 10000 + 1; pos = boss.Pos;
+            Session(bot).Position = pos.Clone(); // test aid: the boss may stand far from where the run arrived
+            return Task.CompletedTask;
+        });
+        long floor = boss.Template.MaxHp * (phase == 2 ? 7000 : 4000) / 10000;
+        for (int swing = 0; boss.Hp > floor; swing++)
+        {
+            Assert.True(swing < 20, "the basic attack never landed");
+            await OnLoop(() => { Session(bot).Combat.SkillCds.Clear(); Session(bot).Combat.SkillModeCds.Clear(); Session(bot).SkillCast = null; return Task.CompletedTask; });
+            await bot.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = 1000001, TargetId = boss.Uid });
+            int result = (await Next(bot, CombatService.UseSkill, CastSkillRsp.Parser)).Result;
+            Assert.True(result == 0, $"swing {swing}: {result}, boss {boss.Hp}/{floor}, phase {whale.Phase}");
+            await Next(bot, CombatService.SkillHit, SkillHitInfo.Parser, h => h.Dsts.Any(d => d.DstID == boss.Uid));
+        }
+        await Until(() => whale.Phase != phase);
+        Assert.True(boss.Hp > 0);
+    }
+
+    /// <summary>Puts the player in a region of the scene, where the run's watch finds it.</summary>
+    private async Task At(BotClient bot, long scene, long region)
+    {
+        var r = Service<DungeonCatalog>().Map(scene)!.Regions[region];
+        await OnLoop(() => { Session(bot).Position = new Vec3 { X = r.X, Y = r.Y, Z = r.Z }; return Task.CompletedTask; });
+    }
+
+    private static Task Until(Func<bool> condition) => DeliveredAsync(condition, "the run did not get there");
+}

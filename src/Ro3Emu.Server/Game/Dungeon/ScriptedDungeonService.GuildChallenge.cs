@@ -159,11 +159,13 @@ public sealed partial class ScriptedDungeonService
     /// </summary>
     internal async Task<bool> ResetGuildChallengeAsync(Attempt a)
     {
-        if (!a.Started || a.Settled || a.Room.Closed || a.Spawning || a.Advancing || a.Resetting || a.Precounted.Count > 0)
+        if (!a.Started || a.Settled || a.Room.Closed || a.Spawning || a.Advancing || a.Resetting || a.Precounted.Count > 0
+            || Whale(a) is { } whale && (a.Plan.SceneEntry != whale.Head || whale.Moving))
             return false;
         a.Resetting = true;
         try
         {
+            if (!await ResetWhaleAsync(a)) return false;
             a.FightGeneration++;
             a.Started = false;
             a.Wave = a.Spawned = a.WaveBase = 0;

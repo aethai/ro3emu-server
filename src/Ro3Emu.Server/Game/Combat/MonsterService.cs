@@ -444,7 +444,7 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
     private void SendStop(MonsterUnit m, long now) => _loop.TrackRuntimeDetached("monster stop", () => _world.MoveUnitAsync(m, Stop(m, now)));
     private void SendSpeed(MonsterUnit m, long now) =>
         _loop.TrackRuntimeDetached("monster speed", () => _world.ToUnitViewersAsync(m, CombatService.AoiAttrChange, SpeedChange(m, now)));
-    private void SendHealth(MonsterUnit m) => _loop.TrackRuntimeDetached("monster health", () => _world.ToUnitViewersAsync(m, CombatService.AoiAttrChange, Hp(m)));
+    internal void SendHealth(MonsterUnit m) => _loop.TrackRuntimeDetached("monster health", () => _world.ToUnitViewersAsync(m, CombatService.AoiAttrChange, Hp(m)));
 
     private GameSession? NearestTarget(MonsterUnit m)
     {

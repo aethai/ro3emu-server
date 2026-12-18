@@ -296,6 +296,9 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         /// <summary>The run went on in another room of its play group (ScriptedDungeonService.MoveRunAsync): the members
         /// leaving this one are not a wipe.</summary>
         public bool Moved { get; set; }
+        /// <summary>Monsters a script placed outside the waves (an Ilmata escape's chaser and shooters): their deaths count
+        /// for nothing.</summary>
+        public HashSet<long> ScriptSpawned { get; } = [];
         public bool ObligationsFrozen { get; set; }
         public bool ObligationsActivated { get; set; }
         public bool FrozenWin { get; set; }
@@ -749,6 +752,7 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
             _loop.ScheduleLegacy(TimeSpan.FromSeconds(Math.Max(0, _options.RaidPreparationSeconds)), () => EndPreparationAsync(a));
             return;
         }
+        if (await Scripted.BeginWhaleAsync(a)) return; // an Ilmata stage over several scenes opens with its cannons
         await BeginFightAsync(a);
     }
 
@@ -824,7 +828,8 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
 
     private async Task KilledAsync(GameSession s, MonsterUnit monster)
     {
-        if (Active(s) is not { } a || monster.InstanceId != a.Room.Id || !a.Room.Monsters.Contains(monster)) return;
+        if (Active(s) is not { } a || monster.InstanceId != a.Room.Id || !a.Room.Monsters.Contains(monster)
+            || a.ScriptSpawned.Contains(monster.Uid)) return;
         bool precounted = a.Precounted.Remove(monster.Uid);
         if (!precounted && !a.Killed.Add(monster.Uid)) return;
         // A terminal freeze may still be awaiting its writer when this already-durable
@@ -845,7 +850,7 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     internal async Task AdvanceAsync(Attempt a)
     {
         if (!a.Started || a.Settled || a.Preparing || a.Spawning || a.Precounted.Count != 0 || a.Killed.Count != a.Spawned
-            || a.Advancing) return;
+            || a.Advancing || a.Plan.Waves.Count == 0) return;
         if (Step(a) != null && !a.StepDone) return;
         // A scripted step's hold: what it showed (a bubble being read, an enemy falling) is not cut by the next step or the
         // result. Only once per step, and not past the run's time limit.
