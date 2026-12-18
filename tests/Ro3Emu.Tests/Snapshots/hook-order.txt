@@ -2,11 +2,12 @@ AppraisalService.Appraised (1)
   AchievementService.<.ctor> lambda
 AuctionService.GuildBid (1)
   TaskService.OnGuildAuctionBid
-BuffService.Changed (6)
+BuffService.Changed (7)
   ResonancePassives.RuneKnightBuffsChangedAsync
   ResonancePassives.RoyalGuardBuffsChangedAsync
   SkillCastingService.RefreshSkillParametersOnBuffsAsync
   SkillService.RefreshFollowUpsAsync
+  ScriptedDungeonService.LopeFormAsync
   TalentProcs.OnBuffsChangedAsync
   StealthEffects.PublishAsync
 BuffService.ControlResisted (1)

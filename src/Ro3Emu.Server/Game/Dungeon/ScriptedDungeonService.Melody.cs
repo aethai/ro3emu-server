@@ -12,21 +12,23 @@ namespace Ro3Emu.Server.Game;
 /// hostile to the players, allied to the boss): Almagia (6000005/6000043/6000044, not selectable, "Kun_GVE"), the
 /// whale circling the arena whose waves Lope jumps, and the Shadows of Irmata (6000021/6000040, AI 25000009, their own
 /// laser 6003300/6003301) at the arena's edge points. The script that ran them is server-only. What a recording of
-/// an Easy run shows (inferred, the whole schedule): the members have the Lope button (BuffConfig 6000001), and from
-/// the boss's appearance the prompts come in a cycle of about 375 s: ChatConfig 4200002 "Use Lope to avoid damage
-/// from the ripples on the ground." at 15 s, 4200005 "Watch out for the spirits' attacks." at 130 s and 4200001
-/// "Ilmatar's Shadow will appear at the edge. Defeat it quickly!" at 260 s and 376 s. The Shadows come with the last
-/// three; Almagia's waves (its own skills) hurt no one in the air of a Lope (skill 4122201, its 667 ms action).
+/// an Easy run shows (inferred, the whole schedule): from the boss's appearance the prompts come in a cycle of 376 s,
+/// ChatConfig 4200001 "Use Lope to avoid damage from the ripples on the ground." at 15 s, 4200005 "Watch out for the
+/// spirits' attacks." at 130 s and 4200002 "Ilmatar's Shadow will appear at the edge. Defeat it quickly!" at 260 s and
+/// 388 s, the Shadows with the last three. The Lope prompt opens a window of about 32 s in which the skill bar's first
+/// slot answers the jump key and the others are dark: the Lope form (TransformConfig 12), from BuffConfig 6000001 "Adds
+/// a Lope button". Almagia flies over the arena for that window; its waves (its own skills) hurt no one in the air of
+/// a Lope (skill 4122201, its 667 ms action).
 /// </summary>
 public sealed partial class ScriptedDungeonService
 {
-    private const int ChatLopeRipples = 4200002, ChatSpirits = 4200005, ChatShadow = 4200001;
+    private const int ChatLopeRipples = 4200001, ChatSpirits = 4200005, ChatShadow = 4200002;
 
     /// <summary>(inferred) The prompts' cycle and the moments in it, from the recording.</summary>
-    private const int MelodyCycleMs = 375_000;
+    private const int MelodyCycleMs = 376_000, LopeWindowMs = 32_000;
     private static readonly (int AtMs, int Chat, bool Shadows)[] MelodyBeats =
     [
-        (15_000, ChatLopeRipples, false), (130_000, ChatSpirits, true), (260_000, ChatShadow, true), (376_000, ChatShadow, true),
+        (15_000, ChatLopeRipples, false), (130_000, ChatSpirits, true), (260_000, ChatShadow, true), (388_000, ChatShadow, true),
     ];
 
     /// <summary>(inferred) How long after its start a Lope keeps its jumper above the waves: its action time and a margin.</summary>
@@ -37,9 +39,6 @@ public sealed partial class ScriptedDungeonService
 
     // NPCConfig _iNPCType 1 (a monster), _iCamp 2 (the boss's side, campRelationshipConfig 1), _iNoSelected 1.
     private const int MonsterNpcType = 1, BossSideCamp = 2, NotSelectable = 1;
-
-    /// <summary>(inferred) How often the members are checked for the Lope button (late arrivals, an expired buff).</summary>
-    private const int LopeCheckMs = 5_000;
 
     /// <summary>The stage's camp-2 units of the scene's difficulty (GuildChallengeConfig _iLevel of the scene's row):
     /// Almagia (hidden) and the Shadows. None for a scene no Guild Challenge row lists, or one played over several.</summary>
@@ -59,23 +58,18 @@ public sealed partial class ScriptedDungeonService
     /// <summary>The fight the beats belong to is still on.</summary>
     private static bool MelodyLive(Attempt a, int fight) => a.FightGeneration == fight && a.Started && !a.Settled && !a.Room.Closed;
 
-    /// <summary>The boss is out: Almagia comes, everyone gets Lope, and the stage's beats are set.</summary>
-    internal async Task BeginMelodyAsync(Attempt a)
+    /// <summary>The boss is out: the stage's beats are set.</summary>
+    internal Task BeginMelodyAsync(Attempt a)
     {
         int fight = a.FightGeneration;
-        var units = MelodyUnits(a);
-        if (units.Length == 0 || !MelodyLive(a, fight) || a.StartMs == 0) return;
-        foreach (var (npc, point, hidden) in units)
-            if (hidden && await SpawnMelodyUnitAsync(a, fight, npc, point) is { } almagia) almagia.Invulnerable = true;
-        if (!MelodyLive(a, fight)) return;
-        await LopeCheckAsync(a, fight);
-        ScheduleBeat(a, fight, 0, 0);
+        if (MelodyUnits(a).Length > 0 && MelodyLive(a, fight) && a.StartMs > 0) ScheduleBeat(a, fight, 0, 0);
+        return Task.CompletedTask;
     }
 
     private void ScheduleBeat(Attempt a, int fight, int cycle, int beat)
     {
         if (!MelodyLive(a, fight) || a.StartMs == 0) return;
-        long at = a.StartMs + (long)cycle * MelodyCycleMs + MelodyBeats[beat].AtMs;
+        long at = a.StartMs + (long)Paced(MelodyCycleMs).TotalMilliseconds * cycle + (long)Paced(MelodyBeats[beat].AtMs).TotalMilliseconds;
         _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(Math.Max(0, at - _loop.NowMs)), () => BeatAsync(a, fight, cycle, beat), "ilmata melody");
     }
 
@@ -84,6 +78,7 @@ public sealed partial class ScriptedDungeonService
         if (!MelodyLive(a, fight)) return;
         var (_, chat, shadows) = MelodyBeats[beat];
         await SayAsync(a, chat);
+        if (chat == ChatLopeRipples) await LopeWindowAsync(a, fight);
         if (shadows)
             foreach (var (npc, point, hidden) in MelodyUnits(a))
                 if (MelodyLive(a, fight) && !hidden && !Standing(a, npc, point)) await SpawnMelodyUnitAsync(a, fight, npc, point);
@@ -111,18 +106,56 @@ public sealed partial class ScriptedDungeonService
     private bool Standing(Attempt a, int npc, long point) => _catalog.ScenePoint(a.Plan.SceneEntry, point) is { } at
         && a.Room.Monsters.Any(m => !m.Dead && m.Template.NpcId == npc && MonsterService.Distance(m.Home.X, m.Home.Z, at.X, at.Z) < 1f);
 
-    /// <summary>BuffConfig 6000001 "Adds a Lope button" for whoever lacks it, until the stage's time runs out (a scene
-    /// change clears it: _iSceneClear); checked again every few seconds while the fight lasts.</summary>
-    private async Task LopeCheckAsync(Attempt a, int fight)
+    /// <summary>The Lope prompt: Almagia comes over the arena and everyone in it has the Lope button (BuffConfig 6000001;
+    /// a scene change clears it, _iSceneClear) for the window; then Almagia goes.</summary>
+    private async Task LopeWindowAsync(Attempt a, int fight)
     {
-        if (!MelodyLive(a, fight)) return;
-        long left = Math.Max(LopeCheckMs, a.StartMs + a.Plan.DurationMs - _loop.NowMs);
+        var window = Paced(LopeWindowMs);
+        var almagias = new List<MonsterUnit>();
+        foreach (var (npc, point, hidden) in MelodyUnits(a))
+            if (hidden && MelodyLive(a, fight) && await SpawnMelodyUnitAsync(a, fight, npc, point) is { } almagia)
+            {
+                almagia.Invulnerable = true;
+                almagias.Add(almagia);
+            }
         foreach (var s in Present(a))
-            if (MelodyLive(a, fight) && s.Role is { } role && !s.SceneLoading && !s.Buffs.Any(b => b.ConfigId == LopeButtonBuff))
-                await _buffs.AddAsync(s, LopeButtonBuff, (int)Math.Min(int.MaxValue, left), role.Id);
-        if (MelodyLive(a, fight))
-            _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(LopeCheckMs), () => LopeCheckAsync(a, fight), "ilmata lope");
+            if (MelodyLive(a, fight) && s.Role is { } role && !s.SceneLoading)
+                await _buffs.AddAsync(s, LopeButtonBuff, (int)window.TotalMilliseconds, role.Id);
+        _loop.ScheduleLegacy(window, async () =>
+        {
+            foreach (var almagia in almagias.Where(u => !a.Room.Closed && a.Room.Monsters.Contains(u)))
+                await _instances.RemoveMonsterAsync(a.Room, almagia);
+        }, "ilmata almagia");
     }
+
+    // Lua_GameDefine enum_unitAttrMap.TransformMark (AttributeConfig 2706): LC_UnitBase takes it as a TransformConfig id.
+    // (inferred) BuffConfig 6000001 "Adds a Lope button" shows the button through TransformConfig 12, the one form whose
+    // _kTransformBaseSkill is the Lope (4122201): no table links the two, and the buff alone adds nothing to the bar.
+    private const int TransformMark = 2706, LopeTransform = 12, NormalAttackSlot = 1;
+
+    /// <summary>The players whose client was last told they wear the Lope form.</summary>
+    private readonly HashSet<GameSession> _lopeForm = [];
+
+    /// <summary>The Lope button comes and goes with its buff (BuffService.Changed: added, removed, expired, scene-cleared).</summary>
+    private async Task LopeFormAsync(GameSession s)
+    {
+        bool on = s.Buffs.Any(b => b.ConfigId == LopeButtonBuff);
+        if (s.Role is not { } role || on == _lopeForm.Contains(s)) return;
+        if (on) _lopeForm.Add(s);
+        else _lopeForm.Remove(s);
+        await _combat.ToPlayerAndViewersAsync(s, CombatService.AoiAttrChange, new AOIAttrChange
+        {
+            EntityUuid = (ulong)role.Id, Property = { new AoIProperty { Idx = TransformMark, Data = on ? LopeTransform : 0 } },
+        });
+    }
+
+    /// <summary>(inferred) In the Lope form the jump key casts the bar's first slot, the career's normal attack, and the
+    /// client keeps that slot's icon (as the recording shows): TransformConfig 12 _kTransformBaseSkill [[1, 4122201]]
+    /// makes the normal attack (slot 1) the Lope.</summary>
+    private int LopeFormSkill(GameSession s, CastSkillReq req) =>
+        _lopeForm.Contains(s) && SkillConfig.Get(_data, req.SkillId) is { IsNormalAtk: 1 }
+        && TransformConfig.Get(_data, LopeTransform)?.TransformBaseSkill.FirstOrDefault(b => b is [NormalAttackSlot, _]) is [_, var skill]
+            ? (int)skill : 0;
 
     /// <summary>A Lope just cast (CastLanded) keeps its jumper in the air for a moment.</summary>
     private void Jumped(GameSession s) => _lopeUntil[s] = _loop.NowMs + LopeAirMs;
