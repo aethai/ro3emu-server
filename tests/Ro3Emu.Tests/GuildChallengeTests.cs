@@ -144,14 +144,14 @@ public sealed class GuildChallengeTests : IAsyncLifetime
         await bot.SendGameAsync(DungeonService.Enter, new EnterDungeonReq { SceneEntry = scene });
         return (await Next(bot, DungeonService.Enter, EnterDungeonRsp.Parser)).Result;
     }
-    private static async Task<long> Load(BotClient bot, long scene = 3011130)
+    private static async Task<long> Load(BotClient bot, long scene = 3011130, int stage = 0)
     {
         var change = await Next(bot, MsgId.SwitchSceneLine, SwitchSceneLineResp.Parser, r => r.SceneEntry == scene);
         Assert.NotEqual(scene, change.SceneID);
         await bot.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = scene });
         Assert.Equal(0, (await Next(bot, MsgId.SceneLoaded, SceneLoadedResp.Parser, r => r.SceneId == scene)).Result);
         var snapshot = await Next(bot, DungeonService.BaseInfo, DungeonBaseInfoNotify.Parser, r => r.DungeonId == change.SceneID);
-        Assert.Equal(0, snapshot.StageModuleData.Stage); // Whale Prepare=0
+        Assert.Equal(stage, snapshot.StageModuleData.Stage); // Whale Prepare=0, End=2
         Assert.Contains(snapshot.Vars, v => v.VarId == 901);
         Assert.Contains(snapshot.Vars, v => v.VarId == 902);
         Assert.Contains(snapshot.Vars, v => v.VarId == 127 && v.Vi64[0] >= 1); // CCurPlayerCount
@@ -711,6 +711,23 @@ public sealed class GuildChallengeTests : IAsyncLifetime
         Assert.Equal(0, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
         // The client's action then enters the next scene of _kDungeonId from the won room.
         Assert.Equal(0, await Enter(alice, 3011108)); await Load(alice, 3011108);
+        // 3011108 is played over its _iGamePlayGroup: the client keeps its won result (LC_DunGeon_Whale) and shows it in
+        // the group's next scene, the Wailing Tidal Flats 3011109, where the Kafra (editor point 19) leads on to 3011110.
+        await Command(alice, "DungeonStart"); await Kill(alice);
+        Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
+        long flats = await Load(alice, 3011109, stage: 2);
+        var lobby = Session(alice).DungeonAttempt!;
+        Assert.Equal(flats, lobby.Room.Id);
+        Assert.True(lobby.Settled);
+        var guide = Assert.Single(lobby.SceneActors, u => u.NpcId == 4115001);
+        Assert.Equal(19, guide.Point);
+        await OnLoop(() => { Session(alice).Position = new Vec3 { X = guide.X, Y = guide.Y, Z = guide.Z }; return Task.CompletedTask; });
+        await alice.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq { NpcUid = guide.Uid, InteractionId = 411500101 });
+        Assert.Equal(0, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
+        Assert.Equal(0, await Enter(alice, 3011110)); await Load(alice, 3011110);
+        await Command(alice, "DungeonStart"); await Kill(alice);
+        Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
+        await Load(alice, 3011114, stage: 2); // the last stage's flats; the victory panel opens there
     }
 
     [ClientDataFact]

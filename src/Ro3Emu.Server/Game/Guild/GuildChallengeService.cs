@@ -683,7 +683,8 @@ public sealed partial class GuildChallengeService : IGameTicker
                     _log.LogError(e, "Guild Challenge clear commit failed for guild {Guild}, room {Room}", run.Guild, a.Room.Id);
                 }
             }
-            if (success) await _dungeons.ShowGuildChallengeNpcsAsync(a);
+            long lobby = success ? _catalog.WhaleLobby(DungeonConfig.Get(_data, a.Plan.SceneEntry)?.GamePlayGroup ?? 0) : 0;
+            if (success && lobby == 0) await _dungeons.ShowGuildChallengeNpcsAsync(a);
             foreach (var s in present)
             {
                 s.Attack = null;
@@ -708,6 +709,8 @@ public sealed partial class GuildChallengeService : IGameTicker
                     try { handler(s); }
                     catch (Exception e) { _log.LogError(e, "Guild Challenge participation hook failed for {Role}", s.Role?.Id); }
             }
+            // A stage played over several scenes: its result is shown in the group's flats, after it (WhaleLobby).
+            if (lobby != 0 && await _dungeons.MoveGuildChallengeToLobbyAsync(a, lobby) is { } flats) _runs[run.Guild] = flats;
             await BroadcastAsync(run.Guild);
         }
         finally { _gate.Release(); }

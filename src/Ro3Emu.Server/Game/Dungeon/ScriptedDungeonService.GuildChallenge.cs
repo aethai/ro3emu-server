@@ -75,6 +75,44 @@ public sealed partial class ScriptedDungeonService
     internal Task StopGuildChallengeAsync(Attempt a) => SettleAsync(a, false);
 
     /// <summary>
+    /// A won stage played over several scenes ends in its group's flats (DungeonCatalog.WhaleLobby): the members present
+    /// go there with the ordinary dungeon scene change, which the client loads without a loading screen inside one play
+    /// group (LC_SceneManagerNew.GetTransitionType), and LC_DunGeon_Whale shows the result it kept at that scene's
+    /// EnterSceneDone. The flats' room is the settled run's next room (Settled: no fight, and the Kafra's 30400 continues
+    /// from it); the flats' Kafra stands at its editor point. Null when nobody could be moved.
+    /// </summary>
+    internal async Task<Attempt?> MoveGuildChallengeToLobbyAsync(Attempt from, long lobby)
+    {
+        if (_catalog.WhaleScene(lobby, from.Plan.MaxPlayers) is not { } plan) return null;
+        Attempt? to = null;
+        foreach (var s in DungeonService.Present(from))
+        {
+            if (!ReferenceEquals(s.DungeonAttempt, from) || s.InstanceId != from.Room.Id || s.SceneLoading || s.Role == null) continue;
+            if (to == null)
+                to = new Attempt
+                {
+                    Room = _instances.Create(plan.SceneEntry, [s]), Plan = plan, Leader = from.Leader, TeamId = 0,
+                    PlayBook = from.PlayBook, SeasonId = from.SeasonId, Mode = from.Mode, Started = true, Settled = true,
+                };
+            else if (!_instances.AddParticipant(to.Room, s, continuation: true)) continue;
+            if (from.Stats.TryGetValue(s.Role.Id, out var stats)) to.Stats[s.Role.Id] = stats;
+            await SendQuietAsync(s, CreateResult, new CreateDungeonResultNotify());
+            if (!await _instances.EnterAsync(to.Room, s, 3)) continue;
+            s.DungeonAttempt = to;
+            to.Entering = false;
+            await SendQuietAsync(s, EnterSceneResult, new ToSceneEnterDungeonResult { SceneId = plan.SceneEntry, DungeonId = to.Room.Id });
+        }
+        if (to == null) return null;
+        foreach (var (npc, point) in _catalog.StaticFunctionNpcs(lobby))
+        {
+            if (to.Room.Closed) break;
+            if (NewSceneActor(to, new ReconstructedDungeons.SceneActor(npc, point, [])) is { } unit
+                && await _instances.AddPropAsync(to.Room, unit)) to.SceneActors.Add(unit);
+        }
+        return to;
+    }
+
+    /// <summary>
     /// The command panel's Reset (UI_Sys_GVEGameManagePanelCtrl._onResetButtonClick, ClientDungeonEvent DungeonReset, shown
     /// in the Fight stage): UIWords 44128 "Resetting the stage will return it to its Initial state, fully restore the
     /// monsters' HP, and restart the challenge." The boss goes, the stage is back in Prepare (enum_WhaleDungeonBigStage 0)
