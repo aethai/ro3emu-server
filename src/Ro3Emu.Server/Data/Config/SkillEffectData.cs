@@ -47,6 +47,12 @@ public readonly record struct SkillEffectData(JsonElement Row)
 
     private double WarningNumber(string field) => Warning is { } w && w.TryGetProperty(field, out var v) ? GameData.Number(v) ?? 0 : 0;
 
+    /// <summary>A rectangle warning's length and width in metres (m_fLength, m_fWidth), 0 when omitted.</summary>
+    public double WarningLength => WarningNumber("m_fLength");
+
+    /// <inheritdoc cref="WarningLength"/>
+    public double WarningWidth => WarningNumber("m_fWidth");
+
     /// <summary>The row draws a ground warning (m_kPoint.m_kWarningRange).</summary>
     public bool HasWarning => Warning != null;
 

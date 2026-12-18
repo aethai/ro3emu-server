@@ -105,7 +105,7 @@ public sealed partial class ChaosCourtService
         var centre = Centre(a);
         var chosen = run.Statues.Where(u => !u.Dead).OrderBy(_ => Random.Shared.Next()).Take(count).ToArray();
         var effect = Effect(StatueWarning);
-        float length = WarningNumber(effect, "m_fLength", 98), width = WarningNumber(effect, "m_fWidth", 15);
+        float length = Size(effect?.WarningLength, 98), width = Size(effect?.WarningWidth, 15);
         foreach (var statue in chosen)
             await WarnAsync(statue, StatueWarning, skill, statue.Pos, AngleTo(statue.X, statue.Z, centre.X, centre.Z), statue.Uid);
         int warn = WarningMs(StatueWarning);
@@ -120,9 +120,8 @@ public sealed partial class ChaosCourtService
         return Math.Max(SkillMs(skill), warn);
     }
 
-    private static float WarningNumber(SkillEffectData? effect, string field, float fallback) =>
-        effect is { Row: var row } && row.TryGetProperty("m_kPoint", out var p) && p.TryGetProperty("m_kWarningRange", out var w)
-            && w.TryGetProperty(field, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetSingle() : fallback;
+    /// <summary>A size of the warning, or the one its description gives when the row has none.</summary>
+    private static float Size(double? value, float fallback) => value is > 0 ? (float)value.Value : fallback;
 
     private static bool InRect(float x, float z, float face, float length, float width, float px, float pz)
     {
