@@ -67,7 +67,7 @@ public sealed class StatSheet
     /// what survived a gen0 collection) is a handful of entries. Nothing may write this sheet afterwards; the memo holds
     /// it and hands out only shares.
     /// </summary>
-    internal StatSheet Share() => new(_data, Base) { _shared = true };
+    internal StatSheet Share() => _shared ? Clone() : new(_data, Base) { _shared = true }; // a share of a share keeps its writes
 
     /// <summary>Properties set on a sheet after <see cref="StatCalculator.Compute"/> (inferred; HP, SP, level and the
     /// dynamic properties are well under this).</summary>

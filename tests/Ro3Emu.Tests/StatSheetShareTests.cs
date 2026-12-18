@@ -35,5 +35,8 @@ public sealed class StatSheetShareTests
         Assert.Equal(500, memo[101]);
         Assert.Equal(0, memo[102]);
         Assert.Equal(1, share.Clone()[101]);
+        var again = memo.Share();
+        again[2000] = 5;
+        Assert.Equal(5, again.Share()[2000]);
     }
 }
