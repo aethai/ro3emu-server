@@ -475,6 +475,9 @@ public sealed partial class GuildChallengeService : IGameTicker
             { LogCallFailed(_log, e, peer.Role?.Id); }
     }
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "Guild Challenge move to the flats failed for guild {Guild}")]
+    private static partial void LogLobbyMoveFailed(ILogger logger, Exception e, long guild);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Guild Challenge call failed for {Role}")]
     private static partial void LogCallFailed(ILogger logger, Exception error, long? role);
 
@@ -683,7 +686,8 @@ public sealed partial class GuildChallengeService : IGameTicker
                     _log.LogError(e, "Guild Challenge clear commit failed for guild {Guild}, room {Room}", run.Guild, a.Room.Id);
                 }
             }
-            if (success) await _dungeons.ShowGuildChallengeNpcsAsync(a);
+            long lobby = success ? _catalog.WhaleLobby(DungeonConfig.Get(_data, a.Plan.SceneEntry)?.GamePlayGroup ?? 0) : 0;
+            if (success && lobby == 0) await _dungeons.ShowGuildChallengeNpcsAsync(a);
             foreach (var s in present)
             {
                 s.Attack = null;
@@ -707,6 +711,15 @@ public sealed partial class GuildChallengeService : IGameTicker
                 foreach (var handler in Participated.Handlers)
                     try { handler(s); }
                     catch (Exception e) { _log.LogError(e, "Guild Challenge participation hook failed for {Role}", s.Role?.Id); }
+            }
+            // A stage played over several scenes: its result is shown in the group's flats, after it (WhaleLobby). Whoever
+            // could not go (loading, gone) keeps the won room's Kafra.
+            if (lobby != 0)
+            {
+                try { await _dungeons.MoveGuildChallengeToLobbyAsync(a, lobby, present); }
+                catch (Exception e) { LogLobbyMoveFailed(_log, e, run.Guild); }
+                if (!a.Room.Closed && DungeonService.Present(a).Any(s => ReferenceEquals(s.DungeonAttempt, a)))
+                    await _dungeons.ShowGuildChallengeNpcsAsync(a);
             }
             await BroadcastAsync(run.Guild);
         }
