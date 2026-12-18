@@ -195,8 +195,9 @@ public sealed partial class ScriptedDungeonService
     private bool IsLope(JsonElement row) => new SkillConfig(row).SkillId == SkillConfig.Get(_data, LopeSkill)?.SkillId;
 
     /// <summary>A Lope just cast (CastLanded) keeps its jumper in the air for a moment. (inferred) The first jump gives the
-    /// second for the double jump buff's _iTime, as the players of the recordings ask for it ("double jump", "space"); the
-    /// second gives none, so the jumps do not chain.</summary>
+    /// second for the double jump buff's _iTime, as the players of the recordings ask for it ("double jump", "space"), in the
+    /// Temple of Melody and in the Whale's Chute alike (the Chute lends Lope the same way). The second jump gives no new buff:
+    /// its own _iCD (1000 ms) and the buff running out end the pair.</summary>
     private async Task JumpedAsync(GameSession s, int skill)
     {
         _lopeUntil[s] = _loop.NowMs + LopeAirMs;
