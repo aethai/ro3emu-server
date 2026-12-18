@@ -130,9 +130,10 @@ CombatService.CastResolved (10)
   TalentProcs.OnCastResolvedAsync
   ResonancePassives.OnCastResolvedAsync
   PassiveSkills.OnCastResolvedAsync
-CombatService.DamageAdjusters (14)
+CombatService.DamageAdjusters (15)
   PetCombatService.<WireGuardians> lambda
   PetCombatService.<WireGuardians> lambda
+  ChaosCourtService.NoteDamage
   RaidTrialsService.TrialDamage
   RaidTrialsService.<WireCombat> lambda
   ScriptedDungeonService.WhaleBossDamage

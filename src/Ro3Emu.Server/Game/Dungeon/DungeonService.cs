@@ -116,9 +116,13 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     internal RealmOfGodsService Realm { get; private set; } = null!;
     internal DungeonStatisticsService Stats { get; private set; } = null!;
     internal ScriptedDungeonService Scripted { get; private set; } = null!;
+    internal ChaosCourtService Chaos { get; private set; } = null!;
 
-    internal void BindSubsystems(RaidTrialsService raids, RealmOfGodsService realm, DungeonStatisticsService stats, ScriptedDungeonService scripted)
+    internal void BindSubsystems(RaidTrialsService raids, RealmOfGodsService realm, DungeonStatisticsService stats, ScriptedDungeonService scripted,
+        ChaosCourtService chaos)
     {
+        Chaos = chaos;
+        chaos.Wire();
         Raids = raids;
         Realm = realm;
         Stats = stats;
@@ -755,6 +759,7 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         if (await Scripted.BeginWhaleAsync(a)) return; // an Ilmata stage over several scenes opens with its cannons
         await BeginFightAsync(a);
         await Scripted.BeginMelodyAsync(a); // Ilmata's Temple of Melody: Almagia, Lope and the Shadows
+        await Chaos.BeginAsync(a); // Ilmata's Chaos Court: its script
     }
 
     /// <summary>The stage's wave and its time limit. <paramref name="keepClock"/>: a fight of a run already under way (an
