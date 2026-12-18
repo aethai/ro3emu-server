@@ -188,12 +188,12 @@ public sealed partial class ScriptedDungeonService
     /// <summary>The skills the stage lends: its guns while seated, Lope while its button buff is on (the Chute, the Temple
     /// of Melody).</summary>
     private bool WhaleSkill(GameSession s, int skill) => FiresWhaleGun(s, skill)
-        || skill == LopeSkill && s.Buffs.Any(b => b.ConfigId == LopeButtonBuff) && Active(s) != null;
+        || SkillConfig.Get(_data, skill) is { } row && IsLope(row.Row) && s.Buffs.Any(b => b.ConfigId == LopeButtonBuff) && Active(s) != null;
 
     private async Task WhaleShotAsync(GameSession s, JsonElement row)
     {
         int skill = (int)new SkillConfig(row).Id;
-        if (skill == LopeSkill) Jumped(s);
+        if (IsLope(row)) await JumpedAsync(s, skill);
         if (!FiresWhaleGun(s, skill) || Active(s) is not { } a || Whale(a) is not { } whale) return;
         if (skill == HeavyGunFire && whale.Weak < WeakTarget)
         {
@@ -265,7 +265,7 @@ public sealed partial class ScriptedDungeonService
     private long WhaleBossDamage(GameSession s, MonsterUnit m, JsonElement row, DamageHitResult hit, long damage)
     {
         // (inferred) Lope (SkillConfig 4122201, _kDamageParam1 200000) is the stage's dodge, not an attack: it hurts no one.
-        if (new SkillConfig(row).Id == LopeSkill) return 0;
+        if (IsLope(row)) return 0;
         if (Active(s) is not { } a || Whale(a) is not { } whale || a.Plan.SceneEntry != whale.Head || a.ScriptSpawned.Contains(m.Uid))
             return damage;
         long floor = EscapeFloor(m, whale);

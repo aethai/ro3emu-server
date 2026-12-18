@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Romsg;
 using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Maps;
@@ -186,8 +187,22 @@ public sealed partial class ScriptedDungeonService
         && TransformConfig.Get(_data, LopeTransform)?.TransformBaseSkill.FirstOrDefault(b => b is [NormalAttackSlot, _]) is [_, var skill]
             ? (int)skill : 0;
 
-    /// <summary>A Lope just cast (CastLanded) keeps its jumper in the air for a moment.</summary>
-    private void Jumped(GameSession s) => _lopeUntil[s] = _loop.NowMs + LopeAirMs;
+    // BuffConfig 6000501 "Double Jump Buff During Lope": _kSkillAttributeList [0, 41222, 15, 1, 1] switches the Lope's
+    // group to mode 1, SkillConfig 4122202 Player_GVE_S0_Jump1 (the casting's type 15 mode turns the next Lope into it).
+    private const int DoubleJumpBuff = 6000501;
+
+    /// <summary>Lope in either of its modes (SkillConfig _iSkillID 41222: 4122201 and the second jump 4122202).</summary>
+    private bool IsLope(JsonElement row) => new SkillConfig(row).SkillId == SkillConfig.Get(_data, LopeSkill)?.SkillId;
+
+    /// <summary>A Lope just cast (CastLanded) keeps its jumper in the air for a moment. (inferred) The first jump gives the
+    /// second for the double jump buff's _iTime, as the players of the recordings ask for it ("double jump", "space"); the
+    /// second gives none, so the jumps do not chain.</summary>
+    private async Task JumpedAsync(GameSession s, int skill)
+    {
+        _lopeUntil[s] = _loop.NowMs + LopeAirMs;
+        if (skill == LopeSkill && s.Role is { } role && BuffConfig.Get(_data, DoubleJumpBuff)?.Time is > 0 and var time)
+            await _buffs.AddAsync(s, DoubleJumpBuff, (int)time, role.Id);
+    }
 
     /// <summary>Almagia's waves pass under a player in the air of a Lope.</summary>
     private bool EvadesMelodyWave(MonsterUnit caster, GameSession p) =>
