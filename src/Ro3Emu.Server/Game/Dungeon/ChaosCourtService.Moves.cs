@@ -271,7 +271,8 @@ public sealed partial class ChaosCourtService
         run.Summoned.Remove(note);
     }
 
-    /// <summary>A note takes damage only from its colour's wearers.</summary>
+    /// <summary>A note takes damage only from its colour's wearers. (inferred) Like the raid trials' damage rules this sees
+    /// the players' own casts (CombatService.DamageAdjusters); damage over time and pets are not held back.</summary>
     private long NoteDamage(GameSession s, MonsterUnit m, JsonElement row, DamageHitResult hit, long damage)
     {
         if (m.Template.NpcId is not (NoteANpc or NoteBNpc) || DungeonService.Active(s) is not { } a || !_runs.TryGetValue(a, out var run)) return damage;

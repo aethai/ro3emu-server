@@ -143,7 +143,7 @@ public sealed partial class ScriptedDungeonService
         foreach (var s in Present(a)) await GiveLopeAsync(s);
         _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(ms), () =>
         {
-            if (_lopeWindows.TryGetValue(a, out var now) && now.Fight == fight && now.EndMs <= _loop.NowMs) _lopeWindows.Remove(a);
+            if (_lopeWindows.TryGetValue(a, out var now) && (now.Fight != a.FightGeneration || now.EndMs <= _loop.NowMs)) _lopeWindows.Remove(a);
             ForgetGoneJumpers();
             return Task.CompletedTask;
         }, "ilmata lope window");

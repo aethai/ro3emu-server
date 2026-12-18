@@ -91,7 +91,16 @@ public sealed partial class ChaosCourtService(DungeonService dungeons, MonsterSe
         && a.FightGeneration == run.Fight && a.Started && !a.Settled && !a.Room.Closed && !run.Boss.Dead && run.Boss.Hp > 0;
 
     private void Later(Attempt a, ChaosRun run, int ms, Func<Task> work, string name = "chaos court") =>
-        _loop.ScheduleLegacy(Paced(Math.Max(0, ms)), () => Live(a, run) ? work() : Task.CompletedTask, name);
+        _loop.ScheduleLegacy(Paced(Math.Max(0, ms)), () => Live(a, run) ? work() : Forget(a, run), name);
+
+    /// <summary>A run whose fight is over is let go (its units and players with it).</summary>
+    private Task Forget(Attempt a, ChaosRun run)
+    {
+        if (_runs.TryGetValue(a, out var current) && ReferenceEquals(current, run)) _runs.Remove(a);
+        run.Red.Clear();
+        run.Blue.Clear();
+        return Task.CompletedTask;
+    }
 
     /// <summary>A step of a move: only while that move is the run's latest (a transition starts a new serial).</summary>
     private void Step(Attempt a, ChaosRun run, int ms, Func<Task> work)
@@ -145,7 +154,14 @@ public sealed partial class ChaosCourtService(DungeonService dungeons, MonsterSe
     /// boss fights someone, the rotation's next move.</summary>
     private async Task TickAsync(Attempt a, ChaosRun run)
     {
+        try { await BeatAsync(a, run); }
+        finally { Later(a, run, TickMs, () => TickAsync(a, run), "chaos court tick"); } // a failed move does not end the script
+    }
+
+    private async Task BeatAsync(Attempt a, ChaosRun run)
+    {
         var boss = run.Boss;
+        if (boss.Target == null && boss.Hp >= boss.Template.MaxHp && (run.Phase > 0 || run.Transition)) await ResetAsync(a, run);
         if (!run.Transition && boss.Invulnerable && boss.GuardHp > 0 && boss.Hp > boss.GuardHp)
             boss.Invulnerable = false; // healed back over its floor (out of the fight): the phase goes on
         if (!run.Transition && boss.Invulnerable && boss.GuardHp > 0 && boss.Hp <= boss.GuardHp) await TransitionAsync(a, run);
@@ -158,7 +174,17 @@ public sealed partial class ChaosCourtService(DungeonService dungeons, MonsterSe
             int busy = await move(this, a, run);
             run.BusyUntilMs = _loop.NowMs + PacedMs(busy + MoveGapMs);
         }
-        Later(a, run, TickMs, () => TickAsync(a, run), "chaos court tick");
+    }
+
+    /// <summary>(inferred) The guild fell and the boss went home whole (MonsterService heals a returning boss): the court
+    /// starts over from its first phase.</summary>
+    private async Task ResetAsync(Attempt a, ChaosRun run)
+    {
+        (run.Phase, run.Next, run.Transition, run.BusyUntilMs) = (0, 0, false, 0);
+        run.Serial++;
+        run.Boss.GuardHp = Floor(run.Boss, 0);
+        run.Boss.Invulnerable = false;
+        await ClearAsync(a, run);
     }
 
     /// <summary>(inferred) Between phases: the boss flies up and strikes the whole court (6208101, its show's hits at 4.5 s
@@ -167,16 +193,14 @@ public sealed partial class ChaosCourtService(DungeonService dungeons, MonsterSe
     {
         run.Transition = true;
         run.Serial++;
-        await ClearAsync(a, run);
-        await ShowAsync(run.Boss, FlyAway);
         foreach (int ms in FlyAwayHits) Step(a, run, ms, () => HitAllAsync(a, run, run.Boss, FlyAway));
         int busy = SkillMs(FlyAway), next = NextPhase(run);
         if (next == PhaseHpBp.Length)
         {
-            Later(a, run, busy, () => ShowAsync(run.Boss, ReviveKun));
+            Step(a, run, busy, () => ShowAsync(run.Boss, ReviveKun));
             busy += SkillMs(ReviveKun);
         }
-        Later(a, run, busy, () =>
+        Step(a, run, busy, () => // scheduled first: the phase moves on even if the cleanup below fails
         {
             run.Phase = next;
             run.Next = 0;
@@ -186,6 +210,8 @@ public sealed partial class ChaosCourtService(DungeonService dungeons, MonsterSe
             run.BusyUntilMs = _loop.NowMs + PacedMs(MoveGapMs);
             return Task.CompletedTask;
         });
+        await ClearAsync(a, run);
+        await ShowAsync(run.Boss, FlyAway);
     }
 
     /// <summary>The phase the boss's health is in now: one hit can take it past two floors, and the phase between is skipped.</summary>
@@ -196,13 +222,19 @@ public sealed partial class ChaosCourtService(DungeonService dungeons, MonsterSe
         return next;
     }
 
-    /// <summary>6207901 "Phase Transition Cleanup" / 6208001 "Jellyfish Death Cleanup": the move units go, the notes fade.</summary>
+    /// <summary>6207901 "Phase Transition Cleanup" / 6208001 "Jellyfish Death Cleanup": the move units go, the notes and
+    /// Kun's pull and push fade.</summary>
     private async Task ClearAsync(Attempt a, ChaosRun run)
     {
         foreach (var unit in run.Summoned.ToArray())
             if (!a.Room.Closed && a.Room.Monsters.Contains(unit)) await _instances.RemoveMonsterAsync(a.Room, unit);
         run.Summoned.Clear();
         await UndressNotesAsync(run);
+        foreach (var s in Present(a))
+        {
+            await TakeBuffAsync(s, BlackholePull);
+            await TakeBuffAsync(s, PowerOfTide);
+        }
     }
 
     /// <summary>The row's show on the unit for its action time, on the cast wire (the hits are the move's own).</summary>
