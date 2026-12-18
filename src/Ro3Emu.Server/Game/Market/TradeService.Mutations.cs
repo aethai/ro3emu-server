@@ -113,8 +113,12 @@ public sealed partial class TradeService
         _ => listing.SpecialType is (int)ETradeItemSpecialType.Appraisal or (int)ETradeItemSpecialType.Collection,
     };
 
-    /// <summary>LC_TradeHelper.IsAppraisedDivineTotem (the Genesis client, 2026-12): a totem whose item has a TradeConfig
-    /// row, which IsTopItem and the market's CheckCanTradeByItem accept like a rare one.</summary>
+    /// <summary>
+    /// LC_TradeHelper.IsAppraisedDivineTotem (the Genesis client, 2026-12): only that the item has a TradeConfig row, with
+    /// no _iTrade, season or appraisal check. IsTopItem takes it before IsTotemRare and, unlike equipment
+    /// (kEquipInfo.bIsAppraised), reads no appraisal, so every listable totem is a top item there, unappraised ones too.
+    /// CheckCanTransactionByItem reaches it only for an appraised totem (kTotemInfo.bIsAppraised).
+    /// </summary>
     private bool DivineTotem(InvItem item) => Data.Config.TradeConfig.Get(data, item.Entry) != null;
 
     /// <summary>LC_TotemHelper.IsTotemRare: a PublicParam.TotemIfGem pair [skills, talent skills] the totem reaches.</summary>
