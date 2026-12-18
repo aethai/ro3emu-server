@@ -486,12 +486,16 @@ public sealed partial class WildAfkService : IShardTicker
         }, () => state.ResetHoldUntilMs = 0);
     }
 
-    /// <summary>Daily row 106 is one 500130 delivery for [106901,3600]; held awards must not expire.</summary>
+    /// <summary>
+    /// Row 106 takes one 500130 delivery for [106901,3600] a game day (daily data: its one count; weekly data: one of its
+    /// seven, DailyActivityService.OncePerDay). The day's quest still undelivered after the hour is a held award that
+    /// must not expire. The row's count is not read: on weekly data it keeps the week's earlier days.
+    /// </summary>
     internal static bool PendingDailyAward(State? afk, DailyActivityService.DailyState? daily,
         DBTaskInfo? quests, DBDailyActivityInfo? rows) => afk != null && daily?.DailyEpoch == afk.DailyEpoch
         && afk.ConsumedTodaySeconds >= 3600 && quests?.Infos.ContainsKey(500130) == true
         && quests.CompleteTaskNum.GetValueOrDefault(500130) == 0
-        && rows?.ActivityData.TryGetValue(106, out var row) == true && row.TaskCompleteTimes == 0;
+        && rows?.ActivityData.ContainsKey(106) == true;
 
     private long ConsumeUntil(State state, long end)
     {
