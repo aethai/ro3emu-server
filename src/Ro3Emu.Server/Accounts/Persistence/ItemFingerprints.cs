@@ -10,7 +10,7 @@ namespace Ro3Emu.Server.Accounts.Persistence;
 /// </summary>
 internal sealed class ItemFingerprints
 {
-    internal const int GenerationEntries = 50_000;
+    internal const int GenerationEntries = 32_768;
 
     internal readonly record struct Key(string? Attrs, string? StringAttrs, string? Enchantments, long Bind, long Expiry, long Locked);
 
