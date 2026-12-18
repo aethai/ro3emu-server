@@ -260,6 +260,8 @@ public sealed partial class ScriptedDungeonService
     /// <summary>While phase II or IV runs the boss does not drop below the health that ends it.</summary>
     private long WhaleBossDamage(GameSession s, MonsterUnit m, JsonElement row, DamageHitResult hit, long damage)
     {
+        // (inferred) Lope (SkillConfig 4122201, _kDamageParam1 200000) is the stage's dodge, not an attack: it hurts no one.
+        if (new SkillConfig(row).Id == LopeSkill) return 0;
         if (Active(s) is not { } a || Whale(a) is not { } whale || a.Plan.SceneEntry != whale.Head || a.ScriptSpawned.Contains(m.Uid))
             return damage;
         long floor = EscapeFloor(m, whale);

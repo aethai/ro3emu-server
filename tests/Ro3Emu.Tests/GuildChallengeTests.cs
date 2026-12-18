@@ -180,11 +180,12 @@ public sealed partial class GuildChallengeTests : IAsyncLifetime
         for (int swing = 0; ; swing++)
         {
             await bot.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = 1000001, TargetId = actor.Uid });
-            Assert.Equal(0, (await Next(bot, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
+            int result = (await Next(bot, CombatService.UseSkill, CastSkillRsp.Parser)).Result;
+            Assert.True(result == 0, $"swing {swing}: {result}");
             var hit = await Next(bot, CombatService.SkillHit, SkillHitInfo.Parser, h => h.Dsts.Any(d => d.DstID == actor.Uid));
             if (hit.Dsts.Any(d => d.DstID == actor.Uid && d.IsDead)) return;
             Assert.True(swing < 20, "the basic attack never landed");
-            await OnLoop(() => { Session(bot).Combat.SkillCds.Clear(); Session(bot).Combat.SkillModeCds.Clear(); return Task.CompletedTask; });
+            await OnLoop(() => { Session(bot).Combat.SkillCds.Clear(); Session(bot).Combat.SkillModeCds.Clear(); Session(bot).SwingLockUntilMs = 0; Session(bot).SkillCast = null; return Task.CompletedTask; });
         }
     }
 

@@ -64,10 +64,14 @@ public sealed partial class GuildChallengeTests
         bool before = true;
         await OnLoop(() => { before = combat.EvadesBossHit?.Invoke(almagia, Session(alice)) == true; return Task.CompletedTask; });
         Assert.False(before);
+        var boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
+        await OnLoop(() => { Session(alice).Position = boss.Pos.Clone(); return Task.CompletedTask; }); // test aid: jump at the boss
         await Fire(alice, 4122201); // Lope
         await Until(() => combat.EvadesBossHit?.Invoke(almagia, Session(alice)) == true);
+        Assert.Equal(boss.Template.MaxHp, boss.Hp); // a dodge, not a 2000 % blow
 
-        await OnLoop(() => { Session(alice).SkillCast = null; return Task.CompletedTask; }); // test aid: past the jump
+        var clock = Service<GameLoop>();
+        await Until(() => Session(alice).SkillCast is not { Cancelled: false } jump || clock.NowMs >= jump.StartMs + jump.ChantMs + jump.ActionMs);
         await Kill(alice);
         Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
     }

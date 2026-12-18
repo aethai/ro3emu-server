@@ -35,54 +35,72 @@ public sealed partial class ScriptedDungeonService
     /// <summary>When each player's last Lope lands; only Almagia's waves look at it.</summary>
     private readonly Dictionary<GameSession, long> _lopeUntil = [];
 
-    /// <summary>The stage's camp-2 units of the scene's difficulty: Almagia (hidden) and the Shadows.</summary>
+    // NPCConfig _iNPCType 1 (a monster), _iCamp 2 (the boss's side, campRelationshipConfig 1), _iNoSelected 1.
+    private const int MonsterNpcType = 1, BossSideCamp = 2, NotSelectable = 1;
+
+    /// <summary>(inferred) How often the members are checked for the Lope button (late arrivals, an expired buff).</summary>
+    private const int LopeCheckMs = 5_000;
+
+    /// <summary>The stage's camp-2 units of the scene's difficulty (GuildChallengeConfig _iLevel of the scene's row):
+    /// Almagia (hidden) and the Shadows. None for a scene no Guild Challenge row lists, or one played over several.</summary>
     private (int Npc, long Point, bool Hidden)[] MelodyUnits(Attempt a)
     {
         long scene = a.Plan.SceneEntry;
-        if (Whale(a) != null || DungeonConfig.Get(_data, scene) is not { GamePlayType: GuildChallengeGamePlay }) return [];
-        long level = GuildChallengeConfig.All(_data).Where(r => r.DungeonId.Contains(scene)).Select(r => r.Level).FirstOrDefault(-1);
+        if (Whale(a) != null || DungeonConfig.Get(_data, scene) is not { GamePlayType: DungeonCatalog.WhaleGamePlay }
+            || GuildChallengeConfig.All(_data).Where(r => r.DungeonId.Contains(scene)).Select(r => (long?)r.Level).FirstOrDefault() is not { } level)
+            return [];
         var units = _catalog.LevelPoints(scene, level)
             .Select(u => (u.NpcId, u.Point, Npc: NPCConfig.Get(_data, u.NpcId)))
-            .Where(u => u.Npc is { NPCType: 1, Camp: 2 }).Select(u => (u.NpcId, u.Point, u.Npc is { NoSelected: 1 })).ToArray();
+            .Where(u => u.Npc is { NPCType: MonsterNpcType, Camp: BossSideCamp })
+            .Select(u => (u.NpcId, u.Point, u.Npc is { NoSelected: NotSelectable })).ToArray();
         return units.Any(u => u.Item3) ? units : [];
     }
 
-    private const int GuildChallengeGamePlay = 19; // DungeonConfig _iGamePlayType, enum_DungeonGameplayType.Whale
+    /// <summary>The fight the beats belong to is still on.</summary>
+    private static bool MelodyLive(Attempt a, int fight) => a.FightGeneration == fight && a.Started && !a.Settled && !a.Room.Closed;
 
     /// <summary>The boss is out: Almagia comes, everyone gets Lope, and the stage's beats are set.</summary>
     internal async Task BeginMelodyAsync(Attempt a)
     {
+        int fight = a.FightGeneration;
         var units = MelodyUnits(a);
-        if (units.Length == 0 || a.Settled || a.Room.Closed) return;
+        if (units.Length == 0 || !MelodyLive(a, fight) || a.StartMs == 0) return;
         foreach (var (npc, point, hidden) in units)
-            if (hidden && await SpawnMelodyUnitAsync(a, npc, point) is { } almagia) almagia.Invulnerable = true;
-        await GiveLopeAsync(a);
-        ScheduleBeat(a, a.FightGeneration, 0, 0);
+            if (hidden && await SpawnMelodyUnitAsync(a, fight, npc, point) is { } almagia) almagia.Invulnerable = true;
+        if (!MelodyLive(a, fight)) return;
+        await LopeCheckAsync(a, fight);
+        ScheduleBeat(a, fight, 0, 0);
     }
 
     private void ScheduleBeat(Attempt a, int fight, int cycle, int beat)
     {
+        if (!MelodyLive(a, fight) || a.StartMs == 0) return;
         long at = a.StartMs + (long)cycle * MelodyCycleMs + MelodyBeats[beat].AtMs;
         _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(Math.Max(0, at - _loop.NowMs)), () => BeatAsync(a, fight, cycle, beat), "ilmata melody");
     }
 
     private async Task BeatAsync(Attempt a, int fight, int cycle, int beat)
     {
-        if (a.FightGeneration != fight || a.Settled || a.Room.Closed) return;
+        if (!MelodyLive(a, fight)) return;
         var (_, chat, shadows) = MelodyBeats[beat];
-        await GiveLopeAsync(a);
         await SayAsync(a, chat);
         if (shadows)
             foreach (var (npc, point, hidden) in MelodyUnits(a))
-                if (!hidden && !Standing(a, npc, point)) await SpawnMelodyUnitAsync(a, npc, point);
+                if (MelodyLive(a, fight) && !hidden && !Standing(a, npc, point)) await SpawnMelodyUnitAsync(a, fight, npc, point);
         int next = (beat + 1) % MelodyBeats.Length;
         ScheduleBeat(a, fight, next == 0 ? cycle + 1 : cycle, next);
     }
 
-    private async Task<MonsterUnit?> SpawnMelodyUnitAsync(Attempt a, int npc, long point)
+    /// <summary>A unit of the stage, set on the nearest player; one that came up after its fight ended goes again.</summary>
+    private async Task<MonsterUnit?> SpawnMelodyUnitAsync(Attempt a, int fight, int npc, long point)
     {
         if (_monsters.Template(npc) == null || _catalog.ScenePoint(a.Plan.SceneEntry, point) is not { } at
             || await _instances.SpawnAsync(a.Room, npc, at) is not { } unit) return null;
+        if (!MelodyLive(a, fight))
+        {
+            if (!a.Room.Closed) await _instances.RemoveMonsterAsync(a.Room, unit);
+            return null;
+        }
         a.ScriptSpawned.Add(unit.Uid);
         var alive = Present(a).Where(s => !s.Dead && !s.SceneLoading && s.Role != null).ToArray();
         if (alive.Length > 0) _monsters.Engage(unit, alive.MinBy(s => MonsterService.Distance(s.Position.X, s.Position.Z, unit.X, unit.Z))!);
@@ -93,12 +111,17 @@ public sealed partial class ScriptedDungeonService
     private bool Standing(Attempt a, int npc, long point) => _catalog.ScenePoint(a.Plan.SceneEntry, point) is { } at
         && a.Room.Monsters.Any(m => !m.Dead && m.Template.NpcId == npc && MonsterService.Distance(m.Home.X, m.Home.Z, at.X, at.Z) < 1f);
 
-    /// <summary>BuffConfig 6000001 "Adds a Lope button", for the fight (a scene change clears it: _iSceneClear).</summary>
-    private async Task GiveLopeAsync(Attempt a)
+    /// <summary>BuffConfig 6000001 "Adds a Lope button" for whoever lacks it, until the stage's time runs out (a scene
+    /// change clears it: _iSceneClear); checked again every few seconds while the fight lasts.</summary>
+    private async Task LopeCheckAsync(Attempt a, int fight)
     {
+        if (!MelodyLive(a, fight)) return;
+        long left = Math.Max(LopeCheckMs, a.StartMs + a.Plan.DurationMs - _loop.NowMs);
         foreach (var s in Present(a))
-            if (s.Role is { } role && !s.SceneLoading && !s.Buffs.Any(b => b.ConfigId == LopeButtonBuff))
-                await _buffs.AddAsync(s, LopeButtonBuff, ChuteBuffMs, role.Id);
+            if (MelodyLive(a, fight) && s.Role is { } role && !s.SceneLoading && !s.Buffs.Any(b => b.ConfigId == LopeButtonBuff))
+                await _buffs.AddAsync(s, LopeButtonBuff, (int)Math.Min(int.MaxValue, left), role.Id);
+        if (MelodyLive(a, fight))
+            _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(LopeCheckMs), () => LopeCheckAsync(a, fight), "ilmata lope");
     }
 
     /// <summary>A Lope just cast (CastLanded) keeps its jumper in the air for a moment.</summary>
