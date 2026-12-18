@@ -48,6 +48,8 @@ public sealed partial class ScriptedDungeonService
         public MonsterUnit Boss { get; } = boss;
         public int Next { get; set; }
         public long HoldUntilMs { get; set; }
+        /// <summary>When the hold in progress began.</summary>
+        public long HoldFromMs { get; set; }
         /// <summary>Bumped when the boss goes home whole: casts and holds of the earlier try do nothing.</summary>
         public int Serial { get; set; }
     }
@@ -77,7 +79,11 @@ public sealed partial class ScriptedDungeonService
             return;
         }
         try { await MelodyBeatAsync(a, run); }
-        finally { if (MelodyRunLive(a, run)) ScheduleMelodyTick(a, run); }
+        finally
+        {
+            if (MelodyRunLive(a, run)) ScheduleMelodyTick(a, run);
+            else if (_melodyRuns.TryGetValue(a, out var current) && current == run) _melodyRuns.Remove(a); // ended during the beat
+        }
     }
 
     private bool MelodyRunLive(Attempt a, MelodyRun run) =>
@@ -103,6 +109,7 @@ public sealed partial class ScriptedDungeonService
         {
             var (bp, step, hold) = MelodyThresholds[run.Next++];
             if (hold > 0 && boss.Invulnerable) Hold(run, HpAt(boss, bp), hold);
+            else boss.GuardHp = NextHold(run); // a threshold passed without a hold: the guard moves on to the next
             await PlayMelodyStepAsync(a, run, step, hold);
         }
     }
@@ -117,6 +124,7 @@ public sealed partial class ScriptedDungeonService
             boss.Hp = hp;
             _monsters.SendHealth(boss);
         }
+        run.HoldFromMs = _loop.NowMs;
         run.HoldUntilMs = _loop.NowMs + (long)Paced(ms).TotalMilliseconds;
     }
 
@@ -148,7 +156,7 @@ public sealed partial class ScriptedDungeonService
             case MelodyStep.Harp or MelodyStep.LastHarp:
                 if (step == MelodyStep.Harp) await SayAsync(a, ChatLopeRipples);
                 await LopeWindowAsync(a, fight, Paced(hold));
-                CastInTurn(a, run, run.Boss, step == MelodyStep.Harp ? HarpStem : LastHarpStem);
+                CastInTurn(a, run, run.Boss, step == MelodyStep.Harp ? HarpStem : LastHarpStem, onCast: () => HarpStartedAsync(a, run));
                 break;
             case MelodyStep.WaterWall:
                 await SayAsync(a, ChatSpirits);
@@ -177,34 +185,50 @@ public sealed partial class ScriptedDungeonService
 
     /// <summary>The unit casts its rows of <paramref name="stem"/> one after the other, each as soon as it is free; a
     /// unit that is <paramref name="gone"/> leaves once the last one is played (or the fight ends).</summary>
-    private void CastInTurn(Attempt a, MelodyRun run, MonsterUnit unit, string stem, bool gone = false)
+    private void CastInTurn(Attempt a, MelodyRun run, MonsterUnit unit, string stem, bool gone = false, Func<Task>? onCast = null)
     {
         var rows = unit.Template.Skills?.Skills.Where(k => k.Logic.StartsWith(stem, StringComparison.OrdinalIgnoreCase)).Select(k => k.Id).ToArray() ?? [];
-        CastNext(new MelodyCasts(a, run, run.Serial, unit, rows, gone), 0);
+        var casts = new MelodyCasts(a, run, run.Serial, unit, rows, gone, onCast);
+        if (gone) _almagiaOwner[unit] = casts; // the latest threshold to bring this Almagia sends it away
+        CastNext(casts, 0, 0);
     }
 
-    private sealed record MelodyCasts(Attempt A, MelodyRun Run, int Serial, MonsterUnit Unit, int[] Rows, bool Gone);
+    /// <summary>Which turn of casts sends each script Almagia away: one an earlier threshold brought stays for a later one.</summary>
+    private readonly Dictionary<MonsterUnit, MelodyCasts> _almagiaOwner = [];
 
-    private void CastNext(MelodyCasts c, int index) =>
-        _loop.ScheduleLegacy(TimeSpan.Zero, async () =>
+    private sealed record MelodyCasts(Attempt A, MelodyRun Run, int Serial, MonsterUnit Unit, int[] Rows, bool Gone, Func<Task>? OnCast);
+
+    /// <summary>One look every tick: the next row as soon as the unit is free (a busy unit refuses it), and a unit that
+    /// goes leaves when its last row is over, or at once when the try it belongs to is over.</summary>
+    private void CastNext(MelodyCasts c, int index, int delayMs) =>
+        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(delayMs), async () =>
         {
             var (a, run, unit) = (c.A, c.Run, c.Unit);
-            bool here = !a.Room.Closed && a.Room.Monsters.Contains(unit);
-            if (index >= c.Rows.Length || run.Serial != c.Serial || !MelodyRunLive(a, run) || unit.Dead || !here)
+            bool here = !a.Room.Closed && a.Room.Monsters.Contains(unit), live = run.Serial == c.Serial && MelodyRunLive(a, run) && !unit.Dead;
+            if (!here || !live || index >= c.Rows.Length && unit.BusyUntilMs <= _loop.NowMs)
             {
-                if (c.Gone && here) await _instances.RemoveMonsterAsync(a.Room, unit);
+                bool owner = c.Gone && _almagiaOwner.TryGetValue(unit, out var latest) && latest == c;
+                if (owner) _almagiaOwner.Remove(unit);
+                if (owner && here) await _instances.RemoveMonsterAsync(a.Room, unit);
                 return;
             }
-            var target = Present(a).Where(s => !s.Dead && !s.SceneLoading && s.Role != null)
-                .MinBy(s => MonsterService.Distance(s.Position.X, s.Position.Z, unit.X, unit.Z));
-            bool cast = target != null && _monsters.CastBossSkillNow(unit, target, c.Rows[index]);
-            long wait = cast ? Math.Max(MelodyTickMs, unit.BusyUntilMs - _loop.NowMs) : MelodyTickMs;
-            _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(wait), () =>
-            {
-                CastNext(c, cast ? index + 1 : index);
-                return Task.CompletedTask;
-            }, "ilmata melody cast");
+            bool cast = index < c.Rows.Length && Present(a).Where(s => !s.Dead && !s.SceneLoading && s.Role != null)
+                .MinBy(s => MonsterService.Distance(s.Position.X, s.Position.Z, unit.X, unit.Z)) is { } target
+                && _monsters.CastBossSkillNow(unit, target, c.Rows[index]);
+            if (cast && c.OnCast != null) await c.OnCast();
+            CastNext(c, cast ? index + 1 : index, MelodyTickMs);
         }, "ilmata melody cast");
+
+    /// <summary>(inferred) Harp Performance started late (the boss was busy with another row at the threshold): the hold
+    /// and the Lope window last that much longer, so its rings still fall inside them and can be jumped.</summary>
+    private async Task HarpStartedAsync(Attempt a, MelodyRun run)
+    {
+        long late = _loop.NowMs - run.HoldFromMs;
+        if (run.HoldUntilMs == 0 || late <= MelodyTickMs) return;
+        run.HoldUntilMs += late;
+        run.HoldFromMs = _loop.NowMs; // once
+        await OpenLopeWindowAsync(a, (int)(run.HoldUntilMs - _loop.NowMs));
+    }
 
     /// <summary>The boss of a Temple of Melody fight is playing Harp Performance (either row): its rings are jumped.</summary>
     private bool HarpPlaying(Attempt a, MonsterUnit caster) =>

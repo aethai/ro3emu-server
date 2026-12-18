@@ -73,13 +73,15 @@ public sealed partial class ScriptedDungeonService
     /// a scene change clears it, _iSceneClear) for the window; then Almagia goes.</summary>
     private async Task LopeWindowAsync(Attempt a, int fight, TimeSpan window)
     {
-        _lopeWindows[a] = (fight, _loop.NowMs + (long)window.TotalMilliseconds);
+        long end = _loop.NowMs + (long)window.TotalMilliseconds;
+        _lopeWindows[a] = (fight, end);
         ForgetGoneJumpers();
         await AlmagiaAsync(a, fight, window);
         foreach (var s in Present(a)) await GiveLopeAsync(s);
         _loop.ScheduleLegacy(window, () =>
         {
-            if (_lopeWindows.TryGetValue(a, out var open) && open.Fight == fight) _lopeWindows.Remove(a);
+            // not a later window (a restart's, or the one a late Harp Performance stretched)
+            if (_lopeWindows.TryGetValue(a, out var open) && (open.Fight != a.FightGeneration || open.EndMs <= end)) _lopeWindows.Remove(a);
             ForgetGoneJumpers();
             return Task.CompletedTask;
         }, "ilmata lope window");
@@ -91,7 +93,9 @@ public sealed partial class ScriptedDungeonService
     {
         var almagias = new List<MonsterUnit>();
         foreach (var (npc, point, hidden) in MelodyUnits(a))
-            if (hidden && MelodyLive(a, fight) && await SpawnMelodyUnitAsync(a, fight, npc, point) is { } almagia)
+            if (hidden && a.Room.Monsters.FirstOrDefault(m => !m.Dead && m.Template.NpcId == npc && a.ScriptSpawned.Contains(m.Uid)) is { } over)
+                almagias.Add(over); // still over the arena from an earlier threshold: not doubled
+            else if (hidden && MelodyLive(a, fight) && await SpawnMelodyUnitAsync(a, fight, npc, point) is { } almagia)
             {
                 almagia.Invulnerable = true;
                 almagias.Add(almagia);
@@ -202,6 +206,6 @@ public sealed partial class ScriptedDungeonService
 
     /// <summary>Almagia's waves and the boss's Harp Performance pass under a player in the air of a Lope.</summary>
     private bool EvadesMelodyWave(MonsterUnit caster, GameSession p) =>
-        _lopeUntil.TryGetValue(p, out long until) && _loop.NowMs <= until && caster.Invulnerable && Active(p) is { } a
-        && (a.ScriptSpawned.Contains(caster.Uid) || HarpPlaying(a, caster));
+        _lopeUntil.TryGetValue(p, out long until) && _loop.NowMs <= until && Active(p) is { } a
+        && (caster.Invulnerable && a.ScriptSpawned.Contains(caster.Uid) || HarpPlaying(a, caster));
 }
