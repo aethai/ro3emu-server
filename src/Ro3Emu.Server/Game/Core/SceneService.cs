@@ -521,7 +521,7 @@ public sealed partial class SceneService(
 
         if (req.InteractionId == InteractPortal && npc!.Target is { } target)
         {
-            var arrival = worldData.Map(target.Map)?.Portal(target.TravelPoint)?.Arrival;
+            var arrival = PortalLanding(target.Map, target.TravelPoint);
             if (target.Map == s.SceneEntry && arrival is { } here) await TeleportInMapAsync(s, here);
             else await EnterSceneAsync(s, target.Map, arrival);
         }
@@ -531,6 +531,17 @@ public sealed partial class SceneService(
             if (req.TargetSceneEntry == s.SceneEntry && arrival is { } here) await TeleportInMapAsync(s, here);
             else await EnterSceneAsync(s, req.TargetSceneEntry, arrival);
         }
+    }
+
+    /// <summary>Keep the scene editor's portal plus foothold when it grounds on walkable terrain. Some linked portals
+    /// place that foothold in a blocked cell (10641 point 46 to 10640 point 81); use the nearby walkable layer only then
+    /// (inferred, the same NavGrid fallback as Kafra arrivals).</summary>
+    private MapPoint? PortalLanding(long scene, int travelPoint)
+    {
+        var map = worldData.Map(scene);
+        if (map?.Portal(travelPoint)?.Arrival is not { } authored) return null;
+        var grounded = map.Grounded(authored);
+        return map.IsWalkable(grounded.X, grounded.Y, grounded.Z) ? grounded : map.Standable(authored);
     }
 
     private static bool Near(GameSession s, WorldNpc npc)
