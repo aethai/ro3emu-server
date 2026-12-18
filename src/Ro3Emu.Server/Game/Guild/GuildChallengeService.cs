@@ -584,7 +584,7 @@ public sealed partial class GuildChallengeService : IGameTicker
             }
         }
         // (inferred) Every currently admitted member must finish loading before the manager starts combat.
-        else if (req.StrCmd == "DungeonStart" && !a.Started && _schedule.IsOpen(Activity) && Now < run.End
+        else if (req.StrCmd == "DungeonStart" && !a.Started && !a.Resetting && _schedule.IsOpen(Activity) && Now < run.End
             && a.Room.ActiveMembers.All(m => !m.Session.SceneLoading && a.Loaded.Contains(m.Session)))
         {
             await _dungeons.StartGuildChallengeAsync(a);
