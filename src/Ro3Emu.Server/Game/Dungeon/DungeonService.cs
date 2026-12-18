@@ -208,6 +208,7 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         Scripted.EnterGuildChallengeAsync(s, plan, mode, existing);
     internal Task StartGuildChallengeAsync(Attempt a) => Scripted.StartGuildChallengeAsync(a);
     internal Task StopGuildChallengeAsync(Attempt a) => Scripted.StopGuildChallengeAsync(a);
+    internal Task<bool> ResetGuildChallengeAsync(Attempt a) => Scripted.ResetGuildChallengeAsync(a);
     internal Task ShowGuildChallengeNpcsAsync(Attempt a) => Scripted.ShowGuildChallengeNpcsAsync(a);
     internal List<DungeonCatalog.Plan> RandomPool(DungeonCatalog.Plan origin, IReadOnlyCollection<GameSession> members) =>
         Scripted.RandomPool(origin, members);
@@ -306,6 +307,11 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         public Dictionary<long, long> AutoReviveAt { get; } = [];
         public HashSet<GameSession> Reviving { get; } = [];
         public bool Started { get; set; }
+        /// <summary>Bumped when a running fight is reset to its preparation (Ilmata's DungeonReset): the fight's timers
+        /// from before the reset lapse.</summary>
+        public int FightGeneration { get; set; }
+        /// <summary>A reset is under way: no start, and no wipe settles the stage meanwhile.</summary>
+        public bool Resetting { get; set; }
         public bool Settled { get; set; }
         public int Wave { get; set; }
         public int Spawned { get; set; }
@@ -727,7 +733,7 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
 
     internal async Task StartAsync(Attempt a)
     {
-        if (a.Started || a.Settled || a.Room.Closed) return;
+        if (a.Started || a.Settled || a.Room.Closed || a.Resetting) return;
         a.Started = true; a.StartedAt = _loop.Now; a.StartMs = _loop.NowMs;
         if (StartBattleScenes.Contains(a.Plan.SceneEntry) && a.Plan.Multi != null)
         {
@@ -747,7 +753,9 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         await BroadcastAsync(a, BaseInfo, Snapshot(a));
         await SpawnWaveAsync(a);
         StartRaidTrials(a);
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(a.Plan.DurationMs), () => a.Settled || a.Room.Closed ? Task.CompletedTask : SettleAsync(a, false));
+        int fight = a.FightGeneration;
+        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(a.Plan.DurationMs),
+            () => a.Settled || a.Room.Closed || a.FightGeneration != fight ? Task.CompletedTask : SettleAsync(a, false));
     }
 
     internal async Task SpawnWaveAsync(Attempt a)
@@ -831,7 +839,8 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
 
     internal async Task AdvanceAsync(Attempt a)
     {
-        if (a.Settled || a.Preparing || a.Spawning || a.Precounted.Count != 0 || a.Killed.Count != a.Spawned || a.Advancing) return;
+        if (!a.Started || a.Settled || a.Preparing || a.Spawning || a.Precounted.Count != 0 || a.Killed.Count != a.Spawned
+            || a.Advancing) return;
         if (Step(a) != null && !a.StepDone) return;
         // A scripted step's hold: what it showed (a bubble being read, an enemy falling) is not cut by the next step or the
         // result. Only once per step, and not past the run's time limit.
@@ -885,7 +894,7 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     // A Sacred Blessing level's _iAddReviveNum ("increases the team's Revive count in the Dungeon") adds to the boss's own.
     private static int ReviveLimit(Attempt a) => GameData.Int(a.Plan.Config, "_iReviveTrigger") == 0
         && a.Plan.Boss is { } boss ? Math.Max(0, (int)GameData.Int(boss, "_iOriginalReviveNum")) + BlessingRevives(a) : 0;
-    private static bool Defeated(Attempt a) => !ImmediateRevive(a) && Present(a).All(p => p.Dead
+    private static bool Defeated(Attempt a) => !a.Resetting && !ImmediateRevive(a) && Present(a).All(p => p.Dead
         && !a.AutoReviveAt.ContainsKey(p.Role!.Id)
         && a.RevivesUsed.GetValueOrDefault(p.Role.Id) >= ReviveLimit(a));
 

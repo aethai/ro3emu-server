@@ -73,4 +73,56 @@ public sealed partial class ScriptedDungeonService
         }
     }
     internal Task StopGuildChallengeAsync(Attempt a) => SettleAsync(a, false);
+
+    /// <summary>
+    /// The command panel's Reset (UI_Sys_GVEGameManagePanelCtrl._onResetButtonClick, ClientDungeonEvent DungeonReset, shown
+    /// in the Fight stage): UIWords 44128 "Resetting the stage will return it to its Initial state, fully restore the
+    /// monsters' HP, and restart the challenge." The boss goes, the stage is back in Prepare (enum_WhaleDungeonBigStage 0)
+    /// and waits for the manager's Go again. Each member gets 30124 DungeonResetNtf (LC_Scene_Sync._dungeonResetNtf
+    /// reloads the scene) and is put back on the born point, as the tower's same-scene reset does. (inferred) The fallen
+    /// come back with full HP and SP, and the attempt's revivals and kills start over; the reset settles nothing.
+    /// </summary>
+    internal async Task<bool> ResetGuildChallengeAsync(Attempt a)
+    {
+        if (!a.Started || a.Settled || a.Room.Closed || a.Spawning || a.Advancing || a.Resetting || a.Precounted.Count > 0)
+            return false;
+        a.Resetting = true;
+        try
+        {
+            a.FightGeneration++;
+            a.Started = false;
+            a.Wave = a.Spawned = a.WaveBase = 0;
+            a.StartMs = 0;
+            a.Killed.Clear();
+            a.RevivesUsed.Clear();
+            a.AutoReviveAt.Clear();
+            foreach (var stats in a.Stats.Values) stats.KillNpcData.Clear();
+            await _instances.ClearMonstersAsync(a.Room);
+            var born = _scenes.BornPoint(a.Plan.SceneEntry);
+            foreach (var member in DungeonService.Present(a))
+            {
+                if (!InRoom(a, member)) continue; // left or loading while an earlier member was being reset
+                await StandUpAsync(member);
+                if (!InRoom(a, member)) continue;
+                await member.SendGameAsync(DungeonService.Reset, new DungeonResetNtf());
+                if (born is { } point && InRoom(a, member)) await _scenes.TeleportInMapAsync(member, point);
+            }
+            // One who fell after their turn (a damage over time from the boss) stands up too.
+            foreach (var member in DungeonService.Present(a).Where(m => m.Dead && InRoom(a, m))) await StandUpAsync(member);
+            if (!a.Settled && !a.Room.Closed) await _dungeons.BroadcastAsync(a, DungeonService.BaseInfo, _dungeons.Snapshot(a));
+            return !a.Settled && !a.Room.Closed;
+        }
+        finally { a.Resetting = false; }
+    }
+
+    private static bool InRoom(Attempt a, GameSession s) => !a.Settled && !a.Room.Closed && s.Role != null
+        && ReferenceEquals(s.DungeonAttempt, a) && s.InstanceId == a.Room.Id && !s.SceneLoading;
+
+    /// <summary>(inferred) A reset stage starts with everyone up: the fallen come back with full HP and SP.</summary>
+    private async Task StandUpAsync(GameSession member)
+    {
+        if (!member.Dead || !_combat.TryClaimRevive(member)) return;
+        try { if (_combat.CommitReviveClaim(member)) await _combat.PublishReviveAsync(member, null); }
+        finally { _combat.ReleaseReviveClaim(member); }
+    }
 }
