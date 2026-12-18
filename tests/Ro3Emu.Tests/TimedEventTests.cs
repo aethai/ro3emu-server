@@ -997,6 +997,139 @@ public sealed class TimedEventTests : IAsyncLifetime
         Task.FromResult(Service<TimedBattleService>().RiftStones.ToArray()));
 
     [ClientDataFact]
+    public async Task RiftMemberDisconnectDuringLoadingDoesNotEndOtherMembersRun()
+    {
+        var bots = await RiftPlayersAsync("Ada", "Ben", "Cid");
+        await using var ada = bots[0];
+        await using var ben = bots[1];
+        await using var cid = bots[2];
+        var stone = await GmRiftStoneAsync(ada, "!rift 1 Cat");
+        await RiftPartyAsync(ada, ben, cid);
+        Assert.Equal(0, await RiftEnterAsync(ada, stone));
+        foreach (var member in new[] { ben, cid })
+        {
+            await Next(member, DungeonService.ReadyQueue, TeamEnterReadyQueueNotify.Parser, n => !n.Cancel);
+            await member.SendGameAsync(DungeonService.Confirm, new ConfirmTeamDungeonReq { IsAgree = true });
+            Assert.Equal(0, (await Next(member, DungeonService.Confirm, ConfirmTeamDungeonRsp.Parser)).Result);
+        }
+        long instance = 0;
+        foreach (var member in bots)
+        {
+            var change = await Next(member, MsgId.SwitchSceneLine, SwitchSceneLineResp.Parser, s => s.SceneEntry == stone.Scene);
+            Assert.True(instance == 0 || instance == change.SceneID);
+            instance = change.SceneID;
+        }
+        await OnLoop(() => Service<TimedBattleService>().LeaveRoleAsync(Session(cid)));
+        foreach (var member in new[] { ada, ben })
+        {
+            await member.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = stone.Scene });
+            Assert.Equal(0, (await Next(member, MsgId.SceneLoaded, SceneLoadedResp.Parser, s => s.SceneId == stone.Scene)).Result);
+            var info = await Next(member, DungeonService.BaseInfo, DungeonBaseInfoNotify.Parser, s => s.DungeonId == instance);
+            Assert.Equal(1, info.StageModuleData.MapState);
+        }
+    }
+
+    [ClientDataFact]
+    public async Task RiftMemberReconnectsDuringSceneLoadingAndJoinsTheSameFight()
+    {
+        var bots = await RiftPlayersAsync("Ada", "Ben", "Cid");
+        await using var ada = bots[0];
+        await using var ben = bots[1];
+        await using var cid = bots[2];
+        Assert.True(await cid.CompleteGateAuthAsync());
+        var stone = await GmRiftStoneAsync(ada, "!rift 1 Cat");
+        await RiftPartyAsync(ada, ben, cid);
+        Assert.Equal(0, await RiftEnterAsync(ada, stone));
+        foreach (var member in new[] { ben, cid })
+        {
+            await Next(member, DungeonService.ReadyQueue, TeamEnterReadyQueueNotify.Parser, n => !n.Cancel);
+            await member.SendGameAsync(DungeonService.Confirm, new ConfirmTeamDungeonReq { IsAgree = true });
+            Assert.Equal(0, (await Next(member, DungeonService.Confirm, ConfirmTeamDungeonRsp.Parser)).Result);
+        }
+        long instance = 0;
+        foreach (var member in bots)
+        {
+            var change = await Next(member, MsgId.SwitchSceneLine, SwitchSceneLineResp.Parser, s => s.SceneEntry == stone.Scene);
+            Assert.True(instance == 0 || instance == change.SceneID);
+            instance = change.SceneID;
+        }
+        var session = Session(cid);
+        await cid.DropGameAsync(BotDrop.Abrupt);
+        var deadline = DateTime.UtcNow.AddSeconds(8);
+        while (true)
+        {
+            bool grace = false;
+            await OnLoop(() => { grace = Service<ReconnectService>().TicketOf(session)?.GraceUntil != null; return Task.CompletedTask; });
+            if (grace) break;
+            Assert.True(DateTime.UtcNow < deadline, "The dropped member did not enter reconnect grace.");
+            await Task.Delay(25);
+        }
+        foreach (var member in new[] { ada, ben })
+        {
+            await member.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = stone.Scene });
+            Assert.Equal(0, (await Next(member, MsgId.SceneLoaded, SceneLoadedResp.Parser, s => s.SceneId == stone.Scene)).Result);
+            await Next(member, DungeonService.BaseInfo, DungeonBaseInfoNotify.Parser, s => s.DungeonId == instance);
+        }
+        var reconnect = await cid.ReconnectGameAsync(expectResync: false);
+        Assert.Equal(Phonest.Proto.ConnectServerResp.Types.RespType.Reconnected, reconnect.Result);
+        Assert.NotNull(reconnect.Login);
+        Assert.Equal(stone.Scene, reconnect.Login.SceneId);
+        await cid.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = stone.Scene });
+        Assert.Equal(0, (await Next(cid, MsgId.SceneLoaded, SceneLoadedResp.Parser, s => s.SceneId == stone.Scene)).Result);
+        await Next(cid, DungeonService.BaseInfo, DungeonBaseInfoNotify.Parser, s => s.DungeonId == instance);
+        await OnLoop(() => { Assert.Equal(instance, session.InstanceId); return Task.CompletedTask; });
+    }
+
+    [ClientDataFact]
+    public async Task RiftOneDelayedSceneAcknowledgementDoesNotBlockOtherMembers()
+    {
+        var bots = await RiftPlayersAsync("Ada", "Ben", "Cid");
+        await using var ada = bots[0];
+        await using var ben = bots[1];
+        await using var cid = bots[2];
+        var stone = await GmRiftStoneAsync(ada, "!rift 1 Cat");
+        await RiftPartyAsync(ada, ben, cid);
+        Assert.Equal(0, await RiftEnterAsync(ada, stone));
+        foreach (var member in new[] { ben, cid })
+        {
+            await Next(member, DungeonService.ReadyQueue, TeamEnterReadyQueueNotify.Parser, n => !n.Cancel);
+            await member.SendGameAsync(DungeonService.Confirm, new ConfirmTeamDungeonReq { IsAgree = true });
+            Assert.Equal(0, (await Next(member, DungeonService.Confirm, ConfirmTeamDungeonRsp.Parser)).Result);
+        }
+
+        long instance = 0;
+        foreach (var member in bots)
+        {
+            var switched = await Next(member, MsgId.SwitchSceneLine, SwitchSceneLineResp.Parser, s => s.SceneEntry == stone.Scene);
+            Assert.True(instance == 0 || instance == switched.SceneID);
+            instance = switched.SceneID;
+        }
+        foreach (var member in new[] { ada, ben })
+        {
+            await member.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = stone.Scene });
+            Assert.Equal(0, (await Next(member, MsgId.SceneLoaded, SceneLoadedResp.Parser)).Result);
+            await Next(member, DungeonService.BaseInfo, DungeonBaseInfoNotify.Parser, info => info.DungeonId == instance);
+        }
+        await OnLoop(() =>
+        {
+            Assert.True(Session(cid).SceneLoading);
+            Assert.Equal(instance, Session(cid).InstanceId);
+            Assert.Equal(instance, Session(ada).InstanceId);
+            Assert.Equal(instance, Session(ben).InstanceId);
+            return Task.CompletedTask;
+        });
+        _clock.Set(_clock.GetUtcNow().AddSeconds(3).ToUnixTimeSeconds());
+        await cid.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = stone.Scene });
+        Assert.Equal(0, (await Next(cid, MsgId.SceneLoaded, SceneLoadedResp.Parser)).Result);
+        await Next(cid, DungeonService.BaseInfo, DungeonBaseInfoNotify.Parser, info => info.DungeonId == instance);
+        await OnLoop(() =>
+        {
+            Assert.All(bots, member => Assert.Equal(instance, Session(member).InstanceId));
+            return Task.CompletedTask;
+        });
+    }
+
+    [ClientDataFact]
     public async Task RiftPartyOfThreeEntersOneRoomAndEachMemberIsPaidAgainstItsOwnCounts()
     {
         var bots = await RiftPlayersAsync("Ada", "Ben", "Cid");
