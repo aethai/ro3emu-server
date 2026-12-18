@@ -23,6 +23,10 @@ public sealed partial class DailyActivityService
         else if (days > 0) state.RingBank = (int)Math.Min(cap, state.RingBank.Value + (long)days * RingRuns);
     }
 
+    /// <summary>With a bank, a period reset keeps the running chain's nodes, so the chain can still end.</summary>
+    private bool KeepsRingNode(DailyState state, int activity, long taskId) => activity == RingActivity
+        && RingBankCap != null && state.ActiveRingStart > 0 && taskId >= state.ActiveRingStart && taskId < state.ActiveRingStart + 10;
+
     /// <summary>An accepted chain spends a saved request (not under the UnlimitedRewards test switch).</summary>
     private void SpendRingBank(DailyState state)
     {

@@ -926,6 +926,29 @@ public sealed class DailyTests : IAsyncLifetime
     }
 
     [WeeklyDataFact]
+    public async Task ABankedChainOnItsLastNodeEndsAfterTheWeeklyReset()
+    {
+        await using var bot = await InWorld("Alice");
+        await Gm("alice", "!lvl 34");
+        await Gm("alice", "!quest done 10105090");
+        await bot.SendGameAsync(DailyActivityService.RingAccept, new CommonDailyActivityReq
+        { ActivityId = 3302, RunRingTaskAccept = new RunRingTaskAcceptReq() });
+        Assert.Equal(0, (await Next(bot, DailyActivityService.RingAccept, CommonDailyActivityRes.Parser)).Result);
+        int root = await State(s => s.Activities.Daily!.ActiveRingStart);
+        for (int id = root; id < root + 9; id++) await Gm("alice", $"!quest done {id}");
+        Assert.True(await State(s => s.Tasks!.Infos.ContainsKey(root + 9)));
+        long epoch = await State(s => s.Activities.Daily!.DailyEpoch);
+        var local = DateTimeOffset.FromUnixTimeSeconds(epoch).LocalDateTime;
+        int toMonday = ((int)DayOfWeek.Monday - (int)local.DayOfWeek + 7) % 7;
+        await NextDayAsync(toMonday == 0 ? 7 : toMonday);
+        Assert.Equal(root, await State(s => s.Activities.Daily!.ActiveRingStart));
+        Assert.True(await State(s => s.Tasks!.Infos.ContainsKey(root + 9)));
+        await Gm("alice", $"!quest done {root + 9}");
+        Assert.Equal(0, await State(s => s.Activities.Daily!.ActiveRingStart));
+        Assert.Equal(1, await State(s => s.Activities.DailyRows!.ActivityData[3302].TaskCompleteTimes));
+    }
+
+    [WeeklyDataFact]
     public async Task WeeklyDataKeepsActivityPointsOverTheDayAndItsBoxesNeedTheirOwnScore()
     {
         await using var bot = await InWorld("Alice");

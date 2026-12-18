@@ -177,7 +177,9 @@ public sealed partial class DailyActivityService : IGameTicker
             {
                 if (Available(session, def)) rows.ActivityData[def.Id] = NewRow(def.Id, daily);
                 else rows.ActivityData.Remove(def.Id);
-                foreach (long id in def.Tasks) { taskInfo.Infos.Remove(id); taskInfo.CompleteTaskNum.Remove(id); }
+                // A banked chain survives the reset: its terminal node (3302's tasks are the three node 10s) stays.
+                foreach (long id in def.Tasks.Where(id => !KeepsRingNode(state, def.Id, id)))
+                { taskInfo.Infos.Remove(id); taskInfo.CompleteTaskNum.Remove(id); }
             }
             // With a bank a chain is a spent request, kept across the day (inferred); without, the day's chain ends.
             if (resetDaily && RingBankCap == null)
