@@ -19,6 +19,12 @@ public sealed class LifeJobTests : IAsyncLifetime
     public async Task InitializeAsync() => _server = await TestServer.StartClientAsync(clock: _clock);
     public Task DisposeAsync() => _server.DisposeAsync().AsTask();
     private Task<BotClient> InWorld(string name, bool create = true) => _server.InWorldAsync(name, create);
+
+    /// <summary>RestrictConfig 1004's ordinary vigor cap (1000; 7000 in the Genesis client's weekly data).</summary>
+    private long OrdinaryVigor => RestrictConfig.Get(_server.Service<GameData>(), LifeJobService.VigorId)!.Value.MaxRestrictNum;
+
+    /// <summary>The most vigor before title skills: VitalityExtraLimit, never below the ordinary cap (LifeJobService.VigorCap).</summary>
+    private long VigorCap => Math.Max(PublicParams.Of(_server.Service<GameData>()).VitalityExtraLimit ?? 5000, OrdinaryVigor);
     private static Task<T> Next<T>(BotClient b, uint id, MessageParser<T> parser, Func<T, bool>? match = null) where T : IMessage<T> =>
         TestServer.NextAsync(b, id, parser, match, Wait);
     private Task Gm(string account, string line) => _server.GmAsync(account, line);
@@ -94,7 +100,7 @@ public sealed class LifeJobTests : IAsyncLifetime
         Assert.Equal(_server.Service<GameData>().Table("LifeJobConfig").Count, life.LifeJobInfoMap.Count);
         Assert.All(life.LifeJobInfoMap.Values, v => { Assert.Equal(0, v.All.JobLevel); Assert.NotNull(v.All.TitleInfo); });
         var energy = await Next(b, LifeJobService.RestrictSync, DBRestrictInfoIncrement.Parser);
-        Assert.Equal(500, energy.RestrictCount[1004].All.Count); Assert.Equal(5000, energy.RestrictCount[1004].All.LimitCount);
+        Assert.Equal(500, energy.RestrictCount[1004].All.Count); Assert.Equal(VigorCap, energy.RestrictCount[1004].All.LimitCount);
         var health = await Next(b, LifeJobService.HealthNotify, GetHealthCostNtf.Parser);
         Assert.Equal(20, health.CollectHealthCost[100100]); Assert.Equal(20, health.ForgeHealthCost[20001]);
         await b.SendGameAsync(LifeJobService.HealthOne, new GetHealthCostReq { Id = 20001, Type = 0 });
@@ -211,23 +217,25 @@ public sealed class LifeJobTests : IAsyncLifetime
     {
         await using (var b = await InWorld("Alice"))
         {
-            await Gm("alice", "!item 1291002 6");
+            // 500 initial vigor; each potion restores 1000. The first count that passes the cap is refused whole.
+            int over = (int)((VigorCap - 500) / 1000) + 1;
+            await Gm("alice", $"!item 1291002 {over + 1}");
             long guid = await OnLoop("alice", s => s.Items.Single(i => i.Entry == 1291002).Guid);
             await b.SendGameAsync(CharacterService.ItemUse, new ItemUseReq { ItemGuid = guid, ItemCount = 1 });
             Assert.Equal(ErrorCodes.LifeRequirements, (await Next(b, CharacterService.ItemUse, ItemUseResp.Parser)).Result);
             await Gm("alice", "!lvl 34");
-            await b.SendGameAsync(CharacterService.ItemUse, new ItemUseReq { ItemGuid = guid, ItemCount = 5 });
+            await b.SendGameAsync(CharacterService.ItemUse, new ItemUseReq { ItemGuid = guid, ItemCount = over });
             Assert.Equal(ErrorCodes.LifeVigorOverflow, (await Next(b, CharacterService.ItemUse, ItemUseResp.Parser)).Result);
-            Assert.Equal(6, await OnLoop("alice", s => s.Items.Single(i => i.Entry == 1291002).Stack));
-            await b.SendGameAsync(CharacterService.ItemUse, new ItemUseReq { ItemGuid = guid, ItemCount = 4 });
+            Assert.Equal(over + 1, await OnLoop("alice", s => s.Items.Single(i => i.Entry == 1291002).Stack));
+            await b.SendGameAsync(CharacterService.ItemUse, new ItemUseReq { ItemGuid = guid, ItemCount = over - 1 });
             Assert.Equal(0, (await Next(b, CharacterService.ItemUse, ItemUseResp.Parser)).Result);
-            Assert.Equal(4500, await OnLoop("alice", s => s.Season.Restrictions!.RestrictCount[1004].Count));
+            Assert.Equal(500 + (over - 1) * 1000, await OnLoop("alice", s => s.Season.Restrictions!.RestrictCount[1004].Count));
             Assert.Equal(5, await OnLoop("alice", s => s.Season.Restrictions!.RestrictCount[1005].Count));
             Assert.Equal(2, await OnLoop("alice", s => s.Items.Single(i => i.Entry == 1291002).Stack));
         }
         await using var again = await InWorld("Alice", false);
         var energy = await Next(again, LifeJobService.RestrictSync, DBRestrictInfoIncrement.Parser);
-        Assert.Equal(4500, energy.RestrictCount[1004].All.Count);
+        Assert.Equal(VigorCap - 500, energy.RestrictCount[1004].All.Count);
         Assert.Equal(5, energy.RestrictCount[1005].All.Count);
         Assert.Equal(0, await OnLoop("alice", s => LifeJobService.DailyEnergyUsed(s, 1004)));
         Assert.Equal(2, await OnLoop("alice", s => s.Items.Single(i => i.Entry == 1291002).Stack));
@@ -459,7 +467,8 @@ public sealed class LifeJobTests : IAsyncLifetime
         await using var b = await InWorld("Alice");
         await Gm("alice", "!lvl 34");
         Assert.Equal(0, await Learn(b, "alice", 1, 1));
-        await Gm("alice", $"!item {LifeJobService.VigorCurrencyId} 6000");
+        long cap = VigorCap, ordinary = OrdinaryVigor;
+        await Gm("alice", $"!item {LifeJobService.VigorCurrencyId} {cap + 1000}");
         var life = _server.Service<LifeJobService>();
         await _server.Service<GameLoop>().InvokeAsync(async () =>
         {
@@ -467,11 +476,11 @@ public sealed class LifeJobTests : IAsyncLifetime
             using var gate = await CharacterService.Lock(s);
             s.Season.Restrictions!.RestrictCount[LifeJobService.VigorId].Count = 0;
             await life.SyncRestrictionsAsync(s);
-            Assert.Equal(5000, ((DBRestrictInfo)s.Synced[LifeJobService.RestrictSync]).RestrictCount[LifeJobService.VigorId].Count);
-            s.Season.Restrictions.RestrictCount[LifeJobService.VigorId].LimitCount = 1030; // title skills' Max Vigor +30
+            Assert.Equal(cap, ((DBRestrictInfo)s.Synced[LifeJobService.RestrictSync]).RestrictCount[LifeJobService.VigorId].Count);
+            s.Season.Restrictions.RestrictCount[LifeJobService.VigorId].LimitCount = ordinary + 30; // title skills' Max Vigor +30
             await life.SyncRestrictionsAsync(s);
             var raised = ((DBRestrictInfo)s.Synced[LifeJobService.RestrictSync]).RestrictCount[LifeJobService.VigorId];
-            Assert.Equal((5030, 5030), (raised.Count, raised.LimitCount));
+            Assert.Equal((cap + 30, cap + 30), (raised.Count, raised.LimitCount));
             Assert.Equal(0, await life.CompleteGatherAsync(s, 100100, sceneEntry: 10522, pointId: 312));
         });
 
@@ -479,9 +488,9 @@ public sealed class LifeJobTests : IAsyncLifetime
             Currency: s.Progress!.Currency.GetValueOrDefault(LifeJobService.VigorCurrencyId),
             Vigor: s.Season.Restrictions!.RestrictCount[LifeJobService.VigorId].Count,
             Shown: ((DBRestrictInfo)s.Synced[LifeJobService.RestrictSync]).RestrictCount[LifeJobService.VigorId].Count));
-        Assert.Equal(5980, spent.Currency);
+        Assert.Equal(cap + 980, spent.Currency);
         Assert.Equal(0, spent.Vigor);
-        Assert.Equal(5000, spent.Shown);
+        Assert.Equal(cap, spent.Shown);
     }
 
     // The tooltip counts the potion's _kUseTimes [week, 10]; five uses used to end at restriction 1005, which the client never reads.

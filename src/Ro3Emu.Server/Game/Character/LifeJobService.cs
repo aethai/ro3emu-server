@@ -369,8 +369,10 @@ public sealed partial class LifeJobService
         ? OperationDuration(s, row, false) : 1;
 
     /// <summary>The most vigor a role can accumulate: VitalityExtraLimit plus the selected title skills' Max Vigor, which
-    /// the saved limit already holds. (inferred) The skills raise this cap as they raise the ordinary one.</summary>
-    private long VigorCap(GameSession s) => (Data.Config.PublicParams.Of(_data).VitalityExtraLimit ?? 5000)
+    /// the saved limit already holds. (inferred) The skills raise this cap as they raise the ordinary one. (inferred) Never
+    /// below the ordinary cap: the Genesis client's weekly data (2026-12) raises RestrictConfig 1004 to 7000, a week of the
+    /// chests' vigor, past VitalityExtraLimit 5000.</summary>
+    private long VigorCap(GameSession s) => Math.Max(Data.Config.PublicParams.Of(_data).VitalityExtraLimit ?? 5000, RestrictMax(VigorId))
         + Math.Max(0, (s.Season.Restrictions?.RestrictCount.GetValueOrDefault(VigorId)?.LimitCount ?? 0) - RestrictMax(VigorId));
 
     /// <summary>Usable vigor: restriction 1004 plus Vigor currency 407, the currency counting up to VigorCap

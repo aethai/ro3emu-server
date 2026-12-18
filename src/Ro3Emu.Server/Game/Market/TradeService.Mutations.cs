@@ -109,9 +109,17 @@ public sealed partial class TradeService
     /// by its SKU through 32612 even when its row is pooled stock, and never through the pool; the rest has only the pool.</summary>
     private bool OneOfAKind(Listing listing) => Data.Config.ItemConfig.Get(data, listing.Entry)?.Type switch
     {
-        7 => RareTotem(listing.Item),
+        7 => DivineTotem(listing.Item) || RareTotem(listing.Item),
         _ => listing.SpecialType is (int)ETradeItemSpecialType.Appraisal or (int)ETradeItemSpecialType.Collection,
     };
+
+    /// <summary>
+    /// LC_TradeHelper.IsAppraisedDivineTotem (the Genesis client, 2026-12): only that the item has a TradeConfig row, with
+    /// no _iTrade, season or appraisal check. IsTopItem takes it before IsTotemRare and, unlike equipment
+    /// (kEquipInfo.bIsAppraised), reads no appraisal, so every listable totem is a top item there, unappraised ones too.
+    /// CheckCanTransactionByItem reaches it only for an appraised totem (kTotemInfo.bIsAppraised).
+    /// </summary>
+    private bool DivineTotem(InvItem item) => Data.Config.TradeConfig.Get(data, item.Entry) != null;
 
     /// <summary>LC_TotemHelper.IsTotemRare: a PublicParam.TotemIfGem pair [skills, talent skills] the totem reaches.</summary>
     private bool RareTotem(InvItem item)

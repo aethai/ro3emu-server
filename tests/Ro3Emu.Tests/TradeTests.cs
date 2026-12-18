@@ -612,14 +612,15 @@ public sealed partial class TradeTests : IAsyncLifetime
         Assert.Equal(passes + 1, trade.MaintenancePasses); // a market commit since the last pass
     }
 
-    /// <summary>LC_TradeHelper.CheckCanTransactionByItem takes an appraised totem only when it is rare: PublicParam.TotemIfGem
-    /// [[8,0],[6,1],[4,2]] counts skills and talent skills (TotemSkillConfig._iIsTalentSkill).</summary>
+    /// <summary>LC_TradeHelper.CheckCanTransactionByItem took an appraised totem only when it was rare (PublicParam.TotemIfGem
+    /// [[8,0],[6,1],[4,2]] counts skills and talent skills). The Genesis client (2026-12) also takes one whose item has a
+    /// TradeConfig row (IsAppraisedDivineTotem), and only such a totem can be traded at all, so rare or not it is listed.</summary>
     [ClientDataTheory]
     [InlineData(1, 1, false)]
     [InlineData(4, 1, false)]
     [InlineData(4, 2, true)]
     [InlineData(8, 0, true)]
-    public async Task AnAppraisedTotemIsListedOnlyWhenRare(int skills, int talents, bool rare)
+    public async Task AnAppraisedTotemIsListedRareOrNot(int skills, int talents, bool rare)
     {
         await using var seller = await InWorld("Seller");
         await Gm("seller", "!lvl 60");
@@ -637,8 +638,9 @@ public sealed partial class TradeTests : IAsyncLifetime
         await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
         { ItemGuid = guid, ItemPrice = 5000, CurrencyType = 1, Quantity = 1 });
         var listed = await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser);
-        Assert.Equal(rare ? 0 : ErrorCodes.TradeAppraised, listed.Result);
-        if (rare) Assert.Equal(0, Assert.Single(listed.BoothInfos).PublicityTime); // the Showing pages have no totem tab
+        Assert.True(skills >= talents && rare == (talents >= 2 || skills >= 8)); // the cases cover both sides of TotemIfGem
+        Assert.Equal(0, listed.Result);
+        Assert.Equal(0, Assert.Single(listed.BoothInfos).PublicityTime); // the Showing pages have no totem tab
     }
 
     /// <summary>Delisting a reserved listing refunds its preorder and shows it as taken off the shelf, not as a lost draw.</summary>
