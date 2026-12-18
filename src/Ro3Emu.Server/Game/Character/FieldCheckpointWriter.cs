@@ -301,11 +301,17 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
             if (before.TryGetValue(item.Guid, out var row))
             {
                 kept++;
-                // A row that was not plain cannot grow under deferral (PlainRows refuses the kill): it stays as it was.
-                if (row.Plain is { } old ? !GrownOnly(old, item)
-                    : item.Stack != row.Stack || InvItem.PersistedFingerprint(item) != row.Fingerprint)
+                // Only the stack of a plain row may grow; a row that was not plain cannot grow under deferral (PlainRows
+                // refuses the kill): it stays as it was.
+                if ((row.Plain ? item.Stack < row.Stack : item.Stack != row.Stack) || InvItem.PersistedFingerprint(item) != row.Fingerprint)
                     throw new InvalidOperationException($"Item {item.Guid} changed outside its field kills.");
-                if (row.Plain is { } plain && item.Stack > plain.Stack) grown.Add((plain, item.Clone()));
+                if (item.Stack > row.Stack)
+                {
+                    var after = item.Clone();
+                    var durable = item.Clone();
+                    durable.Stack = row.Stack; // the durable row: the same value but its stack (the fingerprint says so)
+                    grown.Add((durable, after));
+                }
             }
             else if (item.Guid > 0 && IsPlainRow(item)) created.Add(item.Clone());
             else throw new InvalidOperationException($"Item {item.Guid} appeared outside its field kills.");

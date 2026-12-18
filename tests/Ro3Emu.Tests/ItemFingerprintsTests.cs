@@ -24,6 +24,20 @@ public sealed class ItemFingerprintsTests
     }
 
     [Fact]
+    public void AFullGenerationKeepsTheRowsStillInUse()
+    {
+        var memo = new ItemFingerprints();
+        static ItemFingerprints.Key Row(int i) => new(null, null, null, i, 0, 0);
+        static string Compute(ItemFingerprints.Key k) => "fp" + k.Bind;
+        for (int i = 0; i < ItemFingerprints.GenerationEntries; i++) memo.Get(Row(i), Compute);
+        memo.Get(Row(-1), Compute); // the first generation turns old
+        long misses = memo.Misses;
+        for (int i = 0; i < ItemFingerprints.GenerationEntries; i++)
+            Assert.Equal("fp" + i, memo.Get(Row(i), _ => throw new InvalidOperationException("Test-only: must not recompute.")));
+        Assert.Equal(misses, memo.Misses);
+    }
+
+    [Fact]
     public async Task TheWriterReportsItsTimeByPlanLabel()
     {
         string dir = Path.Combine(Path.GetTempPath(), "ro3-labels-" + Guid.NewGuid().ToString("N"));
