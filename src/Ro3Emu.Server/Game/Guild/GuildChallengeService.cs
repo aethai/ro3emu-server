@@ -709,8 +709,15 @@ public sealed partial class GuildChallengeService : IGameTicker
                     try { handler(s); }
                     catch (Exception e) { _log.LogError(e, "Guild Challenge participation hook failed for {Role}", s.Role?.Id); }
             }
-            // A stage played over several scenes: its result is shown in the group's flats, after it (WhaleLobby).
-            if (lobby != 0 && await _dungeons.MoveGuildChallengeToLobbyAsync(a, lobby) is { } flats) _runs[run.Guild] = flats;
+            // A stage played over several scenes: its result is shown in the group's flats, after it (WhaleLobby). Whoever
+            // could not go (loading, gone) keeps the won room's Kafra.
+            if (lobby != 0)
+            {
+                try { await _dungeons.MoveGuildChallengeToLobbyAsync(a, lobby, present); }
+                catch (Exception e) { _log.LogError(e, "Guild Challenge move to the flats failed for guild {Guild}", run.Guild); }
+                if (!a.Room.Closed && DungeonService.Present(a).Any(s => ReferenceEquals(s.DungeonAttempt, a)))
+                    await _dungeons.ShowGuildChallengeNpcsAsync(a);
+            }
             await BroadcastAsync(run.Guild);
         }
         finally { _gate.Release(); }

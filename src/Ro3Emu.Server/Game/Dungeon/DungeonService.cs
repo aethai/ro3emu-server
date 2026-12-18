@@ -209,7 +209,8 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     internal Task StartGuildChallengeAsync(Attempt a) => Scripted.StartGuildChallengeAsync(a);
     internal Task StopGuildChallengeAsync(Attempt a) => Scripted.StopGuildChallengeAsync(a);
     internal Task<bool> ResetGuildChallengeAsync(Attempt a) => Scripted.ResetGuildChallengeAsync(a);
-    internal Task<Attempt?> MoveGuildChallengeToLobbyAsync(Attempt a, long lobby) => Scripted.MoveGuildChallengeToLobbyAsync(a, lobby);
+    internal Task<Attempt?> MoveGuildChallengeToLobbyAsync(Attempt a, long lobby, IReadOnlyList<GameSession> members) =>
+        Scripted.MoveGuildChallengeToLobbyAsync(a, lobby, members);
     internal Task ShowGuildChallengeNpcsAsync(Attempt a) => Scripted.ShowGuildChallengeNpcsAsync(a);
     internal List<DungeonCatalog.Plan> RandomPool(DungeonCatalog.Plan origin, IReadOnlyCollection<GameSession> members) =>
         Scripted.RandomPool(origin, members);
@@ -292,6 +293,9 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         public int SeekRound { get; set; }
         public HashSet<long> Searched { get; } = [];
         public HashSet<long> Precounted { get; } = [];
+        /// <summary>The run went on in another room of its play group (ScriptedDungeonService.MoveRunAsync): the members
+        /// leaving this one are not a wipe.</summary>
+        public bool Moved { get; set; }
         public bool ObligationsFrozen { get; set; }
         public bool ObligationsActivated { get; set; }
         public bool FrozenWin { get; set; }
@@ -895,7 +899,7 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     // A Sacred Blessing level's _iAddReviveNum ("increases the team's Revive count in the Dungeon") adds to the boss's own.
     private static int ReviveLimit(Attempt a) => GameData.Int(a.Plan.Config, "_iReviveTrigger") == 0
         && a.Plan.Boss is { } boss ? Math.Max(0, (int)GameData.Int(boss, "_iOriginalReviveNum")) + BlessingRevives(a) : 0;
-    private static bool Defeated(Attempt a) => !a.Resetting && !ImmediateRevive(a) && Present(a).All(p => p.Dead
+    private static bool Defeated(Attempt a) => !a.Resetting && !a.Moved && !ImmediateRevive(a) && Present(a).All(p => p.Dead
         && !a.AutoReviveAt.ContainsKey(p.Role!.Id)
         && a.RevivesUsed.GetValueOrDefault(p.Role.Id) >= ReviveLimit(a));
 

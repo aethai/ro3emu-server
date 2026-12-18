@@ -195,6 +195,7 @@ public sealed class DungeonCatalog(GameData data, WorldData worldData, MonsterSe
         if (!SpawnPoints(doc, out var points)) return [];
         return [.. points.EnumerateObject().Select(p => p.Value)
             .Where(p => GameData.Int(p, "monsterType") == 0 && p.TryGetProperty("isStatic", out var st) && st.ValueKind == JsonValueKind.True
+                && (!p.TryGetProperty("isCreateOnSceneInit", out var init) || init.ValueKind != JsonValueKind.True)
                 && NPCConfig.Get(data, (int)GameData.Int(p, "npcId")) is { NPCType: 2 })
             .Select(p => ((int)GameData.Int(p, "npcId"), GameData.Int(p, "Id")))
             .OrderBy(p => p.Item2)];

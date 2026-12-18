@@ -1,3 +1,4 @@
+using Ro3Emu.Server.Maps;
 using Romsg;
 using Ro3Emu.Server.Data.Config;
 
@@ -75,41 +76,74 @@ public sealed partial class ScriptedDungeonService
     internal Task StopGuildChallengeAsync(Attempt a) => SettleAsync(a, false);
 
     /// <summary>
-    /// A won stage played over several scenes ends in its group's flats (DungeonCatalog.WhaleLobby): the members present
-    /// go there with the ordinary dungeon scene change, which the client loads without a loading screen inside one play
-    /// group (LC_SceneManagerNew.GetTransitionType), and LC_DunGeon_Whale shows the result it kept at that scene's
-    /// EnterSceneDone. The flats' room is the settled run's next room (Settled: no fight, and the Kafra's 30400 continues
-    /// from it); the flats' Kafra stands at its editor point. Null when nobody could be moved.
+    /// A won stage played over several scenes ends in its group's flats (DungeonCatalog.WhaleLobby): the members who
+    /// earned it go there, and LC_DunGeon_Whale shows the result it kept at that scene's EnterSceneDone. The flats' room
+    /// is settled (no fight; the Kafra's 30400 continues from it) and its Kafra stands at its editor point. Null when
+    /// nobody arrived.
     /// </summary>
-    internal async Task<Attempt?> MoveGuildChallengeToLobbyAsync(Attempt from, long lobby)
+    internal async Task<Attempt?> MoveGuildChallengeToLobbyAsync(Attempt from, long lobby, IReadOnlyList<GameSession> members)
     {
         if (_catalog.WhaleScene(lobby, from.Plan.MaxPlayers) is not { } plan) return null;
-        Attempt? to = null;
-        foreach (var s in DungeonService.Present(from))
+        return await MoveRunAsync(from, plan, members, settled: true, async to =>
         {
-            if (!ReferenceEquals(s.DungeonAttempt, from) || s.InstanceId != from.Room.Id || s.SceneLoading || s.Role == null) continue;
-            if (to == null)
-                to = new Attempt
+            foreach (var (npc, point) in _catalog.StaticFunctionNpcs(lobby))
+                if (!to.Room.Closed && NewSceneActor(to, new ReconstructedDungeons.SceneActor(npc, point, [])) is { } unit
+                    && await _instances.AddPropAsync(to.Room, unit)) to.SceneActors.Add(unit);
+        });
+    }
+
+    /// <summary>
+    /// The run goes on in a new room of another scene of its play group: the ordinary dungeon scene change, which the
+    /// client loads without a loading screen inside one group (LC_SceneManagerNew.GetTransitionType) and which keeps the
+    /// damage statistics (LC_System_DamageStatistics). The members still in <paramref name="from"/> are taken together,
+    /// as a dungeon's entry takes its party (DungeonService.BeginAsync); <paramref name="prepare"/> fills the room before
+    /// they arrive. They arrive at <paramref name="at"/>, else the scene's born point. Null when nobody arrived.
+    /// </summary>
+    internal async Task<Attempt?> MoveRunAsync(Attempt from, DungeonCatalog.Plan plan, IReadOnlyList<GameSession> members, bool settled,
+        Func<Attempt, Task>? prepare = null, MapPoint? at = null)
+    {
+        var moving = members.Where(s => ReferenceEquals(s.DungeonAttempt, from) && s.InstanceId == from.Room.Id
+            && !s.SceneLoading && s.Role != null && s.Progress != null).Distinct().ToArray();
+        if (moving.Length == 0 || from.Room.Closed) return null;
+        from.Moved = true;
+        var to = new Attempt
+        {
+            Room = _instances.Create(plan.SceneEntry, moving), Plan = plan, Leader = from.Leader, TeamId = 0,
+            PlayBook = from.PlayBook, SeasonId = from.SeasonId, Mode = from.Mode, Started = true, Settled = settled,
+            StartedAt = from.StartedAt, StartMs = from.StartMs,
+        };
+        foreach (var s in moving)
+        {
+            long role = s.Role?.Id ?? 0;
+            to.Stats[role] = from.Stats.TryGetValue(role, out var stats) ? stats : new RoleStatisticsInfo();
+            to.StartingItems[s] = from.StartingItems.TryGetValue(s, out var items) ? items : Inventory(s);
+        }
+        if (prepare != null) await prepare(to);
+        foreach (var s in moving)
+        {
+            try
+            {
+                await SendQuietAsync(s, CreateResult, new CreateDungeonResultNotify());
+                if (await _instances.EnterAsync(to.Room, s, 3, at: at))
                 {
-                    Room = _instances.Create(plan.SceneEntry, [s]), Plan = plan, Leader = from.Leader, TeamId = 0,
-                    PlayBook = from.PlayBook, SeasonId = from.SeasonId, Mode = from.Mode, Started = true, Settled = true,
-                };
-            else if (!_instances.AddParticipant(to.Room, s, continuation: true)) continue;
-            if (from.Stats.TryGetValue(s.Role.Id, out var stats)) to.Stats[s.Role.Id] = stats;
-            await SendQuietAsync(s, CreateResult, new CreateDungeonResultNotify());
-            if (!await _instances.EnterAsync(to.Room, s, 3)) continue;
-            s.DungeonAttempt = to;
-            to.Entering = false;
-            await SendQuietAsync(s, EnterSceneResult, new ToSceneEnterDungeonResult { SceneId = plan.SceneEntry, DungeonId = to.Room.Id });
+                    s.DungeonAttempt = to;
+                    await SendQuietAsync(s, EnterSceneResult, new ToSceneEnterDungeonResult { SceneId = plan.SceneEntry, DungeonId = to.Room.Id });
+                }
+                else await _instances.AbandonAsync(to.Room, s);
+            }
+            catch (Exception e)
+            {
+                _log.LogWarning(e, "Moving the run to {Scene} failed for {Role}, instance {Instance}", plan.SceneEntry, s.Role?.Id, to.Room.Id);
+                await _instances.AbandonAsync(to.Room, s);
+            }
         }
-        if (to == null) return null;
-        foreach (var (npc, point) in _catalog.StaticFunctionNpcs(lobby))
+        to.Entering = false;
+        // A client that never acknowledges the scene cannot keep the room (inferred timeout, as a dungeon's entry).
+        _loop.ScheduleLegacy(TimeSpan.FromSeconds(60), async () =>
         {
-            if (to.Room.Closed) break;
-            if (NewSceneActor(to, new ReconstructedDungeons.SceneActor(npc, point, [])) is { } unit
-                && await _instances.AddPropAsync(to.Room, unit)) to.SceneActors.Add(unit);
-        }
-        return to;
+            foreach (var member in Present(to).Where(m => !to.Loaded.Contains(m))) await _instances.LeaveAsync(member);
+        });
+        return Present(to).Length > 0 && !to.Room.Closed ? to : null;
     }
 
     /// <summary>
