@@ -945,6 +945,29 @@ public sealed class DailyTests : IAsyncLifetime
     }
 
     [WeeklyDataFact]
+    public async Task MvpRewardBanksStartAtTheDailyCountsAndRefillEachMissedDayUpToTheirCaps()
+    {
+        await using var bot = await InWorld("Alice");
+        long role = (long)bot.Self!.Uuid;
+        async Task<MVPPlayerInfo> Banks()
+        {
+            await bot.SendGameAsync(MvpService.AwardNum, new MVPAwardNumReq { PlayerId = role });
+            return (await Next(bot, MvpService.AwardNum, MVPAwardNumRsp.Parser)).Info;
+        }
+        var start = await Banks();
+        Assert.True(start.MvpBankInitialized);
+        Assert.Equal((5L, 3L, 3L, 3L), (start.JoinRemain, start.TeamRemain, start.FirstRemain, start.LastRemain));
+        long threeDaysAgo = DateTimeOffset.UtcNow.AddDays(-3).ToUnixTimeMilliseconds();
+        Sql($"UPDATE mvp_player SET join_remain=2,team_remain=0,last_time={threeDaysAgo} WHERE player_id={role}");
+        var refilled = await Banks();
+        Assert.Equal((17L, 9L, 12L, 12L), (refilled.JoinRemain, refilled.TeamRemain, refilled.FirstRemain, refilled.LastRemain));
+        Sql($"UPDATE mvp_player SET join_remain=68,team_remain=41,last_time={threeDaysAgo} WHERE player_id={role}");
+        var capped = await Banks();
+        Assert.Equal((70L, 42L), (capped.JoinRemain, capped.TeamRemain));
+        Assert.Equal(0, capped.JoinNum);
+    }
+
+    [WeeklyDataFact]
     public async Task ABankedChainOnItsLastNodeEndsAfterTheWeeklyReset()
     {
         await using var bot = await InWorld("Alice");

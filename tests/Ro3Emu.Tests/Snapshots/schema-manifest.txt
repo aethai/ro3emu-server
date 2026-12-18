@@ -1,4 +1,4 @@
-user_version=8
+user_version=9
 table account
   col created_utc TEXT nn=1 pk=0 def=
   col name TEXT nn=0 pk=1 def=
@@ -328,10 +328,14 @@ table mvp_line_cooldown
 table mvp_player
   col end_num INTEGER nn=1 pk=0 def=
   col first_num INTEGER nn=1 pk=0 def=
+  col first_remain INTEGER nn=0 pk=0 def=
   col join_num INTEGER nn=1 pk=0 def=
+  col join_remain INTEGER nn=0 pk=0 def=
+  col last_remain INTEGER nn=0 pk=0 def=
   col last_time INTEGER nn=1 pk=0 def=
   col player_id INTEGER nn=0 pk=1 def=
   col team_num INTEGER nn=1 pk=0 def=
+  col team_remain INTEGER nn=0 pk=0 def=
 table mvp_settlement
   col cfg_id INTEGER nn=1 pk=0 def=
   col death_ms INTEGER nn=1 pk=0 def=

@@ -73,6 +73,11 @@ message MVPPlayerInfo {
   int64 join_num = 4;
   int64 team_num = 5;
   int64 last_time = 6;
+  int64 join_remain = 7;
+  int64 team_remain = 8;
+  int64 first_remain = 9;
+  int64 last_remain = 10;
+  bool mvp_bank_initialized = 11;
 }
 
 message MVPPlayerAwardItem {

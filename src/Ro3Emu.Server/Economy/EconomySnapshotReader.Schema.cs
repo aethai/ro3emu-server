@@ -76,7 +76,7 @@ public static partial class EconomySnapshotReader
         ["activity_pre_donation_area"] = "activity_id cycle_start area day role_id amount",
         ["activity_eve_global"] = "activity_id cycle_start blob",
         ["mvp_state"] = "cfg_id state state_time dead_ms", ["mvp_line_cooldown"] = "cfg_id death_ms",
-        ["mvp_player"] = "player_id first_num end_num join_num team_num last_time",
+        ["mvp_player"] = "player_id first_num end_num join_num team_num last_time join_remain team_remain first_remain last_remain",
         ["prontera_defense_world"] = "season_open map_id defense_point",
         ["prontera_defense_station"] = "season_open guild_id map_id",
         ["prontera_defense_guild_prep"] = "season_open guild_id exp"
