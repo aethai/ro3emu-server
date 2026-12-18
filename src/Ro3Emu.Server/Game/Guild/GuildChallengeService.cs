@@ -574,6 +574,15 @@ public sealed partial class GuildChallengeService : IGameTicker
             || a.Room.Closed || a.Settled || Guild(s) is not { } guild || guild.Id != run.Guild || !IsManager(s, guild)) return;
         // Only original manager controls. Params/functions/rewards supplied by the client never settle a win.
         if (req.StrCmd == "DungeonGiveUp") await _dungeons.StopGuildChallengeAsync(a);
+        // The Reset button shows only in the Fight stage (UI_Sys_GVEGameManagePanelCtrl._refreshDungeonState).
+        else if (req.StrCmd == "DungeonReset")
+        {
+            if (await _dungeons.ResetGuildChallengeAsync(a))
+            {
+                run.DifficultyTipSent = false;
+                await BroadcastAsync(guild.Id);
+            }
+        }
         // (inferred) Every currently admitted member must finish loading before the manager starts combat.
         else if (req.StrCmd == "DungeonStart" && !a.Started && _schedule.IsOpen(Activity) && Now < run.End
             && a.Room.ActiveMembers.All(m => !m.Session.SceneLoading && a.Loaded.Contains(m.Session)))

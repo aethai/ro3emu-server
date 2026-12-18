@@ -741,6 +741,45 @@ public sealed class GuildChallengeTests : IAsyncLifetime
         Assert.True(Session(alice).DungeonAttempt!.Mode is GuildChallengeService.Run { DifficultyTipSent: true });
     }
 
+    /// <summary>The command panel's Reset (UIWords 44128): the running stage goes back to Prepare with its boss gone, the
+    /// fallen stand up, nothing is settled, and the manager's Go starts it again with a fresh boss.</summary>
+    [ClientDataFact]
+    public async Task ResetPutsTheRunningStageBackToPrepareAndGoStartsItAgain()
+    {
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        await Guild(alice, bob);
+        await Gm(alice, "!guildchallenge open");
+        Assert.Equal(0, await Open(alice));
+        Assert.Equal(0, await Enter(alice)); long room = await Load(alice);
+        Assert.Equal(0, await Enter(bob)); Assert.Equal(room, await Load(bob));
+        await Command(bob, "DungeonReset"); // a plain member cannot, and before the fight there is nothing to reset
+        await Command(alice, "DungeonStart");
+        var a = Session(alice).DungeonAttempt!;
+        Assert.True(a.Started);
+        long boss = 0;
+        await OnLoop(() => { boss = a.Room.Monsters.Single().Uid; return Task.CompletedTask; });
+        await OnLoop(async () =>
+        {
+            var s = Session(bob); s.Dead = true; // test aid: the death itself is CombatService's
+            await Service<CombatService>().PlayerDied.InvokeAsync(s);
+        });
+        await Command(bob, "DungeonReset");
+        Assert.True(a.Started);
+        await Command(alice, "DungeonReset");
+        await Next(alice, DungeonService.Reset, DungeonResetNtf.Parser);
+        var prepare = await Next(alice, DungeonService.BaseInfo, DungeonBaseInfoNotify.Parser, n => n.StageModuleData.Stage == 0);
+        Assert.Equal(0, prepare.Stage);
+        Assert.False(a.Started); Assert.False(a.Settled);
+        Assert.Empty(a.Room.Monsters);
+        Assert.False(Session(bob).Dead);
+        await Command(alice, "DungeonStart");
+        Assert.True(a.Started);
+        long again = 0;
+        await OnLoop(() => { again = a.Room.Monsters.Single().Uid; return Task.CompletedTask; });
+        Assert.NotEqual(boss, again);
+    }
+
     private sealed class ManualClock(DateTimeOffset now) : TimeProvider
     {
         public DateTimeOffset Now { get; set; } = now;

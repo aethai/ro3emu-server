@@ -73,4 +73,40 @@ public sealed partial class ScriptedDungeonService
         }
     }
     internal Task StopGuildChallengeAsync(Attempt a) => SettleAsync(a, false);
+
+    /// <summary>
+    /// The command panel's Reset (UI_Sys_GVEGameManagePanelCtrl._onResetButtonClick, ClientDungeonEvent DungeonReset, shown
+    /// in the Fight stage): UIWords 44128 "Resetting the stage will return it to its Initial state, fully restore the
+    /// monsters' HP, and restart the challenge." The boss goes, the stage is back in Prepare (enum_WhaleDungeonBigStage 0)
+    /// and waits for the manager's Go again. Each member gets 30124 DungeonResetNtf (LC_Scene_Sync._dungeonResetNtf
+    /// reloads the scene) and is put back on the born point, as the tower's same-scene reset does. (inferred) The fallen
+    /// come back with full HP and SP, and the attempt's revivals and kills start over; the reset settles nothing.
+    /// </summary>
+    internal async Task<bool> ResetGuildChallengeAsync(Attempt a)
+    {
+        if (!a.Started || a.Settled || a.Room.Closed || a.Spawning || a.Advancing || a.Precounted.Count > 0) return false;
+        a.FightGeneration++;
+        a.Started = false;
+        a.Wave = a.Spawned = a.WaveBase = 0;
+        a.StartMs = 0;
+        a.Killed.Clear();
+        a.RevivesUsed.Clear();
+        a.AutoReviveAt.Clear();
+        foreach (var stats in a.Stats.Values) stats.KillNpcData.Clear();
+        await _instances.ClearMonstersAsync(a.Room);
+        var born = _scenes.BornPoint(a.Plan.SceneEntry);
+        foreach (var member in DungeonService.Present(a))
+        {
+            if (a.Room.Closed) return true;
+            if (member.Dead && _combat.TryClaimRevive(member))
+            {
+                try { if (_combat.CommitReviveClaim(member)) await _combat.PublishReviveAsync(member, null); }
+                finally { _combat.ReleaseReviveClaim(member); }
+            }
+            await member.SendGameAsync(DungeonService.Reset, new DungeonResetNtf());
+            if (born is { } point && member.Role != null) await _scenes.TeleportInMapAsync(member, point);
+        }
+        await _dungeons.BroadcastAsync(a, DungeonService.BaseInfo, _dungeons.Snapshot(a));
+        return true;
+    }
 }

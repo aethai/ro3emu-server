@@ -208,6 +208,7 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         Scripted.EnterGuildChallengeAsync(s, plan, mode, existing);
     internal Task StartGuildChallengeAsync(Attempt a) => Scripted.StartGuildChallengeAsync(a);
     internal Task StopGuildChallengeAsync(Attempt a) => Scripted.StopGuildChallengeAsync(a);
+    internal Task<bool> ResetGuildChallengeAsync(Attempt a) => Scripted.ResetGuildChallengeAsync(a);
     internal Task ShowGuildChallengeNpcsAsync(Attempt a) => Scripted.ShowGuildChallengeNpcsAsync(a);
     internal List<DungeonCatalog.Plan> RandomPool(DungeonCatalog.Plan origin, IReadOnlyCollection<GameSession> members) =>
         Scripted.RandomPool(origin, members);
@@ -306,6 +307,9 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         public Dictionary<long, long> AutoReviveAt { get; } = [];
         public HashSet<GameSession> Reviving { get; } = [];
         public bool Started { get; set; }
+        /// <summary>Bumped when a running fight is reset to its preparation (Ilmata's DungeonReset): the fight's timers
+        /// from before the reset lapse.</summary>
+        public int FightGeneration { get; set; }
         public bool Settled { get; set; }
         public int Wave { get; set; }
         public int Spawned { get; set; }
@@ -747,7 +751,9 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         await BroadcastAsync(a, BaseInfo, Snapshot(a));
         await SpawnWaveAsync(a);
         StartRaidTrials(a);
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(a.Plan.DurationMs), () => a.Settled || a.Room.Closed ? Task.CompletedTask : SettleAsync(a, false));
+        int fight = a.FightGeneration;
+        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(a.Plan.DurationMs),
+            () => a.Settled || a.Room.Closed || a.FightGeneration != fight ? Task.CompletedTask : SettleAsync(a, false));
     }
 
     internal async Task SpawnWaveAsync(Attempt a)
