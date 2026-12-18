@@ -110,6 +110,8 @@ public static partial class EconomySnapshotReader
     // monster was dug up at, where one lost to a restart comes back (#782). A position, no balance and no asset.
     // Dodo's saved requests: role.daily DailyState RingBank counts the Dodo chains a role may still accept and RingSerial
     // numbers the banked chains (DailyActivityService.RingBank). Counters, no balance and no asset.
+    // MVP reward banks: mvp_player join_remain/team_remain/first_remain/last_remain count the MVP rewards a role may still
+    // take (MvpService.Banks). Counters, no balance and no asset: the goods come with the kill's mvp settlement receipt.
     public const string ExpectedFormatManifestHash = "584D5CB59BED450E6544B305FB18A70CED72D6C9060B7E98FFC011E42857D184";
     public static string FormatManifestHash => State.FormatManifestHash;
 

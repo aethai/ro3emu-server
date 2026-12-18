@@ -236,11 +236,11 @@ public sealed partial class MvpService : IShardTicker
         if (reset)
         {
             var builder = new RoleItemPlanBuilder(_accounts);
-            builder.Add(new MvpWritePlan(role, CounterRow(info)));
+            AddCounterWrites(builder, info);
             await builder.CommitAsync(_accounts, "mvp/daily-counter-reset");
         }
         // Testing UnlimitedRewards (TEST AID, not original): nothing is counted, so nothing shows as used.
-        if (_testing.UnlimitedRewards) info = new MVPPlayerInfo { PlayerId = role, LastTime = info.LastTime };
+        if (_testing.UnlimitedRewards) info = UnlimitedView(info);
         await s.SendGameAsync(AwardNum, new MVPAwardNumRsp { Result = 0, Info = info });
     }
 
@@ -753,7 +753,8 @@ public sealed partial class MvpService : IShardTicker
         // ranked slot (or the rare item) that nobody then receives. Their statistics stay in the report.
         var present = online.Keys.ToHashSet();
         var teamsRanked = RankTeams(Teams(st, present), ScorePoints,
-            id => !unlimited && counters.TryGetValue(id, out var c) && (c.TeamNum >= TeamCap || c.JoinNum >= JoinCap), capped => DecayPercent(_data, capped));
+            id => !unlimited && counters.TryGetValue(id, out var c)
+                && (Remaining(c, MVP_AWARD_TYPE.Team) <= 0 || Remaining(c, MVP_AWARD_TYPE.Join) <= 0), capped => DecayPercent(_data, capped));
         var (rarePlayer, rareTeam) = RollMvpAwards(st, killer, online, counters, teamsRanked, awards, unlimited);
         var nextDeaths = st.DeadMs.Append(deadMs).TakeLast(20).ToArray();
         var (builder, obligations) = BuildMvpSettlementPlan(st, deadMs, parentSource, nextDeaths, online, counters, taskPlans, awards);
@@ -781,26 +782,8 @@ public sealed partial class MvpService : IShardTicker
         {
             if (!online.TryGetValue(player, out var s)) return;
             var counter = counters[player];
-            long current = tp switch
-            {
-                MVP_AWARD_TYPE.First => counter.FirstNum,
-                MVP_AWARD_TYPE.End => counter.EndNum,
-                MVP_AWARD_TYPE.Team => counter.TeamNum,
-                MVP_AWARD_TYPE.Join => counter.JoinNum,
-                _ => 0,
-            };
-            int cap = tp switch { MVP_AWARD_TYPE.First => FirstCap, MVP_AWARD_TYPE.End => EndCap, MVP_AWARD_TYPE.Team => TeamCap, MVP_AWARD_TYPE.Join => JoinCap, _ => int.MaxValue };
-            if (current >= cap && !unlimited) return; // 26051 "Today's Reward Count has been exhausted"
-            if (!unlimited)
-            {
-                switch (tp)
-                {
-                    case MVP_AWARD_TYPE.First: counter.FirstNum++; break;
-                    case MVP_AWARD_TYPE.End: counter.EndNum++; break;
-                    case MVP_AWARD_TYPE.Team: counter.TeamNum++; break;
-                    case MVP_AWARD_TYPE.Join: counter.JoinNum++; break;
-                }
-            }
+            if (Remaining(counter, tp) <= 0 && !unlimited) return; // 26051 "Today's Reward Count has been exhausted"
+            if (!unlimited && tp != MVP_AWARD_TYPE.Probability) Spend(counter, tp);
             foreach (var (entry, count) in _rewards.RollAward(awardId, s))
                 awards.GetValueOrDefault(player)?.Add(new MVPPlayerAwardItem { ItemId = entry, Count = count, Tp = tp });
         }
@@ -855,7 +838,7 @@ public sealed partial class MvpService : IShardTicker
         var obligations = new List<MvpObligationRow>();
         foreach (var player in online.Keys)
         {
-            builder.Add(new MvpWritePlan(player, CounterRow(counters[player])));
+            AddCounterWrites(builder, counters[player]);
             taskPlans[player]?.Persist(builder);
             var items = awards[player];
             var ntf = new MVPResultNtf { CfgId = st.Def.CfgId, PlayerInfo = counters[player].Clone() };
@@ -1116,11 +1099,12 @@ public sealed partial class MvpService : IShardTicker
         st.StateTimeMs = time;
     }
 
-    /// <summary>The player's shared daily counters, projected at 05:00; a mutation persists the reset.</summary>
+    /// <summary>The player's shared daily counters (and banks), projected at 05:00; a mutation persists the reset.</summary>
     private async Task<(MVPPlayerInfo Info, bool Reset)> LoadCountersAsync(long player)
     {
         var info = new MVPPlayerInfo { PlayerId = player };
-        if (await _accounts.ReadAsync<MvpCounterRow?>(new MvpReadPlan(MvpReadKind.Counters, player)) is { } row)
+        var read = await _accounts.ReadAsync<MvpCounterRead?>(new MvpReadPlan(MvpReadKind.Counters, player));
+        if (read?.Counters is { } row)
         {
             info.FirstNum = row.First;
             info.EndNum = row.End;
@@ -1129,17 +1113,18 @@ public sealed partial class MvpService : IShardTicker
             info.LastTime = row.Last;
         }
         long lastResetMs = GameCalendar.DayStart(_loop.Time).ToUnixTimeMilliseconds();
+        long days = info.LastTime < lastResetMs ? GameCalendar.CurrentDayNumber(_loop.Time)
+            - GameCalendar.GameDayOf(DateTimeOffset.FromUnixTimeMilliseconds(info.LastTime), _loop.Time.LocalTimeZone).DayNumber : 0;
+        if (info.LastTime < lastResetMs) days = Math.Max(1, days);
+        bool banks = ProjectBanks(info, read?.Bank, days);
         if (info.LastTime < lastResetMs)
         {
             info.FirstNum = info.EndNum = info.JoinNum = info.TeamNum = 0;
             info.LastTime = _loop.NowMs;
             return (info, true);
         }
-        return (info, false);
+        return (info, banks);
     }
-
-    private static MvpCounterRow CounterRow(MVPPlayerInfo info) =>
-        new(info.FirstNum, info.EndNum, info.JoinNum, info.TeamNum, info.LastTime);
 
     /// <summary>The role's pending obligations, read before the role select admits so it can reserve them.</summary>
     internal Task<ReservationKey[]> LoginKeysAsync(long roleId) => _awardObligations.LoginKeysAsync(roleId);

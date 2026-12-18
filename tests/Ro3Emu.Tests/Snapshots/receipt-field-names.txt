@@ -385,6 +385,16 @@ Ro3Emu.Server.Accounts.Persistence.MarketRoleGuardPlan/<CapturedVector>k__Backin
 Ro3Emu.Server.Accounts.Persistence.MarketRoleGuardPlan/_currency
 Ro3Emu.Server.Accounts.Persistence.MarketRoleGuardPlan/_items
 Ro3Emu.Server.Accounts.Persistence.MarketRoleGuardPlan/_role
+Ro3Emu.Server.Accounts.Persistence.MvpBankRow#First
+Ro3Emu.Server.Accounts.Persistence.MvpBankRow#Join
+Ro3Emu.Server.Accounts.Persistence.MvpBankRow#Last
+Ro3Emu.Server.Accounts.Persistence.MvpBankRow#Team
+Ro3Emu.Server.Accounts.Persistence.MvpBankRow/<First>k__BackingField
+Ro3Emu.Server.Accounts.Persistence.MvpBankRow/<Join>k__BackingField
+Ro3Emu.Server.Accounts.Persistence.MvpBankRow/<Last>k__BackingField
+Ro3Emu.Server.Accounts.Persistence.MvpBankRow/<Team>k__BackingField
+Ro3Emu.Server.Accounts.Persistence.MvpBankWritePlan/_bank
+Ro3Emu.Server.Accounts.Persistence.MvpBankWritePlan/_player
 Ro3Emu.Server.Accounts.Persistence.MvpCounterRow#End
 Ro3Emu.Server.Accounts.Persistence.MvpCounterRow#First
 Ro3Emu.Server.Accounts.Persistence.MvpCounterRow#Join
