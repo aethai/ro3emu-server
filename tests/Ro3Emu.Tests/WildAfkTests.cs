@@ -919,7 +919,7 @@ public partial class WildAfkTests : IAsyncLifetime
         Assert.True(await OnAfterResetAsync(0));     // off because it ran out
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task DailyRestoreAddsSixtyMinutesCapsBankAndDoesNotReplayOnRelog()
     {
         long remaining;
@@ -957,7 +957,7 @@ public partial class WildAfkTests : IAsyncLifetime
         Assert.Equal(remaining, await Query(again));
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task FinalSecondBeforeDailyBoundarySettlesBeforeQuestReset()
     {
         await using var bot = await InWorld();
@@ -1042,7 +1042,7 @@ public partial class WildAfkTests : IAsyncLifetime
     private Task<T> Stored<T>(BotClient bot, Func<long, RoleStore, T> read) =>
         State(bot, s => read(s.Role!.Id, Service<RoleStore>()));
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task FailedDailyResetCommitKeepsTheWholeOldPeriodAndRetriesAsOneTransaction()
     {
         await using var bot = await InWorld();
@@ -1081,7 +1081,7 @@ public partial class WildAfkTests : IAsyncLifetime
         Assert.Equal(4800, await Query(bot)); // no second restore after the committed one
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task DailyTickAfkTickAndClaimAtTheBoundaryResetThePeriodExactlyOnce()
     {
         await using var bot = await InWorld();
@@ -1230,7 +1230,7 @@ public partial class WildAfkTests : IAsyncLifetime
         Assert.False(stored.Info.IsSuspended);
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task DailyQuestResetCannotReplayYesterdayBeforeAfkTickerRestores()
     {
         await using var bot = await InWorld();
@@ -1259,7 +1259,7 @@ public partial class WildAfkTests : IAsyncLifetime
         Assert.Equal(0, await State(bot, s => s.Progress!.Currency.GetValueOrDefault(5)));
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task PendingOldDayAwardSurvivesLogoutAndSettlesOnLoginExactlyOnce()
     {
         long role, old = 0;
@@ -1308,13 +1308,18 @@ public partial class WildAfkTests : IAsyncLifetime
 
     }
 
+    /// <summary>On weekly data row 106 keeps the week's earlier days: a held award later in the week is kept as well.</summary>
     [ClientDataFact]
     public async Task FailedDailyAwardRetriesWhileIdleAndBeforePeriodReset()
     {
         await using var bot = await InWorld();
         await Eligible(bot);
+        int earlier = ClientData.WeeklyData ? 2 : 0;
         await OnOwnedLoop(bot, "AFK failed award fixture", s =>
         {
+            s.Activities.DailyRows!.ActivityData[106].TaskCompleteTimes = earlier; // the week's earlier days
+            s.Activities.Daily!.Rows = s.Activities.DailyRows.ToByteArray();
+            Service<RoleStore>().SaveDaily(s.Role!.Id, JsonSerializer.SerializeToUtf8Bytes(s.Activities.Daily));
             s.Activities.WildAfk!.ConsumedTodaySeconds = 3600;
             s.Activities.WildAfk.Info.HighMultiplierTimeSeconds = 0;
             s.Activities.WildAfk.Info.IsHighMagnification = false;
@@ -1336,7 +1341,7 @@ public partial class WildAfkTests : IAsyncLifetime
         });
         Assert.Equal(3600, await Query(bot)); // recovery settles once, then restores the new day
         await Next(bot, CharacterService.GetRewardNotify, GetRewardNotify.Parser, x => x.Rewards.Any(i => i.ItemEntry == 5 && i.Stack == 40));
-        Assert.Equal(0, await State(bot, s => s.Activities.DailyRows!.ActivityData[106].TaskCompleteTimes));
+        Assert.Equal(ClientData.WeeklyData ? earlier + 1 : 0, await State(bot, s => s.Activities.DailyRows!.ActivityData[106].TaskCompleteTimes));
         Assert.Equal(0, await State(bot, s => s.Activities.WildAfk!.ConsumedTodaySeconds));
     }
 

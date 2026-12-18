@@ -4,6 +4,7 @@ using Google.Protobuf;
 using Romsg;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Data;
+using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Economy;
 
 namespace Ro3Emu.Server.Game;
@@ -20,7 +21,8 @@ namespace Ro3Emu.Server.Game;
 /// Login reconciles epochs and quests before exposing 5004/5059 and then functions 25/5902; every settlement
 /// reconciles before applying a new event, so an event at the reset boundary belongs to the new epoch.
 /// With <see cref="WeeklyActivity"/> (Ro3Emu:WeeklyActivity, not original) item-5, the type-7 claims and their
-/// compensation follow the week instead of the day; the rows, quests and Dodo's ring stay daily.
+/// compensation follow the week instead of the day; the rows, quests and Dodo's ring follow the client data. A client
+/// with DodoBankCap saves Dodo's requests (DailyActivityService.RingBank).
 /// </summary>
 public sealed partial class DailyActivityService : IGameTicker
 {
@@ -57,8 +59,30 @@ public sealed partial class DailyActivityService : IGameTicker
 
     internal const int DaysPerWeek = 7;
 
-    /// <summary>The liveness a type-7 box needs: its _iScore, a week's worth of it with <see cref="WeeklyActivity"/>.</summary>
-    private long TodoScore(long score) => WeeklyActivity ? score * DaysPerWeek : score;
+    /// <summary>
+    /// The client data's own week: every DailyActivityConfig row that pays Activity points (_iPerTaskPoint) resets on
+    /// Monday 05:00 (_iResetTimeType 105). The Genesis client (2026-12) is such data: its rows count a week (101/106/107
+    /// 3302 x7, 105 x35), its GenericStageRewardsConfig type-7 boxes need 140..700 and PublicMaxActivityLevel is 700, and
+    /// its calendar says "Weekly activity resets Monday at 05:00" (NaWeeklyLocale).
+    /// </summary>
+    internal static bool WeeklyData(GameData data)
+    {
+        var paying = DailyActivityConfig.All(data).Where(r => r.PerTaskPoint > 0).ToArray();
+        return paying.Length > 0 && paying.All(r => r.ResetTimeType == WeeklyReset);
+    }
+
+    private const int WeeklyReset = 105; // Lua_GameDefine enum_ResetTimeType: Monday 05:00
+    private bool? _weeklyData;
+
+    /// <summary>Item-5 liveness and the type-7 boxes follow the week: the data's own week, or <see cref="WeeklyActivity"/>.</summary>
+    public bool WeeklyLiveness => WeeklyActivity || DataIsWeekly;
+
+    /// <summary><see cref="WeeklyData"/> of this host's data, read once.</summary>
+    public bool DataIsWeekly => _weeklyData ??= WeeklyData(_data);
+
+    /// <summary>The liveness a type-7 box needs: its _iScore, a week's worth of a daily row's with <see cref="WeeklyActivity"/>
+    /// on daily data.</summary>
+    private long TodoScore(long score) => WeeklyActivity && !DataIsWeekly ? score * DaysPerWeek : score;
 
     /// <summary>Elapsed-time owners settle the ending period under TaskLock before daily quests/currency reset.</summary>
     public Func<GameSession, long, Task<bool>>? BeforeReset { get; set; }
@@ -70,6 +94,10 @@ public sealed partial class DailyActivityService : IGameTicker
         public long DailyEpoch { get; set; }
         public long WeeklyEpoch { get; set; }
         public int ActiveRingStart { get; set; }
+        /// <summary>Dodo's saved requests, when the client data has a bank (DailyActivityService.RingBank).</summary>
+        public int? RingBank { get; set; }
+        /// <summary>Chains accepted from the bank, so a second chain on one day keeps its own quest award sources.</summary>
+        public int RingSerial { get; set; }
         /// <summary>To-Do box rewards owed by the compensation mail, per ended day's epoch (DailyActivityService.Compensation).</summary>
         public Dictionary<long, List<CompensationGood>> Compensation { get; set; } = [];
     }
@@ -135,7 +163,7 @@ public sealed partial class DailyActivityService : IGameTicker
         long daily = Boundary(now), weekly = WeekBoundary(now);
         bool resetDaily = state.DailyEpoch != 0 && state.DailyEpoch < daily;
         bool resetWeekly = state.WeeklyEpoch != 0 && state.WeeklyEpoch < weekly;
-        bool resetLiveness = WeeklyActivity ? resetWeekly : resetDaily; // item 5 and the type-7 boxes' period
+        bool resetLiveness = WeeklyLiveness ? resetWeekly : resetDaily; // item 5 and the type-7 boxes' period
         // A completed AFK objective whose award was held must settle in its own period, also after reconnect.
         if (resetDaily && WildAfkService.PendingDailyAward(session.Activities.WildAfk, state, taskInfo, rows))
         {
@@ -149,9 +177,17 @@ public sealed partial class DailyActivityService : IGameTicker
             {
                 if (Available(session, def)) rows.ActivityData[def.Id] = NewRow(def.Id, daily);
                 else rows.ActivityData.Remove(def.Id);
-                foreach (long id in def.Tasks) { taskInfo.Infos.Remove(id); taskInfo.CompleteTaskNum.Remove(id); }
+                // A banked chain survives the reset: its terminal node (3302's tasks are the three node 10s) stays.
+                foreach (long id in def.Tasks.Where(id => !KeepsRingNode(state, def.Id, id)))
+                { taskInfo.Infos.Remove(id); taskInfo.CompleteTaskNum.Remove(id); }
             }
-            if (resetDaily)
+            // A weekly row counted from a day's counter gets its quest back with the next day (OncePerDay).
+            if (resetDaily && !resetWeekly)
+                foreach (var def in Defs().Values.Where(d => d.Reset == WeeklyReset))
+                    foreach (long id in def.Tasks.Where(id => OncePerDay(def, id)))
+                    { taskInfo.Infos.Remove(id); taskInfo.CompleteTaskNum.Remove(id); }
+            // With a bank a chain is a spent request, kept across the day (inferred); without, the day's chain ends.
+            if (resetDaily && RingBankCap == null)
             {
                 foreach (var id in RingStarts.SelectMany(start => Enumerable.Range(start, 10)))
                 { taskInfo.Infos.Remove(id); taskInfo.CompleteTaskNum.Remove(id); }
@@ -160,7 +196,7 @@ public sealed partial class DailyActivityService : IGameTicker
             if (resetLiveness)
             {
                 // DailyActivityService.Compensation.cs: what the ending period's reached, unclaimed boxes owe.
-                OweCompensation(session, state, WeeklyActivity ? previousWeeklyEpoch : previousDailyEpoch);
+                OweCompensation(session, state, WeeklyLiveness ? previousWeeklyEpoch : previousDailyEpoch);
                 state.Claims.RemoveWhere(IsDailyStage);
             }
         }
@@ -171,6 +207,8 @@ public sealed partial class DailyActivityService : IGameTicker
         foreach (var def in Defs().Values.Where(d => Available(session, d)))
             if (!rows.ActivityData.ContainsKey(def.Id)) rows.ActivityData[def.Id] = NewRow(def.Id, daily);
         ProjectWindows(rows, ToUnix(now));
+        // Game days the reset covers (an offline role gets each one), from the 05:00 boundaries (Unix seconds).
+        RefillRingBank(state, resetDaily ? (int)Math.Max(1, Math.Round((daily - previousDailyEpoch) / 86400.0)) : 0);
         UpdateRingCount(rows, state, _testing.UnlimitedRewards);
         state.Rows = rows.ToByteArray();
         if (!resetDaily && !resetWeekly)
@@ -237,7 +275,7 @@ public sealed partial class DailyActivityService : IGameTicker
         .Where(d => d.Id != RingActivity && d.Count > 0 && Available(session, d) && ParticipationOpen(d.Id) && _functions.IsOpen(session, TodoFunction)
             && _functions.IsOpen(session, d.Function)
             && Rows(session).ActivityData.TryGetValue(d.Id, out var row) && row.TaskCompleteTimes < d.Count)
-        .SelectMany(d => d.Tasks).Distinct();
+        .SelectMany(d => d.Tasks.Where(id => !OncePerDay(d, id) || !TaskService.IsDelivered(session, id))).Distinct();
 
     /// <summary>Preview an accepted daily tracking quest or any node of the active Dodo chain for atomic settlement.</summary>
     private DeliveryPlan? PrepareDelivery(GameSession session, long taskId)
@@ -258,16 +296,17 @@ public sealed partial class DailyActivityService : IGameTicker
             if (id == RingActivity && (!ringNode || taskId != start + 9)) continue;
             if (!rows.ActivityData.TryGetValue(id, out var row) || row.TaskCompleteTimes >= def.Count)
             {
-                // Testing UnlimitedRewards (TEST AID, not original): a chain past the day's allowance still ends, so
-                // another one can be accepted.
-                if (id == RingActivity && row != null && _testing.UnlimitedRewards) { next.ActiveRingStart = 0; changed = true; }
+                // A chain past the row's count still ends, so another one can be accepted: with a bank (a saved request
+                // past the week's seven) and under Testing UnlimitedRewards (TEST AID, not original).
+                if (id == RingActivity && row != null && ringNode && taskId == start + 9
+                    && (_testing.UnlimitedRewards || RingBankCap != null)) { next.ActiveRingStart = 0; changed = true; }
                 continue;
             }
             row.TaskCompleteTimes++;
             row.Tasks[taskId] = row.Tasks.GetValueOrDefault(taskId) + 1;
             row.ActivityState = row.TaskCompleteTimes >= def.Count ? (EDailyState)2 : (EDailyState)1;
             if (id == RingActivity) next.ActiveRingStart = 0;
-            repeat |= id != RingActivity && row.TaskCompleteTimes < def.Count;
+            repeat |= id != RingActivity && row.TaskCompleteTimes < def.Count && !OncePerDay(def, taskId);
             changed = true;
         }
         if (changed) next.Rows = rows.ToByteArray();
@@ -305,6 +344,7 @@ public sealed partial class DailyActivityService : IGameTicker
             if (result == 0)
             {
                 session.Activities.Daily.ActiveRingStart = start;
+                SpendRingBank(session.Activities.Daily);
                 UpdateRingCount(Rows(session), session.Activities.Daily, _testing.UnlimitedRewards);
                 session.Activities.Daily.Rows = Rows(session).ToByteArray();
                 var nextDaily = JsonSerializer.SerializeToUtf8Bytes(session.Activities.Daily);
@@ -595,14 +635,18 @@ public sealed partial class DailyActivityService : IGameTicker
 
     /// <param name="unlimited">Testing UnlimitedRewards (TEST AID, not original): a finished chain does not use the
     /// allowance up.</param>
-    private static void UpdateRingCount(DBDailyActivityInfo rows, DailyState state, bool unlimited)
+    private void UpdateRingCount(DBDailyActivityInfo rows, DailyState state, bool unlimited)
     {
         if (!rows.ActivityData.TryGetValue(RingActivity, out var row)) return;
         row.ActivityInfo ??= new PlayerActivityInfo();
         row.ActivityInfo.ActivityParam ??= new PlayerActivityParam();
-        // Remain count is sent even while the chain is active; accept consumes one allowance (inferred).
+        // Remain count is sent even while the chain is active; accept consumes one allowance (inferred). With a bank it
+        // is the bank, the client's "Saved requests x/DodoBankCap".
         row.ActivityInfo.ActivityParam.RunRingTask = new PlayerActivityRunRingTask
-        { RemainRingCount = state.ActiveRingStart != 0 || row.TaskCompleteTimes > 0 && !unlimited ? 0 : RingRuns };
+        {
+            RemainRingCount = RingBankCap != null ? (unlimited ? Math.Max(1, state.RingBank ?? 0) : state.RingBank ?? 0)
+                : state.ActiveRingStart != 0 || row.TaskCompleteTimes > 0 && !unlimited ? 0 : RingRuns
+        };
     }
 
     private static DBDailyActivityData NewRow(int id, long epoch) => new()

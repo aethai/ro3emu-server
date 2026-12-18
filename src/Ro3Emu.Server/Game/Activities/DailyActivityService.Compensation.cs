@@ -46,7 +46,7 @@ public sealed partial class DailyActivityService
     /// letter has its own prefix: an operator switching Ro3Emu:WeeklyActivity must not have one period's letter skipped
     /// as the other's.
     /// </summary>
-    private string CompensationKey => WeeklyActivity ? "weekly-compensation" : "daily-compensation";
+    private string CompensationKey => WeeklyLiveness ? "weekly-compensation" : "daily-compensation";
 
     /// <summary>Delivers every owed compensation letter; each one removes its day from the saved state in its own commit.</summary>
     private async Task SendCompensationAsync(GameSession session)

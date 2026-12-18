@@ -162,7 +162,7 @@ public sealed class DailyTests : IAsyncLifetime
         Assert.Equal(JsonSerializer.Serialize(item), JsonSerializer.Serialize(Assert.Single(new ItemStore(accounts).Load(roleId))));
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task StageClaimKeepsItemMetadataAndRestacksOnlyCompatibleRewards()
     {
         var bot = await InWorld("Alice");
@@ -267,7 +267,7 @@ public sealed class DailyTests : IAsyncLifetime
         await StageGate.AssertUnansweredAsync(bot, DailyActivityService.StageGain, new StageRewardGainReq { StageId = 7001 });
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task RingTerminalPaysOnceAndStageClaimPersistsAcrossReconnect()
     {
         var bot = await InWorld("Alice");
@@ -350,7 +350,7 @@ public sealed class DailyTests : IAsyncLifetime
         Assert.Equal(1, OwnedSourceCount(stageSource, "cd13e/daily-stage"));
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task BatchStageClaimPaysEveryListedStageOnceInOneCommit()
     {
         var bot = await InWorld("Alice");
@@ -431,7 +431,7 @@ public sealed class DailyTests : IAsyncLifetime
         Assert.Equal(1, await State(s => s.Items.Single(i => i.Entry == 1250001).BindType));
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task ResetClearsDailyQuestCurrencyAndTypeSevenClaimsButKeepsOtherClaims()
     {
         await using var bot = await InWorld("Alice");
@@ -483,7 +483,7 @@ public sealed class DailyTests : IAsyncLifetime
     /// Daily Quest Compensation Mail (PublicParamConfig.DailyTaskCompensationMail 1058): a To-Do box the ending day reached
     /// but did not claim is reissued by mail at the reset, once, with what its claim pays (DailyActivityService.Compensation).
     /// </summary>
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task ResetMailsTheReachedUnclaimedToDoBoxesOnce()
     {
         await using var bot = await InWorld("Alice");
@@ -522,7 +522,7 @@ public sealed class DailyTests : IAsyncLifetime
         Assert.Single(Mailbox().Letters, l => l.TemplateId == 1058);
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task DailyResetLedgerFailureRollsBackWholePeriodAndHeldRetryOwnsOneSource()
     {
         await using var bot = await InWorld("Alice");
@@ -701,7 +701,7 @@ public sealed class DailyTests : IAsyncLifetime
         Assert.Equal(TaskState.Running, full.Infos[500080].All.Status);
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task OfflineLoginReconcilesEpochBeforeQuestAndCurrencySync()
     {
         var bot = await InWorld("Alice");
@@ -725,7 +725,7 @@ public sealed class DailyTests : IAsyncLifetime
         Assert.Equal(0, await State(s => s.Tasks!.CompleteTaskNum.GetValueOrDefault(500080)));
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task MvpSettlementAdapterKeepsPartialFiveStepProgressWithoutExtraPoints()
     {
         await using var bot = await InWorld("Alice");
@@ -817,7 +817,7 @@ public sealed class DailyTests : IAsyncLifetime
         Assert.Equal(0, await State(s => _app.Services.GetRequiredService<CharacterService>().CountOf(s, 1009013)));
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task SqlAbortDuringClaimItemWriteRollsBackClaimCurrencyAndExp()
     {
         await using var bot = await InWorld("Alice");
@@ -851,7 +851,7 @@ public sealed class DailyTests : IAsyncLifetime
         Assert.Equal(0, (await Next(bot, DailyActivityService.StageGain, StageRewardGainResp.Parser, r => r.Result == 0)).Result);
     }
 
-    [ClientDataFact]
+    [DailyDataFact]
     public async Task ThreeEligibleDaysRotateThroughEveryConfiguredRingNode()
     {
         await using var bot = await InWorld("Alice");
@@ -881,6 +881,116 @@ public sealed class DailyTests : IAsyncLifetime
             Assert.Equal(20, await State(s => s.Progress!.Currency.GetValueOrDefault(5)));
         }
         Assert.Equal([3001, 3011, 3021], roots.Order());
+    }
+
+    private async Task NextDayAsync(int days = 1)
+    {
+        long epoch = await State(s => s.Activities.Daily!.DailyEpoch);
+        DateTime later = DateTimeOffset.FromUnixTimeSeconds(epoch).LocalDateTime.Date.AddDays(days).AddHours(6);
+        await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(async () =>
+        {
+            var s = _app.Services.GetRequiredService<SessionRegistry>().All().Single(x => x.Role != null);
+            await _app.Services.GetRequiredService<DailyActivityService>().ReconcileAsync(s, later);
+        });
+    }
+
+    private Task<int> RingRemaining() =>
+        State(s => s.Activities.DailyRows!.ActivityData[3302].ActivityInfo.ActivityParam.RunRingTask.RemainRingCount);
+
+    [WeeklyDataFact]
+    public async Task DodoSavesADailyRequestUpToItsBankAndASavedRequestStartsAnotherChainTheSameDay()
+    {
+        await using var bot = await InWorld("Alice");
+        await Gm("alice", "!lvl 34");
+        await Gm("alice", "!quest done 10105090");
+        long cap = Ro3Emu.Server.Data.Config.PublicParams.Of(_app.Services.GetRequiredService<GameData>()).DodoBankCap!.Value;
+        Assert.Equal(1, await RingRemaining()); // a new bank holds the day's request
+        await NextDayAsync();
+        Assert.Equal(2, await RingRemaining()); // unused requests carry over
+        for (int chain = 1; chain <= 2; chain++)
+        {
+            await bot.SendGameAsync(DailyActivityService.RingAccept, new CommonDailyActivityReq
+            { ActivityId = 3302, RunRingTaskAccept = new RunRingTaskAcceptReq() });
+            Assert.Equal(0, (await Next(bot, DailyActivityService.RingAccept, CommonDailyActivityRes.Parser, r => r.Result == 0)).Result);
+            Assert.Equal(2 - chain, await RingRemaining());
+            int root = await State(s => s.Activities.Daily!.ActiveRingStart);
+            for (int id = root; id < root + 10; id++) await Gm("alice", $"!quest done {id}");
+            Assert.Equal(chain, await State(s => s.Activities.DailyRows!.ActivityData[3302].TaskCompleteTimes));
+        }
+        await bot.SendGameAsync(DailyActivityService.RingAccept, new CommonDailyActivityReq
+        { ActivityId = 3302, RunRingTaskAccept = new RunRingTaskAcceptReq() });
+        Assert.Equal(ErrorCodes.AttemptsExhausted,
+            (await Next(bot, DailyActivityService.RingAccept, CommonDailyActivityRes.Parser, r => r.Result != 0)).Result);
+        await NextDayAsync((int)cap + 5); // an absence saves each of its days, up to DodoBankCap
+        Assert.Equal(cap, await RingRemaining());
+    }
+
+    [WeeklyDataFact]
+    public async Task AWeeklyRowCountedFromTheDaysCounterCompletesOncePerDay()
+    {
+        await using var bot = await InWorld("Alice");
+        await Gm("alice", "!lvl 37");
+        await Gm("alice", "!quest done 10105090");
+        const long hour = 500130; // DailyActivityConfig 106: [106901,3600], _iCount 7 a week
+        Assert.True(await State(s => TaskService.IsActive(s, hour)));
+        await Gm("alice", $"!quest done {hour}");
+        Assert.Equal(1, await State(s => s.Activities.DailyRows!.ActivityData[106].TaskCompleteTimes));
+        await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() =>
+            _app.Services.GetRequiredService<TaskService>().RefreshAsync(
+                _app.Services.GetRequiredService<SessionRegistry>().All().Single(x => x.Role != null)));
+        Assert.False(await State(s => TaskService.IsActive(s, hour))); // not again today
+        await NextDayAsync();
+        Assert.True(await State(s => TaskService.IsActive(s, hour)));
+        Assert.Equal(1, await State(s => s.Activities.DailyRows!.ActivityData[106].TaskCompleteTimes)); // the week's count stays
+    }
+
+    [WeeklyDataFact]
+    public async Task ABankedChainOnItsLastNodeEndsAfterTheWeeklyReset()
+    {
+        await using var bot = await InWorld("Alice");
+        await Gm("alice", "!lvl 34");
+        await Gm("alice", "!quest done 10105090");
+        await bot.SendGameAsync(DailyActivityService.RingAccept, new CommonDailyActivityReq
+        { ActivityId = 3302, RunRingTaskAccept = new RunRingTaskAcceptReq() });
+        Assert.Equal(0, (await Next(bot, DailyActivityService.RingAccept, CommonDailyActivityRes.Parser)).Result);
+        int root = await State(s => s.Activities.Daily!.ActiveRingStart);
+        for (int id = root; id < root + 9; id++) await Gm("alice", $"!quest done {id}");
+        Assert.True(await State(s => s.Tasks!.Infos.ContainsKey(root + 9)));
+        long epoch = await State(s => s.Activities.Daily!.DailyEpoch);
+        var local = DateTimeOffset.FromUnixTimeSeconds(epoch).LocalDateTime;
+        int toMonday = ((int)DayOfWeek.Monday - (int)local.DayOfWeek + 7) % 7;
+        await NextDayAsync(toMonday == 0 ? 7 : toMonday);
+        Assert.Equal(root, await State(s => s.Activities.Daily!.ActiveRingStart));
+        Assert.True(await State(s => s.Tasks!.Infos.ContainsKey(root + 9)));
+        await Gm("alice", $"!quest done {root + 9}");
+        Assert.Equal(0, await State(s => s.Activities.Daily!.ActiveRingStart));
+        Assert.Equal(1, await State(s => s.Activities.DailyRows!.ActivityData[3302].TaskCompleteTimes));
+    }
+
+    [WeeklyDataFact]
+    public async Task WeeklyDataKeepsActivityPointsOverTheDayAndItsBoxesNeedTheirOwnScore()
+    {
+        await using var bot = await InWorld("Alice");
+        await Gm("alice", "!lvl 34");
+        await Gm("alice", "!quest done 10105090");
+        Assert.True(_app.Services.GetRequiredService<DailyActivityService>().WeeklyLiveness);
+        var box = _app.Services.GetRequiredService<GameData>().Table("GenericStageRewardsConfig").Values
+            .Where(r => GameData.Int(r, "_iType") == DailyActivityService.TodoStage).MinBy(r => GameData.Int(r, "_iScore"));
+        await bot.SendGameAsync(DailyActivityService.RingAccept, new CommonDailyActivityReq
+        { ActivityId = 3302, RunRingTaskAccept = new RunRingTaskAcceptReq() });
+        Assert.Equal(0, (await Next(bot, DailyActivityService.RingAccept, CommonDailyActivityRes.Parser)).Result);
+        int root = await State(s => s.Activities.Daily!.ActiveRingStart);
+        for (int id = root; id < root + 10; id++) await Gm("alice", $"!quest done {id}");
+        long points = await State(s => s.Progress!.Currency.GetValueOrDefault(5));
+        Assert.True(points > 0 && points < GameData.Int(box, "_iScore"));
+        await bot.SendGameAsync(DailyActivityService.StageGain, new StageRewardGainReq { StageId = (int)GameData.Int(box, "_iID") });
+        Assert.Equal(ErrorCodes.CurrencyShort, (await Next(bot, DailyActivityService.StageGain, StageRewardGainResp.Parser)).Result);
+        long epoch = await State(s => s.Activities.Daily!.DailyEpoch);
+        var local = DateTimeOffset.FromUnixTimeSeconds(epoch).LocalDateTime;
+        int toMonday = ((int)DayOfWeek.Monday - (int)local.DayOfWeek + 7) % 7;
+        if (toMonday > 1) { await NextDayAsync(); Assert.Equal(points, await State(s => s.Progress!.Currency.GetValueOrDefault(5))); }
+        await NextDayAsync(toMonday == 0 ? 7 : toMonday); // the next Monday 05:00
+        Assert.Equal(0, await State(s => s.Progress!.Currency.GetValueOrDefault(5)));
     }
 
     [ClientDataFact]

@@ -236,6 +236,10 @@ public sealed partial class TaskService
         _ => EventTargetRequired(t), // TaskService.EventTargets.cs
     };
 
+    /// <summary>The quest's progress is a counter of the game day (Bonus Time consumed, vigor spent), not of events.</summary>
+    internal bool CountsTheDay(long taskId) =>
+        Defs().TryGetValue(taskId, out var def) && def.Targets.Any(t => t.Length > 0 && t[0] is TAfkSeconds or TRestrictUse);
+
     private bool Supported(long[] t)
     {
         if (Required(null, t) <= 0) return false;

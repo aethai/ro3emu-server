@@ -26,4 +26,5 @@ public readonly partial record struct DailyActivityConfig(JsonElement Row)
     [ConfigField("_kIcon")] public partial string[] Icon { get; }
     [ConfigField("_iTimeDescribe")] public partial JsonElement? TimeDescribe { get; }
     [ConfigField("_iIsHide")] public partial long IsHide { get; }
+    [ConfigField("_iPerTaskPoint")] public partial long PerTaskPoint { get; }
 }

@@ -101,10 +101,13 @@ public sealed partial class WildAfkService : IShardTicker
         daily.PlanAfkRollover = PlanDailyRollover;
     }
     private long DailySeconds => (Data.Config.PublicParams.Of(_data).OnHookDailyFightTime ?? 60) * 60;
-    /// <summary>OnHookFightTimeLimit; with Ro3Emu:WeeklyActivity (not original) <see cref="WeeklyCapDays"/> daily allowances
-    /// (inferred: the weekly client shows 420 minutes a week, 7 x 60, and a cap of 840).</summary>
-    private long CapSeconds => _daily.WeeklyActivity ? WeeklyCapDays * DailySeconds
-        : (Data.Config.PublicParams.Of(_data).OnHookFightTimeLimit ?? 180) * 60;
+    /// <summary>The Bonus Time bank's cap: OnHookPointsLimit (seconds), the cap the client's gauge and its Full marker
+    /// read (UI_Sys_OnHookContentWidgetCtrl; 10800 = OnHookFightTimeLimit's 180 minutes in the original data, 50400 = 840
+    /// minutes in the Genesis client's). With Ro3Emu:WeeklyActivity (not original) on daily data, <see cref="WeeklyCapDays"/>
+    /// daily allowances (inferred: the weekly client shows 420 minutes a week, 7 x 60, and a cap of 840).</summary>
+    private long CapSeconds => _daily.WeeklyActivity && !_daily.DataIsWeekly ? WeeklyCapDays * DailySeconds
+        : Data.Config.PublicParams.Of(_data) is var p && p.OnHookPointsLimit is > 0 and var points ? points
+        : (p.OnHookFightTimeLimit ?? 180) * 60;
     private const int WeeklyCapDays = 2 * DailyActivityService.DaysPerWeek;
     private long MonitorMs => (Data.Config.PublicParams.Of(_data).OnHookConditionMonito ?? 10) * 1000;
     private long Now => _loop.NowMs;
@@ -483,12 +486,16 @@ public sealed partial class WildAfkService : IShardTicker
         }, () => state.ResetHoldUntilMs = 0);
     }
 
-    /// <summary>Daily row 106 is one 500130 delivery for [106901,3600]; held awards must not expire.</summary>
+    /// <summary>
+    /// Row 106 takes one 500130 delivery for [106901,3600] a game day (daily data: its one count; weekly data: one of its
+    /// seven, DailyActivityService.OncePerDay). The day's quest still undelivered after the hour is a held award that
+    /// must not expire. The row's count is not read: on weekly data it keeps the week's earlier days.
+    /// </summary>
     internal static bool PendingDailyAward(State? afk, DailyActivityService.DailyState? daily,
         DBTaskInfo? quests, DBDailyActivityInfo? rows) => afk != null && daily?.DailyEpoch == afk.DailyEpoch
         && afk.ConsumedTodaySeconds >= 3600 && quests?.Infos.ContainsKey(500130) == true
         && quests.CompleteTaskNum.GetValueOrDefault(500130) == 0
-        && rows?.ActivityData.TryGetValue(106, out var row) == true && row.TaskCompleteTimes == 0;
+        && rows?.ActivityData.ContainsKey(106) == true;
 
     private long ConsumeUntil(State state, long end)
     {
