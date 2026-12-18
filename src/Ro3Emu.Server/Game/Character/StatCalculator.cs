@@ -10,30 +10,68 @@ public sealed class StatSheet
 
     internal StatSheet(Dictionary<int, long> data, IReadOnlyDictionary<int, long> @base)
     {
-        Data = data;
+        _data = data;
         Base = @base;
     }
 
-    public Dictionary<int, long> Data { get; }
+    /// <summary>The values: this sheet's own, or (a <see cref="Share"/>) the memoized sheet's, which nothing writes.</summary>
+    private Dictionary<int, long> _data;
+
+    /// <summary>What a shared sheet set on top of <see cref="_data"/> (HP, SP, level, the dynamic properties).</summary>
+    private Dictionary<int, long>? _own;
+
+    private bool _shared;
+
+    /// <summary>The values as this sheet's own dictionary. A shared sheet copies the memoized values on first use (the
+    /// GM panel, a property list); the combat paths read and write through the indexer, which copies nothing.</summary>
+    public Dictionary<int, long> Data
+    {
+        get
+        {
+            if (!_shared) return _data;
+            var data = new Dictionary<int, long>(_data.Count + (_own?.Count ?? 0));
+            foreach (var (id, value) in _data) data[id] = value;
+            if (_own != null) foreach (var (id, value) in _own) data[id] = value;
+            (_data, _own, _shared) = (data, null, false);
+            return data;
+        }
+    }
+
+    /// <summary>The ids of the values, without copying a shared sheet's.</summary>
+    internal IEnumerable<int> Ids => _own == null ? _data.Keys : _data.Keys.Concat(_own.Keys.Where(id => !_data.ContainsKey(id)));
 
     /// <summary>The pre-percentage parts, fixed by <see cref="StatCalculator.Compute"/> and shared by every copy of the sheet.</summary>
     public IReadOnlyDictionary<int, long> Base { get; }
 
     public long this[int id]
     {
-        get => Data.GetValueOrDefault(id);
-        set => Data[id] = value;
+        get => _own != null && _own.TryGetValue(id, out long own) ? own : _data.GetValueOrDefault(id);
+        set
+        {
+            if (_shared) (_own ??= new Dictionary<int, long>(OwnCapacity))[id] = value;
+            else _data[id] = value;
+        }
     }
 
     /// <summary>A copy with its own <see cref="Data"/>: callers may change what <see cref="CharacterService.Stats"/> hands them.</summary>
     public StatSheet Clone()
     {
-        // With room for what a read adds to a memoized sheet (HP, SP, level, the dynamic properties): a copy at the exact
-        // size grew on the first of them, on every combat read (17.12 profile).
         var data = new Dictionary<int, long>(Data.Count + Headroom);
         foreach (var (id, value) in Data) data.Add(id, value);
         return new(data, Base);
     }
+
+    /// <summary>
+    /// A sheet that reads this one's values and keeps what is set on it to itself, for the stats memo: a combat read sets
+    /// HP, SP, the level and the dynamic properties on a memoized sheet, so a full copy per read (17.12 profile: a tenth of
+    /// what survived a gen0 collection) is a handful of entries. Nothing may write this sheet afterwards; the memo holds
+    /// it and hands out only shares.
+    /// </summary>
+    internal StatSheet Share() => _shared ? Clone() : new(_data, Base) { _shared = true }; // a share of a share keeps its writes
+
+    /// <summary>What a read sets on a share: HP, SP and the level, plus room for a dynamic property (inferred from the
+    /// handlers; a dictionary sized for 16 cost 608 B where one for 3 cost 216 B).</summary>
+    private const int OwnCapacity = 4;
 
     /// <summary>Properties set on a sheet after <see cref="StatCalculator.Compute"/> (inferred; HP, SP, level and the
     /// dynamic properties are well under this).</summary>
