@@ -234,6 +234,7 @@ public sealed partial class GuildLeagueService : IGameTicker, ICombatRule, IStar
             if (standing.Misses >= dropAfter) { next.Guilds.Remove(g.Id); warned.Add((leader, (int)(Data.Config.GuildSettings.Of(_data).GuildLeagueLevelNoticeMailID ?? 1037))); }
             else warned.Add((leader, (int)(Data.Config.GuildSettings.Of(_data).GuildLeagueLevelWarnMailID ?? 1036)));
         }
+        if (Asleep(eligible.Count)) { await SleepAsync(t, eligible.Count); return; }
         foreach (long gone in next.Guilds.Keys.Where(id => _guilds.Get(id) == null).ToArray()) next.Guilds.Remove(gone);
         foreach (var g in eligible)
         {
@@ -444,6 +445,54 @@ public sealed partial class GuildLeagueService : IGameTicker, ICombatRule, IStar
         }, "guild league sweep");
     }
 
+    /// <summary>ServerOptions.GuildLeagueAsleep, or fewer guilds than GuildLeagueMinGuilds (not original).</summary>
+    private bool Asleep(int guilds) => _options.Value.GuildLeagueAsleep || guilds < _options.Value.GuildLeagueMinGuilds;
+
+    /// <summary>The League is off, or has too few guilds: the tournament counts as registered, with no
+    /// group. Nobody is drawn, warned or paid and the ladder stays as it was.</summary>
+    private async Task SleepAsync(GuildLeagueCalendar.Tournament t, int guilds)
+    {
+        var next = Copy(_state);
+        if (next.Season != _seasons.SeasonId) { next.Season = _seasons.SeasonId; next.Guilds.Clear(); }
+        next.Index = t.Index;
+        next.Cup = new Cup
+        {
+            Index = t.Index, Init = t.Init, SettledRound = 3, Settled = true, Windows = [t.Preliminary.Start, t.Preliminary.End,
+            t.Semifinal.Start, t.Semifinal.End, t.Final.Start, t.Final.End]
+        };
+        await CommitAsync(next, "register", _ => { });
+        LogSleeps(_log, t.Index, guilds);
+    }
+
+    /// <summary>A tournament drawn before the League was put to sleep.</summary>
+    private bool CupAsleep => (_options.Value.GuildLeagueAsleep || _options.Value.GuildLeagueMinGuilds > 0)
+        && _state.Cup is { Settled: false, Groups.Count: > 0 } cup && Asleep(CupGuilds(cup).Count()) && _matches.Values.All(m => m.Committed);
+
+    /// <summary>No new match starts in a tournament that is to stop.</summary>
+    private bool CupStopping(Cup cup) => (_options.Value.GuildLeagueAsleep || _options.Value.GuildLeagueMinGuilds > 0)
+        && Asleep(CupGuilds(cup).Count());
+
+    /// <summary>Stops that tournament. Matches already played were rewarded just before (RewardPendingAsync); the rounds left
+    /// are not played, nobody is ranked or mailed, and the next registration finds the League asleep.</summary>
+    private async Task StopCupAsync()
+    {
+        var next = Copy(_state);
+        int index = next.Cup!.Index;
+        var drawn = CupGuilds(next.Cup).ToHashSet();
+        next.Cup.Groups.Clear();
+        next.Cup.SettledRound = 3;
+        next.Cup.Settled = true;
+        foreach (var (id, standing) in next.Guilds) if (drawn.Contains(id)) standing.Group = standing.Place = standing.Lift = 0;
+        await CommitAsync(next, "register", _ => { });
+        LogStopped(_log, index);
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Guild League tournament {Index} sleeps: {Guilds} guilds")]
+    private static partial void LogSleeps(ILogger logger, int index, int guilds);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Guild League tournament {Index} stopped: the League sleeps")]
+    private static partial void LogStopped(ILogger logger, int index);
+
     private GuildLeagueCalendar.Tournament? RegistrationDue(long now) =>
         _calendar.Current(now) is { } t && (_state.Index < t.Index || _state.Season != _seasons.SeasonId && _state.Index > 0)
             && now < t.Final.End ? t : null;
@@ -452,6 +501,7 @@ public sealed partial class GuildLeagueService : IGameTicker, ICombatRule, IStar
     {
         if (_matches.Values.Any(m => m.Ended && !m.Committed)) return true;
         if (_state.Cup is not { } cup) return false;
+        if (CupAsleep) return true;
         if (cup.Groups.Any(g => g.Outcomes.Any(o => !o.Rewarded || !o.AuctionDone))) return true;
         return cup.SettledRound < 3 ? now >= cup.Round(cup.SettledRound + 1).End : !cup.Settled;
     }
@@ -469,6 +519,7 @@ public sealed partial class GuildLeagueService : IGameTicker, ICombatRule, IStar
             await CloseRoundsAsync(now);
             await ElitesAsync(now);
             await RewardPendingAsync();
+            if (CupAsleep) await StopCupAsync();
             if (_state.Cup is { Settled: false, SettledRound: >= 3 }) await SettleCupAsync();
         }
         finally { _gate.Release(); }

@@ -11,6 +11,9 @@ namespace Ro3Emu.Server.Game;
 /// </summary>
 public sealed class TerritoryWarsClock(GameData data, SeasonService seasons, TimeProvider time)
 {
+    /// <summary>OpenContentOptions.TerritoryWarAsleep (not original): no stage opens.</summary>
+    internal bool Asleep => seasons.OpenContent.TerritoryWarAsleep;
+
     public sealed record Stage(int Id, int Type, int Round, int ResultRule, long StartTime, long EndTime);
     public long Now => time.GetUtcNow().ToUnixTimeSeconds();
     public DateTimeOffset LocalNow => time.GetLocalNow();
@@ -28,6 +31,7 @@ public sealed class TerritoryWarsClock(GameData data, SeasonService seasons, Tim
     {
         get
         {
+            if (Asleep) return [];
             long cycle = Cycle;
             if (_stages == null || _builtCycle != cycle)
             {

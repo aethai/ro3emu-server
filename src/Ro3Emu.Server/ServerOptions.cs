@@ -338,6 +338,15 @@ public sealed class ServerOptions
     /// </summary>
     public int? GuildLeagueMinMembers { get; set; }
 
+    /// <summary>Turns the Guild League off: no draw, no letters, the ladder unchanged; a tournament under way stops after the
+    /// matches already fought are rewarded. Default false, the original calendar. Turned off again, the League wakes at the
+    /// next tournament's registration.</summary>
+    public bool GuildLeagueAsleep { get; set; }
+
+    /// <summary>With fewer registered guilds than this the Guild League sleeps the same way until the next registration.
+    /// 0 = never.</summary>
+    public int GuildLeagueMinGuilds { get; set; }
+
     /// <summary>
     /// Seconds an in-game role stays in the world after its game socket drops, waiting for the client's silent
     /// reconnect (Phonest ConnectServerReq ReConnection). 60 is the reference
@@ -891,6 +900,11 @@ public sealed class OpenContentOptions
     /// absolute dates. Each repeat is its own territory season (TerritoryWarsClock.Epoch), so rewards settle every cycle.
     /// </summary>
     public int TerritoryWarCycleDays { get; set; } = 14;
+
+    /// <summary>Turns the Territory War off: no battle stage ever opens (the client's "ended" stage 99). The seasons go on
+    /// turning; bids still held are not settled, so the next one refunds them. A round already settled before the switch
+    /// keeps its winners' bids. Set it between seasons.</summary>
+    public bool TerritoryWarAsleep { get; set; }
 
     public bool Perpetual(long timeLimitId) => Enabled && PerpetualWindows && !KeepTimeLimits.Contains(timeLimitId);
     public bool PerpetualAbsoluteWindow(long timeLimitId) => Enabled && PerpetualWindows && PerpetualAbsolute.Contains(timeLimitId);

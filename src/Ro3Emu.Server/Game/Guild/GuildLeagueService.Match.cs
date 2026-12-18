@@ -245,7 +245,7 @@ public sealed partial class GuildLeagueService
         var t = _calendar.Current(now);
         var cup = _state.Cup;
         int round = t == null ? 0 : GuildLeagueCalendar.OpenRound(t, now);
-        if (round == 0 || cup == null || cup.Index != t!.Index || cup.SettledRound < round - 1) return ErrorCodes.LeagueClosed;
+        if (round == 0 || cup == null || cup.Index != t!.Index || cup.SettledRound < round - 1 || CupStopping(cup)) return ErrorCodes.LeagueClosed;
         var group = GroupOf(guild.Id);
         if (group == null) return ErrorCodes.LeagueClosed;
         var pairs = GuildLeagueBracket.Pairs(Preliminary(group), Scores(group, round - 1), round);
