@@ -4,6 +4,7 @@ using Romsg;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Accounts.Persistence;
 using Ro3Emu.Server.Data;
+using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Game.Ownership;
 using Ro3Emu.Server.Economy;
 
@@ -485,7 +486,7 @@ public sealed partial class GuildChallengeService : IGameTicker
     /// </summary>
     private bool Openable(GameSession s, GuildState state, JsonElement config, GuildDungeonChallengeOpenReq req)
     {
-        int[] stages = [.. Values(config, "_kStageId").Order()];
+        int[] stages = [.. new GuildChallengeConfig(config).StageId.Select(n => (int)n).Order()];
         var personal = Personal(s);
         int fit = stages.Where(stage => personal.Granted.GetValueOrDefault(Claim(state.Season, state.Cycle, stage)) != req.Difficulty)
             .DefaultIfEmpty(stages[^1]).First();
@@ -651,7 +652,7 @@ public sealed partial class GuildChallengeService : IGameTicker
                             // (inferred) A run that skipped a stage ("Skip stage" can open the last one) has no time
                             // for it, so its sum is no record.
                             var cleared = _store.Clears(run.Guild, a.SeasonId, run.Cycle, run.Difficulty).Select(c => c.Stage).ToHashSet();
-                            bool whole = Values(Config(run.Difficulty)!.Value, "_kStageId").All(st => st >= run.Stage || cleared.Contains(st));
+                            bool whole = new GuildChallengeConfig(Config(run.Difficulty)!.Value).StageId.All(st => st >= run.Stage || cleared.Contains((int)st));
                             clear.NewRecord = whole && (!state.BestTimeMs.TryGetValue(run.Difficulty, out int old) || total < old);
                             if (clear.NewRecord) state.BestTimeMs[run.Difficulty] = total;
                         }
