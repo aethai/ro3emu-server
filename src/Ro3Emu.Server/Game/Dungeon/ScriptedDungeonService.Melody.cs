@@ -131,6 +131,27 @@ public sealed partial class ScriptedDungeonService
         }, "ilmata almagia");
     }
 
+    /// <summary>(inferred) A Lope window another stage of Ilmata opens for its waves (ChaosCourtService: the harp's
+    /// shockwaves): the button for <paramref name="ms"/>, as the Temple of Melody's prompt gives it.</summary>
+    internal async Task OpenLopeWindowAsync(Attempt a, int ms)
+    {
+        int fight = a.FightGeneration;
+        long end = _loop.NowMs + ms;
+        if (_lopeWindows.TryGetValue(a, out var open) && open.Fight == fight && open.EndMs > end) return;
+        _lopeWindows[a] = (fight, end);
+        ForgetGoneJumpers();
+        foreach (var s in Present(a)) await GiveLopeAsync(s);
+        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(ms), () =>
+        {
+            if (_lopeWindows.TryGetValue(a, out var now) && (now.Fight != a.FightGeneration || now.EndMs <= _loop.NowMs)) _lopeWindows.Remove(a);
+            ForgetGoneJumpers();
+            return Task.CompletedTask;
+        }, "ilmata lope window");
+    }
+
+    /// <summary>The player is in the air of a Lope now.</summary>
+    internal bool InLopeAir(GameSession s) => _lopeUntil.TryGetValue(s, out long until) && _loop.NowMs <= until;
+
     /// <summary>The open Lope window of each Melody attempt: its fight and when it ends.</summary>
     private readonly Dictionary<Attempt, (int Fight, long EndMs)> _lopeWindows = [];
 

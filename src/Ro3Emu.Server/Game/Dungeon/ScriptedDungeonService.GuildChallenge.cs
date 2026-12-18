@@ -93,13 +93,22 @@ public sealed partial class ScriptedDungeonService
     internal async Task<Attempt?> MoveGuildChallengeToLobbyAsync(Attempt from, long lobby, IReadOnlyList<GameSession> members)
     {
         if (_catalog.WhaleScene(lobby, from.Plan.MaxPlayers) is not { } plan) return null;
+        var at = SuccessAreas.TryGetValue(from.Plan.SceneEntry, out var area) && area.Scene == lobby ? _catalog.ScenePoint(lobby, area.Point) : null;
         return await MoveRunAsync(from, plan, members, settled: true, async to =>
         {
             foreach (var (npc, point) in _catalog.StaticFunctionNpcs(lobby))
                 if (!to.Room.Closed && NewSceneActor(to, new ReconstructedDungeons.SceneActor(npc, point, [])) is { } unit
                     && await _instances.AddPropAsync(to.Room, unit)) to.SceneActors.Add(unit);
-        });
+        }, at);
     }
+
+    /// <summary>Where a won stage's members arrive in its flats: the stage's Config/Dungeon/DungeonLua_&lt;scene&gt;.lua
+    /// successAreaid {scene, point} (not exported, values here): 3011108 → 3011109 point 19, 3011121 → 3011122 point 16,
+    /// 3011110 → 3011114 point 26 "三阶段出生点" (the stage-3 born point).</summary>
+    private static readonly Dictionary<long, (long Scene, long Point)> SuccessAreas = new()
+    {
+        [3011108] = (3011109, 19), [3011121] = (3011122, 16), [3011110] = (3011114, 26),
+    };
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Moving the run to {Scene} failed for {Role}, instance {Instance}")]
     private static partial void LogRunMoveFailed(ILogger logger, Exception e, long scene, long? role, long instance);

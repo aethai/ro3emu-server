@@ -39,8 +39,14 @@ public sealed partial class GuildChallengeTests
         Assert.Equal(19, guide.Point);
         Assert.Equal(0, await Interact(alice, guide, 411500101));
         Assert.Equal(0, await Enter(alice, 3011110)); await Load(alice, 3011110);
-        Assert.Null(Session(alice).DungeonAttempt!.Mode!.Whale); // one scene and its flats: an ordinary boss fight
-        await Command(alice, "DungeonStart"); await Kill(alice);
+        Assert.Null(Session(alice).DungeonAttempt!.Mode!.Whale); // one scene and its flats: the Chaos Court's own script
+        await Command(alice, "DungeonStart");
+        await OnLoop(() => // test aid: the phases are ChaosCourt's own tests; here the boss falls at once
+        {
+            Session(alice).DungeonAttempt!.Room.Monsters.Single(m => m.Template.NpcId == 6020004).GuardHp = 0;
+            return Task.CompletedTask;
+        });
+        await Kill(alice);
         Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
         await Load(alice, 3011114, stage: 2); // the last stage's flats; the victory panel opens there
     }
