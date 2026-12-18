@@ -76,6 +76,10 @@ public sealed partial class GuildChallengeTests
         await Fire(alice, 1001101); // a normal attack: in the form, the Lope
         await Until(() => combat.EvadesBossHit?.Invoke(almagia, Session(alice)) == true);
         Assert.Equal(boss.Template.MaxHp, boss.Hp); // a dodge, not a 2000 % blow
+        await Until(() => Session(alice).Buffs.Any(b => b.ConfigId == 6000501)); // the double jump buff
+        await Fire(alice, 1001101); // the second press: mode 1, Player_GVE_S0_Jump1
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SrcID == Session(alice).Role!.Id && u.SkillID == 4122202);
+        Assert.Equal(boss.Template.MaxHp, boss.Hp);
 
         var clock = Service<GameLoop>();
         await Until(() => Session(alice).SkillCast is not { Cancelled: false } jump || clock.NowMs >= jump.StartMs + jump.ChantMs + jump.ActionMs);
