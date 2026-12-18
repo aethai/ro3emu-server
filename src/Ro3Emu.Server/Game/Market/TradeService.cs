@@ -229,8 +229,9 @@ public sealed partial class TradeService(
         }
         if (type == 7 && (item.Attrs?.GetValueOrDefault(3) ?? 0) > 0)
         {
-            // LC_TradeHelper.CheckCanTransactionByItem: an appraised totem is traded only when LC_TotemHelper.IsTotemRare.
-            if (!RareTotem(item)) return ErrorCodes.TradeAppraised;
+            // LC_TradeHelper.CheckCanTransactionByItem: an appraised totem is traded only when LC_TotemHelper.IsTotemRare or,
+            // in the Genesis client (2026-12), LC_TradeHelper.IsAppraisedDivineTotem (its item has a TradeConfig row).
+            if (!RareTotem(item) && !DivineTotem(item)) return ErrorCodes.TradeAppraised;
         }
         return 0;
     }
