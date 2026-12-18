@@ -208,6 +208,7 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         Scripted.EnterGuildChallengeAsync(s, plan, mode, existing);
     internal Task StartGuildChallengeAsync(Attempt a) => Scripted.StartGuildChallengeAsync(a);
     internal Task StopGuildChallengeAsync(Attempt a) => Scripted.StopGuildChallengeAsync(a);
+    internal Task ShowGuildChallengeNpcsAsync(Attempt a) => Scripted.ShowGuildChallengeNpcsAsync(a);
     internal List<DungeonCatalog.Plan> RandomPool(DungeonCatalog.Plan origin, IReadOnlyCollection<GameSession> members) =>
         Scripted.RandomPool(origin, members);
     public Task DeliverJourneyPendingAsync(GameSession s) => Scripted.DeliverJourneyPendingAsync(s);

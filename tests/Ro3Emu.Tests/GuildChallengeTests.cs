@@ -645,8 +645,8 @@ public sealed class GuildChallengeTests : IAsyncLifetime
         Service<GuildChallengeStore>().Save(guild, state);
         await Gm(alice, "!guildchallenge open");
         Assert.Equal(2, (await Info(alice)).Data.DataInfo.CurTimeMaxDiffiulty);
-        // "Skip stage" opens a stage past the guild's progress (LC_WhaleHelper.GetFitStage); stage 1 again after it.
-        Assert.Equal(0, await Open(alice, 2, 2));
+        // Not cleared and no stage reward yet: "Skip stage" (LC_WhaleHelper.GetFitStage) would open stage 1, not 2.
+        Assert.Equal(ErrorCodes.Parameter, await Open(alice, 2, 2));
         Assert.Equal(0, await Open(alice, 2));
         long zeny = Session(alice).Progress!.Currency.GetValueOrDefault(1);
         long bobZeny = Session(bob).Progress!.Currency.GetValueOrDefault(1);
@@ -686,6 +686,31 @@ public sealed class GuildChallengeTests : IAsyncLifetime
         Assert.All((await Info(alice)).Data.DataInfo.DifficultyInfo[2].StageReward.Values, Assert.True);
         Assert.Equal(2, Service<GuildChallengeStore>().Load(guild).PassedDifficulty);
         Assert.Equal(2, (await Info(alice)).Data.DataInfo.CurTimeMaxDiffiulty); // next occurrence unlock policy
+    }
+
+    [ClientDataFact]
+    public async Task AWonWhaleStageShowsTheKafraWhoseInteractionLeadsToTheNextStage()
+    {
+        await using var alice = await InWorld("Alice");
+        long guild = await Guild(alice);
+        var state = Service<GuildChallengeStore>().Load(guild);
+        state.Season = Service<SeasonService>().SeasonId; state.PassedDifficulty = 2;
+        Service<GuildChallengeStore>().Save(guild, state);
+        await Gm(alice, "!guildchallenge open");
+        Assert.Equal(0, await Open(alice, 3));
+        Assert.Equal(0, await Enter(alice, 3011107)); await Load(alice, 3011107);
+        var a = Session(alice).DungeonAttempt!;
+        Assert.DoesNotContain(a.SceneActors, u => u.NpcId == 4115001);
+        await Command(alice, "DungeonStart"); await Kill(alice);
+        Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
+        // NpcLevelPointRespawnConfig 3011107 level -1 point 75: the Kafra, interaction 411500101 (EnterNextWhaleDungeun).
+        var kafra = Assert.Single(a.SceneActors, u => u.NpcId == 4115001);
+        Assert.Equal(75, kafra.Point);
+        await OnLoop(() => { Session(alice).Position = new Vec3 { X = kafra.X, Y = kafra.Y, Z = kafra.Z }; return Task.CompletedTask; });
+        await alice.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq { NpcUid = kafra.Uid, InteractionId = 411500101 });
+        Assert.Equal(0, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
+        // The client's action then enters the next scene of _kDungeonId from the won room.
+        Assert.Equal(0, await Enter(alice, 3011108)); await Load(alice, 3011108);
     }
 
     [ClientDataFact]

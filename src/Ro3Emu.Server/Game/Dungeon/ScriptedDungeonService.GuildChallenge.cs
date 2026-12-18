@@ -1,4 +1,5 @@
 using Romsg;
+using Ro3Emu.Server.Data.Config;
 
 using Attempt = Ro3Emu.Server.Game.DungeonService.Attempt;
 using State = Ro3Emu.Server.Game.DungeonService.State;
@@ -49,5 +50,27 @@ public sealed partial class ScriptedDungeonService
     }
 
     internal Task StartGuildChallengeAsync(Attempt a) => StartAsync(a);
+
+    /// <summary>NpcLevelPointRespawnConfig level -1 of a Whale stage: the script-placed units, not a wave.</summary>
+    private const long ScriptPlacedLevel = -1;
+
+    /// <summary>
+    /// A won Whale stage shows its NpcLevelPointRespawnConfig level -1 function NPCs (NPCType 2): the Kafra 4115001,
+    /// whose interaction 411500101 runs ActionConfig 50 EnterNextWhaleDungeun (LC_WhaleHelper: the client enters the
+    /// next scene of GuildChallengeConfig _kDungeonId, nothing on the last). (inferred) When: the KunBenBoss_GVE script
+    /// that placed it is not in the client; after the win is when the client's action has a stage to go to.
+    /// </summary>
+    internal async Task ShowGuildChallengeNpcsAsync(Attempt a)
+    {
+        foreach (var row in NpcLevelPointRespawnConfig.All(_data)
+            .Where(r => r.Mapid == a.Plan.SceneEntry && r.Level == ScriptPlacedLevel).OrderBy(r => r.Respawnpointid))
+        {
+            var spec = new ReconstructedDungeons.SceneActor((int)row.Npcid, row.Respawnpointid, []);
+            if (a.Room.Closed) return;
+            if (NPCConfig.Get(_data, spec.NpcId) is not { NPCType: 2 }
+                || a.SceneActors.Any(u => u.NpcId == spec.NpcId && u.Point == spec.Point)) continue;
+            if (NewSceneActor(a, spec) is { } unit && await _instances.AddPropAsync(a.Room, unit)) a.SceneActors.Add(unit);
+        }
+    }
     internal Task StopGuildChallengeAsync(Attempt a) => SettleAsync(a, false);
 }

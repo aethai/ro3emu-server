@@ -157,10 +157,11 @@ public sealed partial class GuildChallengeService : IGameTicker
             new() { VarId = 902, Vi64 = { Stage } }, new() { VarId = 903, Vi64 = { End } }, .. Counts(attempt)];
 
         /// <summary>DungeonVariableConfig 127 CCurPlayerCount and 128 CMaxPlayerCount: the people counter of the challenge's
-        /// command panel (UI_Sys_GVEGameManagePanelCtrl binds both).</summary>
-        public static IEnumerable<DungeonVar> Counts(DungeonService.Attempt attempt) =>
+        /// command panel (UI_Sys_GVEGameManagePanelCtrl binds both). A leaver still listed in the room (a disconnect,
+        /// which DungeonService reports before the room lets go of them) is not counted.</summary>
+        public static IEnumerable<DungeonVar> Counts(DungeonService.Attempt attempt, GameSession? leaver = null) =>
         [
-            new() { VarId = CurPlayerCountVar, Vi64 = { attempt.Room.ActiveMembers.Count } },
+            new() { VarId = CurPlayerCountVar, Vi64 = { attempt.Room.ActiveMembers.Count(m => !ReferenceEquals(m.Session, leaver)) } },
             new() { VarId = MaxPlayerCountVar, Vi64 = { attempt.Plan.MaxPlayers } },
         ];
 
@@ -177,7 +178,7 @@ public sealed partial class GuildChallengeService : IGameTicker
             snapshot.StageModuleData.MapStateEndTime = End * 1000;
         }
         void IDungeonMode.PopulateWaveEvent(DungeonService.Attempt attempt, DungeonEventNotify change) => change.Vars.Add(Vars(attempt));
-        Task IDungeonMode.OnPlayerLeftAsync(DungeonService.Attempt attempt, GameSession session) => Owner.CountsChangedAsync(attempt);
+        Task IDungeonMode.OnPlayerLeftAsync(DungeonService.Attempt attempt, GameSession session) => Owner.CountsChangedAsync(attempt, session);
         async Task<bool> IDungeonMode.TryHandleClientEventAsync(GameSession session, ClientDungeonEvent req)
         {
             await Owner.ClientEventAsync(session, req);
@@ -420,9 +421,7 @@ public sealed partial class GuildChallengeService : IGameTicker
                 : !IsManager(s, g) ? ErrorCodes.GuildPermission : !_schedule.IsOpen(Activity) ? ErrorCodes.ActivityPeriod
                 : c == null || !Values(c.Value, "_kStageId").Contains(req.Stage) ? ErrorCodes.Parameter
                 : req.Difficulty > state!.Unlocked ? ErrorCodes.FeatureUnavailable
-                // Any stage of the difficulty: the panel's "Skip stage" opens the first stage the manager has no stage
-                // reward for (UI_Sys_GVE_InstancesNewPanelCtrl.CheckHasGotStageReward, LC_WhaleHelper.GetFitStage),
-                // which may lie past the guild's progress.
+                : !Openable(s, state, c.Value, req) ? ErrorCodes.Parameter
                 : state.Complete || Live(g.Id) != null ? ErrorCodes.DungeonBusy : 0;
             if (code == 0)
             {
@@ -478,6 +477,21 @@ public sealed partial class GuildChallengeService : IGameTicker
     [LoggerMessage(Level = LogLevel.Warning, Message = "Guild Challenge call failed for {Role}")]
     private static partial void LogCallFailed(ILogger logger, Exception error, long? role);
 
+    /// <summary>
+    /// The stages the panel opens (UI_Sys_GVE_InstancesNewPanelCtrl.CheckHasGotStageReward): the first ("Start
+    /// immediately"), the one after the guild's progress, or "Skip stage", LC_WhaleHelper.GetFitStage: the first stage
+    /// the manager has no stage reward for (the flags of the 83301 info), else the last. The last may lie past the
+    /// guild's progress.
+    /// </summary>
+    private bool Openable(GameSession s, GuildState state, JsonElement config, GuildDungeonChallengeOpenReq req)
+    {
+        int[] stages = [.. Values(config, "_kStageId").Order()];
+        var personal = Personal(s);
+        int fit = stages.Where(stage => personal.Granted.GetValueOrDefault(Claim(state.Season, state.Cycle, stage)) != req.Difficulty)
+            .DefaultIfEmpty(stages[^1]).First();
+        return req.Stage == stages[0] || req.Stage <= state.Progress.GetValueOrDefault(req.Difficulty) + 1 || req.Stage == fit;
+    }
+
     internal async Task<bool> TryEnterAsync(GameSession s, EnterDungeonReq req)
     {
         if (!_data.Table("GuildChallengeConfig").Values.Any(c => Values(c, "_kDungeonId").Contains((int)req.SceneEntry))) return false;
@@ -525,13 +539,13 @@ public sealed partial class GuildChallengeService : IGameTicker
     }
 
     /// <summary>A member entered or left: the room's command panel counts them again (30404 var change, event type 4).</summary>
-    internal async Task CountsChangedAsync(DungeonService.Attempt a)
+    internal async Task CountsChangedAsync(DungeonService.Attempt a, GameSession? leaver = null)
     {
         if (a.Room.Closed) return;
         await _dungeons.SendToRoomAsync(a, DungeonService.Event, new DungeonEventNotify
         {
             DungeonEntry = a.Plan.SceneEntry, EventType = (DungeonEventType)4, // DungeonEventDungeonVarChange
-            StageNum = 1, LevelNum = 1, Vars = { Run.Counts(a) },
+            StageNum = 1, LevelNum = 1, Vars = { Run.Counts(a, leaver) },
         });
     }
 
@@ -545,11 +559,11 @@ public sealed partial class GuildChallengeService : IGameTicker
     private async Task WipedAsync(GameSession dead)
     {
         if (dead.DungeonAttempt is not { Mode: Run run } a || !a.Started || a.Room.Closed
-            || run.DifficultyTipSent || a.Room.ActiveMembers.Any(m => !m.Session.Dead)
-            || _guilds.Get(run.Guild) is not { } guild) return;
+            || run.DifficultyTipSent || DungeonService.Present(a) is not { Length: > 0 } present
+            || present.Any(s => !s.Dead) || _guilds.Get(run.Guild) is not { } guild) return;
         run.DifficultyTipSent = true;
-        foreach (var member in a.Room.ActiveMembers.Where(m => IsManager(m.Session, guild)))
-            await member.Session.SendGameAsync(DungeonService.Event,
+        foreach (var manager in present.Where(s => IsManager(s, guild)))
+            await manager.SendGameAsync(DungeonService.Event,
                 DungeonService.InvokeClientFunc(a.Plan.SceneEntry, ReduceDifficultyTip));
     }
 
@@ -634,7 +648,11 @@ public sealed partial class GuildChallengeService : IGameTicker
                         if (run.Stage == final)
                         {
                             state.Complete = true; state.PassedDifficulty = Math.Max(state.PassedDifficulty, run.Difficulty);
-                            clear.NewRecord = !state.BestTimeMs.TryGetValue(run.Difficulty, out int old) || total < old;
+                            // (inferred) A run that skipped a stage ("Skip stage" can open the last one) has no time
+                            // for it, so its sum is no record.
+                            var cleared = _store.Clears(run.Guild, a.SeasonId, run.Cycle, run.Difficulty).Select(c => c.Stage).ToHashSet();
+                            bool whole = Values(Config(run.Difficulty)!.Value, "_kStageId").All(st => st >= run.Stage || cleared.Contains(st));
+                            clear.NewRecord = whole && (!state.BestTimeMs.TryGetValue(run.Difficulty, out int old) || total < old);
                             if (clear.NewRecord) state.BestTimeMs[run.Difficulty] = total;
                         }
                         else state.Stage = run.Stage + 1;
@@ -655,6 +673,7 @@ public sealed partial class GuildChallengeService : IGameTicker
                     _log.LogError(e, "Guild Challenge clear commit failed for guild {Guild}, room {Room}", run.Guild, a.Room.Id);
                 }
             }
+            if (success) await _dungeons.ShowGuildChallengeNpcsAsync(a);
             foreach (var s in present)
             {
                 s.Attack = null;
