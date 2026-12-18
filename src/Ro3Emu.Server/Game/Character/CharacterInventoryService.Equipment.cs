@@ -260,10 +260,16 @@ public sealed partial class CharacterInventoryService
         else if (item != null && (int)req.Opr == 1 && item.Grid > 0)
         {
             grid = item.Grid;
-            item.Grid = 0;
-            item.Sort = staged.Where(i => i.Grid == 0 && i.Pack == item.Pack).Select(i => i.Sort).DefaultIfEmpty().Max() + 1;
-            toBag.Add(item);
-            result = 0;
+            var bag = staged.Where(i => i.Grid == 0 && i.Pack == item.Pack).ToArray();
+            if (bag.Length >= PackCapacity(item.Pack))
+                result = ErrorCodes.BagFull; // same BackpackConfig tab capacity as the equipment-plan move
+            else
+            {
+                item.Grid = 0;
+                item.Sort = bag.Select(i => i.Sort).DefaultIfEmpty().Max() + 1;
+                toBag.Add(item);
+                result = 0;
+            }
         }
         log.LogInformation("{Name} {Op} {Item} ({Entry}) grid {Grid}: {Result}", session.Role!.Name, (int)req.Opr == 0 ? "equips" : "unequips",
             req.ItemGUID, item?.Entry, grid, result);

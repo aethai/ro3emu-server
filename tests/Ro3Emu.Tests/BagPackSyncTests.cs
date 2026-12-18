@@ -8,6 +8,37 @@ namespace Ro3Emu.Tests;
 public sealed class BagPackSyncTests
 {
     [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task TakingOffGearWarnsWithoutChangingEquipmentWhenItsBagIsFull(int freeSlots)
+    {
+        await using var host = await SyntheticHost.StartAsync();
+        await using var bot = host.NewBot();
+        await bot.LoginAsync("alice", "pw");
+        await bot.EnterGateAsync();
+        long role = (await bot.CreateRoleAsync("Alice")).RoleBaseInfo.Id;
+        var roles = host.Service<RoleStore>();
+        var progress = roles.LoadProgress(role);
+        progress.StarterKit = true;
+        roles.SaveProgress(role, progress);
+        var store = host.Service<ItemStore>();
+        const int pack = 2, grid = 1;
+        var worn = new InvItem { Entry = 2010121, Stack = 1, Pack = pack, Grid = grid, Attrs = new() { [3] = 1 } };
+        store.Insert(role, worn);
+        int capacity = host.Service<CharacterInventoryService>().PackCapacity(pack);
+        Assert.True(capacity > 0);
+        for (int slot = 1; slot <= capacity - freeSlots; ++slot)
+            store.Insert(role, new InvItem { Entry = 2010121, Stack = 1, Pack = pack, Sort = slot, Attrs = new() { [3] = 1 } });
+        await bot.EnterWorldAsync(role);
+        await Next(bot);
+        var result = await TakeOff(bot, worn);
+        var persisted = store.Load(role);
+        Assert.Equal(freeSlots == 0 ? ErrorCodes.BagFull : 0, result.Result);
+        Assert.Equal(freeSlots == 0 ? grid : 0, persisted.Single(i => i.Guid == worn.Guid).Grid);
+        Assert.Equal(capacity, persisted.Count(i => i.Pack == pack && i.Grid == 0));
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -101,13 +132,16 @@ public sealed class BagPackSyncTests
     }
 
     private static async Task Unequip(BotClient bot, InvItem item)
+        => Assert.Equal(0, (await TakeOff(bot, item)).Result);
+
+    private static async Task<EquipItemOprResp> TakeOff(BotClient bot, InvItem item)
     {
         await bot.SendGameAsync(CharacterService.EquipItemOpr, new EquipItemOprReq
         {
             ItemGUID = item.Guid, Pos = (EquipGridType)item.Grid, Opr = (EquipItemOprType)1,
         });
         var response = await bot.Inbox.WaitAsync(e => e.IsGame(CharacterService.EquipItemOpr), TimeSpan.FromSeconds(5));
-        Assert.Equal(0, EquipItemOprResp.Parser.ParseFrom(response.Body).Result);
+        return EquipItemOprResp.Parser.ParseFrom(response.Body);
     }
 
     private static async Task<DBItemsInfoIncrement> Next(BotClient bot) => DBItemsInfoIncrement.Parser.ParseFrom(
