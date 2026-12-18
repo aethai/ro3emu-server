@@ -117,6 +117,8 @@ public sealed partial class GuildChallengeTests
         var slide = await Next(bot, DungeonService.Event, DungeonEventNotify.Parser, e => e.CliFuncname == "SyncWhaleBackState");
         Assert.Equal(1, slide.Params[0].IntParams[0]);
         await Until(() => Session(bot).Buffs.Any(b => b.ConfigId == 6000001));
+        // the Chute keeps its slide controls: the button's buff is no Lope form there
+        Assert.Equal(0, Service<CombatService>().FormSkill?.Invoke(Session(bot), new CastSkillReq { SkillId = 1001101, ComboIndex = 1 }));
 
         await At(bot, whale.Chute, 19);
         foreach (var b in bots) await Load(b, whale.Head, stage: 1);
