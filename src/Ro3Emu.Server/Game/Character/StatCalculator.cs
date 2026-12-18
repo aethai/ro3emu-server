@@ -48,7 +48,7 @@ public sealed class StatSheet
         get => _own != null && _own.TryGetValue(id, out long own) ? own : _data.GetValueOrDefault(id);
         set
         {
-            if (_shared) (_own ??= new Dictionary<int, long>(Headroom))[id] = value;
+            if (_shared) (_own ??= new Dictionary<int, long>(OwnCapacity))[id] = value;
             else _data[id] = value;
         }
     }
@@ -68,6 +68,10 @@ public sealed class StatSheet
     /// it and hands out only shares.
     /// </summary>
     internal StatSheet Share() => _shared ? Clone() : new(_data, Base) { _shared = true }; // a share of a share keeps its writes
+
+    /// <summary>What a read sets on a share: HP, SP and the level, plus room for a dynamic property (inferred from the
+    /// handlers; a dictionary sized for 16 cost 608 B where one for 3 cost 216 B).</summary>
+    private const int OwnCapacity = 4;
 
     /// <summary>Properties set on a sheet after <see cref="StatCalculator.Compute"/> (inferred; HP, SP, level and the
     /// dynamic properties are well under this).</summary>
