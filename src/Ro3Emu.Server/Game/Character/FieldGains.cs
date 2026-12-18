@@ -18,10 +18,10 @@ internal sealed class FieldGainsJournal(GameSession session, long roleId)
 
     internal GameSession Session { get; } = session;
     internal long RoleId { get; } = roleId;
-    /// <summary>A durable row as the journal opened: plain rows (the only ones a deferred kill may grow) copied whole, any
-    /// other row by its stack and <see cref="InvItem.PersistedFingerprint"/>. Copying every row of an aged bag (enchanted
-    /// gear) per open was the largest gen0 survivor of a 300-player soak.</summary>
-    internal readonly record struct BaseRow(InvItem? Plain, int Stack, ulong Fingerprint);
+    /// <summary>A durable row as the journal opened, by its stack and <see cref="InvItem.PersistedFingerprint"/>; whether it
+    /// was plain (the only rows a deferred kill may grow). Copying every row of an aged bag per open was the largest gen0
+    /// survivor of a 300-player soak: the checkpoint rebuilds a grown row's base from the live row and this stack.</summary>
+    internal readonly record struct BaseRow(int Stack, ulong Fingerprint, bool Plain);
     internal Dictionary<long, BaseRow> BaseItems { get; private set; } = [];
     internal RoleProgress? BaseProgress { get; private set; }
     /// <summary>Granted goods by item/currency entry (Base/Job EXP items excluded), summed over the deferred kills.</summary>
@@ -70,7 +70,7 @@ internal sealed class FieldGainsJournal(GameSession session, long roleId)
         if (Dirty) throw new InvalidOperationException("The field gains journal is already open.");
         var rows = new Dictionary<long, BaseRow>(baseItems.Count);
         foreach (var item in baseItems)
-            rows.Add(item.Guid, plain(item) ? new(item.Clone(), item.Stack, 0) : new(null, item.Stack, InvItem.PersistedFingerprint(item)));
+            rows.Add(item.Guid, new(item.Stack, InvItem.PersistedFingerprint(item), plain(item)));
         BaseItems = rows;
         BaseProgress = baseProgress;
         // Spread the roles' due times so a crowd that started together does not write in one burst.
