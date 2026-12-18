@@ -475,6 +475,9 @@ public sealed partial class GuildChallengeService : IGameTicker
             { LogCallFailed(_log, e, peer.Role?.Id); }
     }
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "Guild Challenge move to the flats failed for guild {Guild}")]
+    private static partial void LogLobbyMoveFailed(ILogger logger, Exception e, long guild);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Guild Challenge call failed for {Role}")]
     private static partial void LogCallFailed(ILogger logger, Exception error, long? role);
 
@@ -714,7 +717,7 @@ public sealed partial class GuildChallengeService : IGameTicker
             if (lobby != 0)
             {
                 try { await _dungeons.MoveGuildChallengeToLobbyAsync(a, lobby, present); }
-                catch (Exception e) { _log.LogError(e, "Guild Challenge move to the flats failed for guild {Guild}", run.Guild); }
+                catch (Exception e) { LogLobbyMoveFailed(_log, e, run.Guild); }
                 if (!a.Room.Closed && DungeonService.Present(a).Any(s => ReferenceEquals(s.DungeonAttempt, a)))
                     await _dungeons.ShowGuildChallengeNpcsAsync(a);
             }

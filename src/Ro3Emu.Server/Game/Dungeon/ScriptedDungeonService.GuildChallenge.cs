@@ -92,6 +92,9 @@ public sealed partial class ScriptedDungeonService
         });
     }
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Moving the run to {Scene} failed for {Role}, instance {Instance}")]
+    private static partial void LogRunMoveFailed(ILogger logger, Exception e, long scene, long? role, long instance);
+
     /// <summary>
     /// The run goes on in a new room of another scene of its play group: the ordinary dungeon scene change, which the
     /// client loads without a loading screen inside one group (LC_SceneManagerNew.GetTransitionType) and which keeps the
@@ -133,7 +136,7 @@ public sealed partial class ScriptedDungeonService
             }
             catch (Exception e)
             {
-                _log.LogWarning(e, "Moving the run to {Scene} failed for {Role}, instance {Instance}", plan.SceneEntry, s.Role?.Id, to.Room.Id);
+                LogRunMoveFailed(_log, e, plan.SceneEntry, s.Role?.Id, to.Room.Id);
                 await _instances.AbandonAsync(to.Room, s);
             }
         }
