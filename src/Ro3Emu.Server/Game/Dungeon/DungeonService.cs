@@ -296,6 +296,9 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
         /// <summary>The run went on in another room of its play group (ScriptedDungeonService.MoveRunAsync): the members
         /// leaving this one are not a wipe.</summary>
         public bool Moved { get; set; }
+        /// <summary>Monsters a script placed outside the waves (an Ilmata escape's chaser and shooters): their deaths count
+        /// for nothing.</summary>
+        public HashSet<long> ScriptSpawned { get; } = [];
         public bool ObligationsFrozen { get; set; }
         public bool ObligationsActivated { get; set; }
         public bool FrozenWin { get; set; }
@@ -749,17 +752,21 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
             _loop.ScheduleLegacy(TimeSpan.FromSeconds(Math.Max(0, _options.RaidPreparationSeconds)), () => EndPreparationAsync(a));
             return;
         }
+        if (await Scripted.BeginWhaleAsync(a)) return; // an Ilmata stage over several scenes opens with its cannons
         await BeginFightAsync(a);
     }
 
-    internal async Task BeginFightAsync(Attempt a)
+    /// <summary>The stage's wave and its time limit. <paramref name="keepClock"/>: a fight of a run already under way (an
+    /// Ilmata stage's fights after its cannons, ScriptedDungeonService.Whale) keeps the clock DungeonStart set.</summary>
+    internal async Task BeginFightAsync(Attempt a, bool keepClock = false)
     {
-        a.StartedAt = _loop.Now; a.StartMs = _loop.NowMs;
+        if (!keepClock) { a.StartedAt = _loop.Now; a.StartMs = _loop.NowMs; }
         await BroadcastAsync(a, BaseInfo, Snapshot(a));
         await SpawnWaveAsync(a);
         StartRaidTrials(a);
         int fight = a.FightGeneration;
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(a.Plan.DurationMs),
+        long left = Math.Max(0, a.StartMs + a.Plan.DurationMs - _loop.NowMs);
+        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(left),
             () => a.Settled || a.Room.Closed || a.FightGeneration != fight ? Task.CompletedTask : SettleAsync(a, false));
     }
 
@@ -824,7 +831,8 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
 
     private async Task KilledAsync(GameSession s, MonsterUnit monster)
     {
-        if (Active(s) is not { } a || monster.InstanceId != a.Room.Id || !a.Room.Monsters.Contains(monster)) return;
+        if (Active(s) is not { } a || monster.InstanceId != a.Room.Id || !a.Room.Monsters.Contains(monster)
+            || a.ScriptSpawned.Contains(monster.Uid)) return;
         bool precounted = a.Precounted.Remove(monster.Uid);
         if (!precounted && !a.Killed.Add(monster.Uid)) return;
         // A terminal freeze may still be awaiting its writer when this already-durable
@@ -845,7 +853,7 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     internal async Task AdvanceAsync(Attempt a)
     {
         if (!a.Started || a.Settled || a.Preparing || a.Spawning || a.Precounted.Count != 0 || a.Killed.Count != a.Spawned
-            || a.Advancing) return;
+            || a.Advancing || a.Plan.Waves.Count == 0) return;
         if (Step(a) != null && !a.StepDone) return;
         // A scripted step's hold: what it showed (a bubble being read, an enemy falling) is not cut by the next step or the
         // result. Only once per step, and not past the run's time limit.

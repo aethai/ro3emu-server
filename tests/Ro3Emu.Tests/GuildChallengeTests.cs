@@ -14,7 +14,7 @@ using Ro3Emu.Server.Game.Ownership;
 
 namespace Ro3Emu.Tests;
 
-public sealed class GuildChallengeTests : IAsyncLifetime
+public sealed partial class GuildChallengeTests : IAsyncLifetime
 {
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), "ro3emu-guild-challenge-" + Guid.NewGuid().ToString("N"));
     private readonly ManualClock _clock = new(new DateTimeOffset(2026, 10, 9, 9, 0, 0, TimeSpan.FromHours(2)));
@@ -188,11 +188,11 @@ public sealed class GuildChallengeTests : IAsyncLifetime
         }
     }
 
-    private static async Task DeliveredAsync(Func<bool> condition)
+    private static async Task DeliveredAsync(Func<bool> condition, string what = "the recovery requested by the login did not deliver")
     {
         for (var until = DateTime.UtcNow.AddSeconds(10); !condition();)
         {
-            if (DateTime.UtcNow > until) throw new TimeoutException("the recovery requested by the login did not deliver");
+            if (DateTime.UtcNow > until) throw new TimeoutException(what);
             await Task.Delay(20);
         }
     }
@@ -671,7 +671,8 @@ public sealed class GuildChallengeTests : IAsyncLifetime
         // The client's Next sends 30400 directly without another 83302.
         Assert.Equal(0, await Enter(alice, 3011121)); long nextRoom = await Load(alice, 3011121);
         Assert.Equal(0, await Enter(bob, 3011121)); Assert.Equal(nextRoom, await Load(bob, 3011121));
-        await Command(alice, "DungeonStart"); await Kill(alice);
+        await Command(alice, "DungeonStart");
+        await PlayWhale(Session(alice).DungeonAttempt!.Mode!.Whale!, alice, bob); // the stage over its scenes
         var final = await Next(alice, DungeonService.Result, DungeonResNotify.Parser);
         Assert.Equal(DungeonRes.Success, final.Res); Assert.Equal(6000, final.Rewards[1]);
         Assert.NotEmpty(final.AuctionRewards);
@@ -711,23 +712,6 @@ public sealed class GuildChallengeTests : IAsyncLifetime
         Assert.Equal(0, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
         // The client's action then enters the next scene of _kDungeonId from the won room.
         Assert.Equal(0, await Enter(alice, 3011108)); await Load(alice, 3011108);
-        // 3011108 is played over its _iGamePlayGroup: the client keeps its won result (LC_DunGeon_Whale) and shows it in
-        // the group's next scene, the Wailing Tidal Flats 3011109, where the Kafra (editor point 19) leads on to 3011110.
-        await Command(alice, "DungeonStart"); await Kill(alice);
-        Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
-        long flats = await Load(alice, 3011109, stage: 2);
-        var lobby = Session(alice).DungeonAttempt!;
-        Assert.Equal(flats, lobby.Room.Id);
-        Assert.True(lobby.Settled);
-        var guide = Assert.Single(lobby.SceneActors, u => u.NpcId == 4115001);
-        Assert.Equal(19, guide.Point);
-        await OnLoop(() => { Session(alice).Position = new Vec3 { X = guide.X, Y = guide.Y, Z = guide.Z }; return Task.CompletedTask; });
-        await alice.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq { NpcUid = guide.Uid, InteractionId = 411500101 });
-        Assert.Equal(0, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
-        Assert.Equal(0, await Enter(alice, 3011110)); await Load(alice, 3011110);
-        await Command(alice, "DungeonStart"); await Kill(alice);
-        Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
-        await Load(alice, 3011114, stage: 2); // the last stage's flats; the victory panel opens there
     }
 
     [ClientDataFact]

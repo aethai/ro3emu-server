@@ -111,7 +111,8 @@ CombatService.BossAreaLanded (1)
   RaidTrialsService.TrialBreakersAsync
 CombatService.CardHitReactions (1)
   CardEffects.ReflectAsync
-CombatService.CastLanded (5)
+CombatService.CastLanded (6)
+  ScriptedDungeonService.WhaleShotAsync
   ChickenBattleService.ChickenCastAsync
   CasualBattleService.CastLandedAsync
   SiegeService.SiegeLeapLandedAsync
@@ -128,11 +129,12 @@ CombatService.CastResolved (10)
   TalentProcs.OnCastResolvedAsync
   ResonancePassives.OnCastResolvedAsync
   PassiveSkills.OnCastResolvedAsync
-CombatService.DamageAdjusters (13)
+CombatService.DamageAdjusters (14)
   PetCombatService.<WireGuardians> lambda
   PetCombatService.<WireGuardians> lambda
   RaidTrialsService.TrialDamage
   RaidTrialsService.<WireCombat> lambda
+  ScriptedDungeonService.WhaleBossDamage
   MvpService.<.ctor> lambda
   SiegeService.<.ctor> lambda
   TowerService.<RegisterSuppression> lambda
@@ -148,11 +150,12 @@ CombatService.Dealt (5)
   TimedBattleService.DragonDealt
   CasualBattleService.BossDealt
   GuildHuntingService.Dealt
-CombatService.DealtAsync (8)
+CombatService.DealtAsync (9)
   PetCombatService.GuardianDamageReactionAsync
   PetCombatService.GuardianWindowMonsterHitAsync
   PetCombatService.<WireGuardians> lambda
   RaidTrialsService.TrialBossHitAsync
+  ScriptedDungeonService.WhaleBossHitAsync
   TotemEffects.OnDealtAsync
   CardEffects.OnDealtAsync
   TalentProcs.RowProcsOnDealtAsync
@@ -169,10 +172,11 @@ CombatService.ExtraHeal (1)
   TotemEffects.ExtraHealing
 CombatService.ExtraHitDamage (1)
   TotemEffects.ExtraDamage
-CombatService.GrantedSkill (7)
+CombatService.GrantedSkill (8)
   CombatService.<.ctor> lambda
   MountService.<.ctor> lambda
   RaidTrialsService.FiresCannon
+  ScriptedDungeonService.WhaleSkill
   CasualBattleService.<HookArena> lambda
   CasualBattleService.<HookArena> lambda
   WarMachineService.SeatSkill
@@ -384,7 +388,7 @@ SceneService.BeforeSelf (3)
   WardrobeService.ReconcileAsync
   MountService.ReconcileAsync
   InstanceService.RecoverOnReturnAsync
-SceneService.Leaving (28)
+SceneService.Leaving (29)
   CombatService.ClearSkillsAsync
   BuffService.ClearOnSceneAsync
   SkillCastingService.ClearSceneSkillProtocolAsync
@@ -393,6 +397,7 @@ SceneService.Leaving (28)
   InstanceService.AbandonAsync
   DungeonService.AbandonAsync
   ScriptedDungeonService.StopSlideAsync
+  ScriptedDungeonService.StopWhaleSlideAsync
   LifeJobService.CancelAsync
   AdventureActivityService.LeaveConchesAsync
   TimedBattleService.LeavingAsync

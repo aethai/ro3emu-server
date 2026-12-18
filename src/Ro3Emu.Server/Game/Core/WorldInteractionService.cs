@@ -300,6 +300,9 @@ public sealed partial class WorldInteractionService
         return state.Token;
     }
 
+    /// <summary>The NPC of the scripted cannon the player sits on, 0 for none.</summary>
+    internal int CannonNpc(GameSession s) => _active.TryGetValue(s, out var state) && state.StatusType == CannonStatusType ? state.Npc.NpcId : 0;
+
     /// <summary>Whether the player sits on a scripted dungeon's cannon.</summary>
     internal bool IsOnCannon(GameSession s) => _active.TryGetValue(s, out var state) && state.StatusType == CannonStatusType;
 

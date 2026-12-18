@@ -73,7 +73,16 @@ public sealed partial class ScriptedDungeonService
             if (NewSceneActor(a, spec) is { } unit && await _instances.AddPropAsync(a.Room, unit)) a.SceneActors.Add(unit);
         }
     }
-    internal Task StopGuildChallengeAsync(Attempt a) => SettleAsync(a, false);
+    internal Task StopGuildChallengeAsync(Attempt a)
+    {
+        // A run between two scenes stops where it arrives (ScriptedDungeonService.WhaleEscapes.ArrivedAsync).
+        if (Whale(a) is { Moving: true } whale)
+        {
+            whale.StopPending = true;
+            return Task.CompletedTask;
+        }
+        return SettleAsync(a, false);
+    }
 
     /// <summary>
     /// A won stage played over several scenes ends in its group's flats (DungeonCatalog.WhaleLobby): the members who
@@ -159,11 +168,13 @@ public sealed partial class ScriptedDungeonService
     /// </summary>
     internal async Task<bool> ResetGuildChallengeAsync(Attempt a)
     {
-        if (!a.Started || a.Settled || a.Room.Closed || a.Spawning || a.Advancing || a.Resetting || a.Precounted.Count > 0)
+        if (!a.Started || a.Settled || a.Room.Closed || a.Spawning || a.Advancing || a.Resetting || a.Precounted.Count > 0
+            || Whale(a) is { } whale && (a.Plan.SceneEntry != whale.Head || whale.Moving))
             return false;
         a.Resetting = true;
         try
         {
+            if (!await ResetWhaleAsync(a)) return false;
             a.FightGeneration++;
             a.Started = false;
             a.Wave = a.Spawned = a.WaveBase = 0;
