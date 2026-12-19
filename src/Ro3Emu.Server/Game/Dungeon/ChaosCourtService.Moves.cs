@@ -135,7 +135,7 @@ public sealed partial class ChaosCourtService
         if (Shuffled(Fighters(a), 1) is not [var aim]) return 0;
         var (x, z) = RaidTrialsService.Where(aim);
         float face = AngleTo(boss.X, boss.Z, x, z);
-        await combat.PlayBossShowAsync(boss, Laser, (int)PacedMs(LaserMs), null, face);
+        await PerformAsync(boss, Laser, LaserMs, null, face);
         float bx = boss.X, bz = boss.Z;
         Step(a, run, LaserMs, () => HitAsync(a, boss, Laser, (_, at) => InRect(bx, bz, face, LaserLength, LaserWidth, at.X, at.Z)));
         return LaserMs;

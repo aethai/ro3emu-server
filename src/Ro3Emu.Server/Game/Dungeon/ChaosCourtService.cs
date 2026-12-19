@@ -239,7 +239,16 @@ public sealed partial class ChaosCourtService(DungeonService dungeons, MonsterSe
 
     /// <summary>The row's show on the unit for its action time, on the cast wire (the hits are the move's own).</summary>
     private Task<long> ShowAsync(MonsterUnit unit, int skill, Vec3? at = null, float? face = null) =>
-        combat.PlayBossShowAsync(unit, skill, (int)PacedMs(SkillMs(skill)), at, face);
+        PerformAsync(unit, skill, SkillMs(skill), at, face);
+
+    /// <summary>A show of <paramref name="ms"/>: the unit neither swings nor chases until it ends, as a boss skill's action
+    /// time holds it in MonsterService (BusyUntilMs), so its normal attack does not cut the show's animation.</summary>
+    private Task<long> PerformAsync(MonsterUnit unit, int skill, int ms, Vec3? at = null, float? face = null)
+    {
+        long paced = PacedMs(ms);
+        unit.BusyUntilMs = Math.Max(unit.BusyUntilMs, _loop.NowMs + paced);
+        return combat.PlayBossShowAsync(unit, skill, (int)paced, at, face);
+    }
 
     private int SkillMs(int skill) => (int)Math.Max(0, SkillConfig.Get(_data, skill)?.ActionTime ?? 0);
 
