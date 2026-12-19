@@ -216,6 +216,7 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     internal Task<Attempt?> MoveGuildChallengeToLobbyAsync(Attempt a, long lobby, IReadOnlyList<GameSession> members) =>
         Scripted.MoveGuildChallengeToLobbyAsync(a, lobby, members);
     internal Task ShowGuildChallengeNpcsAsync(Attempt a) => Scripted.ShowGuildChallengeNpcsAsync(a);
+    internal Task TeleportInRoomAsync(GameSession s, MapPoint at) => Scripted.TeleportInRoomAsync(s, at);
     internal List<DungeonCatalog.Plan> RandomPool(DungeonCatalog.Plan origin, IReadOnlyCollection<GameSession> members) =>
         Scripted.RandomPool(origin, members);
     public Task DeliverJourneyPendingAsync(GameSession s) => Scripted.DeliverJourneyPendingAsync(s);

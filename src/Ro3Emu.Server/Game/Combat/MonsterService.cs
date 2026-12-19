@@ -641,6 +641,9 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
         if (entering && !called && m.Template.BattleCallRange > 0) CallIntoBattle(m, target);
     }
 
+    /// <summary>It may take <paramref name="target"/> and would not drop it on its next tick for the leash (Fight's lost test).</summary>
+    internal bool WouldKeep(MonsterUnit m, GameSession target) => MayEngage(m, target) && !OutOfLeash(m, target.Position.X, target.Position.Z);
+
     private bool MayEngage(MonsterUnit m, GameSession target) =>
         !m.Dead && !m.StaysOutOfBattle && m.WorldScene == target.WorldScene && !Bots.BotBrain.Sleeps(target) && TargetVisible?.Invoke(m, target) != false
         && Spares?.Invoke(m, target) != true && (m.Template.SpeedCm != 0 || m.Template.AttackRange > 0);

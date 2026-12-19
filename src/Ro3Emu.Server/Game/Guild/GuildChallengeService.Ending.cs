@@ -97,6 +97,7 @@ public sealed partial class GuildChallengeService
         // Only to a member still in the stage with the role that played: one who left during the story may be in the next.
         foreach (var (s, role) in e.Present)
             if (ReferenceEquals(s.DungeonAttempt, a) && s.Role?.Id == role) await SendResultAsync(e, s);
+        if (e.Success && lobby == 0 && !a.Room.Closed) await LandBesideStageKafraAsync(a, e.Present.Select(p => p.Session));
         // A stage played over several scenes: its result is shown in the group's flats, after it (WhaleLobby). Whoever
         // could not go (loading, gone) keeps the won room's Kafra.
         if (lobby != 0 && !a.Room.Closed)
@@ -141,5 +142,25 @@ public sealed partial class GuildChallengeService
             foreach (var handler in Participated.Handlers)
                 try { handler(s); }
                 catch (Exception ex) { _log.LogError(ex, "Guild Challenge participation hook failed for {Role}", s.Role?.Id); }
+    }
+
+    /// <summary>NPCConfig 4115001, the Kafra a won Whale stage shows (interaction 411500101).</summary>
+    private const int StageKafraNpc = 4115001;
+
+    /// <summary>
+    /// (inferred) Where the members of a won one-scene stage land. The temple scene (sc_pm_monsterwhale_01_dg01) places its
+    /// Kafra at point 75, on the airship's deck some 400 m from the temple and 20 m below it, with the effect point 93
+    /// fx_ylmarta_npc on the same spot and point 76 15 m beside her; the win's story (3006) shatters the temple. Nothing
+    /// in the client walks the members there, and left on the temple they have no way to her (in-game 19.12).
+    /// </summary>
+    private const long KafraLandingPoint = 76;
+
+    /// <summary>A won one-scene stage whose Kafra stands in the room: its members still in that room land beside her.</summary>
+    private async Task LandBesideStageKafraAsync(DungeonService.Attempt a, IEnumerable<GameSession> members)
+    {
+        if (!a.SceneActors.Any(u => u.NpcId == StageKafraNpc)
+            || _catalog.ScenePoint(a.Plan.SceneEntry, KafraLandingPoint) is not { } landing) return;
+        foreach (var s in members.Where(s => ReferenceEquals(s.DungeonAttempt, a) && s.InstanceId == a.Room.Id).ToArray())
+            await _dungeons.TeleportInRoomAsync(s, landing);
     }
 }

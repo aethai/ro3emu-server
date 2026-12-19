@@ -51,6 +51,7 @@ public sealed partial class ScriptedDungeonService
     }
 
     internal Task StartGuildChallengeAsync(Attempt a) => StartAsync(a);
+    internal Task TeleportInRoomAsync(GameSession s, MapPoint at) => _scenes.TeleportInMapAsync(s, at);
 
     /// <summary>NpcLevelPointRespawnConfig level -1 of a Whale stage: the script-placed units, not a wave.</summary>
     private const long ScriptPlacedLevel = -1;

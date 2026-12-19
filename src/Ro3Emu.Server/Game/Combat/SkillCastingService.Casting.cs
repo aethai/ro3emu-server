@@ -1137,6 +1137,14 @@ public sealed partial class SkillCastingService
             else s.Attack = null;
         }
         if (s.SkillCast is not { } cast || new SkillConfig(cast.Row).Movement != 0) return;
+        // A gun fired from its seat (AimsFromSeat): the seated gunner cannot walk, and the client reports the seat it put the
+        // gunner on as a stop right after the first shot (in-game 19.12: 2.8 m from where the HookGun was taken, 18 ms
+        // after its 6109101), which is no step away.
+        if (AimsFromSeat?.Invoke(s, (int)new SkillConfig(cast.Row).Id) == true)
+        {
+            cast.Origin = s.Position.Clone();
+            return;
+        }
         // A walk that sets off (not a stop) after the arrival grace ends a cast that holds the caster in place, even before it
         // has moved: the client interrupts such a cast to walk, and the walk budget is held until the cast ends.
         if (Distance(cast.Origin, s.Position) <= 0.1f && !(s.WorldState.Walking && Now - cast.StartMs > ArrivalGraceMs)) return;
