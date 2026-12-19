@@ -63,12 +63,8 @@ public sealed partial class ScriptedDungeonService
         if (step.Slide is { } slide) await StartSlideAsync(a, slide);
         await ShowStepGuideWaysAsync(a);
         if (step.Story != 0 && !a.Settled && !a.Room.Closed)
-            // Once, in a var-change event: the client calls PlayCutSceneStory on every push of this var.
-            await BroadcastAsync(a, Event, new DungeonEventNotify
-            {
-                DungeonEntry = a.Plan.SceneEntry, EventType = (DungeonEventType)4, // DungeonEventDungeonVarChange
-                StageNum = a.Wave + 1, LevelNum = 1, Vars = { new DungeonVar { VarId = StoryVar, Vi64 = { step.Story } } },
-            });
+            // Once: the client calls PlayCutSceneStory on every push of the var.
+            await _dungeons.PlayStoryAsync(a, step.Story);
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Scripted scene {Scene} step {Step} '{Stage}' begins; actors {Actors}")]
