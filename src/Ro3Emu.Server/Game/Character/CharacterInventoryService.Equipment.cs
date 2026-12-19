@@ -262,7 +262,7 @@ public sealed partial class CharacterInventoryService
             grid = item.Grid;
             var bag = staged.Where(i => i.Grid == 0 && i.Pack == item.Pack).ToArray();
             if (bag.Length >= PackCapacity(item.Pack))
-                result = ErrorCodes.BagFull; // same BackpackConfig tab capacity as the equipment-plan move
+                result = ErrorCodes.BagFull; // LC_EquipmentHelper.IsEquipBagFull: #PackItems[Equip] >= BackpackConfig _iTabCapacity; the code (inferred)
             else
             {
                 item.Grid = 0;
