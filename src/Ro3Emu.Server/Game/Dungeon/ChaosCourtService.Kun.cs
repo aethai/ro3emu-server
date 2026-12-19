@@ -4,7 +4,7 @@ using Attempt = Ro3Emu.Server.Game.DungeonService.Attempt;
 namespace Ro3Emu.Server.Game;
 
 /// <summary>
-/// The Chaos Court's moves with Almagia (Kun), the jellyfish, the harp's shockwaves, the music box and the bagpipe. The
+/// The Chaos Court's moves with Almagia (Kun), the jellyfish, the music box and the bagpipe. The
 /// boss's "Boss Action" rows (6205101-6205301, its summoning show) set Kun to a state, and Kun plays its own row in it;
 /// ChatConfig 6200007/6200008 name the blackhole in the centre and the push to the edge.
 /// </summary>
@@ -92,26 +92,9 @@ public sealed partial class ChaosCourtService
                 await ShowAsync(jelly, JellyfishAoe);
                 await HitAsync(a, jelly, JellyfishAoe, (_, p) => !fields.Any(f => Distance(p.X, p.Z, f.X, f.Z) <= FieldRadius));
             }
-            foreach (var unit in jellyfish.Concat(fields).Where(u => !a.Room.Closed && a.Room.Monsters.Contains(u)))
-            {
-                await _instances.RemoveMonsterAsync(a.Room, unit);
-                run.Summoned.Remove(unit);
-            }
+            await ClearAsync(a, run, [.. jellyfish, .. fields]);
         });
         return Math.Max(SkillMs(Bubbles), JellyfishMs + SkillMs(JellyfishAoe));
-    }
-
-    /// <summary>The harp's shockwaves (Four Sequential 6203801, Eight Consecutive 6207301: (count, interval ms) in their
-    /// _kLogicData): (inferred) waves over the whole court that Lope jumps, as Almagia's are in the Temple of Melody (the
-    /// guild's chat in a recording: "can double jump"); the Lope button is out for them.</summary>
-    private async Task<int> ShockwavesAsync(Attempt a, ChaosRun run, int skill, int count, int intervalMs)
-    {
-        int ms = WaveLeadMs + count * intervalMs + 1000;
-        await _scripted.OpenLopeWindowAsync(a, (int)PacedMs(ms));
-        await ShowAsync(run.Boss, skill);
-        for (int i = 0; i < count; i++)
-            Step(a, run, WaveLeadMs + i * intervalMs, () => HitAsync(a, run.Boss, skill, (s, _) => !_scripted.InLopeAir(s)));
-        return Math.Max(SkillMs(skill), ms);
     }
 
     /// <summary>Music Box (6204101, 46.5 s): the roulette's rings and pointer (6020017/6020018/6020021) turn over the

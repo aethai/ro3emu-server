@@ -83,6 +83,20 @@ public sealed partial class GuildChallengeTests
         var laser = await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6206001);
         // Through the laser's show the boss neither swings (6204501) nor chases: its animation runs whole.
         Assert.True(laser.SkillMs > 0 && boss.BusyUntilMs > Service<GameLoop>().NowMs);
-        await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, h => h.SkillId == 6200101 && h.ShowPoint == 6200101 && h.Dsts.Any(d => d.DstID == Session(alice).Role?.Id));
+        var beam = await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, h => h.SkillId == 6200101 && h.ShowPoint == 6200101 && h.Dsts.Any(d => d.DstID == Session(alice).Role?.Id));
+        Assert.Contains(beam.SrcID, ChaosStatues(a)); // a statue fires it
+
+        await OnLoop(() => { Session(alice).GmCombat |= GmCombatSwitches.Unlimited; return Task.CompletedTask; }); // test aid: outlast the notes
+        // Later the boss blinks to the centre (point 20), its bell blasting where it left (beside Alice) ...
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6207001);
+        await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, h => h.SkillId == 6207001 && h.Dsts.Any(d => d.DstID == Session(alice).Role?.Id));
+        Assert.True(Distance(boss.Pos, new Vec3 { X = 70, Z = 90 }) < 2);
+        // ... puts up its stage lights (Spotlight @{1}), blinks back (point 57) and rings out its simultaneous shockwaves.
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6206401);
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6207201);
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6207401);
     }
+
+    private static long[] ChaosStatues(DungeonService.Attempt a) =>
+        [.. a.Room.Monsters.Where(m => m.Template.NpcId is 6020011 or 6020012).Select(m => m.Uid)];
 }
