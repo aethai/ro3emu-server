@@ -75,7 +75,6 @@ public sealed class CardEffects
 
     private sealed record Passive(InvItem Card, int Id, JsonElement Row);
 
-    private const long SkillOp = 3;
     private const int LifeStealGroup = 20170, SpAbsorb = 2050401, SizeAlways = 20501, SizeChance = 20500;
     private const int SplashChance = 20508, SplashAlways = 20509, NextHitAfterCrit = 20507;
     private const int BashAutocast = 20190, JupitelAutocast = 20200, DoubleAttackProc = 20210, HealAutocast = 20531, CooldownReset = 20529;
@@ -168,15 +167,9 @@ public sealed class CardEffects
     private async Task GrantSkillsAsync(GameSession s)
     {
         if (s.Progress is not { } progress) return;
-        Dictionary<int, int> granted = [];
-        foreach (var (_, id) in EquipmentStunts.CardEffects(s, _data))
-            if (SpecialEffectConfig.Get(_data, id) is { } effect)
-                foreach (var op in effect.SpecialEffect)
-                    if (op is [SkillOp, var row] && SkillConfig.Get(_data, row) is { SkillId: > 0 } skill)
-                        granted[(int)skill.SkillId] = Math.Max(granted.GetValueOrDefault((int)skill.SkillId), (int)skill.Level);
+        var granted = EquipmentStunts.GrantedCardSkills(s, _data);
         if (granted.Count == progress.GrantedSkills.Count && granted.All(g => progress.GrantedSkills.GetValueOrDefault(g.Key) == g.Value)) return;
-        progress.GrantedSkills.Clear();
-        foreach (var (group, level) in granted) progress.GrantedSkills[group] = level;
+        EquipmentStunts.ApplyGrantedCardSkills(progress, granted);
         if (s.Combat.SkillPlans != null) await _skills.SyncAsync(s);
     }
 

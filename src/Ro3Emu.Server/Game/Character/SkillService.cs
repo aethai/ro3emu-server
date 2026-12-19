@@ -438,6 +438,10 @@ public sealed partial class SkillService
         var original = session.Progress!;
         var priorPlans = session.Combat.SkillPlans;
         var staged = CharacterService.GenreCloneProgress(original);
+        // Login reconciles the saved bar before the scene-loaded card effects run. Derive the grants now
+        // from the loaded sockets, so a valid card skill is not permanently pruned from the saved plan.
+        var granted = EquipmentStunts.GrantedCardSkills(session, _data);
+        EquipmentStunts.ApplyGrantedCardSkills(staged, granted);
         DBSkillData next;
         session.Progress = staged;
         try { StageLoad(session, saved); next = session.Combat.SkillPlans!; }
@@ -445,8 +449,13 @@ public sealed partial class SkillService
         bool changedProgress = !staged.Skills.OrderBy(x => x.Key).SequenceEqual(original.Skills.OrderBy(x => x.Key)) ||
             !staged.SkillBar.OrderBy(x => x.Key).SequenceEqual(original.SkillBar.OrderBy(x => x.Key));
         if (saved == null || !saved.AsSpan().SequenceEqual(next.ToByteArray()) || changedProgress)
-            await CommitAsync(session, next, changedProgress ? staged : null, "cd13c/skill-login-reconcile");
-        else session.Combat.SkillPlans = next;
+            await CommitAsync(session, next, changedProgress ? staged : null, "cd13c/skill-login-reconcile",
+                () => EquipmentStunts.ApplyGrantedCardSkills(original, granted));
+        else
+        {
+            session.Combat.SkillPlans = next;
+            EquipmentStunts.ApplyGrantedCardSkills(original, granted);
+        }
     }
 
     public DBSkillData Build(GameSession session)
