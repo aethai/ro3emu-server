@@ -21,13 +21,14 @@ public sealed partial class GuildChallengeTests
         await Gm(alice, "!guildchallenge open");
         Assert.Equal(0, await Open(alice, 3));
         Assert.Equal(0, await Enter(alice, 3011107)); await Load(alice, 3011107);
-        await Command(alice, "DungeonStart"); await Kill(alice);
+        await Command(alice, "DungeonStart"); await Kill(alice); await Watched(alice, 3006);
         Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
         Assert.Equal(0, await Enter(alice, 3011108)); await Load(alice, 3011108);
         var whale = Session(alice).DungeonAttempt!.Mode!.Whale!;
         Assert.Equal((3011112, 3011111), (whale.Boneyard, whale.Chute));
         await Command(alice, "DungeonStart");
         await PlayWhale(whale, alice);
+        await Watched(alice, 3007); // the airship sails up to the court at stage 2's win (inferred)
         Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
 
         // The result is shown in the flats, whose Kafra (editor point 19) leads on to 3011110 and, won, its own flats.
@@ -96,6 +97,7 @@ public sealed partial class GuildChallengeTests
         await Until(() => !boss.Invulnerable && boss.GuardHp == boss.Template.MaxHp * 4830 / 10000); // the hold is over
         await OnLoop(() => { boss.GuardHp = 0; return Task.CompletedTask; }); // test aid: past the later holds
         await Kill(alice);
+        await Watched(alice, 3006);
         Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
     }
 

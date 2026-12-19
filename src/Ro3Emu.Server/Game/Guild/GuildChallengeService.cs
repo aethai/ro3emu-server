@@ -158,6 +158,13 @@ public sealed partial class GuildChallengeService : IGameTicker
         public WhaleRun? Whale { get; init; }
         WhaleRun? IDungeonMode.Whale => Whale;
         void IDungeonMode.OnMoved(DungeonService.Attempt to) => Owner._runs[Guild] = to;
+        Task IDungeonMode.OnPlotEndedAsync(DungeonService.Attempt attempt, GameSession session, long plot)
+        {
+            Owner.StoryEnded(attempt, session, plot);
+            return Task.CompletedTask;
+        }
+        Task IDungeonMode.OnLoadedAsync(DungeonService.Attempt attempt, GameSession session) =>
+            Stage == 1 && !attempt.Started && !attempt.Settled ? Owner._dungeons.PlayStoryAsync(attempt, OpeningStory, session) : Task.CompletedTask;
         /// <summary>901/902/903 and the people counter; a stage over several scenes adds 142 CDungeonCurStage, its phase.
         /// 125 CDungeonDifficulty is not sent: the stage widget looks the phases up under it, and the stages' lists are
         /// keyed -1, its default (UI_Sys_GVE_StageWidgetCtrl, DungeonConfig _kDungeonStageOrder [-1,1..7]).</summary>
@@ -188,7 +195,11 @@ public sealed partial class GuildChallengeService : IGameTicker
             snapshot.StageModuleData.MapStateEndTime = End * 1000;
         }
         void IDungeonMode.PopulateWaveEvent(DungeonService.Attempt attempt, DungeonEventNotify change) => change.Vars.Add(Vars(attempt));
-        Task IDungeonMode.OnPlayerLeftAsync(DungeonService.Attempt attempt, GameSession session) => Owner.CountsChangedAsync(attempt, session);
+        Task IDungeonMode.OnPlayerLeftAsync(DungeonService.Attempt attempt, GameSession session)
+        {
+            Owner.StoryLeft(attempt, session);
+            return Owner.CountsChangedAsync(attempt, session);
+        }
         async Task<bool> IDungeonMode.TryHandleClientEventAsync(GameSession session, ClientDungeonEvent req)
         {
             await Owner.ClientEventAsync(session, req);
@@ -697,42 +708,11 @@ public sealed partial class GuildChallengeService : IGameTicker
                     _log.LogError(e, "Guild Challenge clear commit failed for guild {Guild}, room {Room}", run.Guild, a.Room.Id);
                 }
             }
-            long lobby = success ? _catalog.WhaleLobby(DungeonConfig.Get(_data, a.Plan.SceneEntry)?.GamePlayGroup ?? 0) : 0;
-            if (success && lobby == 0) await _dungeons.ShowGuildChallengeNpcsAsync(a);
-            foreach (var s in present)
-            {
-                s.Attack = null;
-                var result = new DungeonResNotify
-                {
-                    DungeonEntry = a.Plan.SceneEntry, Res = (DungeonRes)(success ? 1 : 2),
-                    Data = new DungeonResData
-                    {
-                        GuildChallengeData = new GuildChallengeResData
-                        { PassDifficultTime = clear?.PassTimeMs ?? 0, IsNew = clear?.NewRecord ?? false }
-                    }
-                };
-                if (clear != null)
-                {
-                    if (clear.Delivered.Contains(s.Role!.Id))
-                        foreach (var g in clear.Personal.GetValueOrDefault(s.Role.Id, []).GroupBy(g => g.Entry)) result.Rewards[g.Key] = g.Sum(g => (long)g.Count);
-                    result.AuctionRewards.Add(clear.AuctionEntries);
-                }
-                try { await s.SendGameAsync(DungeonService.Result, result); }
-                catch (Exception e) { _log.LogWarning(e, "Guild Challenge result delivery failed for {Role}", s.Role?.Id); }
-                foreach (var handler in Participated.Handlers)
-                    try { handler(s); }
-                    catch (Exception e) { _log.LogError(e, "Guild Challenge participation hook failed for {Role}", s.Role?.Id); }
-            }
-            // A stage played over several scenes: its result is shown in the group's flats, after it (WhaleLobby). Whoever
-            // could not go (loading, gone) keeps the won room's Kafra.
-            if (lobby != 0)
-            {
-                try { await _dungeons.MoveGuildChallengeToLobbyAsync(a, lobby, present); }
-                catch (Exception e) { LogLobbyMoveFailed(_log, e, run.Guild); }
-                if (!a.Room.Closed && DungeonService.Present(a).Any(s => ReferenceEquals(s.DungeonAttempt, a)))
-                    await _dungeons.ShowGuildChallengeNpcsAsync(a);
-            }
-            await BroadcastAsync(run.Guild);
+            CreditParticipants(present);
+            var ending = new Ending(a, run, present, success, clear);
+            if (success && WinStory(run.Stage) is var story and not 0 && PlotInterpretation.Get(_data, story) != null)
+                await PlayEndingStoryAsync(ending, story);
+            else await FinishAsync(ending);
         }
         finally { _gate.Release(); }
     }

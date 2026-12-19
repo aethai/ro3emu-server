@@ -131,7 +131,10 @@ public sealed partial class ChaosCourtService(DungeonService dungeons, MonsterSe
     private static long Floor(MonsterUnit boss, int phase) =>
         phase < PhaseHpBp.Length ? Math.Max(1, boss.Template.MaxHp * PhaseHpBp[phase] / 10000) : 0;
 
-    /// <summary>A unit of the script: untouchable and out of the fight (the statues and Almagia are its instruments).</summary>
+    /// <summary>A unit of the script: untouchable and out of the fight (the statues and Almagia are its instruments).
+    /// The court's Almagia (NPCConfig 6020005) has no _iNoSelected and the boss's camp 3, so the client lets a player pick
+    /// it, unlike the temple's 6000005 (_iNoSelected 1); (inferred) no data gives it a part in the fight, so its hits do
+    /// nothing.</summary>
     private async Task<MonsterUnit?> PlaceAsync(Attempt a, ChaosRun run, int npc, long point, bool fights = false)
     {
         if (monsters.Template(npc) == null || _catalog.ScenePoint(a.Plan.SceneEntry, point) is not { } at) return null;
