@@ -9,9 +9,9 @@ namespace Ro3Emu.Server.Game;
 /// <summary>
 /// The Chaos Court's moves. Each plays its rows' shows and ground warnings from the data and returns how long it keeps
 /// the boss busy; how it resolves (who is hit, where, when) is (inferred) from the warnings' shapes and durations, the
-/// rows' names and the banners. Rows the rotation does not use: the statue lasers 6202501/6205801-6206001 and the linear
-/// laser 6203701 (no warning shape in the data), Spotlight 6204401/6206401, Blink 6207001/6207201, the simultaneous
-/// shockwaves 6203901/6204001/6207401.
+/// rows' names and the banners. Rows the rotation does not use: "Make Statue Fire Laser" 6202501 (the tiered Statue
+/// Laser rows hold the same show), Linear Laser 6203601 and Trigger Linear Laser 6203701 (no skill file and no effects
+/// in the client).
 /// </summary>
 public sealed partial class ChaosCourtService
 {
@@ -24,6 +24,17 @@ public sealed partial class ChaosCourtService
     private const int SummonNotes = 6203301, NoteAExplosion = 6203401, NoteBExplosion = 6203501, Bubbles = 6202201, JellyfishAoe = 6207101;
     private const int MusicBox = 6204101, WaterPillar = 6204201, KunDive = 6202601, KunExhale = 6202701, KunAdsorb = 6202801, KunVortex = 6203001;
     private const int KunSpitAction = 6205101, KunSuckAction = 6205201, KunDiveAction = 6205301;
+
+    /// <summary>Laser 6200101 is the beam's hit: its row has no _iScriptShow, so the client plays nothing for it. The show
+    /// is the Statue Laser row's (_iScriptShow 62001, _iActionTime 3800: skill_62001's Skill3_1, the beam's start 6200106
+    /// and its sound), and the beam is that show's entry 6200101, a line from the striking unit's DRoot to the struck
+    /// player's DHandR.</summary>
+    private const int Laser = 6200101, LaserBeam = 6200101;
+
+    /// <summary>(inferred) A statue's beam: across the court (the statue rectangle's 98 m) and 8 m wide, fixed where its
+    /// player stood as the show began, striking as it ends. The show's range 6200101-6200107 holds no ground warning, so
+    /// none is sent.</summary>
+    private const float LaserLength = 98f, LaserWidth = 8f;
 
     // EffectData warnings (m_kWarningRange): Piccolo's 5 m circle on its target, the statue's rectangle, the drum's disc and
     // rings, Kun's dive circle and vortex ring, the music box's water pillar.
@@ -53,21 +64,26 @@ public sealed partial class ChaosCourtService
     private static readonly Move[][] Rotations =
     [
         [
-            (c, a, r) => c.PiccoloAsync(a, r, 6200401, 1), (c, a, r) => c.StatuesAsync(a, r, 6205501, 2),
+            (c, a, r) => c.PiccoloAsync(a, r, 6200401, 1), (c, a, r) => c.LaserAsync(a, r, 6205801), (c, a, r) => c.StatuesAsync(a, r, 6205501, 2),
             (c, a, r) => c.MemoryAsync(a, r, 6206501, 6206601, 2), (c, a, r) => c.RingDrumAsync(a, r, 6206101, 3, sweep: true),
-            (c, a, r) => c.NotesAsync(a, r), (c, a, r) => c.KunSuckAsync(a, r), (c, a, r) => c.BagpipeAsync(a, r),
+            (c, a, r) => c.NotesAsync(a, r), (c, a, r) => c.KunSuckAsync(a, r), (c, a, r) => c.ShockwavesAsync(a, r, 6204001, together: true),
+            (c, a, r) => c.BagpipeAsync(a, r),
         ],
         [
-            (c, a, r) => c.PiccoloAsync(a, r, 6207701, 2), (c, a, r) => c.StatuesAsync(a, r, 6205601, 4),
+            (c, a, r) => c.PiccoloAsync(a, r, 6207701, 2), (c, a, r) => c.LaserAsync(a, r, 6205901), (c, a, r) => c.StatuesAsync(a, r, 6205601, 4),
             (c, a, r) => c.MemoryAsync(a, r, 6206701, 6206801, 3), (c, a, r) => c.RingDrumAsync(a, r, 6206201, 4, sweep: false),
             (c, a, r) => c.NotesAsync(a, r), (c, a, r) => c.JellyfishAsync(a, r), (c, a, r) => c.KunSpitAsync(a, r),
-            (c, a, r) => c.ShockwavesAsync(a, r, 6203801, 4, 1000), (c, a, r) => c.BagpipeAsync(a, r),
+            (c, a, r) => c.BlinkAsync(a, r, 6207001), (c, a, r) => c.SpotlightAsync(a, r, 6204401, SpotlightLights),
+            (c, a, r) => c.BlinkAsync(a, r, 6207201), (c, a, r) => c.ShockwavesAsync(a, r, 6203801, together: false),
+            (c, a, r) => c.ShockwavesAsync(a, r, 6203901, together: true), (c, a, r) => c.BagpipeAsync(a, r),
         ],
         [
-            (c, a, r) => c.PiccoloAsync(a, r, 6207801, 3), (c, a, r) => c.StatuesAsync(a, r, 6205701, 6),
+            (c, a, r) => c.PiccoloAsync(a, r, 6207801, 3), (c, a, r) => c.LaserAsync(a, r, 6206001), (c, a, r) => c.StatuesAsync(a, r, 6205701, 6),
             (c, a, r) => c.MemoryAsync(a, r, 6202301, 6202401, 4), (c, a, r) => c.RingDrumAsync(a, r, 6206301, 6, sweep: false),
-            (c, a, r) => c.NotesAsync(a, r), (c, a, r) => c.MusicBoxAsync(a, r), (c, a, r) => c.KunDiveAsync(a, r),
-            (c, a, r) => c.ShockwavesAsync(a, r, 6207301, 8, 1000), (c, a, r) => c.KunVortexAsync(a, r), (c, a, r) => c.BagpipeAsync(a, r),
+            (c, a, r) => c.NotesAsync(a, r), (c, a, r) => c.BlinkAsync(a, r, 6207001), (c, a, r) => c.MusicBoxAsync(a, r),
+            (c, a, r) => c.SpotlightAsync(a, r, 6206401, SpotlightLightsFew), (c, a, r) => c.BlinkAsync(a, r, 6207201),
+            (c, a, r) => c.KunDiveAsync(a, r), (c, a, r) => c.ShockwavesAsync(a, r, 6207301, together: false),
+            (c, a, r) => c.ShockwavesAsync(a, r, 6207401, together: true), (c, a, r) => c.KunVortexAsync(a, r), (c, a, r) => c.BagpipeAsync(a, r),
         ],
     ];
 
@@ -118,6 +134,32 @@ public sealed partial class ChaosCourtService
             }
         });
         return Math.Max(SkillMs(skill), warn);
+    }
+
+    /// <summary>Statue Laser @{1} (6205801/6205901/6206001, _kLogicData [2/4/6, 122]: as many statues, like Statue
+    /// Rectangle's [2/4/6, 123]): the boss's show, and each chosen statue fires across the court at a fighter (inferred:
+    /// a random one each, where they stood; the 122 is not read).</summary>
+    private async Task<int> LaserAsync(Attempt a, ChaosRun run, int skill)
+    {
+        var fighters = Fighters(a);
+        if (fighters.Length == 0) return 0;
+        int count = (int)(SkillConfig.Get(_data, skill)?.LogicData.FirstOrDefault(1L) ?? 1);
+        await ShowAsync(run.Boss, skill);
+        var beams = run.Statues.Where(u => !u.Dead).OrderBy(_ => Random.Shared.Next()).Take(count)
+            .Select(statue => (Statue: statue, Face: Aim(statue, fighters[Random.Shared.Next(fighters.Length)]))).ToArray();
+        int ms = SkillMs(skill);
+        Step(a, run, ms, async () =>
+        {
+            foreach (var (statue, face) in beams)
+                await HitAsync(a, statue, Laser, (_, at) => InRect(statue.X, statue.Z, face, LaserLength, LaserWidth, at.X, at.Z), LaserBeam);
+        });
+        return ms;
+    }
+
+    private static float Aim(MonsterUnit from, GameSession at)
+    {
+        var (x, z) = RaidTrialsService.Where(at);
+        return AngleTo(from.X, from.Z, x, z);
     }
 
     /// <summary>A size of the warning, or the one its description gives when the row has none.</summary>

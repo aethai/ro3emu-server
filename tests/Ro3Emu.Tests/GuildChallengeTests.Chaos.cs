@@ -79,5 +79,24 @@ public sealed partial class GuildChallengeTests
         await Until(() => !boss.Invulnerable && boss.GuardHp == 0); // the last phase: nothing left to guard
         // The rotation's first move in the last phase, Piccolo for three: its circle on the fighter.
         await Next(alice, CombatService.SkillEffect, SkillEffectDisplayNotify.Parser, n => n.EffectId == 6200402);
+        // Next the last phase's Laser2 (6206001, the show of skill_62001) turns the boss to her, and the beam (6200101) strikes her.
+        var laser = await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6206001);
+        // Through the laser's show the boss neither swings (6204501) nor chases: its animation runs whole.
+        Assert.True(laser.SkillMs > 0 && boss.BusyUntilMs > Service<GameLoop>().NowMs);
+        var beam = await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, h => h.SkillId == 6200101 && h.ShowPoint == 6200101 && h.Dsts.Any(d => d.DstID == Session(alice).Role?.Id));
+        Assert.Contains(beam.SrcID, ChaosStatues(a)); // a statue fires it
+
+        await OnLoop(() => { Session(alice).GmCombat |= GmCombatSwitches.Unlimited; return Task.CompletedTask; }); // test aid: outlast the notes
+        // Later the boss blinks to the centre (point 20), moving there on the skill's move (31112) ...
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6207001);
+        var blink = await Next(alice, CombatService.SkillMove, SkillStartMoveNotify.Parser, m => m.SkillConfigId == 6207001);
+        Assert.True(Distance(blink.EndPos, new Vec3 { X = 70, Z = 90 }) < 2);
+        // ... puts up its stage lights (Spotlight @{1}), blinks back (point 57) and rings out its simultaneous shockwaves.
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6206401);
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6207201);
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6207401);
     }
+
+    private static long[] ChaosStatues(DungeonService.Attempt a) =>
+        [.. a.Room.Monsters.Where(m => m.Template.NpcId is 6020011 or 6020012).Select(m => m.Uid)];
 }
