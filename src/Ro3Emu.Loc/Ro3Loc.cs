@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -9,8 +10,9 @@ namespace Ro3Emu.Loc
 {
     /// <summary>
     /// Chinese -> English at the point text is drawn. Cecil puts a call to <see cref="Map"/>
-    /// in front of TMP_Text.text / SetText, TextMeshPro(UGUI).Awake and HUDTextHelper.SetWordCell, so baked prefab text,
-    /// Lua literals, raw config strings and C# strings all pass through here.
+    /// in front of TMP_Text.text / SetText, TextMeshPro(UGUI).Awake, HUDTextHelper.SetWordCell and HUDUber.Text
+    /// (SetText / RebuildCharInfo), so baked prefab text, MeshUI HUD text, Lua literals, raw config strings and C# strings
+    /// all pass through here.
     /// <list type="bullet">
     /// <item>fast path: a string without a CJK character is returned as is;</item>
     /// <item>exact map, then a normalized retry (trim, zero-width spaces, \r\n);</item>
@@ -40,12 +42,15 @@ namespace Ro3Emu.Loc
         public static string MapHud(string text) => MapFrom(text, 2);
 
         /// <summary>
-        /// LanguageMain.Get(sid) result: a sid that is in no Localization table comes back "" / "None" / "Not Find Key",
-        /// so the label would be empty. Those sids map to the Chinese baked into the prefab (loc_sids.tsv), then to English.
+        /// LanguageMain.Get(sid) result. A sid whose table row is Chinese (the client falls back to the Simplified Chinese
+        /// table when its own language table has no usable text, as Thai does) is mapped to English. A sid that is in no
+        /// Localization table comes back "" / "None" / "Not Find Key, so the label would be empty: those sids map to the
+        /// Chinese baked into the prefab (loc_sids.tsv), then to English.
         /// </summary>
         public static string Sid(string value, long sid)
         {
-            if (!string.IsNullOrEmpty(value) && value != "None" && !value.StartsWith("Not Find Key", StringComparison.Ordinal)) return value;
+            if (!string.IsNullOrEmpty(value) && value != "None" && !value.StartsWith("Not Find Key", StringComparison.Ordinal))
+                return HasCjk(value) ? MapFrom(value, 0) : value;
             try
             {
                 string zh = null;
@@ -120,14 +125,14 @@ namespace Ro3Emu.Loc
             }
         }
 
-        private static bool HasCjk(string s)
+        internal static bool HasCjk(string s)
         {
             for (int i = 0; i < s.Length; i++)
                 if (IsCjk(s[i])) return true;
             return false;
         }
 
-        // Han and kana only: full-width punctuation alone ("World\uFF1A World") needs no translation.
+        // Han, kana and CJK radicals/compatibility ideographs only: "【Boss】Example" and full-width punctuation need no translation.
         private static bool IsCjk(char c) =>
             (c >= '\u3040' && c <= '\u9FFF') || (c >= '\u2E80' && c <= '\u2FDF') || (c >= '\uF900' && c <= '\uFAFF');
 
@@ -136,7 +141,7 @@ namespace Ro3Emu.Loc
         {
             string norm = Normalize(text);
             if (!ReferenceEquals(norm, text) && _map.TryGetValue(norm, out var en)) return en;
-            if (text.IndexOf('<') >= 0 || text.IndexOf('\n') >= 0) return Segments(text);
+            if (text.Contains('<') || text.Contains('\n')) return Segments(text);
             return MatchTemplate(text) ?? CjkRuns(text);
         }
 
@@ -240,7 +245,7 @@ namespace Ro3Emu.Loc
             }
         }
 
-        private static void Read(TextReader reader)
+        private static void Read(StreamReader reader)
         {
             using (reader)
             {
@@ -260,7 +265,7 @@ namespace Ro3Emu.Loc
             }
         }
 
-        private static void ReadSids(TextReader reader)
+        private static void ReadSids(StreamReader reader)
         {
             using (reader)
             {
@@ -268,7 +273,7 @@ namespace Ro3Emu.Loc
                 while ((line = reader.ReadLine()) != null)
                 {
                     int tab = line.IndexOf('\t');
-                    if (tab <= 0 || line[0] == '#' || !long.TryParse(line.Substring(0, tab), out long sid)) continue;
+                    if (tab <= 0 || line[0] == '#' || !long.TryParse(line.AsSpan(0, tab), out long sid)) continue;
                     _sids[sid] = Unescape(line.Substring(tab + 1));
                 }
             }

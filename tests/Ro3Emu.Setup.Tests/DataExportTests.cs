@@ -301,9 +301,11 @@ public class DataExportTests
     [InlineData("EN", "en")]
     [InlineData("zh-tw", "zh-TW")]
     [InlineData("zh-TW", "zh-TW")]
+    [InlineData("th", "th")]
+    [InlineData("TH", "th")]
     [InlineData("fr", null)]
     [InlineData(null, null)]
-    public void OnlyEnglishAndTraditionalChineseAreSupportedLanguages(string? given, string? expected) =>
+    public void OnlyTheSupportedLanguagesAreAccepted(string? given, string? expected) =>
         Assert.Equal(expected, LocMapBuilder.Supported(given));
 
     [Fact]
