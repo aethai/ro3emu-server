@@ -61,13 +61,4 @@ public sealed partial class RiftBattleService
     {
         if (_treasure.TryGetValue(session, out var run)) keys.Add(RunKey(run));
     }
-
-    internal void LeaveTreasureRole(GameSession session)
-    {
-        if (_treasure.TryGetValue(session, out var run))
-        {
-            run.Settled = true;
-            _treasure.Remove(session);
-        }
-    }
 }

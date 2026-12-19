@@ -485,9 +485,9 @@ public sealed partial class RiftBattleService
     }
 
     /// <summary>A member who leaves gives up its share; the run ends when nobody is left or everyone left is dead.</summary>
-    internal Task OnePieceLeavingAsync(GameSession session)
+    internal Task OnePieceLeavingAsync(GameSession session, bool roleCleanup = false)
     {
-        if (!_treasure.TryGetValue(session, out var a) || session.InstanceId != a.Room.Id) return Task.CompletedTask;
+        if (!_treasure.TryGetValue(session, out var a) || !roleCleanup && session.InstanceId != a.Room.Id) return Task.CompletedTask;
         _treasure.Remove(session);
         a.Loaded.Remove(session);
         if (a.Settled) return Task.CompletedTask;
