@@ -10,10 +10,8 @@
     <LangVersion>latest</LangVersion>
     <!-- Unity-era code written without nullable annotations; enabling them is a separate change. -->
     <Nullable>disable</Nullable>
-    <!-- Built only against a local client (never in CI), but held to the same gate as the server: a new warning
-         fails the build. These two rules predate the gate (AsSpan, string.Contains(char) in code that runs inside
-         the client, not verified there yet). -->
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);CA1846;CA2249</WarningsNotAsErrors>
+    <!-- Built only against a local client (never in CI), but held to the same gate as the server: a new warning fails
+         the build. -->
     <!-- The client's managed DLLs: -p:ClientManaged=..., or the RO3_CLIENT_DIR environment variable (the ROO_PC folder). -->
     <ClientManaged Condition="'$(ClientManaged)' == '' and '$(RO3_CLIENT_DIR)' != ''">$(RO3_CLIENT_DIR)\ro3_Data\Managed</ClientManaged>
     <ClientManaged Condition="'$(ClientManaged)' == ''">C:\RO3\ROO_PC\ro3_Data\Managed</ClientManaged>
