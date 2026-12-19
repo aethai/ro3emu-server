@@ -79,5 +79,8 @@ public sealed partial class GuildChallengeTests
         await Until(() => !boss.Invulnerable && boss.GuardHp == 0); // the last phase: nothing left to guard
         // The rotation's first move in the last phase, Piccolo for three: its circle on the fighter.
         await Next(alice, CombatService.SkillEffect, SkillEffectDisplayNotify.Parser, n => n.EffectId == 6200402);
+        // Next the boss's Laser (6200101) turns to her, and its beam strikes her.
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6200101);
+        await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, h => h.SkillId == 6200101 && h.Dsts.Any(d => d.DstID == Session(alice).Role?.Id));
     }
 }
