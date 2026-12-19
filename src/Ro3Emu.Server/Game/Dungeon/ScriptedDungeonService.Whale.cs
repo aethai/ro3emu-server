@@ -4,24 +4,13 @@ using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Maps;
 
 using Attempt = Ro3Emu.Server.Game.DungeonService.Attempt;
+using static Ro3Emu.Server.Game.WhaleGuns;
 
 namespace Ro3Emu.Server.Game;
 
 /// <summary>
 /// An Ilmata stage played over several scenes (Guild Challenge 3011108, 3011121), its seven phases (DungeonPhaseConfig
-/// 1-7, dungeon var 142 CDungeonCurStage; UITips 62001 "This battle consists of seven stages"):
-/// <list type="number">
-/// <item>Sky Hunt: the airship's cannons. The HeavyGun (6100012) builds Almagia's Weak value to 100 (task 9000002, target
-/// 200003); then the HookGun (6100011) fires the grappling line (9000013), whose marker 6100016 takes a player to the
-/// whale's back (interaction 6000017, 9000014; UITips 62003-62006, ChatConfig 6100001-6100004).</item>
-/// <item>Ilmata is found on the back and fought (9000015).</item>
-/// <item>The Giant chase: the run is dragged into Ilmata's dream, the Giantbone Wastes, and escapes to its finish line with
-/// the guardian behind (9000020; UITips 62011).</item>
-/// <item>Back on the whale, the fight goes on.</item>
-/// <item>The Whaleback slide: down the Whaleback Chute on Lope, dodging what it shoots (9000021; UITips 62010).</item>
-/// <item>Sky Hunt again (9000016-9000018).</item>
-/// <item>The final battle (9000019, the boss's kill): the stage's ordinary win.</item>
-/// </list>
+/// 1-7, dungeon var 142 CDungeonCurStage; UITips 62001 "This battle consists of seven stages"; <see cref="WhalePhase"/>).
 /// The client holds each piece (the cannons' status 14/15 and their crosshairs, the slide's controller, the widget); the
 /// original's server scripts that sequenced them (KunBenBoss_GVE, S01_gve01_Stat2_*) are not in the client. So the
 /// triggers are (inferred): every HeavyGun shot adds <see cref="WeakPerShot"/>, phases II and IV end at <see cref="EscapeHpBp"/>
@@ -33,20 +22,6 @@ public sealed partial class ScriptedDungeonService
 {
     /// <summary>DungeonVariableConfig 142 CDungeonCurStage.</summary>
     internal const int WhaleStageVar = 142;
-
-    // NPCConfig 6100011 "GVE炮台1" (interaction 6000014, GameplayStatusConfig 14 GVG_Whale_HookGun, fire 6109101) and
-    // 6100012 "GVE炮台2" (6000015, status 15 GVG_Whale_HeavyGun, fire 6109201): GamePlayStatusExtraConfig 14/15 buttons 35/36.
-    private const int HookGunNpc = 6100011, HeavyGunNpc = 6100012;
-    private const long HookGunInteraction = 6000014, HeavyGunInteraction = 6000015;
-    private const int HookGunFire = 6109101, HeavyGunFire = 6109201;
-
-    /// <summary>The guns' gates, LC_ConditionList 7100032 (HookGun) and 7100033 (HeavyGun): CheckBuffLayer of these buffs on
-    /// the gun, and not already in a status. 6101301 is also the line marker's born buff (NPCConfig 6100016).</summary>
-    private const int HookGunGate = 6101301, HeavyGunGate = 6101501;
-
-    /// <summary>NPCConfig 6100016 "Teleport to Target Area" (unit 91039), interaction 6000017 (skill 6109901 S01_gve01_Stat2_chuansong).</summary>
-    private const int LineMarkerNpc = 6100016;
-    private const long LineMarkerInteraction = 6000017;
 
     /// <summary>NpcLevelPointRespawnConfig places the guns only in 3011102, a "(Test)" copy of the head's scene editor file
     /// 02_dg02 (6100011 at 56/57, 6100012 at 59-63): (inferred) the same points of 3011108/3011121.</summary>
@@ -133,8 +108,7 @@ public sealed partial class ScriptedDungeonService
         {
             if (npc is not (HookGunNpc or HeavyGunNpc) || a.Room.Closed) continue;
             int[] gate = npc == HeavyGunNpc ? [HeavyGunGate] : [];
-            if (NewSceneActor(a, new ReconstructedDungeons.SceneActor(npc, point, gate)) is { } gun
-                && await _instances.AddPropAsync(a.Room, gun)) a.SceneActors.Add(gun);
+            await PlaceActorAsync(a, new ReconstructedDungeons.SceneActor(npc, point, gate));
         }
     }
 
@@ -156,25 +130,11 @@ public sealed partial class ScriptedDungeonService
     private void TrackWhale(Attempt a, WhaleRun whale) =>
         _dungeons.TrackRun(a, Present(a).Where(a.Loaded.Contains), a.Plan.SceneEntry == whale.Head ? whale.Passed : 0);
 
-    /// <summary>A gun answers only while its gate buff is on it; the line's marker only once it is up.</summary>
-    internal static int WhaleInteractionError(Attempt a, SceneActorUnit actor, long interaction)
-    {
-        if (Whale(a) is not { } whale) return 0;
-        bool open = interaction switch
-        {
-            HeavyGunInteraction => actor.Buffs.Any(b => b.ConfigId == HeavyGunGate),
-            HookGunInteraction => actor.Buffs.Any(b => b.ConfigId == HookGunGate),
-            LineMarkerInteraction => whale.Hooked, // until the next cannon phase: everyone may follow the line
-            _ => true,
-        };
-        return open ? 0 : ErrorCodes.NpcParameter;
-    }
-
     /// <summary>A gun seats its user (32702, LC_CannonComponent); the line's marker takes them to the whale's back.</summary>
     internal async Task WhaleInteractedAsync(Attempt a, GameSession s, SceneActorUnit actor, long interaction)
     {
         if (Whale(a) is not { } whale || a.Plan.SceneEntry != whale.Head) return;
-        if (interaction is HeavyGunInteraction or HookGunInteraction)
+        if (interaction is HeavyGunInteraction or HookGunInteraction or WhaleBackService.RapidGunInteraction)
         {
             long token = await _vehicles.SeatOnCannonAsync(s, actor.Uid, actor.NpcId, (int)interaction);
             if (token != 0) a.Riders[s] = token;
@@ -182,10 +142,11 @@ public sealed partial class ScriptedDungeonService
         else if (interaction == LineMarkerInteraction) await BoardWhaleAsync(a, whale, s);
     }
 
-    /// <summary>A gunner seated on a gun of the head's running cannon phase fires that gun's skill.</summary>
-    private bool FiresWhaleGun(GameSession s, int skill) => skill is HookGunFire or HeavyGunFire
-        && Active(s) is { } a && Whale(a) is { Phase: WhalePhase.Cannons or WhalePhase.CannonsAgain } whale && a.Plan.SceneEntry == whale.Head
-        && _vehicles.CannonNpc(s) == (skill == HookGunFire ? HookGunNpc : HeavyGunNpc);
+    /// <summary>A gunner seated on a gun of the head fires its skill: the Heavy and Hook Guns in a cannon phase, the
+    /// Rapid-Fire Cannon in a fight on the back.</summary>
+    private bool FiresWhaleGun(GameSession s, int skill) => Active(s) is { } a && Whale(a) is { } whale && a.Plan.SceneEntry == whale.Head
+        && _vehicles.CannonNpc(s) == skill switch { HookGunFire => HookGunNpc, HeavyGunFire => HeavyGunNpc, WhaleBackService.RapidGunFire => WhaleBackService.RapidGunNpc, _ => -1 }
+        && (skill == WhaleBackService.RapidGunFire ? WhaleBackService.FightsOnBack(whale) : whale.Phase is WhalePhase.Cannons or WhalePhase.CannonsAgain);
 
     /// <summary>The skills the stage lends: its guns while seated, Lope while its button buff is on (the Chute, the Temple
     /// of Melody).</summary>
@@ -214,8 +175,7 @@ public sealed partial class ScriptedDungeonService
             whale.Hooked = true;
             whale.Passed++;
             await SetGunGatesAsync(a, hook: false);
-            if (NewSceneActor(a, new ReconstructedDungeons.SceneActor(LineMarkerNpc, LineMarkerPoint, [HookGunGate])) is { } marker
-                && await _instances.AddPropAsync(a.Room, marker)) a.SceneActors.Add(marker);
+            await PlaceActorAsync(a, new ReconstructedDungeons.SceneActor(LineMarkerNpc, LineMarkerPoint, [HookGunGate]));
             await SayAsync(a, ChatLineSecured);
             TrackWhale(a, whale);
         }
@@ -252,6 +212,7 @@ public sealed partial class ScriptedDungeonService
             boss.Hp = Math.Clamp(whale.BossHp, 1, boss.Template.MaxHp);
             _monsters.SendHealth(boss);
         }
+        await _dungeons.WhaleBack.BeginAsync(a, boss);
         if (!EscapeHpBp.ContainsKey(whale.Phase)) return;
         boss.GuardHp = EscapeFloor(boss, whale);
         int generation = whale.Generation;

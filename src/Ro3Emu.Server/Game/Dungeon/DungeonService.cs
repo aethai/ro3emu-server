@@ -117,11 +117,13 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     internal DungeonStatisticsService Stats { get; private set; } = null!;
     internal ScriptedDungeonService Scripted { get; private set; } = null!;
     internal ChaosCourtService Chaos { get; private set; } = null!;
+    internal WhaleBackService WhaleBack { get; private set; } = null!;
 
     internal void BindSubsystems(RaidTrialsService raids, RealmOfGodsService realm, DungeonStatisticsService stats, ScriptedDungeonService scripted,
-        ChaosCourtService chaos)
+        ChaosCourtService chaos, WhaleBackService whaleBack)
     {
         Chaos = chaos;
+        WhaleBack = whaleBack;
         chaos.Wire();
         Raids = raids;
         Realm = realm;

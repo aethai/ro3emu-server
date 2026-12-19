@@ -97,8 +97,16 @@ public sealed partial class ScriptedDungeonService
         {
             if (a.Settled || a.Room.Closed) return;
             // The catalog validated the point and the row; a changed export only loses the actor.
-            if (NewSceneActor(a, spec) is { } unit && await _instances.AddPropAsync(a.Room, unit)) a.SceneActors.Add(unit);
+            await PlaceActorAsync(a, spec);
         }
+    }
+
+    /// <summary>A scene actor of the spec put in the room; null when it could not be.</summary>
+    internal async Task<SceneActorUnit?> PlaceActorAsync(Attempt a, ReconstructedDungeons.SceneActor spec)
+    {
+        if (a.Room.Closed || NewSceneActor(a, spec) is not { } unit || !await _instances.AddPropAsync(a.Room, unit)) return null;
+        a.SceneActors.Add(unit);
+        return unit;
     }
 
     /// <summary>A scene actor for the step's spec at its scene-editor point, with its buffs; null when the point or the
@@ -172,7 +180,7 @@ public sealed partial class ScriptedDungeonService
             : !_catalog.Interactions(actor.NpcId).Contains(req.InteractionId) ? ErrorCodes.NpcParameter
             : MonsterService.Distance(s.Position.X, s.Position.Z, actor.X, actor.Z) > SceneActorReach ? ErrorCodes.NpcTooFar
             : a!.Mode is { } mode ? mode.InteractionError(a, s, actor.NpcId) is var error and not 0 ? error
-                : WhaleInteractionError(a, actor, req.InteractionId) : 0;
+                : WhaleGuns.InteractionError(a, actor, req.InteractionId) : 0;
         _log.LogInformation("{Name} interacts {Interaction} with scene actor {Npc} {Uid} (scene {Scene}, config scene {ConfigScene}, "
             + "distance {Distance:0.0} m): {Result}", s.Role?.Name, req.InteractionId, actor?.NpcId, req.NpcUid, s.SceneEntry,
             req.SceneConfigId, actor == null ? -1 : MonsterService.Distance(s.Position.X, s.Position.Z, actor.X, actor.Z), code);

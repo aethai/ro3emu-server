@@ -17,6 +17,8 @@ public sealed partial class BossSkillSets
     [
         ("KunBenBoss_GVE", 6001000, 6009999),
         ("Kun_GVE", 6021000, 6025999),
+        // Stage 2's Ilmata on the whale's back (3011108, 3011121): the S01_gve01_Stat2_skill* block, its cannons (6109xxx) out.
+        ("kunBenSecStat", 6100000, 6106999),
     ];
 
     /// <summary>
@@ -58,8 +60,19 @@ public sealed partial class BossSkillSets
     internal static readonly string[] IlmataScriptStems =
         ["S01_gve01_skill08_", "S01_gve01_skill09_", "S01_gve01kun_skill03_", "S01_gve01kun_skill04_"];
 
-    private static bool IlmataScriptOwned(string family, string logic) =>
-        family.StartsWith(IlmataFamily, StringComparison.Ordinal) && IlmataScriptStems.Any(s => logic.StartsWith(s, StringComparison.OrdinalIgnoreCase));
+    /// <summary>(inferred) Stage 2's rows that are no move of the rotation: the clouds, the airship monsters and the four
+    /// elites (WhaleBackService casts them), the slide's and the chase's preparations (skill09/10, 60/61: the scene changes
+    /// of ScriptedDungeonService.WhaleEscapes), Aggro Control (skill25, no show or action) and the normal attacks (skill12,
+    /// BossNormalAttacks).</summary>
+    internal static readonly string[] WhaleBackScriptStems =
+    [
+        "S01_gve01_Stat2_skill08_", "S01_gve01_Stat2_skill31_", "S01_gve01_Stat2_skill45_", "S01_gve01_Stat2_skill32_",
+        "S01_gve01_Stat2_skill55_", "S01_gve01_Stat2_skill09_", "S01_gve01_Stat2_skill10_", "S01_gve01_Stat2_skill60_",
+        "S01_gve01_Stat2_skill61_", "S01_gve01_Stat2_skill25_", "S01_gve01_Stat2_skill12_",
+    ];
+
+    private static bool IlmataScriptOwned(string family, string logic) => family.StartsWith(IlmataFamily, StringComparison.Ordinal)
+        && IlmataScriptStems.Concat(WhaleBackScriptStems).Any(s => logic.StartsWith(s, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>"_2"/"_3" when the logic is a lower stage's version of another row, else "".</summary>
     private static string IlmataVariant(string logic, HashSet<string> bases) =>

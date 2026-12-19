@@ -4,6 +4,7 @@ using Ro3Emu.Bot;
 using Ro3Emu.Server;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Game;
+using Ro3Emu.Server.Maps;
 
 namespace Ro3Emu.Tests;
 
@@ -151,6 +152,9 @@ public sealed partial class GuildChallengeTests
     private async Task PlayWhale(WhaleRun whale, params BotClient[] bots)
     {
         var bot = bots[0];
+        // The boss's moves and the sky's stings without damage: the run is what is tested here (WhaleBack's own tests).
+        Service<IOptions<ServerOptions>>().Value.BossSkills.DamagePercent = 0;
+        await OnLoop(() => { foreach (var b in bots) Session(b).GmCombat |= GmCombatSwitches.Unlimited; return Task.CompletedTask; }); // nor its swings
         await Cannons(bots, whale, phase: 1);
         Assert.Equal((2, 3), (whale.Phase, whale.Passed));
 
@@ -165,7 +169,7 @@ public sealed partial class GuildChallengeTests
         await At(bot, whale.Boneyard, 28);
         foreach (var b in bots) await Load(b, whale.Head, stage: 1);
         Assert.Equal((4, 3), (whale.Phase, whale.Passed));
-        Assert.Equal(kept, Assert.Single(Session(bot).DungeonAttempt!.Room.Monsters).Hp);
+        Assert.Equal(kept, WhaleBoss(Session(bot).DungeonAttempt!).Hp);
 
         await HitDown(bot, whale);
         foreach (var b in bots) await Load(b, whale.Chute, stage: 1);
@@ -225,9 +229,12 @@ public sealed partial class GuildChallengeTests
         await Next(bot, ScriptedDungeonService.SystemBroadcast, SystemBoardCastMsgNtf.Parser, c => c.ChatId == 6100005); // line secured
         await OnLoop(() => Service<WorldInteractionService>().PutDownFromSceneActorAsync(Session(bot), a.Riders[Session(bot)]));
         Assert.Equal(0, await Interact(bot, marker, 6000017));
-        await Until(() => whale.Boarded && a.Room.Monsters.Count == 1);
+        await Until(() => whale.Boarded && a.Room.Monsters.Any(m => !a.ScriptSpawned.Contains(m.Uid)));
         foreach (var other in bots.Skip(1)) Assert.Equal(0, await Interact(other, marker, 6000017)); // the line stays up for all
     }
+
+    /// <summary>The stage's boss, not the units its script brings (the sky's jellyfish, the airship monsters, the elites).</summary>
+    private static MonsterUnit WhaleBoss(DungeonService.Attempt a) => a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
 
     private async Task<int> Interact(BotClient bot, SceneActorUnit actor, long interaction)
     {
@@ -252,7 +259,7 @@ public sealed partial class GuildChallengeTests
     private async Task HitDown(BotClient bot, WhaleRun whale)
     {
         int phase = whale.Phase;
-        var boss = Assert.Single(Session(bot).DungeonAttempt!.Room.Monsters);
+        var boss = WhaleBoss(Session(bot).DungeonAttempt!);
         Vec3 pos = null!;
         await OnLoop(() =>
         {
