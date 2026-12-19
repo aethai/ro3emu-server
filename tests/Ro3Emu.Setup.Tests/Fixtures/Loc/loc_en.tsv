@@ -1,0 +1,7 @@
+# invented synthetic map for Ro3Loc tests
+测试甲	Alpha
+测试乙	Beta
+【首领】测试甲	【Boss】Alpha
+等级${1}	Lv.${1}
+^{1}[示例标签]^{2}	^{1}[Sample Tag]^{2}
+[示例标签]	[Sample Tag]

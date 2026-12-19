@@ -28,6 +28,13 @@
   <!-- launcher.json parsing: the launcher is a WPF exe, its config class is plain .NET and is compiled in here. -->
   <ItemGroup>
     <Compile Include="..\..\src\Ro3Emu.Launcher\LauncherConfig.cs" Link="Launcher\LauncherConfig.cs" />
+    <!-- Ro3Loc is built against the client's mscorlib; the pure map/SID logic is compiled in here for tests. -->
+    <Compile Include="..\..\src\Ro3Emu.Loc\Ro3Loc.cs" Link="Loc\Ro3Loc.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Fixtures\Loc\loc_en.tsv" LogicalName="loc_en.tsv" />
+    <EmbeddedResource Include="Fixtures\Loc\loc_sids.tsv" LogicalName="loc_sids.tsv" />
   </ItemGroup>
 
 </Project>

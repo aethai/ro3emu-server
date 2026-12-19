@@ -399,7 +399,7 @@ internal static class Flows
         if (File.Exists(map))
         {
             var target = Path.Combine(client, "ro3emu", "loc_en.tsv");
-            bool ours = !File.Exists(target) || File.ReadLines(target).FirstOrDefault()?.StartsWith(ClientPatcher.GeneratedLocHeader, StringComparison.Ordinal) == true;
+            bool ours = !File.Exists(target) || ClientPatcher.IsGeneratedLocMap(target);
             if (ours)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
@@ -474,7 +474,7 @@ internal static class Flows
         var map = Path.Combine(SetupHome.DataDir, "loc_en.tsv");
         var language = TextLanguage();
         var sources = GameDataExport.LocSourceFiles(client, language);
-        if (File.Exists(map) && LocMapBuilder.LanguageOf(map) == language
+        if (LocMapBuilder.IsCurrent(map, language)
             && (languageChangeOnly || sources.All(s => File.Exists(s) && File.GetLastWriteTimeUtc(s) <= File.GetLastWriteTimeUtc(map)))) return;
         var name = language == LocMapBuilder.TraditionalChinese ? "Traditional Chinese" : "English";
         Ui.Step($"{name} texts");

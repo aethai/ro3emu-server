@@ -8,8 +8,10 @@ namespace Ro3Emu.ClientPatching;
 /// <list type="bullet">
 /// <item>TMP_Text.set_text(string) and every SetText(string, ...) overload: the string argument is mapped at entry;</item>
 /// <item>TextMeshProUGUI.Awake / TextMeshPro.Awake: m_text (text baked into the prefab) is mapped before the first layout;</item>
-/// <item>HUDTextHelper.SetWordCell: kName (overhead names, titles, bubbles) is mapped at entry.</item>
+/// <item>HUDTextHelper.SetWordCell: kName (overhead names, titles, bubbles) is mapped at entry;</item>
+/// <item>HUDUber.Text.SetText(string) and RebuildCharInfo: MeshUI text (overhead nameplates, bubbles, titles) is mapped.</item>
 /// </list>
+/// Every patch skips a method that already calls Ro3Loc.Map*, so patching an already patched module adds nothing.
 /// </summary>
 internal static class TextSink
 {
@@ -30,8 +32,11 @@ internal static class TextSink
             bool setter = method.Name == "set_text" && method.Parameters.Count == 1;
             bool setText = method.Name == "SetText" && method.Parameters.Count >= 1 && method.Parameters[0].ParameterType.FullName == "System.String";
             if (!setter && !setText) continue;
-            MapArgument(method, method.Parameters[0], map);
-            Report(method, touch);
+            if (!AlreadyCalls(method, "Map"))
+            {
+                MapArgument(method, method.Parameters[0], map);
+                Report(method, touch);
+            }
             setters++;
         }
         if (setters < 2) throw new InvalidOperationException($"TMP_Text setters not found ({setters})");
@@ -42,14 +47,11 @@ internal static class TextSink
             var awake = module.GetType(typeName)?.Methods.SingleOrDefault(m => m.Name == "Awake" && m.Parameters.Count == 0)
                 ?? throw new InvalidOperationException($"{typeName}.Awake not found");
             // this.m_text = Ro3Loc.MapAwake(this.m_text);
-            var il = awake.Body.GetILProcessor();
-            var first = awake.Body.Instructions[0];
-            il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
-            il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
-            il.InsertBefore(first, il.Create(OpCodes.Ldfld, field));
-            il.InsertBefore(first, il.Create(OpCodes.Call, mapAwake));
-            il.InsertBefore(first, il.Create(OpCodes.Stfld, field));
-            Report(awake, touch);
+            if (!AlreadyCalls(awake, "MapAwake"))
+            {
+                MapField(awake, field, mapAwake);
+                Report(awake, touch);
+            }
         }
         return $"text sink: TMP_Text {setters} setters + 2 Awake -> Ro3Loc, TextFit";
     }
@@ -64,11 +66,31 @@ internal static class TextSink
         {
             var name = method.Parameters.FirstOrDefault(p => p.Name == "kName" && p.ParameterType.FullName == "System.String");
             if (name == null) continue;
-            MapArgument(method, name, map);
+            if (!AlreadyCalls(method, "MapHud")) MapArgument(method, name, map);
             patched++;
         }
         if (patched == 0) throw new InvalidOperationException("HUDTextHelper.SetWordCell(kName) not found");
         return $"text sink: HUDTextHelper.SetWordCell x{patched} -> Ro3Loc";
+    }
+
+    /// <summary>
+    /// MeshUI HUD text (HUDUber.Text): overhead nameplates, titles, bubbles and other MeshUI labels draw their own
+    /// glyph mesh, not through TMP or HUDTextHelper. SetText(string) maps the argument; RebuildCharInfo maps m_kStrText
+    /// so text baked into a prefab is covered too. Mapping again is a no-op when the string has no CJK character.
+    /// </summary>
+    public static string PatchMeshUi(ModuleDefinition module, string locDll)
+    {
+        using var loc = AssemblyDefinition.ReadAssembly(locDll, new ReaderParameters { InMemory = true });
+        var map = module.ImportReference(Method(loc, "MapHud"));
+        // A client without these members (an update) only loses this cosmetic sink, not the rest of the Assembly-CSharp patch.
+        var text = module.GetType("HUDUber.Text");
+        var setText = text?.Methods.SingleOrDefault(m => m.Name == "SetText" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.String");
+        var rebuild = text?.Methods.SingleOrDefault(m => m.Name == "RebuildCharInfo" && m.Parameters.Count == 0);
+        var field = text?.Fields.SingleOrDefault(f => f.Name == "m_kStrText" && f.FieldType.FullName == "System.String");
+        if (setText == null || rebuild == null || field == null) return "text sink: HUDUber.Text not found, MeshUI text skipped";
+        if (!AlreadyCalls(setText, "MapHud")) MapArgument(setText, setText.Parameters[0], map);
+        if (!AlreadyCalls(rebuild, "MapHud")) MapField(rebuild, field, map);
+        return "text sink: HUDUber.Text.SetText + RebuildCharInfo -> Ro3Loc";
     }
 
     /// <summary>
@@ -81,6 +103,7 @@ internal static class TextSink
         var map = module.ImportReference(Method(loc, "Map"));
         var get = module.GetType("HappyEngine.Runtime.NewRuntimeSystem.LauncherLanguage")?.Methods
             .SingleOrDefault(m => m.Name == "Get" && m.Parameters.Count == 1) ?? throw new InvalidOperationException("LauncherLanguage.Get not found");
+        if (AlreadyCalls(get, "Map")) return "text sink: LauncherLanguage.Get already patched";
         var il = get.Body.GetILProcessor();
         var returns = get.Body.Instructions.Where(i => i.OpCode == OpCodes.Ret).ToList();
         foreach (var ret in returns)
@@ -105,6 +128,7 @@ internal static class TextSink
         var get = module.GetType("LanguageMain")?.Methods
             .SingleOrDefault(m => m.Name == "Obf_gO" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.Int64" && m.ReturnType.FullName == "System.String")
             ?? throw new InvalidOperationException("LanguageMain.Obf_gO(long) not found (different client build?)");
+        if (AlreadyCalls(get, "Sid")) return "text sink: LanguageMain.Get(sid) already patched";
         var il = get.Body.GetILProcessor();
         var returns = get.Body.Instructions.Where(i => i.OpCode == OpCodes.Ret).ToList();
         foreach (var ret in returns)
@@ -138,5 +162,27 @@ internal static class TextSink
         il.InsertBefore(first, il.Create(OpCodes.Ldarg, parameter));
         il.InsertBefore(first, il.Create(OpCodes.Call, map));
         il.InsertBefore(first, il.Create(OpCodes.Starg, parameter));
+    }
+
+    /// <summary>this.field = map(this.field) at method entry.</summary>
+    private static void MapField(MethodDefinition method, FieldReference field, MethodReference map)
+    {
+        var il = method.Body.GetILProcessor();
+        var first = method.Body.Instructions[0];
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(first, il.Create(OpCodes.Ldfld, field));
+        il.InsertBefore(first, il.Create(OpCodes.Call, map));
+        il.InsertBefore(first, il.Create(OpCodes.Stfld, field));
+    }
+
+    /// <summary>Whether the method already calls Ro3Emu.Loc.Ro3Loc.<paramref name="name"/> (a previous patch).</summary>
+    private static bool AlreadyCalls(MethodDefinition method, string name)
+    {
+        if (!method.HasBody) return false;
+        foreach (var ins in method.Body.Instructions)
+            if (ins.OpCode == OpCodes.Call && ins.Operand is MethodReference call
+                && call.DeclaringType.FullName == "Ro3Emu.Loc.Ro3Loc" && call.Name == name) return true;
+        return false;
     }
 }

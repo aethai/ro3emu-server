@@ -36,7 +36,8 @@ different ports for it too (`--http-port`, `--micro-port`, `--game-port`, `--pan
 
 **Language.** The texts the client draws in Simplified Chinese are shown in English by default. `RO3Emu.exe --lang zh-TW`
 shows them in Traditional Chinese instead, using the Taiwan texts of your own game (`Localization_zh_TW`) plus our
-translations for what that table lacks; `--lang en` goes back. The choice is remembered in `RO3Emu.settings.json`, and the
+translations for what that table lacks; `--lang en` goes back. A client set to Thai works with the default: text that is
+already Thai or English is left as it is. The choice is remembered in `RO3Emu.settings.json`, and the
 next start rebuilds the map once.
 
 **What it changes.** In the game folder: a few DLLs in `ro3_Data\Managed` (the originals are kept in `ro3emu-backup`)
