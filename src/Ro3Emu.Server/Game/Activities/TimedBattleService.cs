@@ -1129,7 +1129,7 @@ public sealed partial class TimedBattleService : IGameTicker, ICombatRule, Messa
                 }
                 else await AbortMatchAsync(match, session);
             }
-            Rift.LeaveTreasureRole(session);
+            await Rift.OnePieceLeavingAsync(session, roleCleanup: true);
         }
         // A retry of this leave no longer finds the match, so a refused settlement waits for room now. It marks the match
         // settled only after its commit, so it can run again.

@@ -104,6 +104,9 @@ stunt bonuses recompute from the current grid. 31400 equip/unequip and 31413 pla
 same saved rolls. 31415 enchant adds/replaces only its enchantment map. 31327 dismantle and automatic loot
 dismantling count actual entries/stunts for `EquipReturnConfig`, retaining the client's ItemConfig fallback.
 Dismantling prunes the removed GUID from saved plans. Protection/binding and negative/recovery paths remain intact.
+Taking off gear with 31400 checks the item's `BackpackConfig._iTabCapacity` before moving it, as the client's
+`LC_EquipmentHelper.IsEquipBagFull` does (its `TakeOffEquip` sends 31400 unchecked; the refusal code is **(inferred)**). If there is no slot,
+the reply reports `BagFull` without changing the equipped grid or the saved plan.
 
 Automatic entry-count filters are exact matches: `re/clientB/lua-src/Logic/Composition/LC_CompositionHelper.lua:328-350`
 requires appraised gear and compares `#kEntryList` to the selected option. `DecomposeConditionConfig[4]` maps to
