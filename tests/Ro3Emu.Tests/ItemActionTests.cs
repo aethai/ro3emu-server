@@ -60,6 +60,41 @@ public sealed class ItemActionTests : IAsyncLifetime
         return b;
     }
 
+    [ClientDataTheory]
+    [InlineData(1001614, 982601, AttributeId.Def, 20, 40)] // Chili Beast Steak
+    [InlineData(1001615, 982701, AttributeId.Mdef, 20, 40)] // Magical defense sibling
+    [InlineData(1001611, 982301, AttributeId.Atk, 45, 90)] // Physical attack sibling
+    public async Task CookedFoodPublishesItsRolledStatAndKeepsItThroughRelog(int food, int visibleBuff, int stat, int min, int max)
+    {
+        var alice = await InWorld("Alice");
+        await using var cleanup = alice;
+        await Gm("alice", "!lvl 99");
+        await Gm("alice", $"!item {food} 1");
+        long baseline = await Read("alice", session => session.EntityProperties.Single(property => property.Id == stat).Value);
+        long item = await Read("alice", session => session.Items.Single(entry => entry.Entry == food).Guid);
+        await alice.SendGameAsync(CharacterService.ItemUse, new ItemUseReq { ItemGuid = item, ItemCount = 1 });
+        Assert.Equal(0, (await Next(alice, CharacterService.ItemUse, ItemUseResp.Parser, response => response.ItemGuid == item)).Result);
+        var visible = await Next(alice, BuffService.BuffUpdate, BuffUpdateNotify.Parser,
+            packet => packet.Buffs.Any(buff => buff.ConfigId == visibleBuff));
+        var buff = Assert.Single(visible.Buffs, entry => entry.ConfigId == visibleBuff);
+        var property = await Next(alice, CharacterService.OnePropertyChange, OnePropertyChange.Parser,
+            packet => packet.Property.Propertys.Any(value => value.PropertyId == stat && value.Data > baseline));
+        long changed = Assert.Single(property.Property.Propertys, value => value.PropertyId == stat).Data;
+        Assert.InRange(changed - baseline, min, max);
+        Assert.Equal(changed, await Read("alice", session => session.EntityProperties.Single(value => value.Id == stat).Value));
+
+        await using var again = await Relogin(alice, "Alice");
+        var kept = await Next(again, BuffService.BuffUpdate, BuffUpdateNotify.Parser,
+            packet => packet.Buffs.Any(entry => entry.ConfigId == visibleBuff));
+        Assert.Equal(buff.ExpireTime, Assert.Single(kept.Buffs, entry => entry.ConfigId == visibleBuff).ExpireTime);
+        Assert.Equal(changed, await Read("alice", session => session.EntityProperties.Single(value => value.Id == stat).Value));
+        _clock.Advance(TimeSpan.FromHours(2) + TimeSpan.FromSeconds(1));
+        await Next(again, BuffService.BuffRemove, BuffRemoveNotify.Parser,
+            packet => packet.BuffGuids.Contains(Assert.Single(kept.Buffs, entry => entry.ConfigId == visibleBuff).BuffGuid));
+        await Next(again, CharacterService.OnePropertyChange, OnePropertyChange.Parser,
+            packet => packet.Property.Propertys.Any(value => value.PropertyId == stat && value.Data == baseline));
+    }
+
     // Food keeps its end across a logout. What a scene clears, what has no end of its own and what ran out while away do not come back.
     [ClientDataFact]
     public async Task TimedBuffsMarkedForItOutliveALogoutWithTheEndTheyHad()
