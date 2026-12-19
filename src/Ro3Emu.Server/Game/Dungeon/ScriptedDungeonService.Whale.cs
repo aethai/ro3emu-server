@@ -146,7 +146,7 @@ public sealed partial class ScriptedDungeonService
     /// Rapid-Fire Cannon in a fight on the back.</summary>
     private bool FiresWhaleGun(GameSession s, int skill) => Active(s) is { } a && Whale(a) is { } whale && a.Plan.SceneEntry == whale.Head
         && _vehicles.CannonNpc(s) == skill switch { HookGunFire => HookGunNpc, HeavyGunFire => HeavyGunNpc, WhaleBackService.RapidGunFire => WhaleBackService.RapidGunNpc, _ => -1 }
-        && (skill == WhaleBackService.RapidGunFire ? WhaleBackService.FightsOnBack(whale) : whale.Phase is WhalePhase.Cannons or WhalePhase.CannonsAgain);
+        && (skill == WhaleBackService.RapidGunFire ? WhaleBackService.FightsOnBack(whale) && !whale.Moving : whale.Phase is WhalePhase.Cannons or WhalePhase.CannonsAgain);
 
     /// <summary>The skills the stage lends: its guns while seated, Lope while its button buff is on (the Chute, the Temple
     /// of Melody).</summary>

@@ -80,20 +80,38 @@ public sealed partial class GuildChallengeTests
                 await Service<InstanceService>().RemoveMonsterAsync(a.Room, j);
         });
         await Until(() => a.Room.Monsters.Count(m => m.Template.NpcId == 6090001) == 19);
+
+        // The escape to the Wastes ends the fight: its guns, sky and monsters go with it.
+        await HitDown(alice, whale);
+        await Load(alice, whale.Boneyard, stage: 1);
+        await Until(() => !a.SceneActors.Any(u => u.NpcId is WhaleBackService.RapidGunNpc or 6100008 or 6100018 or 6100019 or 6100020)
+            && !a.Room.Monsters.Any(m => a.ScriptSpawned.Contains(m.Uid)));
+
+        // Back on the whale (phase IV) the sky fills at once and the guns stand again.
+        await At(alice, whale.Boneyard, 28);
+        await Load(alice, whale.Head, stage: 1);
+        var rally = Session(alice).DungeonAttempt!;
+        Assert.Equal(WhalePhase.Rally, whale.Phase);
+        await Next(alice, ScriptedDungeonService.SystemBroadcast, SystemBoardCastMsgNtf.Parser, c => c.ChatId == 6100004);
+        Assert.Equal(19, rally.Room.Monsters.Count(m => m.Template.NpcId == 6090001));
+        Assert.Equal(5, rally.SceneActors.Count(u => u.NpcId == WhaleBackService.RapidGunNpc));
     }
 
     [ClientDataFact]
-    public void IlmatasBackBossCastsItsRotationButNotTheScriptsMoves()
+    public void IlmatasBackBossCastsItsDifficultysRotationButNotTheScriptsMoves()
     {
         var sets = new BossSkillSets(Service<GameData>(), new BossSkillOptions());
-        foreach (int npc in new[] { 6100000, 6100024 })
-        {
-            var book = sets.For(npc, 6101100);
-            Assert.NotNull(book);
-            var rotation = book!.Skills.Where(k => k.FromPhase != BossSkillSets.ScriptOnly).Select(k => k.Logic).ToArray();
-            Assert.NotEmpty(rotation);
-            Assert.Contains(rotation, l => l.StartsWith("S01_gve01_Stat2_skill01_", StringComparison.Ordinal)); // Musical Instrument Performance
-            Assert.DoesNotContain(rotation, l => BossSkillSets.WhaleBackScriptStems.Any(stem => l.StartsWith(stem, StringComparison.Ordinal)));
-        }
+        string[] Rotation(int npc) => [.. sets.For(npc, 6101100)!.Skills.Where(k => k.FromPhase != BossSkillSets.ScriptOnly).Select(k => k.Logic)];
+        // "S01_gve01_Stat2_skill46_1"; one row is spelled "skil57_1"
+        static int Number(string logic) => int.Parse(System.Text.RegularExpressions.Regex.Match(logic, @"_skil+(\d+)_").Groups[1].Value,
+            System.Globalization.CultureInfo.InvariantCulture);
+        var hard = Rotation(6100000);
+        var easy = Rotation(6100024);
+        Assert.Contains(hard, l => l.StartsWith("S01_gve01_Stat2_skill01_", StringComparison.Ordinal)); // Musical Instrument Performance
+        Assert.All(hard, l => Assert.InRange(Number(l), 1, 39)); // not SeaMonsterATk6, not the Easy set
+        Assert.NotEmpty(easy);
+        Assert.All(easy, l => Assert.InRange(Number(l), 46, 61));
+        foreach (var l in hard.Concat(easy))
+            Assert.DoesNotContain(BossSkillSets.WhaleBackScriptStems, stem => l.StartsWith(stem, StringComparison.Ordinal));
     }
 }

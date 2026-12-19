@@ -101,7 +101,7 @@ internal static class WhaleGuns
         {
             HeavyGunInteraction => actor.Buffs.Any(b => b.ConfigId == HeavyGunGate),
             HookGunInteraction => actor.Buffs.Any(b => b.ConfigId == HookGunGate),
-            WhaleBackService.RapidGunInteraction => actor.Buffs.Any(b => b.ConfigId == WhaleBackService.RapidGunGate),
+            WhaleBackService.RapidGunInteraction => !whale.Moving && actor.Buffs.Any(b => b.ConfigId == WhaleBackService.RapidGunGate),
             LineMarkerInteraction => whale.Hooked, // until the next cannon phase: everyone may follow the line
             _ => true,
         };

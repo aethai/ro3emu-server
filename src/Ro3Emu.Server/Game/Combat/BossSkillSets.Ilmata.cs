@@ -13,12 +13,18 @@ public sealed partial class BossSkillSets
     /// </summary>
     private const string IlmataFamily = "Ilmata ";
 
-    private static readonly (string Ai, long From, long To)[] IlmataFamilies =
+    /// <summary>Each script's id block; with a logic prefix, only its rows whose _kScriptLogic starts with it.</summary>
+    private static readonly (string Ai, long From, long To, string Logic)[] IlmataFamilies =
     [
-        ("KunBenBoss_GVE", 6001000, 6009999),
-        ("Kun_GVE", 6021000, 6025999),
-        // Stage 2's Ilmata on the whale's back (3011108, 3011121): the S01_gve01_Stat2_skill* block, its cannons (6109xxx) out.
-        ("kunBenSecStat", 6100000, 6106999),
+        ("KunBenBoss_GVE", 6001000, 6009999, ""),
+        ("Kun_GVE", 6021000, 6025999, ""),
+        // Stage 2's Ilmata on the whale's back: the S01_gve01_Stat2_skill* block repeats its rows under new ids instead of
+        // "_2"/"_3" versions. (inferred) skill46-61 (6104600-6106100: Fin Formation ... Battle Royale Preparation, with Four
+        // Elites 6105500) are the Easy boss's own set (3011121), skill01-39 the Hard one's (3011108); 6104400
+        // "SeaMonsterATk6", the logic-less rows (6102700 "Player Anti-Air Cannon Fire", 6103500/6104200 "Hunter Spawn"/"Hunter
+        // Death") and the cannons (6109xxx) belong to neither. The Easy stem goes first: the Hard one is its prefix.
+        ("kunBenSecStatEasy", 6104600, 6106199, WhaleBackLogic),
+        ("kunBenSecStat", 6100000, 6104399, WhaleBackLogic),
     ];
 
     /// <summary>
@@ -29,7 +35,7 @@ public sealed partial class BossSkillSets
     private List<long>? IlmataRows(string ai, out string family)
     {
         family = "";
-        foreach (var (stem, from, to) in IlmataFamilies)
+        foreach (var (stem, from, to, prefix) in IlmataFamilies)
         {
             if (!ai.StartsWith(stem, StringComparison.OrdinalIgnoreCase)) continue;
             string variant = ai[stem.Length..].TrimStart('_').ToLowerInvariant();
@@ -37,7 +43,8 @@ public sealed partial class BossSkillSets
             family = IlmataFamily + ai;
             var logic = new Dictionary<long, string>();
             foreach (var (key, _) in data.Table("SkillConfig"))
-                if (long.TryParse(key, out long id) && id >= from && id <= to && SkillConfig.Get(data, id) is { } skill)
+                if (long.TryParse(key, out long id) && id >= from && id <= to && SkillConfig.Get(data, id) is { } skill
+                    && skill.ScriptLogic.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                     logic[id] = skill.ScriptLogic;
             // Shadow of Irmata's own rows (NPCConfig _kSkills of 6000021/6000040: 6003300/6003301) are not the boss's.
             foreach (var npc in NPCConfig.All(data)) foreach (long listed in npc.Skills) logic.Remove(listed);
@@ -64,6 +71,8 @@ public sealed partial class BossSkillSets
     /// elites (WhaleBackService casts them), the slide's and the chase's preparations (skill09/10, 60/61: the scene changes
     /// of ScriptedDungeonService.WhaleEscapes), Aggro Control (skill25, no show or action) and the normal attacks (skill12,
     /// BossNormalAttacks).</summary>
+    private const string WhaleBackLogic = "S01_gve01_Stat2_";
+
     internal static readonly string[] WhaleBackScriptStems =
     [
         "S01_gve01_Stat2_skill08_", "S01_gve01_Stat2_skill31_", "S01_gve01_Stat2_skill45_", "S01_gve01_Stat2_skill32_",

@@ -18,8 +18,9 @@ namespace Ro3Emu.Server.Game;
 /// 6100004).</item>
 /// <item>Summon Airship Monsters (6104500; the Easy boss's 6106400 "-Normal"): the Melody Wisps and Resonant Clam Clusters
 /// of the airship's level -1 rows (6090002, 6090003; editor groups 98, 109, 110); ChatConfig 6100007.</item>
-/// <item>Cloud Explosion (6100700) and Cloud Tracking (6103300): a Thundercloud (bullet NPCs 6100008, 6100018-6100020 by
-/// size, "fx_ylmatarlively_flycloud") over a player on the back; ChatConfig 6100006 "will explode in ${1} seconds".</item>
+/// <item>Cloud Explosion (6100700) and Cloud Tracking (6103300), (inferred) Hard only: the Easy boss's rows skill46-61 have
+/// no cloud. A Thundercloud (bullet NPCs 6100008, 6100018-6100020 by size, "fx_ylmatarlively_flycloud") over a player on
+/// the back; ChatConfig 6100006 "will explode in ${1} seconds".</item>
 /// <item>Four Elites (6103400; the Easy boss's 6105500): the four giants of its _kLogicData.</item>
 /// </list>
 /// Each move comes back on its row's _iCD while the boss fights. What the data does not hold is (inferred): where the guns
@@ -80,6 +81,8 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
         public long NextMinionsMs { get; set; }
         public long NextCloudMs { get; set; }
         public long NextElitesMs { get; set; }
+        /// <summary>The boss has fought someone since the run began or last started over.</summary>
+        public bool Pulled { get; set; }
         /// <summary>When the cleared sky fills again; 0 while jellyfish stand.</summary>
         public long RefillMs { get; set; }
         public int MinionWave { get; set; }
@@ -99,13 +102,19 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
         bool easy = string.Equals(NPCConfig.Get(_data, boss.Template.NpcId)?.AISpecial, EasyAi, StringComparison.OrdinalIgnoreCase);
         var run = new BackRun(a.Room, a.FightGeneration, boss, easy);
         _runs[a] = run;
-        long now = _loop.NowMs;
-        run.NextMinionsMs = now + PacedMs(CdMs(easy ? SummonEasy : SummonHard));
-        run.NextCloudMs = now + PacedMs(CdMs(CloudExplosion));
-        run.NextElitesMs = now + PacedMs(CdMs(easy ? ElitesEasy : ElitesHard));
+        Rewind(run);
         await PlaceGunsAsync(a, run);
         await JellyWaveAsync(a, run);
         Later(a, run, TickMs, () => TickAsync(a, run));
+    }
+
+    /// <summary>Each move's first time comes one cooldown from now.</summary>
+    private void Rewind(BackRun run)
+    {
+        long now = _loop.NowMs;
+        run.NextMinionsMs = now + PacedMs(CdMs(run.Easy ? SummonEasy : SummonHard));
+        run.NextCloudMs = now + PacedMs(CdMs(CloudExplosion));
+        run.NextElitesMs = now + PacedMs(CdMs(run.Easy ? ElitesEasy : ElitesHard));
     }
 
     /// <summary>The run's phase is a fight on the whale's back.</summary>
@@ -143,13 +152,18 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
     {
         long now = _loop.NowMs;
         await JelliesAsync(a, run, now);
-        if (run.Boss.Target == null) return;
+        if (run.Boss.Target == null)
+        {
+            if (run.Pulled && run.Boss.Hp >= run.Boss.Template.MaxHp) await StartOverAsync(a, run);
+            return;
+        }
+        run.Pulled = true;
         if (now >= run.NextMinionsMs)
         {
             run.NextMinionsMs = now + PacedMs(CdMs(run.Easy ? SummonEasy : SummonHard));
             await MinionsAsync(a, run);
         }
-        if (now >= run.NextCloudMs)
+        if (!run.Easy && now >= run.NextCloudMs)
         {
             bool tracking = run.Clouds++ % 2 == 1;
             run.NextCloudMs = now + PacedMs(CdMs(tracking ? CloudTracking : CloudExplosion));
@@ -160,6 +174,18 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
             run.NextElitesMs = now + PacedMs(CdMs(run.Easy ? ElitesEasy : ElitesHard));
             await ElitesAsync(a, run);
         }
+    }
+
+    /// <summary>(inferred) The boss went home whole (MonsterService heals a returning boss), as the Temple of Melody's and
+    /// the Chaos Court's scripts start over: its moves wait a cooldown again, and the monsters it brought go.</summary>
+    private async Task StartOverAsync(Attempt a, BackRun run)
+    {
+        run.Pulled = false;
+        Rewind(run);
+        var brought = run.Minions.Concat(run.Elites).Where(m => a.Room.Monsters.Contains(m)).ToArray();
+        run.Minions.Clear();
+        run.Elites.Clear();
+        foreach (var unit in brought) await _instances.RemoveMonsterAsync(a.Room, unit);
     }
 
     /// <summary>The Rapid-Fire Cannons at group 71, their gate open; a gun the room already has is not doubled.</summary>
@@ -299,6 +325,11 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
         if (_catalog.ScenePoint(a.Plan.SceneEntry, CloudAnchorPoint) is not { } anchor) return null;
         var spec = new ReconstructedDungeons.SceneActor(npc, CloudAnchorPoint, [], x - anchor.X, z - anchor.Z);
         if (await dungeons.Scripted.PlaceActorAsync(a, spec) is not { } shown) return null;
+        if (!Live(a, run))
+        {
+            await RemoveActorAsync(a, shown); // the fight ended while it was placed
+            return null;
+        }
         run.Props.Add(shown);
         return shown;
     }
