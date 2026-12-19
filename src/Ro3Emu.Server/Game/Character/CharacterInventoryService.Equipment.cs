@@ -261,15 +261,9 @@ public sealed partial class CharacterInventoryService
         {
             grid = item.Grid;
             var bag = staged.Where(i => i.Grid == 0 && i.Pack == item.Pack).ToArray();
-            if (bag.Length >= PackCapacity(item.Pack))
-                result = ErrorCodes.BagFull; // LC_EquipmentHelper.IsEquipBagFull: #PackItems[Equip] >= BackpackConfig _iTabCapacity; the code (inferred)
-            else
-            {
-                item.Grid = 0;
-                item.Sort = bag.Select(i => i.Sort).DefaultIfEmpty().Max() + 1;
-                toBag.Add(item);
-                result = 0;
-            }
+            // LC_EquipmentHelper.IsEquipBagFull: #PackItems[Equip] >= BackpackConfig _iTabCapacity; the code (inferred)
+            result = bag.Length >= PackCapacity(item.Pack) ? ErrorCodes.BagFull : 0;
+            if (result == 0) { item.Grid = 0; item.Sort = bag.Select(i => i.Sort).DefaultIfEmpty().Max() + 1; toBag.Add(item); }
         }
         log.LogInformation("{Name} {Op} {Item} ({Entry}) grid {Grid}: {Result}", session.Role!.Name, (int)req.Opr == 0 ? "equips" : "unequips",
             req.ItemGUID, item?.Entry, grid, result);

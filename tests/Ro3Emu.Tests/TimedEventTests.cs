@@ -993,6 +993,12 @@ public sealed class TimedEventTests : IAsyncLifetime
         Session(bot).Synced.GetValueOrDefault(LifeJobService.RestrictSync) is DBRestrictInfo synced
             && synced.RestrictCount.TryGetValue(1020, out var info) ? info.Count : -1));
 
+    /// <summary>Up to <paramref name="tries"/> checks 20 ms apart, until <paramref name="done"/> holds.</summary>
+    private static async Task PollAsync(Func<Task<bool>> done, int tries = 200)
+    {
+        for (int i = 0; i < tries && !await done(); i++) await Task.Delay(20);
+    }
+
     private Task<RiftBattleService.RiftStone[]> RiftStonesAsync() => Service<GameLoop>().InvokeAsync(() =>
         Task.FromResult(Service<TimedBattleService>().RiftStones.ToArray()));
 
@@ -1055,15 +1061,13 @@ public sealed class TimedEventTests : IAsyncLifetime
         }
         var session = Session(cid);
         await cid.DropGameAsync(BotDrop.Abrupt);
-        var deadline = DateTime.UtcNow.AddSeconds(8);
-        while (true)
+        bool grace = false;
+        await PollAsync(async () =>
         {
-            bool grace = false;
             await OnLoop(() => { grace = Service<ReconnectService>().TicketOf(session)?.GraceUntil != null; return Task.CompletedTask; });
-            if (grace) break;
-            Assert.True(DateTime.UtcNow < deadline, "The dropped member did not enter reconnect grace.");
-            await Task.Delay(25);
-        }
+            return grace;
+        }, tries: 400);
+        Assert.True(grace, "The dropped member did not enter reconnect grace.");
         foreach (var member in new[] { ada, ben })
         {
             await member.SendGameAsync(MsgId.SceneLoaded, new SceneLoadedReq { SceneId = stone.Scene });
@@ -1392,7 +1396,7 @@ public sealed class TimedEventTests : IAsyncLifetime
     {
         await using var bot = await InWorld("Ivo");
         await Gm(bot, "!lvl 99");
-        for (int i = 0; i < 200 && (await RiftStonesAsync()).Length == 0; i++) await Task.Delay(20);
+        await PollAsync(async () => (await RiftStonesAsync()).Length > 0);
         await WarpRiftMapAsync(bot);
         await Gm(bot, "!rift party 1");
         await RiftPartyAsync(bot);
@@ -1422,10 +1426,10 @@ public sealed class TimedEventTests : IAsyncLifetime
         // A new round whose window closes with stones left says nothing.
         await Gm(bot, "!rift new");
         _clock.Set(_clock.GetUtcNow().AddSeconds(1).ToUnixTimeSeconds()); // the ticker runs once per clock second
-        for (int i = 0; i < 200 && (await RiftStonesAsync()).Length == 0; i++) await Task.Delay(20);
+        await PollAsync(async () => (await RiftStonesAsync()).Length > 0);
         Assert.NotEmpty(await RiftStonesAsync());
         _clock.Set(new DateTimeOffset(2026, 10, 8, 20, 30, 0, TimeSpan.Zero).ToUnixTimeSeconds()); // 22:30 CEST
-        for (int i = 0; i < 200 && (await RiftStonesAsync()).Length > 0; i++) await Task.Delay(20);
+        await PollAsync(async () => (await RiftStonesAsync()).Length == 0);
         Assert.Empty(await RiftStonesAsync());
         await Task.Delay(500);
         Assert.Equal(1, Resolved());
