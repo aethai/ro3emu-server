@@ -171,16 +171,22 @@ public sealed partial class ScriptedDungeonService
     {
         var alive = loaded.Where(s => !s.Dead).ToArray();
         if (alive.Length == 0) return;
+        // Only a player it would keep: one past its leash is dropped on its next tick and taken again every watch.
         foreach (var unit in a.Room.Monsters.Where(m => !m.Dead && m.Target == null && a.ScriptSpawned.Contains(m.Uid)))
-            _monsters.Engage(unit, alive.MinBy(s => MonsterService.Distance(s.Position.X, s.Position.Z, unit.X, unit.Z))!);
+            if (alive.Where(s => _monsters.WouldKeep(unit, s)).MinBy(s => MonsterService.Distance(s.Position.X, s.Position.Z, unit.X, unit.Z)) is { } nearest)
+                _monsters.Engage(unit, nearest);
     }
 
-    /// <summary>The Chute: the client's slide (30404 SyncWhaleBackState 1, Change3C 16 GVG_Whale_Slide) and Lope.</summary>
+    /// <summary>(inferred) The Chute's slide, cm/s: ClientConfig SlideCamera.Presets.Free (speed 12, sideSpeed 8, camera 0).</summary>
+    private const long ChuteSideCm = 800, ChuteDownCm = 1200;
+
+    /// <summary>The Chute: SyncWhaleBackState 1 swaps the controls (Change3C 16), the slide custom data moves the player.</summary>
     private async Task StartWhaleSlideAsync(Attempt a, GameSession s)
     {
         await SendQuietAsync(s, DungeonService.Event, DungeonService.InvokeClientFunc(a.Plan.SceneEntry, WhaleBackState,
             new EventParams { IntParams = { WhaleBackSliding } }));
         if (s.Role is not { } role) return;
+        if (SetCustomData is { } set) await StartSlideForAsync(set, s, ChuteSideCm, ChuteDownCm, camera: 0);
         await _buffs.AddAsync(s, SlideLookBuff, ChuteBuffMs, role.Id);
         await _buffs.AddAsync(s, LopeButtonBuff, ChuteBuffMs, role.Id);
     }
@@ -190,6 +196,7 @@ public sealed partial class ScriptedDungeonService
     {
         // The scene change may have cleared the buffs first (BuffConfig _iSceneClear): the Chute itself still counts.
         _lopeUntil.Remove(s);
+        await StopSlideAsync(s);
         bool chute = s.Buffs.Any(b => b.ConfigId == SlideLookBuff) || Whale(s.DungeonAttempt)?.Chute == s.SceneEntry;
         if (s.Role == null || !chute && !s.Buffs.Any(b => b.ConfigId == LopeButtonBuff)) return;
         if (chute && !s.SceneLoading)

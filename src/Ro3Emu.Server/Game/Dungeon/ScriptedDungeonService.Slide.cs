@@ -44,16 +44,19 @@ public sealed partial class ScriptedDungeonService
         if (SetCustomData is not { } set) return;
         foreach (var member in Present(a).Where(m => a.Loaded.Contains(m) && !m.SceneLoading))
         {
-            // Speed first: the client enters the slide on state 1 only once it has a speed (_tryApplySlideData).
-            await set(member, new CustomData
-            {
-                Id = SlideSpeedData,
-                CustomParam = new CustomParam { Tp = CustomParam.Types.ParamType.ListLong, ListLongParam = { slide.SideCm, slide.DownCm } },
-            });
-            if (slide.Camera != 0) await set(member, LongData(SlideCameraData, slide.Camera));
-            await set(member, SlideState(1));
+            await StartSlideForAsync(set, member, slide.SideCm, slide.DownCm, slide.Camera);
             if (slide.Buff != 0) await _buffs.AddAsync(member, slide.Buff, SlideBuffMs, member.Role!.Id);
         }
+    }
+
+    /// <summary>Puts one player on the slide: the client's slide controller moves it from these values on.</summary>
+    private static async Task StartSlideForAsync(Func<GameSession, CustomData, Task> set, GameSession member, long sideCm, long downCm, long camera)
+    {
+        // Speed first: the client enters the slide on state 1 only once it has a speed (_tryApplySlideData).
+        var speed = new CustomParam { Tp = CustomParam.Types.ParamType.ListLong, ListLongParam = { sideCm, downCm } };
+        await set(member, new CustomData { Id = SlideSpeedData, CustomParam = speed });
+        if (camera != 0) await set(member, LongData(SlideCameraData, camera));
+        await set(member, SlideState(1));
     }
 
     /// <summary>The slide's step is complete (its checkpoint): each sliding participant stops and plays the end animation.</summary>

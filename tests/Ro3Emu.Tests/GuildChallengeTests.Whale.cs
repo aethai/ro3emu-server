@@ -173,12 +173,22 @@ public sealed partial class GuildChallengeTests
         var slide = await Next(bot, DungeonService.Event, DungeonEventNotify.Parser, e => e.CliFuncname == "SyncWhaleBackState");
         Assert.Equal(1, slide.Params[0].IntParams[0]);
         await Until(() => Session(bot).Buffs.Any(b => b.ConfigId == 6000001));
+        // the slide itself is the slide custom data: SyncWhaleBackState alone leaves the player walking
+        Assert.True(ScriptedDungeonService.Sliding(Session(bot)));
+        // a shooter whose leash does not reach the player is not taken and dropped every watch
+        long[] Dropped() => [.. bot.Inbox.Snapshot().Where(e => e.IsGame(WorldCoreService.Hatred))
+            .SelectMany(e => PlayerBeHatredNotify.Parser.ParseFrom(e.Body).RemoveEnemyList)];
+        int before = Dropped().Length;
+        long since = Service<GameLoop>().NowMs;
+        await Until(() => Service<GameLoop>().NowMs >= since + 1500); // three watches
+        Assert.All(Dropped().Skip(before).CountBy(uid => uid), dropped => Assert.Equal(1, dropped.Value));
         // the Chute keeps its slide controls: the button's buff is no Lope form there
         Assert.Equal(0, Service<CombatService>().FormSkill?.Invoke(Session(bot), new CastSkillReq { SkillId = 1001101, ComboIndex = 1 }));
 
         await At(bot, whale.Chute, 19);
         foreach (var b in bots) await Load(b, whale.Head, stage: 1);
         Assert.DoesNotContain(Session(bot).Buffs, b => b.ConfigId is 6000001 or 6003001);
+        Assert.False(ScriptedDungeonService.Sliding(Session(bot)));
         Assert.Equal((6, 4), (whale.Phase, whale.Passed));
         await Cannons(bots, whale, phase: 6);
         Assert.Equal((7, 7), (whale.Phase, whale.Passed));
@@ -207,7 +217,7 @@ public sealed partial class GuildChallengeTests
         Assert.DoesNotContain(heavy[0].Buffs, b => b.ConfigId == 6101501);
         await OnLoop(() => Service<WorldInteractionService>().PutDownFromSceneActorAsync(Session(bot), a.Riders[Session(bot)]));
         Assert.Equal(0, await Interact(bot, hook, 6000014));
-        await Fire(bot, 6109101);
+        await Fire(bot, 6109101, seatStop: 2.8f);
         await Until(() => whale.Hooked && a.SceneActors.Any(u => u.NpcId == 6100016));
         var marker = Assert.Single(a.SceneActors, u => u.NpcId == 6100016);
         await OnLoop(() => Service<WorldInteractionService>().PutDownFromSceneActorAsync(Session(bot), a.Riders[Session(bot)]));
@@ -223,11 +233,15 @@ public sealed partial class GuildChallengeTests
         return (await Next(bot, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result;
     }
 
-    private async Task Fire(BotClient bot, int skill)
+    /// <param name="seatStop">The stop the client sends right behind the shot, this far from where the gun was taken: the
+    /// seat it put the gunner on.</param>
+    private async Task Fire(BotClient bot, int skill, float seatStop = 0)
     {
         var s = Session(bot);
         await OnLoop(() => { s.Combat.SkillCds.Clear(); s.Combat.SkillModeCds.Clear(); s.SkillCast = null; return Task.CompletedTask; });
         await bot.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = skill, OpUnitId = s.Role!.Id, TargetPos = s.Position.Clone() });
+        if (seatStop > 0)
+            await bot.SendGameAsync(MsgId.Walk, new WalkReq { Pos = new Vec3 { X = s.Position.X + seatStop, Y = s.Position.Y, Z = s.Position.Z }, BStop = true, SpeedRate = 1 });
         Assert.Equal(0, (await Next(bot, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
     }
 

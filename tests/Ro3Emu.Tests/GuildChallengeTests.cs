@@ -725,6 +725,9 @@ public sealed partial class GuildChallengeTests : IAsyncLifetime
         // NpcLevelPointRespawnConfig 3011107 level -1 point 75: the Kafra, interaction 411500101 (EnterNextWhaleDungeun).
         var kafra = Assert.Single(a.SceneActors, u => u.NpcId == 4115001);
         Assert.Equal(75, kafra.Point);
+        // The members land 15 m beside her on the airship's deck (point 76): the temple is 400 m away (inferred).
+        var landed = await Next(alice, GameAoiSink.MovementChange, MovementChangeNtf.Parser, m => m.Uid == Session(alice).Role!.Id);
+        Assert.InRange(MathF.Sqrt(MathF.Pow(landed.MovementInfo.Pos.X - kafra.X, 2) + MathF.Pow(landed.MovementInfo.Pos.Z - kafra.Z, 2)), 10f, 20f);
         await OnLoop(() => { Session(alice).Position = new Vec3 { X = kafra.X, Y = kafra.Y, Z = kafra.Z }; return Task.CompletedTask; });
         await alice.SendGameAsync(SceneService.NpcInteraction, new NpcInteractionReq { NpcUid = kafra.Uid, InteractionId = 411500101 });
         Assert.Equal(0, (await Next(alice, SceneService.NpcInteraction, NpcInteractionRsp.Parser)).Result);
