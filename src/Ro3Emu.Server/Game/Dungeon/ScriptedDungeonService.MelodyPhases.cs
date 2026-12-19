@@ -41,6 +41,9 @@ public sealed partial class ScriptedDungeonService
     /// <summary>How often the script looks at the boss, and retries a cast the boss or Almagia is too busy for.</summary>
     private const int MelodyTickMs = 500;
 
+    /// <summary>(inferred, the recording) From the pull to the berserk bar: see SyncMelodyBarAsync.</summary>
+    private const int MelodyBerserkMs = 15 * 60_000;
+
     /// <summary>One Temple of Melody fight: the next threshold and the hold in progress.</summary>
     private sealed class MelodyRun(int fight, MonsterUnit boss)
     {
@@ -52,6 +55,8 @@ public sealed partial class ScriptedDungeonService
         public long HoldFromMs { get; set; }
         /// <summary>Bumped when the boss goes home whole: casts and holds of the earlier try do nothing.</summary>
         public int Serial { get; set; }
+        /// <summary>The bar's lock while the boss holds, and its berserk countdown from the pull.</summary>
+        public BossBarMarks Bar { get; } = new(boss);
     }
 
     private readonly Dictionary<Attempt, MelodyRun> _melodyRuns = [];
@@ -78,7 +83,11 @@ public sealed partial class ScriptedDungeonService
             if (_melodyRuns.TryGetValue(a, out var current) && current == run) _melodyRuns.Remove(a);
             return;
         }
-        try { await MelodyBeatAsync(a, run); }
+        try
+        {
+            await MelodyBeatAsync(a, run);
+            if (MelodyRunLive(a, run)) await SyncMelodyBarAsync(run);
+        }
         finally
         {
             if (MelodyRunLive(a, run)) ScheduleMelodyTick(a, run);
@@ -96,6 +105,7 @@ public sealed partial class ScriptedDungeonService
         if (boss.Target == null && boss.Hp >= boss.Template.MaxHp && (run.Next > 0 || run.HoldUntilMs > 0))
         {
             RestartMelody(run);
+            run.Bar.StopCountdown(); // the next pull starts its own
             return;
         }
         if (run.HoldUntilMs > 0)
@@ -144,6 +154,19 @@ public sealed partial class ScriptedDungeonService
         for (int i = run.Next; i < MelodyThresholds.Length; i++)
             if (MelodyThresholds[i].HoldMs > 0) return HpAt(run.Boss, MelodyThresholds[i].HpBp);
         return 0;
+    }
+
+    /// <summary>
+    /// (inferred, the recording) The berserk countdown starts with the pull and runs 15 minutes: the second pull starts at
+    /// 08:25 and the bar turns red at 23:27. What the berserk does to the boss besides its bar is in neither the client nor
+    /// the recording (the boss died 20 s later), so the boss itself does not change.
+    /// </summary>
+    private Task SyncMelodyBarAsync(MelodyRun run)
+    {
+        var boss = run.Boss;
+        if (run.Bar.BerserkAtMs == 0 && (boss.Target != null || boss.Hp < boss.Template.MaxHp))
+            run.Bar.StartCountdown(_loop.NowMs, _clock.GetUtcNow(), Paced(MelodyBerserkMs));
+        return run.Bar.SyncAsync(_world, _loop.NowMs, locked: run.HoldUntilMs > 0);
     }
 
     private static long HpAt(MonsterUnit boss, int bp) => Math.Max(1, boss.Template.MaxHp * bp / 10000);

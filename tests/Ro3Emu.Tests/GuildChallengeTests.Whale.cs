@@ -112,14 +112,21 @@ public sealed partial class GuildChallengeTests
         await OnLoop(() => { Session(alice).GmCombat |= GmCombatSwitches.Unlimited; return Task.CompletedTask; }); // test aid
         await Fight(alice, boss);
         await OnLoop(() => { boss.Wound(boss.Template.MaxHp); return Task.CompletedTask; }); // to the 90 % hold
+        await Until(() => Mark(boss, BossBarMarks.LockHpData) is { LongParam: 1 }); // the bar's lock
+        Assert.Equal(BossBarMarks.BerserkCountdownMark, Mark(boss, BossBarMarks.BossWildData)!.ListLongParam[0]);
         await Until(() => !boss.Invulnerable && boss.GuardHp == boss.Template.MaxHp * 4830 / 10000);
+        await Until(() => Mark(boss, BossBarMarks.LockHpData) == null);
         await OnLoop(() => { boss.Wound(boss.Template.MaxHp); return Task.CompletedTask; }); // one hit through 70 %
         Assert.True(boss.Invulnerable);
         await Next(alice, ScriptedDungeonService.SystemBroadcast, SystemBoardCastMsgNtf.Parser, c => c.ChatId == 4200005);
         await Until(() => a.Room.Monsters.Any(m => m.Template.NpcId == 6000040)); // the Shadows
         await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6024001); // Kun Water Vortex - Easy
         await Until(() => !boss.Invulnerable && boss.GuardHp == boss.Template.MaxHp * 3000 / 10000);
+        // 15 minutes from the pull, at 1 % of the pace: the berserk bar.
+        await Until(() => Mark(boss, BossBarMarks.BossWildData)?.ListLongParam[0] == BossBarMarks.BerserkMark);
     }
+
+    private static CustomParam? Mark(Ro3Emu.Server.Maps.MonsterUnit boss, long id) => boss.CustomData.FirstOrDefault(c => c.Id == id)?.CustomParam;
 
     /// <summary>Alice's guild opens the Easy Temple of Melody and she starts it.</summary>
     private async Task<DungeonService.Attempt> MelodyAsync(BotClient alice)
