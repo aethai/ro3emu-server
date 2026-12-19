@@ -31,11 +31,8 @@ internal static class SetupRuntime
         options:
           --client <folder>  the game folder (the one with ro3.exe); remembered for next time
           --reexport         export the game data again
-          --lang <en|zh-TW|th>
-                             the language of the in-game texts RO3Emu supplies: en (English, the default),
-                             zh-TW (Traditional Chinese, from the game's own Taiwan texts), or th (for a
-                             Thai client: keep the game's own Thai and use English for what it lacks);
-                             remembered for next time
+          --lang <en|zh-TW>  the language of the in-game texts RO3Emu supplies: en (English, the default) or zh-TW
+                             (Traditional Chinese, from the game's own Taiwan texts); remembered for next time
           --no-icons         no pictures for the web panel (item, monster, class, map and skill images from
                              the game; about 20 seconds and 120 MB): the panel shows letters instead
           --no-launch        do not start the game (server only)
@@ -102,7 +99,7 @@ internal sealed class Options
                 case "--home": o.Home = Value("--home"); break;
                 case "--reexport": o.Reexport = true; break;
                 case "--lang":
-                    o.Language = LocMapBuilder.Supported(Value("--lang")) ?? throw new SetupException("--lang needs en, zh-TW or th.", "Run RO3Emu.exe help.");
+                    o.Language = LocMapBuilder.Supported(Value("--lang")) ?? throw new SetupException("--lang needs en or zh-TW.", "Run RO3Emu.exe help.");
                     break;
                 case "--no-launch": o.NoLaunch = true; break;
                 case "--yes": case "-y": o.Yes = true; break;

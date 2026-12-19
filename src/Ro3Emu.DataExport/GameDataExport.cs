@@ -38,8 +38,7 @@ public static class GameDataExport
     {
         /// <summary>Our translations (src/Ro3Emu.Loc/translations/*.tsv contents, in order); none skips them.</summary>
         public IReadOnlyList<string> Translations { get; init; } = [];
-        /// <summary>The language of the text map (data/loc_en.tsv): <see cref="LocMapBuilder.English"/>,
-        /// <see cref="LocMapBuilder.TraditionalChinese"/> or <see cref="LocMapBuilder.Thai"/> (English fallbacks for the client's Thai table).</summary>
+        /// <summary>The language of the text map (data/loc_en.tsv): <see cref="LocMapBuilder.English"/> or <see cref="LocMapBuilder.TraditionalChinese"/>.</summary>
         public string Language { get; init; } = LocMapBuilder.English;
         /// <summary>Developers: re/loc/translation_queue.tsv, applied first as build_locmap.js does.</summary>
         public string? TranslationQueue { get; init; }
@@ -489,7 +488,7 @@ public static class GameDataExport
     private static LocMapBuilder BuildLocMap(string zhJson, string targetJson, string outPath, Options options)
     {
         var loc = new LocMapBuilder(options.Language);
-        if ((options.Language is LocMapBuilder.English or LocMapBuilder.Thai) && options.TranslationQueue is { } queue && File.Exists(queue)) loc.AddQueue(queue);
+        if (options.Language == LocMapBuilder.English && options.TranslationQueue is { } queue && File.Exists(queue)) loc.AddQueue(queue);
         if (File.Exists(zhJson) && File.Exists(targetJson)) loc.AddClientTables(zhJson, targetJson);
         loc.AddTranslations(options.Translations);
         loc.Write(outPath);

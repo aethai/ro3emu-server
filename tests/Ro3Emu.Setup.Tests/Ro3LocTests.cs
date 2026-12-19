@@ -48,6 +48,7 @@ public class Ro3LocTests
         Assert.Equal(ThaiConfirm, Ro3Loc.Sid(ThaiConfirm, 12345));
         Assert.Equal("Confirm", Ro3Loc.Sid("Confirm", 12345));
         Assert.Equal("未知文本", Ro3Loc.Sid("未知文本", 12345));
+        Assert.Equal("测试甲测试乙", Ro3Loc.Sid("测试甲测试乙", 12345)); // only an exact row is replaced
     }
 
     [Fact]
@@ -59,7 +60,7 @@ public class Ro3LocTests
         Assert.Equal(mapped, Ro3Loc.Map(styled));
         Assert.Equal(mapped, Ro3Loc.Map(Ro3Loc.Map(styled)));
         Assert.Equal($"<color=#90643e>[Sample Tag]</color>{title}", Ro3Loc.Map($"<color=#90643e>[示例标签]</color>{title}"));
-        Assert.Equal(mapped, Ro3Loc.Sid(styled, 13150300005));
+        Assert.Equal(styled, Ro3Loc.Sid(styled, 13150300005)); // not a whole map key: the text sink maps it when drawn
         Assert.Equal("^{1}[Sample Tag]^{2}", Ro3Loc.Map("^{1}[示例标签]^{2}"));
         // Official Thai/English tags and unknown Chinese categories are left untouched.
         Assert.Equal($"<color=#ec8c2f>[Conquer]</color>  {title}", Ro3Loc.Map($"<color=#ec8c2f>[Conquer]</color>  {title}"));

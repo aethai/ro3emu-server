@@ -476,12 +476,7 @@ internal static class Flows
         var sources = GameDataExport.LocSourceFiles(client, language);
         if (LocMapBuilder.IsCurrent(map, language)
             && (languageChangeOnly || sources.All(s => File.Exists(s) && File.GetLastWriteTimeUtc(s) <= File.GetLastWriteTimeUtc(map)))) return;
-        var name = language switch
-        {
-            LocMapBuilder.TraditionalChinese => "Traditional Chinese",
-            LocMapBuilder.Thai => "Thai fallback",
-            _ => "English",
-        };
+        var name = language == LocMapBuilder.TraditionalChinese ? "Traditional Chinese" : "English";
         Ui.Step($"{name} texts");
         try
         {

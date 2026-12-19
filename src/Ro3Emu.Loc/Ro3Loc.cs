@@ -43,14 +43,15 @@ namespace Ro3Emu.Loc
 
         /// <summary>
         /// LanguageMain.Get(sid) result. A sid whose table row is Chinese (the client falls back to the Simplified Chinese
-        /// table when its own language table has no usable text, as Thai does) is mapped to English. A sid that is in no
-        /// Localization table comes back "" / "None" / "Not Find Key, so the label would be empty: those sids map to the
-        /// Chinese baked into the prefab (loc_sids.tsv), then to English.
+        /// table when its own language table has no usable text, as Thai does) is replaced only by an exact map entry: the
+        /// whole row is a map key, and Lua may compare or format the returned string, so it is not mapped piece by piece.
+        /// A sid that is in no Localization table comes back "" / "None" / "Not Find Key", so the label would be empty:
+        /// those sids map to the Chinese baked into the prefab (loc_sids.tsv), then to English.
         /// </summary>
         public static string Sid(string value, long sid)
         {
             if (!string.IsNullOrEmpty(value) && value != "None" && !value.StartsWith("Not Find Key", StringComparison.Ordinal))
-                return HasCjk(value) ? MapFrom(value, 0) : value;
+                return HasCjk(value) ? Exact(value) : value;
             try
             {
                 string zh = null;
@@ -60,6 +61,23 @@ namespace Ro3Emu.Loc
                     if (_sids != null) _sids.TryGetValue(sid, out zh);
                 }
                 if (zh != null) return MapFrom(zh, 0);
+            }
+            catch
+            {
+                // keep the value the client resolved
+            }
+            return value;
+        }
+
+        private static string Exact(string value)
+        {
+            try
+            {
+                lock (Gate)
+                {
+                    if (_map == null) Load();
+                    if (_map != null && _map.TryGetValue(value, out var english)) return english;
+                }
             }
             catch
             {

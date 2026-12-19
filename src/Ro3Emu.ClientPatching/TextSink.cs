@@ -82,14 +82,13 @@ internal static class TextSink
     {
         using var loc = AssemblyDefinition.ReadAssembly(locDll, new ReaderParameters { InMemory = true });
         var map = module.ImportReference(Method(loc, "MapHud"));
-        var text = module.GetType("HUDUber.Text") ?? throw new InvalidOperationException("HUDUber.Text not found");
-        var setText = text.Methods.SingleOrDefault(m => m.Name == "SetText" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.String")
-            ?? throw new InvalidOperationException("HUDUber.Text.SetText(string) not found");
+        // A client without these members (an update) only loses this cosmetic sink, not the rest of the Assembly-CSharp patch.
+        var text = module.GetType("HUDUber.Text");
+        var setText = text?.Methods.SingleOrDefault(m => m.Name == "SetText" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.String");
+        var rebuild = text?.Methods.SingleOrDefault(m => m.Name == "RebuildCharInfo" && m.Parameters.Count == 0);
+        var field = text?.Fields.SingleOrDefault(f => f.Name == "m_kStrText" && f.FieldType.FullName == "System.String");
+        if (setText == null || rebuild == null || field == null) return "text sink: HUDUber.Text not found, MeshUI text skipped";
         if (!AlreadyCalls(setText, "MapHud")) MapArgument(setText, setText.Parameters[0], map);
-        var rebuild = text.Methods.SingleOrDefault(m => m.Name == "RebuildCharInfo" && m.Parameters.Count == 0)
-            ?? throw new InvalidOperationException("HUDUber.Text.RebuildCharInfo() not found");
-        var field = text.Fields.SingleOrDefault(f => f.Name == "m_kStrText" && f.FieldType.FullName == "System.String")
-            ?? throw new InvalidOperationException("HUDUber.Text.m_kStrText not found");
         if (!AlreadyCalls(rebuild, "MapHud")) MapField(rebuild, field, map);
         return "text sink: HUDUber.Text.SetText + RebuildCharInfo -> Ro3Loc";
     }

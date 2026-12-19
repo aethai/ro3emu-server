@@ -24,12 +24,6 @@ public sealed class LocMapBuilder(string language = LocMapBuilder.English)
     /// </summary>
     public const string TraditionalChinese = "zh-TW";
 
-    /// <summary>
-    /// The client's own Localization_th supplies Thai text; this map supplies English for the strings it lacks
-    /// (step 2 pairs Localization_zh_CN with Localization_en, using the English translations).
-    /// </summary>
-    public const string Thai = "th";
-
     /// <summary>Header version of a generated map; bump when the pairing rules change so an older map is rebuilt.</summary>
     public const int MapVersion = 3;
 
@@ -54,14 +48,13 @@ public sealed class LocMapBuilder(string language = LocMapBuilder.English)
         return sb.ToString();
     }
 
-    public static bool IsSupported(string? language) => language is English or TraditionalChinese or Thai;
+    public static bool IsSupported(string? language) => language is English or TraditionalChinese;
 
     /// <summary>The language code as written here ("zh-tw" -> "zh-TW"), or null when it is not one we build.</summary>
     public static string? Supported(string? language) => language?.ToLowerInvariant() switch
     {
         "en" => English,
         "zh-tw" => TraditionalChinese,
-        "th" => Thai,
         _ => null,
     };
 
@@ -74,9 +67,7 @@ public sealed class LocMapBuilder(string language = LocMapBuilder.English)
         try
         {
             var first = File.ReadLines(path, Encoding.UTF8).FirstOrDefault() ?? "";
-            if (first.Contains($"(language {TraditionalChinese})", StringComparison.Ordinal)) return TraditionalChinese;
-            if (first.Contains($"(language {Thai})", StringComparison.Ordinal)) return Thai;
-            return English;
+            return first.Contains($"(language {TraditionalChinese})", StringComparison.Ordinal) ? TraditionalChinese : English;
         }
         catch (IOException) { return English; }
     }

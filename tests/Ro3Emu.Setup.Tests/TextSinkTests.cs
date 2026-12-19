@@ -195,11 +195,10 @@ public sealed class TextSinkTests : IDisposable
     }
 
     [Fact]
-    public void MeshUiPatchRefusesAnUnknownClientBuild()
+    public void MeshUiPatchSkipsAClientBuildWithoutHudUberText()
     {
         using var game = NewAssembly("Assembly-CSharp");
         var loc = LocDll();
-        var error = Assert.Throws<InvalidOperationException>(() => TextSink.PatchMeshUi(game.MainModule, loc));
-        Assert.Contains("HUDUber.Text not found", error.Message);
+        Assert.Contains("MeshUI text skipped", TextSink.PatchMeshUi(game.MainModule, loc));
     }
 }
