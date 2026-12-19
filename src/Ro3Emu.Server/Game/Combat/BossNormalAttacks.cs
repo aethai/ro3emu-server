@@ -91,6 +91,9 @@ public sealed class BossNormalAttacks(GameData data)
         // God of Nature - Ilmata (Ilmata stage 1): 6000000 "Normal Attack", S01_gve01_skill00_1. Its two siblings _2/_3
         // (6000100/6000200) are other swings of the same script; which one a stage uses is unknown (inferred).
         ["KunBenBoss_GVE"] = 6000000,
+        // Ilmata on the whale's back (stage 2): 6101100 "Normal Attack@{1}", S01_gve01_Stat2_skill12_1, the first of its three
+        // swings (6101200/6101300 are _2/_3; which a stage uses is unknown (inferred)).
+        ["kunBenSecStat"] = 6101100,
         // Primordial Chaos - Ilmata (Ilmata stage 3, Chaos Court): 6204501 "Normal Attack@{1}", S01_gve01_Stat3_Attacking1, the
         // first of its three (6204601/6204701 are its later tiers; (inferred) the swing stays the first).
         ["S01_gve01_Stat3_Boss"] = 6204501,

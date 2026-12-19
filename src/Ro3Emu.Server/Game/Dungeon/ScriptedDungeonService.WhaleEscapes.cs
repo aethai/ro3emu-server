@@ -54,6 +54,7 @@ public sealed partial class ScriptedDungeonService
     private async Task BackToHeadAsync(Attempt a, WhaleRun whale)
     {
         whale.Moving = true;
+        Attempt? rally = null;
         try
         {
             if (_catalog.GuildChallenge(whale.Head, a.Plan.MaxPlayers) is not { } plan)
@@ -62,18 +63,19 @@ public sealed partial class ScriptedDungeonService
                 return;
             }
             int phase = whale.Phase + 1;
-            bool rally = phase == WhalePhase.Rally;
+            bool back = phase == WhalePhase.Rally;
             foreach (var member in Present(a)) await StopWhaleSlideAsync(member);
-            whale.Passed = rally ? WhaleStep.AfterWastes : WhaleStep.AfterChute;
+            whale.Passed = back ? WhaleStep.AfterWastes : WhaleStep.AfterChute;
             var to = await MoveRunAsync(a, plan, [.. Present(a).Where(a.Loaded.Contains)], settled: false, room =>
             {
                 Prepare(a, whale, room, phase);
-                return rally ? Task.CompletedTask : BeginCannonsAsync(room, whale, phase);
-            }, rally ? _catalog.ScenePoint(whale.Head, WhaleBackPoint) : null);
+                return back ? Task.CompletedTask : BeginCannonsAsync(room, whale, phase);
+            }, back ? _catalog.ScenePoint(whale.Head, WhaleBackPoint) : null);
             await ArrivedAsync(a, whale, to);
-            if (to != null && rally && !to.Settled) await FightBossAsync(to, whale);
+            if (to != null && back && !to.Settled) rally = to;
         }
         finally { whale.Moving = false; }
+        if (rally != null) await FightBossAsync(rally, whale); // arrived: the back's script runs only once the move is over
     }
 
     /// <summary>

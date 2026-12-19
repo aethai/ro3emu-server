@@ -48,7 +48,20 @@ internal sealed class WhaleRun(long head, long boneyard, long chute)
     public HashSet<GameSession> Ready { get; } = [];
 }
 
-/// <summary>The values of var 142 CDungeonCurStage: 0 the preparation, then DungeonPhaseConfig 1-7.</summary>
+/// <summary>The values of var 142 CDungeonCurStage: 0 the preparation, then DungeonPhaseConfig 1-7:
+/// <list type="number">
+/// <item>Sky Hunt: the airship's cannons. The HeavyGun (6100012) builds Almagia's Weak value to 100 (task 9000002, target
+/// 200003); then the HookGun (6100011) fires the grappling line (9000013), whose marker 6100016 takes a player to the
+/// whale's back (interaction 6000017, 9000014; UITips 62003-62006, ChatConfig 6100001-6100003, 6100005).</item>
+/// <item>Ilmata is found on the back and fought (9000015), the airship holding off the sky (WhaleBackService).</item>
+/// <item>The Giant chase: the run is dragged into Ilmata's dream, the Giantbone Wastes, and escapes to its finish line with
+/// the guardian behind (9000020; UITips 62011).</item>
+/// <item>Back on the whale, the fight goes on.</item>
+/// <item>The Whaleback slide: down the Whaleback Chute on Lope, dodging what it shoots (9000021; UITips 62010).</item>
+/// <item>Sky Hunt again (9000016-9000018).</item>
+/// <item>The final battle (9000019, the boss's kill): the stage's ordinary win.</item>
+/// </list>
+/// </summary>
 internal static class WhalePhase
 {
     public const int Preparation = 0, Cannons = 1, Fight = 2, Wastes = 3, Rally = 4, Chute = 5, CannonsAgain = 6, Final = 7;
@@ -61,4 +74,37 @@ internal static class WhaleStep
     public const int AfterWastes = 3;
     /// <summary>Back from the Chute: 9000016, the cannon again, is next.</summary>
     public const int AfterChute = 4;
+}
+
+/// <summary>The airship's guns and the grappling line's marker in an Ilmata stage 2 head scene (ScriptedDungeonService.Whale).</summary>
+internal static class WhaleGuns
+{
+    // NPCConfig 6100011 "GVE炮台1" (interaction 6000014, GameplayStatusConfig 14 GVG_Whale_HookGun, fire 6109101) and
+    // 6100012 "GVE炮台2" (6000015, status 15 GVG_Whale_HeavyGun, fire 6109201): GamePlayStatusExtraConfig 14/15 buttons 35/36.
+    internal const int HookGunNpc = 6100011, HeavyGunNpc = 6100012;
+    internal const long HookGunInteraction = 6000014, HeavyGunInteraction = 6000015;
+    internal const int HookGunFire = 6109101, HeavyGunFire = 6109201;
+
+    /// <summary>The guns' gates, LC_ConditionList 7100032 (HookGun) and 7100033 (HeavyGun): CheckBuffLayer of these buffs on
+    /// the gun, and not already in a status. 6101301 is also the line marker's born buff (NPCConfig 6100016).</summary>
+    internal const int HookGunGate = 6101301, HeavyGunGate = 6101501;
+
+    /// <summary>NPCConfig 6100016 "Teleport to Target Area" (unit 91039), interaction 6000017 (skill 6109901 S01_gve01_Stat2_chuansong).</summary>
+    internal const int LineMarkerNpc = 6100016;
+    internal const long LineMarkerInteraction = 6000017;
+
+    /// <summary>A gun answers only while its gate buff is on it; the line's marker only once it is up.</summary>
+    internal static int InteractionError(DungeonService.Attempt a, SceneActorUnit actor, long interaction)
+    {
+        if (a.Mode?.Whale is not { } whale) return 0;
+        bool open = interaction switch
+        {
+            HeavyGunInteraction => actor.Buffs.Any(b => b.ConfigId == HeavyGunGate),
+            HookGunInteraction => actor.Buffs.Any(b => b.ConfigId == HookGunGate),
+            WhaleBackService.RapidGunInteraction => !whale.Moving && actor.Buffs.Any(b => b.ConfigId == WhaleBackService.RapidGunGate),
+            LineMarkerInteraction => whale.Hooked, // until the next cannon phase: everyone may follow the line
+            _ => true,
+        };
+        return open ? 0 : ErrorCodes.NpcParameter;
+    }
 }
