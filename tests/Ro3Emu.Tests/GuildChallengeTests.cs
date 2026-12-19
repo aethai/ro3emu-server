@@ -809,6 +809,26 @@ public sealed partial class GuildChallengeTests : IAsyncLifetime
     /// <summary>103014 CheckGVEJoinCnt counts a settled Ilmata stage attempt for each member present: growth title 6's
     /// 706070 and the guild activity quest 1602090; an absent member gets nothing. The count survives a relogin.</summary>
     [ClientDataFact]
+    public async Task AMemberGoneDuringTheWinsStoryDoesNotHoldTheOthersResult()
+    {
+        await using var alice = await InWorld("Alice");
+        var bob = await InWorld("Bob");
+        await Guild(alice, bob);
+        await Gm(alice, "!guildchallenge open");
+        Assert.Equal(0, await Open(alice));
+        Assert.Equal(0, await Enter(alice)); long room = await Load(alice);
+        Assert.Equal(0, await Enter(bob)); Assert.Equal(room, await Load(bob));
+        await Command(alice, "DungeonStart");
+        await Kill(alice);
+        await Story(bob, 3006);
+        await bob.DisposeAsync(); // gone without ending the story
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        await Watched(alice, 3006);
+        Assert.Equal(DungeonRes.Success, (await Next(alice, DungeonService.Result, DungeonResNotify.Parser)).Res);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"the result waited {watch.Elapsed} for a member who left");
+    }
+
+    [ClientDataFact]
     public async Task IlmataAttemptCountsAsGveParticipationForThePresentMembers()
     {
         var alice = await InWorld("Alice");

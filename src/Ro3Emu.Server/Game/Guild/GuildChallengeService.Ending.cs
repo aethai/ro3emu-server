@@ -26,7 +26,8 @@ public sealed partial class GuildChallengeService
     {
         public DungeonService.Attempt Attempt { get; } = a;
         public Run Run { get; } = run;
-        public GameSession[] Present { get; } = present;
+        /// <summary>The members present at the settlement, each with the role that played.</summary>
+        public (GameSession Session, long Role)[] Present { get; } = [.. present.Select(s => (s, s.Role?.Id ?? 0))];
         public bool Success { get; } = success;
         public Clear? Clear { get; } = clear;
         public long Story { get; set; }
@@ -39,22 +40,36 @@ public sealed partial class GuildChallengeService
     /// <summary>
     /// A won stage with a story plays it first. LC_DunGeon_Whale opens a stage-1 room's settlement panel as the result
     /// arrives (LC_WhaleHelper.ShowSettlementPanel for 3011107/3011120/3011130), and a story playing hides it, so the
-    /// result, and a multi-scene stage's move to its flats, wait until every member has ended the story (84011, also on
-    /// Skip) or <see cref="StoryWaitCap"/> has passed. To each member, as the result: a broadcast would hop to the
-    /// room's loop under the realm.
+    /// result, and a multi-scene stage's move to its flats, wait. (inferred) They wait until every member still in the
+    /// room has ended the story (84011, also on Skip) or <see cref="StoryWaitCap"/> has passed; the room's Kafra and the
+    /// guild's sync wait with them. To each member, as the result: a broadcast would hop to the room's loop under the
+    /// realm.
     /// </summary>
     private async Task PlayEndingStoryAsync(Ending e, long story)
     {
         e.Story = story;
         _endings[e.Attempt] = e;
-        foreach (var s in e.Present) await _dungeons.PlayStoryAsync(e.Attempt, story, s);
         _loop.ScheduleRuntimeOnWorld(StoryWaitCap, () => EndStoryAsync(e), "guild challenge story wait");
+        foreach (var (s, _) in e.Present)
+            try { await _dungeons.PlayStoryAsync(e.Attempt, story, s); }
+            catch (Exception ex) { _log.LogWarning(ex, "Guild Challenge story delivery failed for {Role}", s.Role?.Id); }
     }
 
     /// <summary>84011 from a member: once the last one watching has ended the story, the result follows.</summary>
     private void StoryEnded(DungeonService.Attempt a, GameSession s, long plot)
     {
-        if (!_endings.TryGetValue(a, out var e) || e.Story != plot || !e.Watching.Remove(s) || e.Watching.Count > 0) return;
+        if (_endings.TryGetValue(a, out var e) && e.Story == plot) StopWatching(e, s);
+    }
+
+    /// <summary>A member who left the room (gone, disconnected) no longer holds the others' result back.</summary>
+    private void StoryLeft(DungeonService.Attempt a, GameSession s)
+    {
+        if (_endings.TryGetValue(a, out var e)) StopWatching(e, s);
+    }
+
+    private void StopWatching(Ending e, GameSession s)
+    {
+        if (!e.Watching.Remove(s) || e.Watching.Count > 0) return;
         _loop.PostRuntimeOnWorld(() => EndStoryAsync(e), "guild challenge story ended");
     }
 
@@ -79,12 +94,14 @@ public sealed partial class GuildChallengeService
         var a = e.Attempt;
         long lobby = e.Success ? _catalog.WhaleLobby(DungeonConfig.Get(_data, a.Plan.SceneEntry)?.GamePlayGroup ?? 0) : 0;
         if (e.Success && lobby == 0 && !a.Room.Closed) await _dungeons.ShowGuildChallengeNpcsAsync(a);
-        foreach (var s in e.Present) await SendResultAsync(e, s);
+        // Only to a member still in the stage with the role that played: one who left during the story may be in the next.
+        foreach (var (s, role) in e.Present)
+            if (ReferenceEquals(s.DungeonAttempt, a) && s.Role?.Id == role) await SendResultAsync(e, s);
         // A stage played over several scenes: its result is shown in the group's flats, after it (WhaleLobby). Whoever
         // could not go (loading, gone) keeps the won room's Kafra.
         if (lobby != 0 && !a.Room.Closed)
         {
-            try { await _dungeons.MoveGuildChallengeToLobbyAsync(a, lobby, [.. e.Present.Where(s => ReferenceEquals(s.DungeonAttempt, a))]); }
+            try { await _dungeons.MoveGuildChallengeToLobbyAsync(a, lobby, [.. e.Present.Select(p => p.Session).Where(s => ReferenceEquals(s.DungeonAttempt, a))]); }
             catch (Exception ex) { LogLobbyMoveFailed(_log, ex, e.Run.Guild); }
             if (!a.Room.Closed && DungeonService.Present(a).Any(s => ReferenceEquals(s.DungeonAttempt, a)))
                 await _dungeons.ShowGuildChallengeNpcsAsync(a);
@@ -112,8 +129,14 @@ public sealed partial class GuildChallengeService
         }
         try { await s.SendGameAsync(DungeonService.Result, result); }
         catch (Exception ex) { _log.LogWarning(ex, "Guild Challenge result delivery failed for {Role}", s.Role?.Id); }
-        foreach (var handler in Participated.Handlers)
-            try { handler(s); }
-            catch (Exception ex) { _log.LogError(ex, "Guild Challenge participation hook failed for {Role}", s.Role?.Id); }
+    }
+
+    /// <summary>The participation hooks fire at the settlement, for the roles that played, not when the result shows.</summary>
+    private void CreditParticipants(GameSession[] present)
+    {
+        foreach (var s in present)
+            foreach (var handler in Participated.Handlers)
+                try { handler(s); }
+                catch (Exception ex) { _log.LogError(ex, "Guild Challenge participation hook failed for {Role}", s.Role?.Id); }
     }
 }

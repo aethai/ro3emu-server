@@ -164,7 +164,7 @@ public sealed partial class GuildChallengeService : IGameTicker
             return Task.CompletedTask;
         }
         Task IDungeonMode.OnLoadedAsync(DungeonService.Attempt attempt, GameSession session) =>
-            Stage == 1 && !attempt.Started ? Owner._dungeons.PlayStoryAsync(attempt, OpeningStory, session) : Task.CompletedTask;
+            Stage == 1 && !attempt.Started && !attempt.Settled ? Owner._dungeons.PlayStoryAsync(attempt, OpeningStory, session) : Task.CompletedTask;
         /// <summary>901/902/903 and the people counter; a stage over several scenes adds 142 CDungeonCurStage, its phase.
         /// 125 CDungeonDifficulty is not sent: the stage widget looks the phases up under it, and the stages' lists are
         /// keyed -1, its default (UI_Sys_GVE_StageWidgetCtrl, DungeonConfig _kDungeonStageOrder [-1,1..7]).</summary>
@@ -195,7 +195,11 @@ public sealed partial class GuildChallengeService : IGameTicker
             snapshot.StageModuleData.MapStateEndTime = End * 1000;
         }
         void IDungeonMode.PopulateWaveEvent(DungeonService.Attempt attempt, DungeonEventNotify change) => change.Vars.Add(Vars(attempt));
-        Task IDungeonMode.OnPlayerLeftAsync(DungeonService.Attempt attempt, GameSession session) => Owner.CountsChangedAsync(attempt, session);
+        Task IDungeonMode.OnPlayerLeftAsync(DungeonService.Attempt attempt, GameSession session)
+        {
+            Owner.StoryLeft(attempt, session);
+            return Owner.CountsChangedAsync(attempt, session);
+        }
         async Task<bool> IDungeonMode.TryHandleClientEventAsync(GameSession session, ClientDungeonEvent req)
         {
             await Owner.ClientEventAsync(session, req);
@@ -704,8 +708,10 @@ public sealed partial class GuildChallengeService : IGameTicker
                     _log.LogError(e, "Guild Challenge clear commit failed for guild {Guild}, room {Room}", run.Guild, a.Room.Id);
                 }
             }
+            CreditParticipants(present);
             var ending = new Ending(a, run, present, success, clear);
-            if (success && WinStory(run.Stage) is var story and not 0) await PlayEndingStoryAsync(ending, story);
+            if (success && WinStory(run.Stage) is var story and not 0 && PlotInterpretation.Get(_data, story) != null)
+                await PlayEndingStoryAsync(ending, story);
             else await FinishAsync(ending);
         }
         finally { _gate.Release(); }
