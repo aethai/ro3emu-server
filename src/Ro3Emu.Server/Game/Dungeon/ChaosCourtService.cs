@@ -252,13 +252,14 @@ public sealed partial class ChaosCourtService(DungeonService dungeons, MonsterSe
 
     private int SkillMs(int skill) => (int)Math.Max(0, SkillConfig.Get(_data, skill)?.ActionTime ?? 0);
 
-    /// <summary>The row's hit (its damage, buffs and show) on the fighters <paramref name="caught"/> picks.</summary>
-    private async Task HitAsync(Attempt a, MonsterUnit caster, int skill, Func<GameSession, (float X, float Z), bool> caught)
+    /// <summary>The row's hit (its damage, buffs and show, or <paramref name="showPoint"/>) on the fighters <paramref name="caught"/> picks.</summary>
+    private async Task HitAsync(Attempt a, MonsterUnit caster, int skill, Func<GameSession, (float X, float Z), bool> caught, int showPoint = 0)
     {
         if (_data.Row("SkillConfig", skill) is not { } row) return;
         var victims = Fighters(a).Where(s => caught(s, RaidTrialsService.Where(s))).ToArray();
         if (victims.Length > 0)
-            await combat.MonsterSkillHitAsync(caster, row, victims, caster.Uid, damagePercent: monsters.BossOptions.DamagePercent, bossDebuffsOnly: true);
+            await combat.MonsterSkillHitAsync(caster, row, victims, caster.Uid, damagePercent: monsters.BossOptions.DamagePercent,
+                bossDebuffsOnly: true, showPoint: showPoint);
     }
 
     private Task HitAllAsync(Attempt a, ChaosRun run, MonsterUnit caster, int skill) => HitAsync(a, caster, skill, (_, _) => true);

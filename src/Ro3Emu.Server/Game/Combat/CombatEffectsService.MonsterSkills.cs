@@ -16,15 +16,15 @@ public sealed partial class CombatEffectsService
     /// encounter script's marker (Maya's 4340101, -1 ms) that the script also removed, and one of BuffConfig _iType 1
     /// (a buff) is the boss's own (inferred); neither goes on the players. A raid trial's mechanic hit passes
     /// <paramref name="maxHpBasisPoints"/>: that share of each player's maximum HP instead of the formula (inferred: a
-    /// failed mechanic punishes the same at any gear).
+    /// failed mechanic punishes the same at any gear). <paramref name="showPoint"/>: the hit effect of a row without a show (Laser 6200101).
     /// </summary>
     internal async Task<int> MonsterSkillHitAsync(MonsterUnit caster, JsonElement row, IEnumerable<GameSession> targets, long sourceId,
-        long session = 0, int damagePercent = 100, bool bossDebuffsOnly = false, int maxHpBasisPoints = 0)
+        long session = 0, int damagePercent = 100, bool bossDebuffsOnly = false, int maxHpBasisPoints = 0, int showPoint = 0)
     {
         if (caster.Dead || caster.Hp <= 0 || _buffs.UnitForbidden(caster, ForbiddenState.CastSkill)) return 0;
         int skillId = (int)GameData.Int(row, "_iID");
         if (session <= 0) session = NextSessionId();
-        int show = HitEffect(GameData.Int(row, "_iScriptShow"));
+        int show = showPoint > 0 ? showPoint : HitEffect(GameData.Int(row, "_iScriptShow"));
         int element = (int)GameData.Int(row, "_iEleType") is var e and > 1 ? e : caster.Template.Element;
         var attacker = MonsterFighter(caster);
         int hits = 0;

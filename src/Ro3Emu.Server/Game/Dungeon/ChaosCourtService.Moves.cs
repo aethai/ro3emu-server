@@ -9,9 +9,9 @@ namespace Ro3Emu.Server.Game;
 /// <summary>
 /// The Chaos Court's moves. Each plays its rows' shows and ground warnings from the data and returns how long it keeps
 /// the boss busy; how it resolves (who is hit, where, when) is (inferred) from the warnings' shapes and durations, the
-/// rows' names and the banners. Rows the rotation does not use: Laser2 6202501/6205801-6206001 and 6203701 (no skill
-/// file and no effects in the client: their BuffBehaviorConfig rows of the same ids are only note effects), Spotlight
-/// 6204401/6206401, Blink 6207001/6207201, the simultaneous shockwaves 6203901/6204001/6207401.
+/// rows' names and the banners. Rows the rotation does not use: the single Laser2 6202501, Laser3 6203601, 6203701 (no
+/// skill file and no effects in the client), Spotlight 6204401/6206401, Blink 6207001/6207201, the simultaneous
+/// shockwaves 6203901/6204001/6207401.
 /// </summary>
 public sealed partial class ChaosCourtService
 {
@@ -25,9 +25,10 @@ public sealed partial class ChaosCourtService
     private const int MusicBox = 6204101, WaterPillar = 6204201, KunDive = 6202601, KunExhale = 6202701, KunAdsorb = 6202801, KunVortex = 6203001;
     private const int KunSpitAction = 6205101, KunSuckAction = 6205201, KunDiveAction = 6205301;
 
-    /// <summary>Laser 6200101 (skill_62001: m_fTotalTime 3.8 s, the boss's Skill3_1 and the beam's start 6200106; its hit
-    /// shows the beam 6200101/6200102). Its SkillConfig _iActionTime is 0, so the skill file's time is the move's.</summary>
-    private const int Laser = 6200101, LaserMs = 3800;
+    /// <summary>Laser 6200101 is the beam's hit: its row has no _iScriptShow, so the client plays nothing for it. The show
+    /// is a Laser2 row's (_iScriptShow 62001, _iActionTime 3800: skill_62001's Skill3_1, the beam's start 6200106 and its
+    /// sound), and the beam is that show's entry 6200101, a line from the boss's DRoot to the struck player's DHandR.</summary>
+    private const int Laser = 6200101, LaserBeam = 6200101;
 
     /// <summary>(inferred) The beam: from the boss across the court (the statue rectangle's 98 m) and 8 m wide, fixed
     /// where the boss faced as it began, striking as the move ends.</summary>
@@ -61,18 +62,18 @@ public sealed partial class ChaosCourtService
     private static readonly Move[][] Rotations =
     [
         [
-            (c, a, r) => c.PiccoloAsync(a, r, 6200401, 1), (c, a, r) => c.LaserAsync(a, r), (c, a, r) => c.StatuesAsync(a, r, 6205501, 2),
+            (c, a, r) => c.PiccoloAsync(a, r, 6200401, 1), (c, a, r) => c.LaserAsync(a, r, 6205801), (c, a, r) => c.StatuesAsync(a, r, 6205501, 2),
             (c, a, r) => c.MemoryAsync(a, r, 6206501, 6206601, 2), (c, a, r) => c.RingDrumAsync(a, r, 6206101, 3, sweep: true),
             (c, a, r) => c.NotesAsync(a, r), (c, a, r) => c.KunSuckAsync(a, r), (c, a, r) => c.BagpipeAsync(a, r),
         ],
         [
-            (c, a, r) => c.PiccoloAsync(a, r, 6207701, 2), (c, a, r) => c.LaserAsync(a, r), (c, a, r) => c.StatuesAsync(a, r, 6205601, 4),
+            (c, a, r) => c.PiccoloAsync(a, r, 6207701, 2), (c, a, r) => c.LaserAsync(a, r, 6205901), (c, a, r) => c.StatuesAsync(a, r, 6205601, 4),
             (c, a, r) => c.MemoryAsync(a, r, 6206701, 6206801, 3), (c, a, r) => c.RingDrumAsync(a, r, 6206201, 4, sweep: false),
             (c, a, r) => c.NotesAsync(a, r), (c, a, r) => c.JellyfishAsync(a, r), (c, a, r) => c.KunSpitAsync(a, r),
             (c, a, r) => c.ShockwavesAsync(a, r, 6203801, 4, 1000), (c, a, r) => c.BagpipeAsync(a, r),
         ],
         [
-            (c, a, r) => c.PiccoloAsync(a, r, 6207801, 3), (c, a, r) => c.LaserAsync(a, r), (c, a, r) => c.StatuesAsync(a, r, 6205701, 6),
+            (c, a, r) => c.PiccoloAsync(a, r, 6207801, 3), (c, a, r) => c.LaserAsync(a, r, 6206001), (c, a, r) => c.StatuesAsync(a, r, 6205701, 6),
             (c, a, r) => c.MemoryAsync(a, r, 6202301, 6202401, 4), (c, a, r) => c.RingDrumAsync(a, r, 6206301, 6, sweep: false),
             (c, a, r) => c.NotesAsync(a, r), (c, a, r) => c.MusicBoxAsync(a, r), (c, a, r) => c.KunDiveAsync(a, r),
             (c, a, r) => c.ShockwavesAsync(a, r, 6207301, 8, 1000), (c, a, r) => c.KunVortexAsync(a, r), (c, a, r) => c.BagpipeAsync(a, r),
@@ -128,17 +129,21 @@ public sealed partial class ChaosCourtService
         return Math.Max(SkillMs(skill), warn);
     }
 
-    /// <summary>Laser (6200101): the boss turns to a fighter and its beam crosses the court that way.</summary>
-    private async Task<int> LaserAsync(Attempt a, ChaosRun run)
+    /// <summary>Laser2 (6205801/6205901/6206001, _kLogicData [2/4/6, 122]): the boss turns to the first of as many fighters
+    /// as the row's first value and a beam crosses the court towards each, fixed where they stood (inferred: the count as
+    /// beams like the statue rows' 2/4/6; the 122 is not read).</summary>
+    private async Task<int> LaserAsync(Attempt a, ChaosRun run, int skill)
     {
         var boss = run.Boss;
-        if (Shuffled(Fighters(a), 1) is not [var aim]) return 0;
-        var (x, z) = RaidTrialsService.Where(aim);
-        float face = AngleTo(boss.X, boss.Z, x, z);
-        await PerformAsync(boss, Laser, LaserMs, null, face);
+        int beams = (int)(SkillConfig.Get(_data, skill)?.LogicData.FirstOrDefault(1L) ?? 1);
         float bx = boss.X, bz = boss.Z;
-        Step(a, run, LaserMs, () => HitAsync(a, boss, Laser, (_, at) => InRect(bx, bz, face, LaserLength, LaserWidth, at.X, at.Z)));
-        return LaserMs;
+        float[] faces = [.. Shuffled(Fighters(a), Math.Max(1, beams)).Select(s => RaidTrialsService.Where(s)).Select(p => AngleTo(bx, bz, p.X, p.Z))];
+        if (faces.Length == 0) return 0;
+        await ShowAsync(boss, skill, null, faces[0]);
+        int ms = SkillMs(skill);
+        Step(a, run, ms, () => HitAsync(a, boss, Laser,
+            (_, at) => faces.Any(face => InRect(bx, bz, face, LaserLength, LaserWidth, at.X, at.Z)), LaserBeam));
+        return ms;
     }
 
     /// <summary>A size of the warning, or the one its description gives when the row has none.</summary>
