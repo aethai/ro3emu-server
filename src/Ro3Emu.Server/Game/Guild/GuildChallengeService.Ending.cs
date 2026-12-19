@@ -52,7 +52,7 @@ public sealed partial class GuildChallengeService
         _loop.ScheduleRuntimeOnWorld(StoryWaitCap, () => EndStoryAsync(e), "guild challenge story wait");
         foreach (var (s, _) in e.Present)
             try { await _dungeons.PlayStoryAsync(e.Attempt, story, s); }
-            catch (Exception ex) { _log.LogWarning(ex, "Guild Challenge story delivery failed for {Role}", s.Role?.Id); }
+            catch (Exception ex) { LogStoryFailed(_log, ex, s.Role?.Id); }
     }
 
     /// <summary>84011 from a member: once the last one watching has ended the story, the result follows.</summary>
@@ -108,6 +108,9 @@ public sealed partial class GuildChallengeService
         }
         await BroadcastAsync(e.Run.Guild);
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Guild Challenge story delivery failed for {Role}")]
+    private static partial void LogStoryFailed(ILogger logger, Exception e, long? role);
 
     private async Task SendResultAsync(Ending e, GameSession s)
     {
