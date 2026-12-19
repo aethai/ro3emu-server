@@ -214,12 +214,15 @@ public sealed partial class GuildChallengeTests
             await Until(() => whale.Weak == shot * 10);
         }
         await Until(() => hook.Buffs.Any(b => b.ConfigId == 6101301) && whale.Passed == (phase == 1 ? 1 : 5));
+        await Next(bot, ScriptedDungeonService.SystemBroadcast, SystemBoardCastMsgNtf.Parser, c => c.ChatId == 6100002); // about to become Weak
+        await Next(bot, ScriptedDungeonService.SystemBroadcast, SystemBoardCastMsgNtf.Parser, c => c.ChatId == 6100003); // Weak
         Assert.DoesNotContain(heavy[0].Buffs, b => b.ConfigId == 6101501);
         await OnLoop(() => Service<WorldInteractionService>().PutDownFromSceneActorAsync(Session(bot), a.Riders[Session(bot)]));
         Assert.Equal(0, await Interact(bot, hook, 6000014));
         await Fire(bot, 6109101, seatStop: 2.8f);
         await Until(() => whale.Hooked && a.SceneActors.Any(u => u.NpcId == 6100016));
         var marker = Assert.Single(a.SceneActors, u => u.NpcId == 6100016);
+        await Next(bot, ScriptedDungeonService.SystemBroadcast, SystemBoardCastMsgNtf.Parser, c => c.ChatId == 6100005); // line secured
         await OnLoop(() => Service<WorldInteractionService>().PutDownFromSceneActorAsync(Session(bot), a.Riders[Session(bot)]));
         Assert.Equal(0, await Interact(bot, marker, 6000017));
         await Until(() => whale.Boarded && a.Room.Monsters.Count == 1);

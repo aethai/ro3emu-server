@@ -59,8 +59,10 @@ public sealed partial class ScriptedDungeonService
     /// <summary>Where the line lands: the head editor's mark 39 on the whale's back, by the boss's point 46 (inferred).</summary>
     private const long WhaleBackPoint = 39;
 
-    // ChatConfig type 16: "Fire the cannon at Almagia", "Weak! Use the grappling hook to board!", "Grappling line secured!".
-    private const int ChatFireAtAlmagia = 6100001, ChatWeak = 6100003, ChatLineSecured = 6100004;
+    // ChatConfig type 16: "Fire the cannon at Almagia", "about to become Weak", "Weak! Use the grappling hook to board!",
+    // "Grappling line secured! Use Interaction on the rope" (6100004 is the jellyfish one, not the line's).
+    private const int ChatFireAtAlmagia = 6100001, ChatNearlyWeak = 6100002, ChatWeak = 6100003, ChatLineSecured = 6100005;
+    private const int NearlyWeak = WeakTarget - 2 * WeakPerShot; // (inferred) "about to become Weak": two shots short
 
     /// <summary>(inferred) Almagia's Weak value per HeavyGun shot; the task's target is 100 (TaskConfig 9000002).</summary>
     private const int WeakPerShot = 10, WeakTarget = 100;
@@ -198,6 +200,7 @@ public sealed partial class ScriptedDungeonService
         if (skill == HeavyGunFire && whale.Weak < WeakTarget)
         {
             whale.Weak = Math.Min(WeakTarget, whale.Weak + WeakPerShot);
+            if (whale.Weak == NearlyWeak) await SayAsync(a, ChatNearlyWeak);
             if (whale.Weak == WeakTarget)
             {
                 whale.Passed++;
