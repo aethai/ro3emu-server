@@ -740,7 +740,8 @@ public sealed partial class ScenarioRunner(RunnerOptions options)
                             {
                                 GuildService.Recommend => GuildRecommendListResp.Parser.ParseFrom(received.Body).Result == 0,
                                 AuctionService.Query => QueryAuctionRes.Parser.ParseFrom(received.Body).AuctionType == AuctionType.World,
-                                TeamService.TeamInviteList => TeamInviteListResp.Parser.ParseFrom(received.Body).Result == 0,
+                                // A bot outside a party is answered NotInParty (TeamService.InviteListAsync): a correct reply, not a refusal.
+                                TeamService.TeamInviteList => TeamInviteListResp.Parser.ParseFrom(received.Body).Result is 0 or ErrorCodes.NotInParty,
                                 31470 => QueryEquipRankRes.Parser.ParseFrom(received.Body) is { Rankid: 0, Itemuid: 0 },
                                 _ => false,
                             };
