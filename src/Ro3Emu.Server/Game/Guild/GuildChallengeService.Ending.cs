@@ -159,8 +159,10 @@ public sealed partial class GuildChallengeService
     private async Task LandBesideStageKafraAsync(DungeonService.Attempt a, IEnumerable<GameSession> members)
     {
         if (!a.SceneActors.Any(u => u.NpcId == StageKafraNpc)
-            || _catalog.ScenePoint(a.Plan.SceneEntry, KafraLandingPoint) is not { } landing) return;
-        foreach (var s in members.Where(s => ReferenceEquals(s.DungeonAttempt, a) && s.InstanceId == a.Room.Id).ToArray())
-            await _dungeons.TeleportInRoomAsync(s, landing);
+            || _catalog.ScenePoint(a.Plan.SceneEntry, KafraLandingPoint) is not { } point) return;
+        // the members still in the room and ready: one detached or loading in is left where its client puts it
+        var landing = members.Where(s => ReferenceEquals(s.DungeonAttempt, a) && s.InstanceId == a.Room.Id && s.Role != null && !s.SceneLoading);
+        foreach (var s in landing.ToArray())
+            await _dungeons.TeleportInRoomAsync(s, point);
     }
 }
