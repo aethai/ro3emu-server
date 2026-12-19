@@ -14,14 +14,13 @@ public sealed partial class ChaosCourtService
 {
     private const int NightLightNpc = 6020022, ShockwaveRingNpc = 6020015;
 
-    /// <summary>skill_62070: the boss is hidden from 0.167 s (6207002 m_kHideInfo m_fStart) and strikes at its attack points
-    /// 0.333 s (where it left) and 0.783 s (where it lands).</summary>
-    private const int BlinkVanishMs = 167, BlinkLeaveHitMs = 333, BlinkLandHitMs = 783;
+    /// <summary>skill_62070: the boss is hidden from 0.167 s for 0.667 s (6207002 m_kHideInfo) and its bell bursts as it
+    /// appears (6207005 smallbellboom, m_kPoints 0.833 s).</summary>
+    private const int BlinkVanishMs = 167, BlinkHiddenMs = 667, BlinkBoomMs = 833;
 
     /// <summary>(inferred) How many lights a Spotlight row puts up (Spotlight 6204401, "Spotlight @{1}" 6206401 with fewer),
-    /// the bell blast's reach (smallbellboom at 0.66 scale), how long a ring stays and how far the blinking boss travels
-    /// in its hidden 0.67 s.</summary>
-    private const int SpotlightLights = 3, SpotlightLightsFew = 2, RingLifeMs = 3000, BlinkMoveMs = 600;
+    /// the bell blast's reach (smallbellboom at 0.66 scale) and how long a ring stays past its wave.</summary>
+    private const int SpotlightLights = 3, SpotlightLightsFew = 2, RingAfterWaveMs = 1000;
     private const float BlinkRadius = 5f;
 
     /// <summary>Spotlight (6204401 / 6206401, 5.85 s: the bells 6204402/6204403): (inferred) Night Lights stand at the
@@ -46,17 +45,17 @@ public sealed partial class ChaosCourtService
     }
 
     /// <summary>Blink (6207001 to scene point 20, the court's centre; 6207201 to 57, before the boss's own place 19: the
-    /// point is the row's _kLogicData[0]). The boss vanishes, moves while hidden and appears there; (inferred) each of the
-    /// show's two attack points is the bell's blast (6207005) around the boss.</summary>
+    /// point is the row's _kLogicData[0]). The boss vanishes, moves while hidden and appears there, and (inferred) its
+    /// bell's burst (6207005) strikes around it; the show's m_kAtkPoints (0.333 s, 0.783 s) have no effect of their own,
+    /// so the one strike is the burst's.</summary>
     private async Task<int> BlinkAsync(Attempt a, ChaosRun run, int skill)
     {
         var boss = run.Boss;
         if (SkillConfig.Get(_data, skill)?.LogicData is not [var point, ..] || Point(a, point) is not { } to) return 0;
-        float fromX = boss.X, fromZ = boss.Z, face = AngleTo(fromX, fromZ, to.X, to.Z);
+        float face = AngleTo(boss.X, boss.Z, to.X, to.Z);
         await ShowAsync(boss, skill, new Romsg.Vec3 { X = to.X, Y = to.Y, Z = to.Z }, face);
-        Step(a, run, BlinkVanishMs, () => combat.Effects.DashBossAsync(boss, skill, 0, BlinkMoveMs, to.X - boss.X, to.Z - boss.Z));
-        Step(a, run, BlinkLeaveHitMs, () => BlastAsync(a, boss, skill, fromX, fromZ));
-        Step(a, run, BlinkLandHitMs, () => BlastAsync(a, boss, skill, boss.X, boss.Z));
+        Step(a, run, BlinkVanishMs, () => combat.Effects.DashBossAsync(boss, skill, 0, BlinkHiddenMs, to.X - boss.X, to.Z - boss.Z));
+        Step(a, run, BlinkBoomMs, () => BlastAsync(a, boss, skill, boss.X, boss.Z));
         return SkillMs(skill);
     }
 
@@ -77,10 +76,10 @@ public sealed partial class ChaosCourtService
         await _scripted.OpenLopeWindowAsync(a, (int)PacedMs(ms));
         await ShowAsync(run.Boss, skill);
         MapPoint[] points = together ? [.. BubblePoints(a).Take(count)] : [];
-        if (together) await RingsAsync(a, run, points);
+        if (together) await RingsAsync(a, run, points, lead + RingAfterWaveMs);
         for (int i = 0; i < waves; i++)
         {
-            if (!together) Step(a, run, i * interval, () => RingsAsync(a, run, [Here(run.Boss)]));
+            if (!together) Step(a, run, i * interval, () => RingsAsync(a, run, [Here(run.Boss)], lead + RingAfterWaveMs));
             Step(a, run, lead + i * interval, () => HitAsync(a, run.Boss, skill, (s, _) => !_scripted.InLopeAir(s)));
         }
         return Math.Max(SkillMs(skill), ms);
@@ -88,8 +87,8 @@ public sealed partial class ChaosCourtService
 
     private static MapPoint Here(MonsterUnit unit) => new(unit.X, unit.Y, unit.Z, unit.Face);
 
-    /// <summary>A ring at each point, gone after its wave.</summary>
-    private async Task RingsAsync(Attempt a, ChaosRun run, MapPoint[] points)
+    /// <summary>A ring at each point, gone <paramref name="lifeMs"/> later (after its wave).</summary>
+    private async Task RingsAsync(Attempt a, ChaosRun run, MapPoint[] points, int lifeMs)
     {
         var rings = new List<MonsterUnit>();
         foreach (var point in points)
@@ -98,7 +97,7 @@ public sealed partial class ChaosCourtService
                 rings.Add(ring);
                 run.Summoned.Add(ring);
             }
-        Step(a, run, RingLifeMs, () => ClearAsync(a, run, rings));
+        Step(a, run, lifeMs, () => ClearAsync(a, run, rings));
     }
 
     /// <summary>Takes a move's units out of the room.</summary>

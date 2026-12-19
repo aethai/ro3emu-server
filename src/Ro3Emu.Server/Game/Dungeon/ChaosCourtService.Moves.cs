@@ -32,7 +32,8 @@ public sealed partial class ChaosCourtService
     private const int Laser = 6200101, LaserBeam = 6200101;
 
     /// <summary>(inferred) A statue's beam: across the court (the statue rectangle's 98 m) and 8 m wide, fixed where its
-    /// player stood as the show began, striking as it ends.</summary>
+    /// player stood as the show began, striking as it ends. The show's range 6200101-6200107 holds no ground warning, so
+    /// none is sent.</summary>
     private const float LaserLength = 98f, LaserWidth = 8f;
 
     // EffectData warnings (m_kWarningRange): Piccolo's 5 m circle on its target, the statue's rectangle, the drum's disc and

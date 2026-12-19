@@ -94,12 +94,13 @@ public sealed partial class ChaosCourtService(DungeonService dungeons, MonsterSe
         _loop.ScheduleLegacy(Paced(Math.Max(0, ms)), () => Live(a, run) ? work() : Forget(a, run), name);
 
     /// <summary>A run whose fight is over is let go (its units and players with it).</summary>
-    private Task Forget(Attempt a, ChaosRun run)
+    private async Task Forget(Attempt a, ChaosRun run)
     {
         if (_runs.TryGetValue(a, out var current) && ReferenceEquals(current, run)) _runs.Remove(a);
         run.Red.Clear();
         run.Blue.Clear();
-        return Task.CompletedTask;
+        // A won fight's lights, rings and fields go at once rather than with the room.
+        await ClearAsync(a, run, [.. run.Summoned]);
     }
 
     /// <summary>A step of a move: only while that move is the run's latest (a transition starts a new serial).</summary>

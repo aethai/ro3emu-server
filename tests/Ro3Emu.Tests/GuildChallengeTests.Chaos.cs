@@ -87,10 +87,10 @@ public sealed partial class GuildChallengeTests
         Assert.Contains(beam.SrcID, ChaosStatues(a)); // a statue fires it
 
         await OnLoop(() => { Session(alice).GmCombat |= GmCombatSwitches.Unlimited; return Task.CompletedTask; }); // test aid: outlast the notes
-        // Later the boss blinks to the centre (point 20), its bell blasting where it left (beside Alice) ...
+        // Later the boss blinks to the centre (point 20), moving there on the skill's move (31112) ...
         await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6207001);
-        await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, h => h.SkillId == 6207001 && h.Dsts.Any(d => d.DstID == Session(alice).Role?.Id));
-        Assert.True(Distance(boss.Pos, new Vec3 { X = 70, Z = 90 }) < 2);
+        var blink = await Next(alice, CombatService.SkillMove, SkillStartMoveNotify.Parser, m => m.SkillConfigId == 6207001);
+        Assert.True(Distance(blink.EndPos, new Vec3 { X = 70, Z = 90 }) < 2);
         // ... puts up its stage lights (Spotlight @{1}), blinks back (point 57) and rings out its simultaneous shockwaves.
         await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6206401);
         await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6207201);
