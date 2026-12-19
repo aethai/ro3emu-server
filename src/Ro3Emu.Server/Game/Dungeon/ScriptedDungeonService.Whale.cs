@@ -252,8 +252,9 @@ public sealed partial class ScriptedDungeonService
             || boss.Hp > floor && !boss.Invulnerable) return;
         whale.Moving = true;
         int phase = whale.Phase;
-        _loop.PostLegacy(() => whale.Phase == phase && !a.Settled && !a.Room.Closed
-            ? EscapeAsync(a, whale, phase == WhalePhase.Fight ? whale.Boneyard : whale.Chute) : Unmove(a, whale), "ilmata escape");
+        _loop.PostLegacy(async () => _loop.ScheduleLegacy(await _dungeons.WhaleBack.PrepareEscapeAsync(boss, phase == WhalePhase.Fight),
+            () => whale.Phase == phase && !a.Settled && !a.Room.Closed
+                ? EscapeAsync(a, whale, phase == WhalePhase.Fight ? whale.Boneyard : whale.Chute) : Unmove(a, whale), "ilmata escape"), "ilmata escape preparation");
     }
 
     /// <summary>A posted escape that no longer applies; a stop asked for meanwhile is carried out.</summary>

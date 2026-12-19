@@ -41,6 +41,9 @@ public sealed partial class GuildChallengeTests
         var jellies = a.Room.Monsters.Where(m => m.Template.NpcId == 6090001).ToArray();
         Assert.Equal(19, jellies.Length);
         Assert.All(jellies, j => Assert.True(a.ScriptSpawned.Contains(j.Uid) && j.StaysOutOfBattle));
+        var mouths = a.Room.Monsters.Where(m => m.Template.NpcId == 6100034).ToArray(); // Almagia's mouths at the back's corners
+        Assert.Equal(4, mouths.Length);
+        Assert.All(mouths, m => Assert.True(m.Invulnerable && m.StaysOutOfBattle && a.ScriptSpawned.Contains(m.Uid)));
         var boss = WhaleBoss(a);
         Assert.Equal(6101100, new BossNormalAttacks(Service<GameData>()).For(boss.Template.NpcId));
 

@@ -57,6 +57,12 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
     // The boss's moves by its script: Summon Airship Monsters, Four Elites (Hard / Easy).
     private const string EasyAi = "kunBenSecStatEasy";
     private const int SummonHard = 6104500, SummonEasy = 6106400, ElitesHard = 6103400, ElitesEasy = 6105500;
+    private const int ChaseHard = 6100900, ChaseEasy = 6106100, SlideHard = 6100800, SlideEasy = 6106000;
+
+    /// <summary>Almagia's mouths: the unseen units (unit 99998, _iNoSelected) of the back's four corner points, 6100034 in
+    /// 3011108 and 6100035 in 3011121, whose one skill is "Jellyfish Mouth Bullet" (6106200 / 6106300, S01_gve01kun_29,
+    /// _iDistanceMax 999 m, _iCD 5 s).</summary>
+    private static readonly int[] MouthNpcs = [6100034, 6100035];
 
     /// <summary>(inferred) The pause before a cleared sky fills again, the airship monsters that may stand, one cloud
     /// size's time, a cloud's reach at size 1, how far an elite lands from the boss, and the script's beat.</summary>
@@ -89,6 +95,8 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
         public int Clouds { get; set; }
         /// <summary>Each jellyfish's next sting.</summary>
         public Dictionary<MonsterUnit, long> Jellies { get; } = [];
+        /// <summary>Each of Almagia's mouths' next bullet.</summary>
+        public Dictionary<MonsterUnit, long> Mouths { get; } = [];
         public List<MonsterUnit> Minions { get; } = [];
         public List<MonsterUnit> Elites { get; } = [];
         public List<SceneActorUnit> Props { get; } = [];
@@ -99,12 +107,12 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
     internal async Task BeginAsync(Attempt a, MonsterUnit boss)
     {
         foreach (var gone in _runs.Keys.Where(k => k.Settled || k.Room.Closed).ToArray()) _runs.Remove(gone);
-        bool easy = string.Equals(NPCConfig.Get(_data, boss.Template.NpcId)?.AISpecial, EasyAi, StringComparison.OrdinalIgnoreCase);
-        var run = new BackRun(a.Room, a.FightGeneration, boss, easy);
+        var run = new BackRun(a.Room, a.FightGeneration, boss, IsEasy(boss));
         _runs[a] = run;
         Rewind(run);
         await PlaceGunsAsync(a, run);
         await JellyWaveAsync(a, run);
+        await MouthsAsync(a, run);
         Later(a, run, TickMs, () => TickAsync(a, run));
     }
 
@@ -133,8 +141,8 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
     {
         if (!_runs.TryGetValue(a, out var current) || !ReferenceEquals(current, run)) return;
         _runs.Remove(a);
-        var units = run.Jellies.Keys.Concat(run.Minions).Concat(run.Elites).ToArray();
-        run.Jellies.Clear(); run.Minions.Clear(); run.Elites.Clear();
+        var units = run.Jellies.Keys.Concat(run.Mouths.Keys).Concat(run.Minions).Concat(run.Elites).ToArray();
+        run.Jellies.Clear(); run.Mouths.Clear(); run.Minions.Clear(); run.Elites.Clear();
         foreach (var unit in units.Where(u => !run.Room.Closed && run.Room.Monsters.Contains(u)))
             await _instances.RemoveMonsterAsync(run.Room, unit);
         foreach (var prop in run.Props.ToArray()) await RemoveActorAsync(a, prop);
@@ -152,6 +160,7 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
     {
         long now = _loop.NowMs;
         await JelliesAsync(a, run, now);
+        await BulletsAsync(a, run, now);
         if (run.Boss.Target == null)
         {
             if (run.Pulled && run.Boss.Hp >= run.Boss.Template.MaxHp) await StartOverAsync(a, run);
@@ -210,6 +219,33 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
         if (run.Jellies.Count > 0) await SayAsync(a, ChatJellyfish);
     }
 
+    /// <summary>Almagia's mouths at their points: out of the fight and untouchable (they cannot be picked), their bullets the script's.</summary>
+    private async Task MouthsAsync(Attempt a, BackRun run)
+    {
+        foreach (var (npc, point) in _catalog.LevelPoints(a.Plan.SceneEntry, ScriptPlacedLevel))
+            if (MouthNpcs.Contains(npc) && await SpawnAsync(a, run, npc, point) is { } mouth)
+            {
+                (mouth.Invulnerable, mouth.StaysOutOfBattle) = (true, true);
+                run.Mouths[mouth] = _loop.NowMs + PacedMs(Random.Shared.Next(Math.Max(1, CdMs(Bullet(mouth)))));
+            }
+    }
+
+    private int Bullet(MonsterUnit mouth) => (int)(NPCConfig.Get(_data, mouth.Template.NpcId)?.Skills.FirstOrDefault() ?? 0);
+
+    /// <summary>(inferred) Each mouth's bullet on its cooldown at a player on the airship (the other front: the back's
+    /// players face the boss and the jellyfish); none while nobody holds the airship.</summary>
+    private async Task BulletsAsync(Attempt a, BackRun run, long now)
+    {
+        foreach (var (mouth, at) in run.Mouths.ToArray())
+        {
+            if (now < at) continue;
+            int bullet = Bullet(mouth);
+            run.Mouths[mouth] = now + PacedMs(Math.Max(TickMs, CdMs(bullet)));
+            if (Fighters(a).Where(s => !OnBack(a, s)).OrderBy(_ => Random.Shared.Next()).FirstOrDefault() is { } target)
+                await HitAsync(a, mouth, bullet, s => s == target);
+        }
+    }
+
     /// <summary>The standing jellyfish sting; once all are down, the sky fills again after <see cref="JellyRefillMs"/>.</summary>
     private async Task JelliesAsync(Attempt a, BackRun run, long now)
     {
@@ -233,7 +269,7 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
     {
         float reach = (SkillConfig.Get(_data, JellyAttack)?.DistanceMax ?? 0) / (float)CmPerMetre;
         await ShowAsync(jelly, JellyAttack);
-        await HitAsync(a, jelly, JellyAttack, (x, z) => OnBack(a, x, z) && Distance(x, z, jelly.X, jelly.Z) <= reach);
+        await HitAsync(a, jelly, JellyAttack, s => OnBack(a, s) && Distance(s.Position.X, s.Position.Z, jelly.X, jelly.Z) <= reach);
     }
 
     /// <summary>Summon Airship Monsters: the next airship group's wisps or clams, set on the gunners.</summary>
@@ -273,7 +309,7 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
     /// following its player, and bursts on the players under it when it has grown through every size.</summary>
     private async Task CloudAsync(Attempt a, BackRun run, bool tracking)
     {
-        if (Fighters(a).Where(s => OnBack(a, s.Position.X, s.Position.Z)).OrderBy(_ => Random.Shared.Next()).FirstOrDefault() is not { } marked) return;
+        if (Fighters(a).Where(s => OnBack(a, s)).OrderBy(_ => Random.Shared.Next()).FirstOrDefault() is not { } marked) return;
         int skill = tracking ? CloudTracking : CloudExplosion;
         await ShowAsync(run.Boss, skill);
         await SayAsync(a, ChatClouds, (CloudSizes.Length * CloudStepMs / MsPerSecond).ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -309,7 +345,7 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
             return;
         }
         float reach = CloudRadius * (float)(NPCConfig.Get(_data, CloudSizes[^1])?.ModelRatio ?? 1);
-        await HitAsync(a, run.Boss, skill, (x, z) => Distance(x, z, cloud.X, cloud.Z) <= reach);
+        await HitAsync(a, run.Boss, skill, s => Distance(s.Position.X, s.Position.Z, cloud.X, cloud.Z) <= reach);
     }
 
     /// <summary>A scene actor taken out of the room (its uid stays retired, as a scripted step's removed actors do).</summary>
@@ -355,12 +391,27 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
     private void Engage(Attempt a, MonsterUnit unit, bool onBack)
     {
         var fighters = Fighters(a);
-        var side = fighters.Where(s => OnBack(a, s.Position.X, s.Position.Z) == onBack).ToArray();
+        var side = fighters.Where(s => OnBack(a, s) == onBack).ToArray();
         var pool = side.Length > 0 ? side : fighters;
         if (pool.Length > 0) monsters.Engage(unit, pool.MinBy(s => Distance(s.Position.X, s.Position.Z, unit.X, unit.Z))!);
     }
 
-    private bool OnBack(Attempt a, float x, float z) => _catalog.Map(a.Plan.SceneEntry)?.Regions.GetValueOrDefault(BackRegion) is { } back && back.Contains(x, z);
+    private bool OnBack(Attempt a, GameSession s) =>
+        _catalog.Map(a.Plan.SceneEntry)?.Regions.GetValueOrDefault(BackRegion) is { } back && back.Contains(s.Position.X, s.Position.Z);
+
+    private bool IsEasy(MonsterUnit boss) =>
+        string.Equals(NPCConfig.Get(_data, boss.Template.NpcId)?.AISpecial, EasyAi, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>(inferred) Before the run leaves the back for the Wastes (phase II's end) or the Chute (phase IV's) the
+    /// boss plays its Battle Royale Preparation (6100900; the Easy boss's 6106100) or Slide Preparation (6100800; 6106000),
+    /// and the move waits for its action time.</summary>
+    internal async Task<TimeSpan> PrepareEscapeAsync(MonsterUnit boss, bool toWastes)
+    {
+        bool easy = IsEasy(boss);
+        int skill = toWastes ? (easy ? ChaseEasy : ChaseHard) : (easy ? SlideEasy : SlideHard);
+        await ShowAsync(boss, skill);
+        return dungeons.Raids.Paced((int)Math.Max(0, SkillConfig.Get(_data, skill)?.ActionTime ?? 0));
+    }
 
     private IEnumerable<long> GroupPoints(long scene, int group) =>
         _catalog.Map(scene)?.SceneGroups.FirstOrDefault(g => g.Id == group)?.Points ?? [];
@@ -378,10 +429,10 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
     }
 
     /// <summary>The row's hit (its damage, buffs and show) on the fighters standing where <paramref name="caught"/> says.</summary>
-    private async Task HitAsync(Attempt a, MonsterUnit caster, int skill, Func<float, float, bool> caught)
+    private async Task HitAsync(Attempt a, MonsterUnit caster, int skill, Func<GameSession, bool> caught)
     {
         if (_data.Row("SkillConfig", skill) is not { } row) return;
-        var victims = Fighters(a).Where(s => caught(s.Position.X, s.Position.Z)).ToArray();
+        var victims = Fighters(a).Where(caught).ToArray();
         if (victims.Length > 0)
             await combat.MonsterSkillHitAsync(caster, row, victims, caster.Uid, damagePercent: monsters.BossOptions.DamagePercent, bossDebuffsOnly: true);
     }
