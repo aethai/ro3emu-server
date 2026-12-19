@@ -95,6 +95,8 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
         public int Clouds { get; set; }
         /// <summary>Each jellyfish's next sting.</summary>
         public Dictionary<MonsterUnit, long> Jellies { get; } = [];
+        /// <summary>The members already told of the current jellyfish.</summary>
+        public HashSet<GameSession> ToldOfJellies { get; } = [];
         /// <summary>Each of Almagia's mouths' next bullet.</summary>
         public Dictionary<MonsterUnit, long> Mouths { get; } = [];
         public List<MonsterUnit> Minions { get; } = [];
@@ -159,6 +161,7 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
     private async Task BeatAsync(Attempt a, BackRun run)
     {
         long now = _loop.NowMs;
+        await TellOfJelliesAsync(a, run);
         await JelliesAsync(a, run, now);
         await BulletsAsync(a, run, now);
         if (run.Boss.Target == null)
@@ -216,7 +219,18 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
                 jelly.StaysOutOfBattle = true; // it hangs in the sky: its stings are the script's
                 run.Jellies[jelly] = _loop.NowMs + PacedMs(Random.Shared.Next(Math.Max(1, cd)));
             }
-        if (run.Jellies.Count > 0) await SayAsync(a, ChatJellyfish);
+        run.ToldOfJellies.Clear();
+        await TellOfJelliesAsync(a, run);
+    }
+
+    /// <summary>ChatConfig 6100004 to each member once it has loaded the room: a run arriving on the back starts its
+    /// script while the members still load, and a broadcast then reaches nobody.</summary>
+    private async Task TellOfJelliesAsync(Attempt a, BackRun run)
+    {
+        if (run.Jellies.Count == 0) return;
+        var ntf = new SystemBoardCastMsgNtf { Source = MsgSource.System, ChatId = ChatJellyfish };
+        foreach (var s in a.Loaded.Where(run.ToldOfJellies.Add).ToArray())
+            await dungeons.SendQuietAsync(s, ScriptedDungeonService.SystemBroadcast, ntf);
     }
 
     /// <summary>Almagia's mouths at their points: out of the fight and untouchable (they cannot be picked), their bullets the script's.</summary>
