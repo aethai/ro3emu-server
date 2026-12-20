@@ -460,7 +460,7 @@ public sealed class ServerOptions
     /// </summary>
     public TestingOptions Testing { get; set; } = new();
 
-    /// <summary>The split of the game loop (stage E). Off by default.</summary>
+    /// <summary>The split of the game loop (stage E). Off here; the released server turns it on (ShippedDefaults).</summary>
     public LoopOptions Loops { get; set; } = new();
 }
 
@@ -484,7 +484,7 @@ public sealed class LoopOptions
     /// <summary>
     /// Stage E2.3: each map loop runs on a thread of its own besides the world's (GameLoop lanes); a hop to another loop is
     /// a message to its thread. Off (default) one thread runs every logical loop. Only with <see cref="MapLoops"/> above 0.
-    /// Experimental until stage E2.3's gate (re/arch-review-2026-12-01/E2.3-threads.md).
+    /// The released server runs with it on (ShippedDefaults); <c>Ro3Emu__Loops__Threads=false</c> goes back to one thread.
     /// </summary>
     public bool Threads { get; set; }
 }

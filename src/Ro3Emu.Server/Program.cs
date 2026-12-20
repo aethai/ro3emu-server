@@ -14,6 +14,6 @@ if (args is ["--rollback-update", .. var options])
 
 // A restore the web panel planned runs here, before the realm opens (docs/guide/panel.md, Server control).
 Ro3Emu.Server.Accounts.DatabaseRestore.RunRequested(ServerHost.ResolveOptions(args), Console.Out);
-ServerHost.Create(args).Run();
+ServerHost.Create(args, shipped: true).Run();
 // 0, or PanelOperations.RestartExitCode after a restart the panel planned.
 return Environment.ExitCode;

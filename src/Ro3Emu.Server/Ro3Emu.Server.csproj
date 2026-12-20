@@ -7,6 +7,10 @@
          Workstation GC was the choice for one game loop on one thread. -->
     <ServerGarbageCollection>true</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <!-- DATAS off (19.12, 12 h S10 soaks, 300 bots, 8 heaps against DATAS's 2): gen0 collections 93k to 19.6k, total
+         pause 624 to 109 s, tick p99 15 to 10 ms (max 174 to 92), working set 4.35 to 4.47 GB, CPU unchanged. Pause p99
+         15 to 20 ms. Without DATAS the runtime keeps one heap per core; DOTNET_GCHeapCount caps it on a large host. -->
+    <GarbageCollectionAdaptationMode>0</GarbageCollectionAdaptationMode>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
