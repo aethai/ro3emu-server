@@ -40,16 +40,23 @@ public sealed class MarketReadAheadTests
             }
             Assert.Equal(0, await loop.InvokeAsync(() => market.RunMaintenanceAsync(tx =>
                 tx.Get<Probe>(Kind, "p3") is { Value: 3 } && tx.All<Probe>(Kind).Count == 3 ? 0 : 1)));
-            int captures = 0; // a row under a new id (a listing, a sale): read ahead once, then found under the same id
+            // A row under a new id (a listing, a sale): read ahead once, then found under the same id. A capture can also
+            // run again after waiting for the market's reservation (the 1 s maintenance tick holding it), so count the
+            // captures a read stopped, not all of them.
+            int captures = 0, read = 0;
+            var ids = new HashSet<string>();
             Assert.Equal(0, await loop.InvokeAsync(() => market.RunMaintenanceAsync(tx =>
             {
                 captures++;
                 fresh = tx.NewId();
+                ids.Add(fresh);
                 Assert.Null(tx.Get<Probe>(Kind, fresh));
+                read++;
                 tx.Put(Kind, fresh, new Probe(4));
                 return 0;
             })));
-            Assert.Equal(2, captures); // the row and its revision come in one round
+            Assert.Equal(1, captures - read); // the row and its revision come in one round
+            Assert.Single(ids);
             Assert.Empty(onLoop);
         }
         finally { accounts.ReadSyncObserved = null; }
