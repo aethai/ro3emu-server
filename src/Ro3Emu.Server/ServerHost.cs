@@ -5,13 +5,15 @@ namespace Ro3Emu.Server;
 /// <summary>Builds the whole emulator (HTTP + both gates); used by Program and by end-to-end tests.</summary>
 public static class ServerHost
 {
-    public static WebApplication Create(string[] args, Action<ServerOptions>? configure = null, TimeProvider? clock = null)
+    public static WebApplication Create(string[] args, Action<ServerOptions>? configure = null, TimeProvider? clock = null,
+        bool shipped = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             Args = args,
             ContentRootPath = AppContext.BaseDirectory,
         });
+        if (shipped) ShippedDefaults.AddTo(builder.Configuration);
         var options = Resolve(builder.Configuration, configure);
         // Fail fast, before any service is built, if an offline restore of this data dir did not finish.
         DatabaseRestore.ThrowIfUnfinished(options.DataDir);

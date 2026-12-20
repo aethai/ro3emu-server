@@ -83,6 +83,13 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   server CPU than `Optimal` for about 16% more outbound traffic (measured with 60 fighters). On a host that
   pays for its traffic, `Ro3Emu__OutboundCompression=Optimal` (or `SmallestSize`) trades that CPU back for bandwidth.
   The setting takes the names `Fastest` (the default), `Optimal`, `SmallestSize` and `NoCompression`, not zlib's numbers.
+- **Map loops and GC:** the server splits its game loop into one map loop per core (2 to 8), each on a thread of its
+  own, besides the world loop. With 2000 bots on 8 cores that kept tick overruns at 0.06% and request p99 at 15 ms; 4
+  cores were CPU-bound at that load. `Ro3Emu__Loops__MapLoops=<n>` (0 to 64) sets the count, `Ro3Emu__Loops__Threads=false`
+  runs every loop on one thread again, and `MapLoops=0` turns the split off. The runtime uses Server GC with DATAS off,
+  so it keeps one GC heap per core: fewer and shorter pauses than DATAS's adaptive heaps in 12 h soaks (total pause
+  624 s to 109 s), for about 0.1 GB more working set. On a host with many cores `DOTNET_GCHeapCount=<n>` caps the heaps
+  and their memory. Per-loop numbers are on `/ro3emu/metrics/shards`.
 - **Backups:** the database is backed up to `data/backups/` at start and every 6 hours (newest 20 kept). All but the
   newest two are gzip-compressed (`.db.gz`, about a quarter of the size); `Ro3Emu.Server --restore-backup` takes either
   kind. `Ro3Emu__Backup__Keep`, `Ro3Emu__Backup__IntervalHours` and `Ro3Emu__Backup__Uncompressed` (or `Backup` under
