@@ -1452,7 +1452,7 @@ public sealed class GuildCaravanTests : IAsyncLifetime
         Assert.Equal(0, (await Next(alice, GuildCaravanService.Submit, GuildCatShopItemSubmitResp.Parser)).Result);
     }
 
-    [Fact]
+    [ClientDataFact]
     public async Task TheDailySweepSkipsADeletedRolesCaravan()
     {
         long roleId;
