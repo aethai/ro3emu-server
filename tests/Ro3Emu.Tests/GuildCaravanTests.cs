@@ -6,6 +6,7 @@ using Romsg;
 using Ro3Emu.Bot;
 using Ro3Emu.Server;
 using Ro3Emu.Server.Accounts;
+using Ro3Emu.Server.Accounts.Persistence;
 using Ro3Emu.Server.Economy;
 using Ro3Emu.Server.Game;
 using Ro3Emu.Server.Game.Ownership;
@@ -1449,5 +1450,30 @@ public sealed class GuildCaravanTests : IAsyncLifetime
         await alice.SendGameAsync(GuildCaravanService.Submit, new GuildCatShopItemSubmitReq
         { SkuIndex = sku.Index, DayVersion = show.DayVersion });
         Assert.Equal(0, (await Next(alice, GuildCaravanService.Submit, GuildCatShopItemSubmitResp.Parser)).Result);
+    }
+
+    [ClientDataFact]
+    public async Task TheDailySweepSkipsADeletedRolesCaravan()
+    {
+        long roleId;
+        await using (var alice = await InWorld("Alice"))
+        {
+            roleId = (long)alice.Self!.Uuid;
+            await Guild(alice);
+            await Show(alice);
+        }
+        var accounts = _app.Services.GetRequiredService<AccountStore>();
+        long tomorrow = GameCalendar.CurrentDayNumber(_clock) + 1;
+        Assert.Contains(roleId, await accounts.ReadAsync<List<long>>(new CaravanStaleRoleIdsReadPlan(tomorrow)));
+        using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(_dir, "ro3emu.db")}"))
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "UPDATE role SET deleted_time=1 WHERE id=$id";
+            cmd.Parameters.AddWithValue("$id", roleId);
+            Assert.Equal(1, cmd.ExecuteNonQuery());
+        }
+        ClearOwnPool();
+        Assert.DoesNotContain(roleId, await accounts.ReadAsync<List<long>>(new CaravanStaleRoleIdsReadPlan(tomorrow)));
     }
 }

@@ -77,9 +77,13 @@ internal sealed class CaravanStaleRoleIdsReadPlan(long day) : DbReadPlan
     internal override string Label => "guild-caravan/read-StaleRoleIds";
     internal override object? Execute(SqliteConnection db, SqliteTransaction tx)
     {
+        // CASE, not OR: SQLite may evaluate both sides. A deleted role keeps its row (deletion only stamps deleted_time)
+        // but has nobody to settle for: without the EXISTS every daily sweep failed on each such row ("Caravan rollover
+        // recipient is missing").
         using var cmd = DbSql.Command(db, tx,
             "SELECT role_id FROM guild_caravan_member WHERE CASE WHEN json_valid(CAST(state AS TEXT)) " +
-            "THEN json_extract(CAST(state AS TEXT),'$.Day') END IS NOT $day"); // CASE, not OR: SQLite may evaluate both sides
+            "THEN json_extract(CAST(state AS TEXT),'$.Day') END IS NOT $day " +
+            "AND EXISTS (SELECT 1 FROM role WHERE role.id=guild_caravan_member.role_id AND role.deleted_time=0)");
         cmd.Parameters.AddWithValue("$day", day);
         using var reader = cmd.ExecuteReader();
         var ids = new List<long>();

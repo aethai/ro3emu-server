@@ -932,6 +932,9 @@ public sealed class DailyTests : IAsyncLifetime
         await Gm("alice", "!lvl 37");
         await Gm("alice", "!quest done 10105090");
         const long hour = 500130; // DailyActivityConfig 106: [106901,3600], _iCount 7 a week
+        // The test runs on the real clock; on a Sunday its next day would be Monday's weekly reset.
+        long epoch = await State(s => s.Activities.Daily!.DailyEpoch);
+        if (DateTimeOffset.FromUnixTimeSeconds(epoch).LocalDateTime.DayOfWeek == DayOfWeek.Sunday) await NextDayAsync();
         Assert.True(await State(s => TaskService.IsActive(s, hour)));
         await Gm("alice", $"!quest done {hour}");
         Assert.Equal(1, await State(s => s.Activities.DailyRows!.ActivityData[106].TaskCompleteTimes));

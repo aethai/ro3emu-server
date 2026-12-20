@@ -236,9 +236,13 @@ public sealed partial class TaskService
         _ => EventTargetRequired(t), // TaskService.EventTargets.cs
     };
 
-    /// <summary>The quest's progress is a counter of the game day (Bonus Time consumed, vigor spent), not of events.</summary>
+    /// <summary>
+    /// The quest stands for one game day: its progress is a counter of the day (Bonus Time consumed, vigor spent), or it is
+    /// the day's caravan departure (Genesis 140104 row 101, quest 500080: _iCount 7 a week over _kDay 1-7, where the
+    /// daily data counted it once a day; re-issued at each departure it filled the week in two days). (inferred)
+    /// </summary>
     internal bool CountsTheDay(long taskId) =>
-        Defs().TryGetValue(taskId, out var def) && def.Targets.Any(t => t.Length > 0 && t[0] is TAfkSeconds or TRestrictUse);
+        Defs().TryGetValue(taskId, out var def) && def.Targets.Any(t => t.Length > 0 && t[0] is TAfkSeconds or TRestrictUse or TCaravan);
 
     private bool Supported(long[] t)
     {
