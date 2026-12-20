@@ -806,8 +806,8 @@ public sealed partial class AuctionTests : AuctionTestsHost
         {
             if (label != "auction/process-prebuy") return;
             var during = Assert.Single(Service<AuctionStore>().OpenItems(), r => r.Id == row.Id);
-            sawCleanCacheDuringCommit = ReferenceEquals(during, cachedBefore)
-                && during.Owner == 0 && during.Price == 500 && during.Reserve == 0
+            // Values, not the same object: another auction write ending meanwhile re-reads the cache (a new generation).
+            sawCleanCacheDuringCommit = during.Owner == 0 && during.Price == 500 && during.Reserve == 0
                 && during.Revision == 0 && !during.Auto && during.Joined.Count == 0;
             throw new InvalidOperationException("prebuy commit probe");
         };
