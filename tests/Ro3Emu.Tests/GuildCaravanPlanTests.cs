@@ -17,11 +17,14 @@ public sealed class GuildCaravanPlanTests
         using var tx = db.BeginTransaction();
         using (var create = db.CreateCommand())
         {
-            create.CommandText = "CREATE TABLE guild_caravan_member (role_id INTEGER PRIMARY KEY, state BLOB NOT NULL, revision INTEGER NOT NULL)";
+            create.CommandText = "CREATE TABLE guild_caravan_member (role_id INTEGER PRIMARY KEY, state BLOB NOT NULL, revision INTEGER NOT NULL);" +
+                "CREATE TABLE role (id INTEGER PRIMARY KEY, deleted_time INTEGER NOT NULL DEFAULT 0);" +
+                // 7 is a deleted role: its row stays, but the sweep has nobody to settle for.
+                "INSERT INTO role(id,deleted_time) VALUES(1,0),(2,0),(3,0),(5,0),(6,0),(7,1700000000)";
             create.Transaction = tx;
             create.ExecuteNonQuery();
         }
-        foreach (var (role, day) in new[] { (1L, 100L), (2L, 101L), (3L, 99L), (5L, 0L), (6L, -1L) })
+        foreach (var (role, day) in new[] { (1L, 100L), (2L, 101L), (3L, 99L), (5L, 0L), (6L, -1L), (7L, 100L) })
         {
             using var insert = db.CreateCommand();
             insert.Transaction = tx;
