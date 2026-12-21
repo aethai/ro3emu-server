@@ -32,8 +32,10 @@ public sealed class FriendService(AccountStore accounts, SocialOwnerCache cache,
             catch (Exception e) { log.LogError(e, "Friend relation hook failed for {Role}", role); }
     }
 
+    /// <summary>On the world's loop, the map loops running on: it reads and writes the relations of the roles it reserved,
+    /// and what a change means to a player is posted to their loop (<see cref="RelationChanged"/>).</summary>
     public async ValueTask<object?> InvokeAsync(MicroSession session, string method, object? args) =>
-        await loop.InvokeAsync(() => InvokeOnLoopAsync(session, method, args));
+        await loop.InvokeSharedAsync(() => InvokeOnLoopAsync(session, method, args));
 
     /// <summary>
     /// The caller's own role: the selected role of the game session bound to the micro session's verified account
@@ -307,7 +309,9 @@ public sealed class PartyService(TeamService teams, TavernService tavern, Friend
     {
         // Team rosters and their protobuf directory snapshots belong to GameLoop, while the micro gate
         // reads on its network thread. Build the entire reply on the loop, not just the first lookup.
-        return await loop.InvokeAsync(async () => method switch
+        // Chat groups are stored rows, not a roster: they stop no map loop.
+        if (method == "getPartysByIDs") return await loop.InvokeSharedAsync(() => GetGroupsAsync(session, args));
+        return await loop.InvokeAsync(() => Task.FromResult(method switch
         {
             "getPartysSummary" => Summary(args),
             "getSubPartysCountByType" => new Dictionary<string, object?>
@@ -316,9 +320,8 @@ public sealed class PartyService(TeamService teams, TavernService tavern, Friend
                 ["GroupCount"] = Arg(args, 2) == TavernService.PartyType.ToString(CultureInfo.InvariantCulture) ? tavern.Counts() : teams.TargetCounts(Arg(args, 1) ?? ""),
             },
             "getParty" => GetParty(args),
-            "getPartysByIDs" => await GetGroupsAsync(session, args),
             _ => null,
-        });
+        }));
     }
 
     private object Summary(object? args)

@@ -2,6 +2,7 @@ using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Accounts.Persistence;
 using Ro3Emu.Server.Game;
 using Ro3Emu.Server.Game.Ownership;
+using System.Collections.Concurrent;
 using System.Text.Json;
 
 namespace Ro3Emu.Server.Micro;
@@ -9,9 +10,12 @@ namespace Ro3Emu.Server.Micro;
 /// <summary>Loop-owned detached projections. An offline role has the same owner and revision checks as an attached role.</summary>
 public sealed class SocialOwnerCache(AccountStore accounts, OwnerRegistry owners, GameLoop loop)
 {
-    private readonly Dictionary<long, SocialSnapshot> _social = [];
-    private readonly Dictionary<long, ProfileSnapshot> _profiles = [];
-    internal long SocialSnapshotLoads { get; private set; }
+    // The map loops read them as well as the world's (a quest's or an achievement's friend count), each on its own thread
+    // with Loops:Threads. A snapshot never changes, and a role's is replaced only under its key.
+    private readonly ConcurrentDictionary<long, SocialSnapshot> _social = [];
+    private readonly ConcurrentDictionary<long, ProfileSnapshot> _profiles = [];
+    private long _socialSnapshotLoads;
+    internal long SocialSnapshotLoads => Interlocked.Read(ref _socialSnapshotLoads);
 
     internal SocialSnapshot? Social(long role)
     {
@@ -33,7 +37,7 @@ public sealed class SocialOwnerCache(AccountStore accounts, OwnerRegistry owners
                 [.. ids.Select(id => ReservationKey.Role(id))]);
             missing = [.. ids.Where(id => force || Social(id) is null)];
             if (missing.Length == 0) return ids.ToDictionary(id => id, id => Social(id));
-            SocialSnapshotLoads++;
+            Interlocked.Increment(ref _socialSnapshotLoads);
             var loaded = await accounts.ReadAsync<Dictionary<long, SocialSnapshot?>>(new SocialSnapshotReadPlan(missing));
             // Publish the complete reader cut only after every owner has passed its lifecycle and revision checks.
             foreach (var snapshot in loaded.Values.OfType<SocialSnapshot>())
@@ -44,7 +48,7 @@ public sealed class SocialOwnerCache(AccountStore accounts, OwnerRegistry owners
             }
             foreach (var (id, snapshot) in loaded)
             {
-                if (snapshot is null) _social.Remove(id);
+                if (snapshot is null) _social.TryRemove(id, out _);
                 else _social[id] = snapshot;
             }
         }
@@ -89,7 +93,7 @@ public sealed class SocialOwnerCache(AccountStore accounts, OwnerRegistry owners
             }
             foreach (var (id, snapshot) in loaded)
             {
-                if (snapshot is null) _profiles.Remove(id);
+                if (snapshot is null) _profiles.TryRemove(id, out _);
                 else _profiles[id] = snapshot;
                 profiles[id] = snapshot;
             }
