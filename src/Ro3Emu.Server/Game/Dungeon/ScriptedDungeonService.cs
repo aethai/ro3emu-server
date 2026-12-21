@@ -84,6 +84,14 @@ public sealed partial class ScriptedDungeonService(DungeonService dungeons, Worl
         _dungeons.EnterAsync(s, req, party);
     private Task LeaveAsync(GameSession s) => _dungeons.LeaveAsync(s);
     private TimeSpan Paced(int ms) => Raids.Paced(ms);
+
+    /// <summary>A script's later work, on the loop of its room: it touches only the room's units and players, so no other map
+    /// waits for it. A closed room has no loop any more, and its script nothing left to do.</summary>
+    private void InRoomLater(Attempt a, TimeSpan delay, Func<Task> work, string name)
+    {
+        if (!a.Room.Closed) _loop.ScheduleRuntime(a.Room.WorldScene, delay, work, name);
+    }
+
     private Task BoardCannonAsync(Attempt a, GameSession s, SceneActorUnit actor, long interaction) =>
         Raids.BoardCannonAsync(a, s, actor, interaction);
     private Task FlyAsync(Attempt a, MonsterUnit unit, IReadOnlyList<(float X, float Y, float Z)> route) =>

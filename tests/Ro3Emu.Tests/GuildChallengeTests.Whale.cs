@@ -129,6 +129,66 @@ public sealed partial class GuildChallengeTests
         await Until(() => Mark(boss, BossBarMarks.BossWildData)?.ListLongParam[0] == BossBarMarks.BerserkMark);
     }
 
+    /// <summary>The Temple of Melody's script runs on the loop of its room: while it watches the boss, the other maps' loops run on.</summary>
+    [ClientDataFact]
+    public async Task WithThreadsTheTempleOfMelodyParksNoMapLoop()
+    {
+        await RestartWithThreadsAsync();
+        await using var alice = await InWorld("Alice");
+        await MelodyAsync(alice);
+        Assert.InRange(await ParksIn(QuietMs), 0, 2);
+    }
+
+    /// <summary>So do the fight on the whale's back and the watch of an escape scene.</summary>
+    [ClientDataFact]
+    public async Task WithThreadsTheWhaleParksNoMapLoop()
+    {
+        await RestartWithThreadsAsync();
+        await using var alice = await InWorld("Alice");
+        Service<IOptions<ServerOptions>>().Value.ScriptedScenePacePercent = 10;
+        Service<IOptions<ServerOptions>>().Value.BossSkills.DamagePercent = 0;
+        long guild = await Guild(alice);
+        var store = Service<GuildChallengeStore>();
+        var state = store.Load(guild);
+        state.Season = Service<SeasonService>().SeasonId; state.PassedDifficulty = 2;
+        store.Save(guild, state);
+        await Gm(alice, "!guildchallenge open");
+        state = store.Load(guild);
+        state.Progress[3] = 1;
+        store.Save(guild, state);
+        Assert.Equal(0, await Open(alice, 3, 2));
+        Assert.Equal(0, await Enter(alice, 3011108)); await Load(alice, 3011108);
+        var whale = Session(alice).DungeonAttempt!.Mode!.Whale!;
+        await Command(alice, "DungeonStart");
+        await OnLoop(() => { Session(alice).GmCombat |= GmCombatSwitches.Unlimited; return Task.CompletedTask; });
+        await Cannons([alice], whale, phase: 1);
+        Assert.InRange(await ParksIn(QuietMs), 0, 2); // on the back
+        await HitDown(alice, whale);
+        await Load(alice, whale.Boneyard, stage: 1);
+        Assert.InRange(await ParksIn(QuietMs), 0, 2); // in the Wastes
+        await At(alice, whale.Boneyard, 28);
+        await Load(alice, whale.Head, stage: 1); // the watch still brings the run back
+        Assert.Equal(WhalePhase.Rally, whale.Phase);
+    }
+
+    /// <summary>Several of a script's looks (every 500 ms).</summary>
+    private const int QuietMs = 3000;
+
+    private async Task RestartWithThreadsAsync()
+    {
+        await _app.StopAsync(); await _app.DisposeAsync();
+        (_mapLoops, _threads) = (4, true);
+        await InitializeAsync();
+    }
+
+    /// <summary>How often all map loops stopped in the next <paramref name="ms"/>, while the test itself stays off the loop.</summary>
+    private async Task<long> ParksIn(int ms)
+    {
+        long before = Parks(), since = Service<GameLoop>().NowMs;
+        await Until(() => Service<GameLoop>().NowMs >= since + ms);
+        return Parks() - before;
+    }
+
     private static CustomParam? Mark(Ro3Emu.Server.Maps.MonsterUnit boss, long id) => boss.CustomData.FirstOrDefault(c => c.Id == id)?.CustomParam;
 
     /// <summary>Alice's guild opens the Easy Temple of Melody and she starts it.</summary>

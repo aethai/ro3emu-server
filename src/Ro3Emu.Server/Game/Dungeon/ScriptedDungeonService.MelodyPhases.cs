@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Ro3Emu.Server.Maps;
 
 using Attempt = Ro3Emu.Server.Game.DungeonService.Attempt;
@@ -59,7 +60,7 @@ public sealed partial class ScriptedDungeonService
         public BossBarMarks Bar { get; } = new(boss);
     }
 
-    private readonly Dictionary<Attempt, MelodyRun> _melodyRuns = [];
+    private readonly ConcurrentDictionary<Attempt, MelodyRun> _melodyRuns = [];
 
     /// <summary>The boss is out: the script watches its health.</summary>
     internal Task BeginMelodyAsync(Attempt a)
@@ -74,13 +75,13 @@ public sealed partial class ScriptedDungeonService
     }
 
     private void ScheduleMelodyTick(Attempt a, MelodyRun run) =>
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(MelodyTickMs), () => MelodyTickAsync(a, run), "ilmata melody");
+        InRoomLater(a, TimeSpan.FromMilliseconds(MelodyTickMs), () => MelodyTickAsync(a, run), "ilmata melody");
 
     private async Task MelodyTickAsync(Attempt a, MelodyRun run)
     {
         if (!MelodyRunLive(a, run))
         {
-            if (_melodyRuns.TryGetValue(a, out var current) && current == run) _melodyRuns.Remove(a);
+            _melodyRuns.TryRemove(new(a, run));
             return;
         }
         try
@@ -91,7 +92,7 @@ public sealed partial class ScriptedDungeonService
         finally
         {
             if (MelodyRunLive(a, run)) ScheduleMelodyTick(a, run);
-            else if (_melodyRuns.TryGetValue(a, out var current) && current == run) _melodyRuns.Remove(a); // ended during the beat
+            else _melodyRuns.TryRemove(new(a, run)); // ended during the beat
         }
     }
 
@@ -217,21 +218,22 @@ public sealed partial class ScriptedDungeonService
     }
 
     /// <summary>Which turn of casts sends each script Almagia away: one an earlier threshold brought stays for a later one.</summary>
-    private readonly Dictionary<MonsterUnit, MelodyCasts> _almagiaOwner = [];
+    private readonly ConcurrentDictionary<MonsterUnit, MelodyCasts> _almagiaOwner = [];
 
     private sealed record MelodyCasts(Attempt A, MelodyRun Run, int Serial, MonsterUnit Unit, int[] Rows, bool Gone, Func<Task>? OnCast);
 
     /// <summary>One look every tick: the next row as soon as the unit is free (a busy unit refuses it), and a unit that
     /// goes leaves when its last row is over, or at once when the try it belongs to is over.</summary>
-    private void CastNext(MelodyCasts c, int index, int delayMs) =>
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(delayMs), async () =>
+    private void CastNext(MelodyCasts c, int index, int delayMs)
+    {
+        if (c.A.Room.Closed) _almagiaOwner.TryRemove(new(c.Unit, c));
+        InRoomLater(c.A, TimeSpan.FromMilliseconds(delayMs), async () =>
         {
             var (a, run, unit) = (c.A, c.Run, c.Unit);
             bool here = !a.Room.Closed && a.Room.Monsters.Contains(unit), live = run.Serial == c.Serial && MelodyRunLive(a, run) && !unit.Dead;
             if (!here || !live || index >= c.Rows.Length && unit.BusyUntilMs <= _loop.NowMs)
             {
-                bool owner = c.Gone && _almagiaOwner.TryGetValue(unit, out var latest) && latest == c;
-                if (owner) _almagiaOwner.Remove(unit);
+                bool owner = c.Gone && _almagiaOwner.TryRemove(new(unit, c));
                 if (owner && here) await _instances.RemoveMonsterAsync(a.Room, unit);
                 return;
             }
@@ -241,6 +243,7 @@ public sealed partial class ScriptedDungeonService
             if (cast && c.OnCast != null) await c.OnCast();
             CastNext(c, cast ? index + 1 : index, MelodyTickMs);
         }, "ilmata melody cast");
+    }
 
     /// <summary>(inferred) Harp Performance started late (the boss was busy with another row at the threshold): the hold
     /// and the Lope window last that much longer, so its rings still fall inside them and can be jumped.</summary>
