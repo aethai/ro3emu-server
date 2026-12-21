@@ -11,7 +11,7 @@ public class DungeonRideTests
     private static readonly (float X, float Y, float Z)[] Route = [(0, 0, 0), (3, 0, 4), (3, 10, 10)];
 
     [Fact]
-    public void ARouteIsMeasuredHorizontally() => Assert.Equal(11f, DungeonService.RideLength(Route), 3);
+    public void ARouteIsMeasuredHorizontally() => Assert.Equal(11f, RideRoute.Length(Route), 3);
 
     [Theory]
     [InlineData(0f, 0f, 0f, 0f)]
@@ -20,19 +20,19 @@ public class DungeonRideTests
     [InlineData(11f, 3f, 10f, 10f)]
     public void TheRidePassesTheRouteInOrder(float metres, float x, float y, float z)
     {
-        var at = DungeonService.RideAt(Route, metres);
+        var at = RideRoute.At(Route, metres);
         Assert.Equal((x, y, z), (MathF.Round(at.X, 3), MathF.Round(at.Y, 3), MathF.Round(at.Z, 3)));
     }
 
     [Theory]
     [InlineData(-3f)]
     [InlineData(0f)]
-    public void BeforeTheStartIsTheStart(float metres) => Assert.Equal((0f, 0f, 0f), DungeonService.RideAt(Route, metres) is var a ? (a.X, a.Y, a.Z) : default);
+    public void BeforeTheStartIsTheStart(float metres) => Assert.Equal((0f, 0f, 0f), RideRoute.At(Route, metres) is var a ? (a.X, a.Y, a.Z) : default);
 
     [Fact]
     public void PastTheEndStaysAtTheEnd()
     {
-        var at = DungeonService.RideAt(Route, 500);
+        var at = RideRoute.At(Route, 500);
         Assert.Equal((3f, 10f, 10f), (at.X, at.Y, at.Z));
     }
 
@@ -44,15 +44,15 @@ public class DungeonRideTests
     [InlineData(5f, 9f, new float[0])]         // the corner itself was the last tick's place
     public void ALateTickStillPassesTheCornersItWalked(float from, float to, float[] corners)
     {
-        var passed = DungeonService.RideCorners(Route, from, to).Select(c => (c.X, c.Y, c.Z)).ToArray();
-        Assert.Equal(corners.Select(m => DungeonService.RideAt(Route, m) is var a ? (a.X, a.Y, a.Z) : default), passed);
+        var passed = RideRoute.Corners(Route, from, to).Select(c => (c.X, c.Y, c.Z)).ToArray();
+        Assert.Equal(corners.Select(m => RideRoute.At(Route, m) is var a ? (a.X, a.Y, a.Z) : default), passed);
     }
 
     [Fact]
     public void TheHeadingFollowsTheLegItIsOn()
     {
-        Assert.Equal(DungeonService.RideAt(Route, 1).Face, DungeonService.RideAt(Route, 4).Face);
-        Assert.NotEqual(DungeonService.RideAt(Route, 4).Face, DungeonService.RideAt(Route, 8).Face);
+        Assert.Equal(RideRoute.At(Route, 1).Face, RideRoute.At(Route, 4).Face);
+        Assert.NotEqual(RideRoute.At(Route, 4).Face, RideRoute.At(Route, 8).Face);
     }
 
     [Fact]

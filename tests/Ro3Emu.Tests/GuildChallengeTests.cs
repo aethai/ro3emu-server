@@ -70,6 +70,7 @@ public sealed partial class GuildChallengeTests : IAsyncLifetime
     }
 
     private int _mapLoops;
+    private bool _threads;
 
     public async Task InitializeAsync()
     {
@@ -77,7 +78,7 @@ public sealed partial class GuildChallengeTests : IAsyncLifetime
         _app = ServerHost.Create([], o =>
         {
             o.DataDir = _dataDir; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data"); o.SeasonStart = "2026-08-01";
-            o.HttpPort = hp; o.MicroGatePort = mp; o.GameGatePort = gp; o.Loops.MapLoops = _mapLoops;
+            o.HttpPort = hp; o.MicroGatePort = mp; o.GameGatePort = gp; o.Loops.MapLoops = _mapLoops; o.Loops.Threads = _threads;
         }, _clock);
         SureHitRolls.Install(_app); // lethal hits are prepared; a FLEE miss would only be noise
         await _app.StartAsync();

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Romsg;
 using Ro3Emu.Server.Data.Config;
@@ -26,7 +27,7 @@ public sealed partial class ScriptedDungeonService
     private const int LopeAirMs = 900;
 
     /// <summary>When each player's last Lope lands; only Almagia's waves look at it.</summary>
-    private readonly Dictionary<GameSession, long> _lopeUntil = [];
+    private readonly ConcurrentDictionary<GameSession, long> _lopeUntil = [];
 
     // NPCConfig _iNPCType 1 (a monster), _iCamp 2 (the boss's side, campRelationshipConfig 1), _iNoSelected 1.
     private const int MonsterNpcType = 1, BossSideCamp = 2, NotSelectable = 1;
@@ -81,7 +82,7 @@ public sealed partial class ScriptedDungeonService
         _loop.ScheduleLegacy(window, () =>
         {
             // not a later window (a restart's, or the one a late Harp Performance stretched)
-            if (_lopeWindows.TryGetValue(a, out var open) && (open.Fight != a.FightGeneration || open.EndMs <= end)) _lopeWindows.Remove(a);
+            if (_lopeWindows.TryGetValue(a, out var open) && (open.Fight != a.FightGeneration || open.EndMs <= end)) _lopeWindows.TryRemove(a, out _);
             ForgetGoneJumpers();
             return Task.CompletedTask;
         }, "ilmata lope window");
@@ -119,9 +120,14 @@ public sealed partial class ScriptedDungeonService
         _lopeWindows[a] = (fight, end);
         ForgetGoneJumpers();
         foreach (var s in Present(a)) await GiveLopeAsync(s);
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(ms), () =>
+        if (a.Room.Closed)
         {
-            if (_lopeWindows.TryGetValue(a, out var now) && (now.Fight != a.FightGeneration || now.EndMs <= _loop.NowMs)) _lopeWindows.Remove(a);
+            _lopeWindows.TryRemove(a, out _); // its loop is gone with it
+            return;
+        }
+        _loop.ScheduleRuntime(a.Room.WorldScene, TimeSpan.FromMilliseconds(ms), () =>
+        {
+            if (_lopeWindows.TryGetValue(a, out var now) && (now.Fight != a.FightGeneration || now.EndMs <= _loop.NowMs)) _lopeWindows.TryRemove(a, out _);
             ForgetGoneJumpers();
             return Task.CompletedTask;
         }, "ilmata lope window");
@@ -131,7 +137,7 @@ public sealed partial class ScriptedDungeonService
     internal bool InLopeAir(GameSession s) => _lopeUntil.TryGetValue(s, out long until) && _loop.NowMs <= until;
 
     /// <summary>The open Lope window of each Melody attempt: its fight and when it ends.</summary>
-    private readonly Dictionary<Attempt, (int Fight, long EndMs)> _lopeWindows = [];
+    private readonly ConcurrentDictionary<Attempt, (int Fight, long EndMs)> _lopeWindows = [];
 
     /// <summary>The window of the player's attempt, while its fight is on.</summary>
     private long LopeWindowEnd(GameSession s) => Active(s) is { } a && _lopeWindows.TryGetValue(a, out var open)
@@ -149,8 +155,8 @@ public sealed partial class ScriptedDungeonService
     /// <summary>Players no longer in a dungeon (gone, or another role selected) are not kept.</summary>
     private void ForgetGoneJumpers()
     {
-        foreach (var s in _lopeForm.Where(s => Active(s) == null).ToArray()) _lopeForm.Remove(s);
-        foreach (var s in _lopeUntil.Keys.Where(s => Active(s) == null).ToArray()) _lopeUntil.Remove(s);
+        foreach (var s in _lopeForm.Keys.Where(s => Active(s) == null).ToArray()) _lopeForm.TryRemove(s, out _);
+        foreach (var s in _lopeUntil.Keys.Where(s => Active(s) == null).ToArray()) _lopeUntil.TryRemove(s, out _);
     }
 
     // AttributeId.TransformMark: LC_UnitBase takes it as a TransformConfig id.
@@ -159,7 +165,7 @@ public sealed partial class ScriptedDungeonService
     private const int LopeTransform = 12, NormalAttackSlot = 1;
 
     /// <summary>The players whose client was last told they wear the Lope form.</summary>
-    private readonly HashSet<GameSession> _lopeForm = [];
+    private readonly ConcurrentDictionary<GameSession, bool> _lopeForm = [];
 
     /// <summary>In the form: the button's buff in an open window of a Melody fight (not the Whale's Chute, which has the
     /// buff for its slide), alive (a ghost's client does not leave a form: LC_UnitBase skips IsGhostState).</summary>
@@ -169,9 +175,9 @@ public sealed partial class ScriptedDungeonService
     private async Task LopeFormAsync(GameSession s)
     {
         bool on = InLopeForm(s);
-        if (s.Role is not { } role || on == _lopeForm.Contains(s)) return;
-        if (on) _lopeForm.Add(s);
-        else _lopeForm.Remove(s);
+        if (s.Role is not { } role || on == _lopeForm.ContainsKey(s)) return;
+        if (on) _lopeForm.TryAdd(s, true);
+        else _lopeForm.TryRemove(s, out _);
         await _combat.ToPlayerAndViewersAsync(s, CombatService.AoiAttrChange, new AOIAttrChange
         {
             EntityUuid = (ulong)role.Id, Property = { new AoIProperty { Idx = AttributeId.TransformMark, Data = on ? LopeTransform : 0 } },

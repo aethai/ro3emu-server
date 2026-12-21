@@ -28,7 +28,8 @@ public sealed partial class ChaosCourtService
         await ShowAsync(kun, skill);
         await SayAsync(a, chat);
         int ms = SkillMs(skill);
-        foreach (var s in Fighters(a)) await buffs.AddAsync(s, buff, (int)PacedMs(ms), kun.Uid);
+        foreach (var s in Fighters(a))
+            if (Live(a, run)) await GiveBuffAsync(a, s, buff, (int)PacedMs(ms), kun.Uid);
         var centre = Centre(a);
         for (int at = PulseMs; at <= ms; at += PulseMs)
             Step(a, run, at, () => HitAsync(a, kun, skill, (_, p) => caught(centre, p.X, p.Z)));

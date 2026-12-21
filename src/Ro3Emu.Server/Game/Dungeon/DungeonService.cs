@@ -232,13 +232,6 @@ public sealed partial class DungeonService(GameData data, DungeonCatalog catalog
     }
 
     public Task PlayerMovedAsync(GameSession s) => Scripted.PlayerMovedAsync(s);
-    internal static float RideLength(IReadOnlyList<(float X, float Y, float Z)> path) => ScriptedDungeonService.RideLength(path);
-    internal static (float X, float Y, float Z, float Face) RideAt(IReadOnlyList<(float X, float Y, float Z)> path, float metres) =>
-        ScriptedDungeonService.RideAt(path, metres);
-    internal static (int Leg, (float X, float Y, float Z) From, (float X, float Y, float Z) To) RideLeg(
-        IReadOnlyList<(float X, float Y, float Z)> path, float metres) => ScriptedDungeonService.RideLeg(path, metres);
-    internal static IEnumerable<(float X, float Y, float Z, float Face)> RideCorners(IReadOnlyList<(float X, float Y, float Z)> path,
-        float start, float end) => ScriptedDungeonService.RideCorners(path, start, end);
     internal static bool Sliding(GameSession s) => ScriptedDungeonService.Sliding(s);
 
     private void StartRaidTrials(Attempt a) => Raids.StartRaidTrials(a);
