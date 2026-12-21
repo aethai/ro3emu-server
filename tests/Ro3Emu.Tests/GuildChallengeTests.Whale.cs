@@ -310,9 +310,12 @@ public sealed partial class GuildChallengeTests
         var s = Session(bot);
         await OnLoop(() => { s.Combat.SkillCds.Clear(); s.Combat.SkillModeCds.Clear(); s.SkillCast = null; return Task.CompletedTask; });
         await bot.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = skill, OpUnitId = s.Role!.Id, TargetPos = s.Position.Clone() });
+        float seat = s.Position.X + seatStop;
         if (seatStop > 0)
-            await bot.SendGameAsync(MsgId.Walk, new WalkReq { Pos = new Vec3 { X = s.Position.X + seatStop, Y = s.Position.Y, Z = s.Position.Z }, BStop = true, SpeedRate = 1 });
+            await bot.SendGameAsync(MsgId.Walk, new WalkReq { Pos = new Vec3 { X = seat, Y = s.Position.Y, Z = s.Position.Z }, BStop = true, SpeedRate = 1 });
         Assert.Equal(0, (await Next(bot, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
+        // Landed before the test moves the player itself: a stop handled later would put it back at the gun.
+        if (seatStop > 0) await Until(() => s.Position.X == seat);
     }
 
     /// <summary>Takes the boss one hit above the health that ends the phase, then swings until the run moves on.</summary>
