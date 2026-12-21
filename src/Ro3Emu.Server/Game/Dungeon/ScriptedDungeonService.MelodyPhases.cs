@@ -200,6 +200,16 @@ public sealed partial class ScriptedDungeonService
         }
     }
 
+    private MelodyFinsService _fins = null!;
+
+    /// <summary>The boss of a Temple of Melody fight casts a bagpipe row: its fins are the blow.</summary>
+    private bool SendsFins(MonsterUnit boss, BossSkill skill)
+    {
+        if (_melodyRuns.FirstOrDefault(r => r.Value.Boss == boss) is not { Key: { } a, Value: { } run }) return false;
+        int serial = run.Serial;
+        return _fins.Play(a, boss, skill, () => serial == run.Serial && MelodyRunLive(a, run));
+    }
+
     /// <summary>The Shadows at the arena's edge points; one still standing from an earlier threshold is not doubled.</summary>
     private async Task ShadowsAsync(Attempt a, int fight)
     {

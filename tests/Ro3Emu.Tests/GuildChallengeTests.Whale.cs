@@ -129,6 +129,92 @@ public sealed partial class GuildChallengeTests
         await Until(() => Mark(boss, BossBarMarks.BossWildData)?.ListLongParam[0] == BossBarMarks.BerserkMark);
     }
 
+    /// <summary>Ilmata's bagpipe hurts through its fins: beside every lane nothing happens, in one it strikes, and the fins go.</summary>
+    [ClientDataFact]
+    public async Task IlmatasBagpipeSendsFinsThatHurtOnTouch()
+    {
+        await using var alice = await InWorld("Alice");
+        var a = await MelodyAsync(alice);
+        var boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
+        MapPoint? Point(long id) => Service<DungeonService>().Catalog.ScenePoint(a.Plan.SceneEntry, id);
+        var row = boss.Template.Skills!.Skills.Single(k => k.Logic.StartsWith("S01_gve01_skill02_4", StringComparison.Ordinal));
+        var volley = Assert.Single(MelodyFinsService.Volleys(row.Logic, boss.X, boss.Z, boss.Face, Point)); // Easy: one pair of sides
+        Assert.Equal(16, volley.Lanes.Length);
+        Assert.Contains(volley.Lanes, l => l.Face == 90 && Math.Abs(l.Z - 56.8f) < 0.1f);
+        Assert.Contains(volley.Lanes, l => l.Face == 270 && Math.Abs(l.Z - 51.8f) < 0.1f);
+
+        SceneActorUnit[] Fins()
+        {
+            lock (a.Room.Gate) return [.. a.Room.Props.OfType<SceneActorUnit>().Where(p => p.NpcId == 6000003)];
+        }
+        Task CastAsync(float z) => OnLoop(() =>
+        {
+            var s = Session(alice);
+            s.Position = new Vec3 { X = 60, Y = boss.Y, Z = z };
+            s.CurrentHp = null; // full
+            boss.BusyUntilMs = boss.NextSwingMs = 0;
+            Assert.Contains("casts", Service<MonsterService>().GmCastBossSkill(boss, s, row.Id), StringComparison.Ordinal);
+            boss.BusyUntilMs = boss.NextSwingMs = boss.NextSpecialMs = long.MaxValue / 2; // nothing but the fins
+            return Task.CompletedTask;
+        });
+        // Between a lane from the left (z 76.8) and one from the right (81.8), then in the first.
+        async Task<bool> HurtAt(float z)
+        {
+            bool hurt = false;
+            await CastAsync(z);
+            await Until(() => Fins().Length == 16);
+            await Until(() => (hurt |= Session(alice) is { Dead: true } or { CurrentHp: not null }) | Fins().Length == 0);
+            await Until(() => Fins().Length == 0);
+            return hurt;
+        }
+        Service<IOptions<ServerOptions>>().Value.ScriptedScenePacePercent = 20;
+        Assert.False(await HurtAt(79.3f));
+        Assert.True(await HurtAt(76.8f));
+
+        // A cast cut short sends none: they would be out 0.5 s in and swim for 2.7 s.
+        await CastAsync(76.8f);
+        var looked = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await OnLoop(() =>
+        {
+            boss.BossSkills!.CastSerial++;
+            Service<GameLoop>().ScheduleRuntime(a.Room.WorldScene, TimeSpan.FromSeconds(1.5), () =>
+            {
+                looked.SetResult(Fins().Length);
+                return Task.CompletedTask;
+            }, "test look");
+            return Task.CompletedTask;
+        });
+        Assert.Equal(0, await looked.Task);
+    }
+
+    /// <summary>Every bagpipe lane is warned from end to end; the triangle's sides join its corners.</summary>
+    [Fact]
+    public void EveryFinSwimsWithinItsWarning()
+    {
+        static MapPoint? Point(long id) => id switch // an invented arena, 100 m across
+        {
+            20 => new MapPoint(50, 0, 50, 0),
+            71 => new MapPoint(0, 0, 20, 90),
+            72 => new MapPoint(50, 0, 0, 0),
+            73 => new MapPoint(100, 0, 15, 270),
+            74 => new MapPoint(50, 0, 100, 180),
+            78 => new MapPoint(81, 0, 32, 0),
+            79 => new MapPoint(50, 0, 86, 0),
+            _ => null,
+        };
+        foreach (var (stem, volleys, length) in new[] { ("1", 1, 70f), ("2", 3, 70f), ("3", 1, 60f), ("4", 2, 60f), ("4_2", 1, 60f) })
+        {
+            var sent = MelodyFinsService.Volleys("S01_gve01_skill02_" + stem, 50, 50, 0, Point);
+            Assert.Equal(volleys, sent.Length);
+            foreach (var lane in sent.SelectMany(v => v.Lanes))
+                for (float at = 0; at <= lane.Length; at += 1)
+                    Assert.Contains(lane.Warnings(length), w => at >= w && at <= w + length + 2.5f);
+        }
+        var side = MelodyFinsService.Volleys("S01_gve01_skill02_3", 50, 50, 0, Point)[0].Lanes[1]; // the file's middle fin
+        Assert.True(MelodyFinsService.Touches(side, side.Length - 1, side.Length, 50, 86));
+        Assert.False(MelodyFinsService.Touches(side, 0, side.Length, 50, 50));
+    }
+
     /// <summary>The Temple of Melody's script runs on the loop of its room: while it watches the boss, the other maps' loops run on.</summary>
     [ClientDataFact]
     public async Task WithThreadsTheTempleOfMelodyParksNoMapLoop()

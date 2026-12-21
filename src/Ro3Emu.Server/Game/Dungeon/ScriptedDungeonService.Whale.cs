@@ -80,6 +80,8 @@ public sealed partial class ScriptedDungeonService
         _combat.DealtAsync.Subscribe(WhaleBossHitAsync);
         var evades = _combat.EvadesBossHit;
         _combat.EvadesBossHit = (m, p) => evades?.Invoke(m, p) == true || EvadesMelodyWave(m, p);
+        _fins = new MelodyFinsService(_dungeons, _world, _combat, _monsters, NextSceneActorUid);
+        _combat.ScriptedBlow = SendsFins;
         _buffs.Changed.Subscribe(LopeFormAsync);
         _scenes.Loaded.Subscribe(GiveLopeAsync);
         var form = _combat.FormSkill;
