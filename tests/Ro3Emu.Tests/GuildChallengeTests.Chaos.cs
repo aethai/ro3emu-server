@@ -101,9 +101,7 @@ public sealed partial class GuildChallengeTests
     [ClientDataFact]
     public async Task WithThreadsTheChaosCourtParksNoMapLoop()
     {
-        await _app.StopAsync(); await _app.DisposeAsync();
-        (_mapLoops, _threads) = (4, true);
-        await InitializeAsync();
+        await RestartWithThreadsAsync();
         await using var alice = await InWorld("Alice");
         var a = await ChaosCourt(alice);
         await OnLoop(() => { Session(alice).GmCombat |= GmCombatSwitches.Unlimited; return Task.CompletedTask; });

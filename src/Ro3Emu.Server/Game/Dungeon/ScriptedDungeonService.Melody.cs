@@ -79,7 +79,8 @@ public sealed partial class ScriptedDungeonService
         ForgetGoneJumpers();
         await AlmagiaAsync(a, fight, window);
         foreach (var s in Present(a)) await GiveLopeAsync(s);
-        _loop.ScheduleLegacy(window, () =>
+        if (a.Room.Closed) _lopeWindows.TryRemove(a, out _);
+        InRoomLater(a, window, () =>
         {
             // not a later window (a restart's, or the one a late Harp Performance stretched)
             if (_lopeWindows.TryGetValue(a, out var open) && (open.Fight != a.FightGeneration || open.EndMs <= end)) _lopeWindows.TryRemove(a, out _);
@@ -102,7 +103,7 @@ public sealed partial class ScriptedDungeonService
                 almagias.Add(almagia);
             }
         if (stay is not { } time) return [.. almagias];
-        _loop.ScheduleLegacy(time, async () =>
+        InRoomLater(a, time, async () =>
         {
             foreach (var almagia in almagias.Where(u => !a.Room.Closed && a.Room.Monsters.Contains(u)))
                 await _instances.RemoveMonsterAsync(a.Room, almagia);
@@ -120,12 +121,8 @@ public sealed partial class ScriptedDungeonService
         _lopeWindows[a] = (fight, end);
         ForgetGoneJumpers();
         foreach (var s in Present(a)) await GiveLopeAsync(s);
-        if (a.Room.Closed)
-        {
-            _lopeWindows.TryRemove(a, out _); // its loop is gone with it
-            return;
-        }
-        _loop.ScheduleRuntime(a.Room.WorldScene, TimeSpan.FromMilliseconds(ms), () =>
+        if (a.Room.Closed) _lopeWindows.TryRemove(a, out _);
+        InRoomLater(a, TimeSpan.FromMilliseconds(ms), () =>
         {
             if (_lopeWindows.TryGetValue(a, out var now) && (now.Fight != a.FightGeneration || now.EndMs <= _loop.NowMs)) _lopeWindows.TryRemove(a, out _);
             ForgetGoneJumpers();

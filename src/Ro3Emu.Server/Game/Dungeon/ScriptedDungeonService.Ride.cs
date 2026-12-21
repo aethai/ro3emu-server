@@ -131,10 +131,7 @@ public sealed partial class ScriptedDungeonService
 
     /// <summary>A ride's next step, on the loop of its scene: it moves only the scene's carrier and players, so no other map
     /// waits for it. What follows the ride (FinishAsync) queues the run's own advance.</summary>
-    private void RideLater(Attempt a, TimeSpan delay, Func<Task> work)
-    {
-        if (!a.Room.Closed) _loop.ScheduleRuntime(a.Room.WorldScene, delay, work, "dungeon ride");
-    }
+    private void RideLater(Attempt a, TimeSpan delay, Func<Task> work) => InRoomLater(a, delay, work, "dungeon ride");
 
     /// <summary>The ride's end, unless the step it belonged to is over already (its monsters fell during the ride).</summary>
     private static Task ArriveAsync(Attempt a, int generation, Func<Task> arrived) =>
