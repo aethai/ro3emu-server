@@ -167,7 +167,7 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
         await ColourAsync(staff);
         foreach (var p in Fighters(staff.Attempt))
         {
-            if (!Here(staff.Attempt, p) || staff.Staged.TryGetValue(p, out long entry) && entry == p.SceneGeneration) continue;
+            if (staff.Over || !Here(staff.Attempt, p) || staff.Staged.TryGetValue(p, out long entry) && entry == p.SceneGeneration) continue;
             staff.Staged[p] = p.SceneGeneration;
             await StageForAsync(staff, p);
         }
@@ -240,7 +240,7 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
         Random.Shared.Shuffle(fighters);
         foreach (var p in fighters)
         {
-            if (!Here(a, p) || p.Role is not { } role || left <= 0) continue;
+            if (staff.Over || !Here(a, p) || p.Role is not { } role || left <= 0) continue;
             if (NoteOf(p) is { } worn) staff.Colours[role.Id] = worn;
             if (!staff.Colours.TryGetValue(role.Id, out var colour))
             {
@@ -248,7 +248,7 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
                 staff.Colours[role.Id] = colour = red == blue ? NoteColours[Random.Shared.Next(2)] : red < blue ? RedNote : BlueNote;
             }
             foreach (int buff in new[] { colour.Buff, colour.RingBuff })
-                if (Here(a, p) && !p.Buffs.Any(b => b.ConfigId == buff)) await buffs.AddAsync(p, buff, (int)left, role.Id);
+                if (!staff.Over && Here(a, p) && !p.Buffs.Any(b => b.ConfigId == buff)) await buffs.AddAsync(p, buff, (int)left, role.Id);
             await FormAsync(p);
         }
     }
@@ -298,7 +298,9 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
         staff.Lost = true;
         foreach (var note in staff.Notes.ToArray()) await RemoveNoteAsync(staff, note, note.Colour.Blast);
         if (SkillConfig.Get(dungeons.GameData, staff.Skill) is { } row)
-            await combat.MonsterSkillHitAsync(staff.Boss, row.Row, Fighters(a), staff.Boss.Uid, maxHpBasisPoints: NoteBlastBp);
+            foreach (var p in Fighters(a))
+                if (Live(staff) && Here(a, p)) // not after a fight that ended while an earlier one took the blow
+                    await combat.MonsterSkillHitAsync(staff.Boss, row.Row, [p], staff.Boss.Uid, maxHpBasisPoints: NoteBlastBp);
     }
 
     /// <summary>The note goes with its burst (EffectData 6009013-6009016, bound to it).</summary>
@@ -374,8 +376,8 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
         {
             if (!DungeonService.Present(a).Contains(p)) continue; // left while the others were served
             foreach (var buff in p.Buffs.Where(b => NoteColours.Any(c => b.ConfigId == c.Buff || b.ConfigId == c.RingBuff)).ToArray())
-                await buffs.RemoveAsync(p, buff);
-            await FormAsync(p);
+                if (DungeonService.Present(a).Contains(p)) await buffs.RemoveAsync(p, buff);
+            if (DungeonService.Present(a).Contains(p)) await FormAsync(p);
         }
         await dungeons.BroadcastAsync(a, DungeonService.Event, Scenery(a, ShowsEverything));
         await dungeons.BroadcastAsync(a, DungeonService.Event, Invoke(a.Plan.SceneEntry, "ResetMainCameraConfigId"));

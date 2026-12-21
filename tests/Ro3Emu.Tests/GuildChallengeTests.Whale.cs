@@ -3,7 +3,10 @@ using Romsg;
 using Ro3Emu.Bot;
 using Ro3Emu.Server;
 using Ro3Emu.Server.Accounts;
+using Ro3Emu.Server.Data;
+using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Game;
+using Ro3Emu.Server.Game.Ownership;
 using Ro3Emu.Server.Maps;
 
 namespace Ro3Emu.Tests;
@@ -197,6 +200,46 @@ public sealed partial class GuildChallengeTests
         await Until(() => boss.BossSkills is { ActiveSkill: >= 6008000 and < 6009000 }); // the passed 90 % step's harp is out of the way
         await OnLoop(() => { boss.Wound(boss.Template.MaxHp); boss.BusyUntilMs = 0; return Task.CompletedTask; }); // to the 30 % hold
         await Next(alice, DungeonService.Event, DungeonEventNotify.Parser, e => e.Vars.Any(v => v.VarId == 10 && v.Vi64[0] == 2));
+    }
+
+    /// <summary>A player logging out as a boss's blow lands takes none, and the others still take theirs.</summary>
+    [ClientDataFact]
+    public async Task ABossBlowPassesOverAPlayerWhoIsLoggingOut()
+    {
+        await using var alice = await InWorld("Alice");
+        var bob = await InWorld("Bob");
+        await Guild(alice, bob);
+        await Gm(alice, "!guildchallenge open");
+        Assert.Equal(0, await Open(alice, 1));
+        foreach (var b in new[] { alice, bob }) { Assert.Equal(0, await Enter(b, 3011130)); await Load(b, 3011130); }
+        await Command(alice, "DungeonStart");
+        var a = Session(alice).DungeonAttempt!;
+        var boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
+        var leaving = Session(bob);
+        var parked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handover = Service<RoleHandover>();
+        handover.BeforeCleanupForTest = s =>
+        {
+            if (!ReferenceEquals(s, leaving)) return Task.CompletedTask;
+            parked.TrySetResult();
+            return release.Task;
+        };
+        try
+        {
+            await bob.DisposeAsync();
+            await parked.Task.WaitAsync(Wait);
+            Assert.Equal(RoleOwnerState.Quiescing, leaving.Owner!.State);
+            int hits = -1;
+            await OnLoop(async () => hits = await Service<CombatService>().MonsterSkillHitAsync(boss, SkillConfig.Get(Service<GameData>(), 6024001)!.Value.Row,
+                [leaving, Session(alice)], boss.Uid, maxHpBasisPoints: 100));
+            Assert.Equal(1, hits);
+        }
+        finally
+        {
+            release.TrySetResult();
+            handover.BeforeCleanupForTest = null;
+        }
     }
 
     /// <summary>The musical staff, too, runs on the loop of its room.</summary>

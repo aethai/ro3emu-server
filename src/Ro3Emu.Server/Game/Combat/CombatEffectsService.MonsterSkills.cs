@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Romsg;
 using Ro3Emu.Server.Data;
+using Ro3Emu.Server.Game.Ownership;
 using Ro3Emu.Server.Maps;
 
 namespace Ro3Emu.Server.Game;
@@ -54,7 +55,7 @@ public sealed partial class CombatEffectsService
                 foreach (var adjust in MonsterDamageAdjusters.Handlers) damage = adjust(caster, damage, true);
             }
             if (damage > 0) foreach (var modifier in IncomingDamageAdjusters.Handlers) damage = Math.Max(0, await modifier(caster, p, result, damage));
-            var committed = await CommitPlayerDamageAsync(p, damage, row, Current, sourceElement: element, directHit: maxHpBasisPoints <= 0);
+            var committed = await CommitUnlessLeavingAsync(p, damage, row, Current, element, directHit: maxHpBasisPoints <= 0);
             if (committed == null) continue;
             (damage, long hp, _, long shieldDamage) = committed.Value;
             hits++;
@@ -84,6 +85,14 @@ public sealed partial class CombatEffectsService
             finally { if (hp == 0) ReleaseDeathPublication(p); }
         }
         return hits;
+    }
+
+    /// <summary>A player whose role is logging out takes no blow (null), and the skill's other targets still take theirs.</summary>
+    private async Task<(long Damage, long Hp, long Effective, long ShieldDamage)?> CommitUnlessLeavingAsync(GameSession p, long damage,
+        JsonElement row, Func<bool> current, int element, bool directHit)
+    {
+        try { return await CommitPlayerDamageAsync(p, damage, row, current, sourceElement: element, directHit: directHit); }
+        catch (RoleNotAdmittingException) { return null; }
     }
 
     private bool BossDebuff(JsonElement tuple) => tuple.GetArrayLength() >= 3 && GameData.Number(tuple[2]) > 0
