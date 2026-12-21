@@ -90,7 +90,7 @@ public sealed partial class BuffService
         bool displacement = GameData.Int(incoming, "_iBuffID") is KnockBackGroup or KnockUpGroup;
         // Chimera's charge also carries control immunity (category 20), but it is spent per application instead.
         bool slow = categories.Contains(SlowCategory), stun = categories.Contains(StunCategory);
-        bool poison = CombatEffectsService.Poisons(new BuffConfig(incoming));
+        bool poison = SkillCleanse.Poisons(new BuffConfig(incoming));
         return active.Any(b => b.ExpireMs > now
             && _data.Row("BuffConfig", b.ConfigId) is { } row && GameData.Int(row, "_iBuffID") != ControlChargeGroup
             && GuardianPetRules.Numbers(row, "_kBuffCategory") is var held
