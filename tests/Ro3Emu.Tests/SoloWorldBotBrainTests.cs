@@ -99,8 +99,8 @@ public sealed class SoloWorldBotBrainTests
         Assert.True(parks - realm <= 4 + 2, $"parks {parks}, of them Realm {realm}");
     }
 
-    /// <summary>The client asks for the profile of every player it sees: that stops no map loop, whether the profiles are
-    /// cached or not, and reads each player on that player's own loop.</summary>
+    /// <summary>The client asks for the profile of every player it sees: that stops no map loop, and no player is
+    /// missing from the answer while their progress is being saved.</summary>
     [Fact]
     public async Task WithThreadsAProfileLookupParksNoMapLoop()
     {
@@ -120,8 +120,11 @@ public sealed class SoloWorldBotBrainTests
         long before = Parks();
         for (int i = 0; i < 20; i++)
         {
+            var bobs = server.Service<SessionRegistry>().All().Single(s => s.Role?.Id == roles[1]);
+            var saved = server.Loop.InvokeSharedAsync(() => server.Loop.OnSessionAsync(bobs, () => server.Service<CharacterService>().AddExpAsync(bobs, 1, 1)));
             var answer = await alice.GetRoleFieldsAsync(roles, "Base", "Personal", "Team", "PopularityStar");
             Assert.Equal(2, Assert.IsType<object[]>(answer["Results"]).Length);
+            await saved;
         }
         long parked = Parks() - before;
         Assert.True(parked <= 2, $"{parked} parks in 20 lookups"); // two per lookup before; a login's background step may still park

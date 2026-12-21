@@ -6,7 +6,7 @@ namespace Ro3Emu.LoadTest;
 /// <summary>
 /// S10: a replay of a small production realm's capture (#484: 4.1 h, 11 players). In every group of 11 bots, 6 farm on
 /// auto battle with Bonus Time running, on the field maps the capture listed (two of them share the first one) and
-/// Geffen Tower 3; the other 5 stand around in Prontera, take a step now and then and look the players around them up, as the client does. The capture's per-farmer rates
+/// Geffen Tower 3; the other 5 stand around in Prontera, take a step now and then and look other players up, as the client does. The capture's per-farmer rates
 /// were 1.45 casts/s (31102) and 3.7 own-auction reads/s (82005). The hard run is --bots 132 --cast-interval-ms 250
 /// --disk-delay-ms 15 (about 30 hits/s on a VPS-like disk); run it for hours with --snapshot-minutes to see whether the
 /// loop degrades over time, and with RO3EMU_DB_SYNCHRONOUS=NORMAL as that server.

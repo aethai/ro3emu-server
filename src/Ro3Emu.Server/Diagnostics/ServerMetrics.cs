@@ -116,7 +116,7 @@ public sealed class ServerMetrics : IDisposable
     /// <summary>The map loops stood still for this long (Loops:Threads, GameLoop.Park), by the work that parked them
     /// (bounded to 256 names).</summary>
     public void RecordPark(string name, double durationMs) =>
-        Current.Parks.GetOrAdd(Current.Parks.Count < 256 ? name : "(other)", static _ => new()).Record(Math.Max(0, durationMs));
+        Current.Parks.GetOrAdd(Current.Parks.ContainsKey(name) || Current.Parks.Count < 256 ? name : "(other)", static _ => new()).Record(Math.Max(0, durationMs));
 
     /// <summary>One ticker's share of a tick, by ticker type (bounded: one entry per registered type).</summary>
     public void RecordTicker(string type, double durationMs) =>

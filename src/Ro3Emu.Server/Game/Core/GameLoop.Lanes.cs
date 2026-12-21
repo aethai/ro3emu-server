@@ -151,7 +151,7 @@ public sealed partial class GameLoop
     private long _parks, _parkWaitTicks, _realmParks, _realmOffWorld, _parkedFrom;
 
     /// <summary>What parked the map lanes, for the metrics: the reservation it holds (a Realm admission), else its work.</summary>
-    private string ParkerName() => _currentPermit.Value is { } permit ? permit.Ownership?.Origin ?? PermitWork(permit) : "(no work)";
+    private string ParkerName() => _currentPermit.Value is { } permit ? permit.Ownership is { } scope ? scope.RealmLabel ?? scope.Origin : PermitWork(permit) : "(no work)";
 
     private string _parker = "";
 
