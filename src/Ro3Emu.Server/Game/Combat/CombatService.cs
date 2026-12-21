@@ -80,7 +80,7 @@ public sealed partial class CombatService : IShardTicker
     /// <summary>EffectData 1000002, the hit effect a monster's normal swing shows on players and tower pets too.</summary>
     internal const int DefaultHitEffect = 1000002;
 
-    internal long NextSessionId() => ++_sessionIds;
+    internal long NextSessionId() => Interlocked.Increment(ref _sessionIds); // every map's loop draws from it
     internal PetCombatService PetCombat { get; private set; } = null!;
     internal void BindPets(PetCombatService pets) => PetCombat = pets;
     internal CombatEffectsService Effects { get; private set; } = null!;

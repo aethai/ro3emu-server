@@ -67,7 +67,7 @@ public sealed partial class RaidTrialsService
         await _combat.MonsterSkillHitAsync(boss, row, caught, boss.Uid, session: session, bossDebuffsOnly: true, maxHpBasisPoints: step.HpPercent * 100);
         if (step.Buff > 0)
             foreach (var p in caught.Where(p => !p.Dead))
-                await _buffs.AddAsync(p, step.Buff, (int)PacedMs(Math.Max(1000, step.BuffMs)), boss.Uid);
+                await GiveAsync(a, p, step.Buff, (int)PacedMs(Math.Max(1000, step.BuffMs)), boss.Uid);
     }
 
     private static bool ReplayCurrent(Attempt a, RaidRun raid, MonsterUnit boss, int generation) =>

@@ -63,6 +63,7 @@ public sealed partial class RaidTrialsService
                 MovementWalk = new MovementWalk { Dir = face, Speed = speed, Acc = 0, EndHeight = to.Y },
             },
         });
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(duration), () => FlyLegAsync(a, unit, route, leg + 1), "dungeon scripted flight");
+        if (a.Room.Closed) return;
+        _loop.ScheduleRuntime(a.Room.WorldScene, TimeSpan.FromMilliseconds(duration), () => FlyLegAsync(a, unit, route, leg + 1), "dungeon scripted flight");
     }
 }
