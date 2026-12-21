@@ -113,6 +113,11 @@ public sealed class ServerMetrics : IDisposable
     public void RecordSlowItem(string name, double durationMs) =>
         Current.SlowItems.GetOrAdd(Current.SlowItems.Count < 256 ? name : "(other)", static _ => new()).Record(Math.Max(0, durationMs));
 
+    /// <summary>The map loops stood still for this long (Loops:Threads, GameLoop.Park), by the work that parked them
+    /// (bounded to 256 names).</summary>
+    public void RecordPark(string name, double durationMs) =>
+        Current.Parks.GetOrAdd(Current.Parks.ContainsKey(name) || Current.Parks.Count < 256 ? name : "(other)", static _ => new()).Record(Math.Max(0, durationMs));
+
     /// <summary>One ticker's share of a tick, by ticker type (bounded: one entry per registered type).</summary>
     public void RecordTicker(string type, double durationMs) =>
         Current.Tickers.GetOrAdd(type, static _ => new()).Record(durationMs);
@@ -229,6 +234,7 @@ public sealed class ServerMetrics : IDisposable
                 tickers = e.Tickers.ToDictionary(x => x.Key, x => x.Value.Snapshot()),
                 slowItems = e.SlowItems.ToDictionary(x => x.Key, x => x.Value.Snapshot()),
                 itemWork = ItemWorkSnapshot(e),
+                parks = e.Parks.ToDictionary(x => x.Key, x => x.Value.Snapshot()),
                 dbCallSites = e.DbCallSites.ToDictionary(x => x.Key, x => x.Value),
             },
             inbound = e.Inbound.ToDictionary(x => x.Key, x => new
@@ -334,6 +340,7 @@ public sealed class ServerMetrics : IDisposable
         public readonly ConcurrentDictionary<string, FixedHistogram> Tickers = new();
         public readonly ConcurrentDictionary<string, FixedHistogram> SlowItems = new();
         public readonly ConcurrentDictionary<string, FixedHistogram> ItemWork = new();
+        public readonly ConcurrentDictionary<string, FixedHistogram> Parks = new();
         public readonly FixedHistogram ItemWorkOther = new();
         public int ItemWorkNames;
         public readonly ConcurrentDictionary<string, long> DbCallSites = new();

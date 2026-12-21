@@ -148,7 +148,12 @@ public sealed partial class GameLoop
     private int _parkDepth, _itemParks;
     private ManualResetEventSlim? _release;
     private volatile bool _parked;
-    private long _parks, _parkWaitTicks, _realmParks, _realmOffWorld;
+    private long _parks, _parkWaitTicks, _realmParks, _realmOffWorld, _parkedFrom;
+
+    /// <summary>What parked the map lanes, for the metrics: the reservation it holds (a Realm admission), else its work.</summary>
+    private string ParkerName() => _currentPermit.Value is { } permit ? permit.Ownership is { } scope ? scope.RealmLabel ?? scope.Origin : PermitWork(permit) : "(no work)";
+
+    private string _parker = "";
 
     /// <summary>How often the map lanes were parked, how long the world's lane waited for them to arrive, how many of the
     /// parks were Realm admissions (<see cref="HoldRealm"/>), and how many Realm admissions ran on a map lane (not
@@ -217,6 +222,7 @@ public sealed partial class GameLoop
     private void Park()
     {
         if (_parkDepth++ > 0) return;
+        _parker = ParkerName();
         var release = _release = new ManualResetEventSlim(false);
         var arrived = new CountdownEvent(1); // not disposed: the last lane may still be signalling it
         foreach (var lane in _lanes.AsSpan(1))
@@ -243,7 +249,7 @@ public sealed partial class GameLoop
                 finally { Release(permit); }
             }, null, permit, lane);
         }
-        long waitFrom = Stopwatch.GetTimestamp();
+        long waitFrom = _parkedFrom = Stopwatch.GetTimestamp();
         arrived.Signal();
         arrived.Wait();
         _parked = true;
@@ -257,6 +263,7 @@ public sealed partial class GameLoop
         _parked = false;
         _release!.Set();
         _release = null;
+        _metrics?.RecordPark(_parker, Stopwatch.GetElapsedTime(_parkedFrom).TotalMilliseconds);
     }
 
     /// <summary>Runs an action on <paramref name="lane"/>'s thread: in place when it is running or not started.</summary>

@@ -85,6 +85,7 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
         AppendTop(text, "tickers (loop time)", SumDiffs(loopA.GetProperty("tickers"), loopB.GetProperty("tickers"), x => x));
         // Queued items and timers by the method they run; a message's loop time is under the method that dispatches it.
         AppendTop(text, "work items (loop time)", SumDiffs(loopA.GetProperty("itemWork"), loopB.GetProperty("itemWork"), x => x));
+        AppendTop(text, "map loops stopped (by the work that stopped them)", SumDiffs(Child(loopA, "parks"), Child(loopB, "parks"), x => x));
         text.Append(CultureInfo.InvariantCulture,
             $"\n  timers (included in work items): {Sum(loopA, loopB, "timerDurationMs") / 1000:F1} s ({Count(loopA, loopB, "timerDurationMs"):F0}x)");
         var slowA = loopA.GetProperty("slowItems");

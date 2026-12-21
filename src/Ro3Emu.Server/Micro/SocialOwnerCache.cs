@@ -73,7 +73,10 @@ public sealed class SocialOwnerCache(AccountStore accounts, OwnerRegistry owners
     {
         AssertLoop();
         var ids = roles.Distinct().ToArray();
-        var missing = ids.Where(id => Profile(id) is not { } cached || cached.GuildStamp != currentGuilds[id]).ToArray();
+        // Each profile is judged once: a map loop may commit a role at any time (Loops:Threads), and a second look would then
+        // answer an existing role as unknown.
+        var profiles = ids.ToDictionary(id => id, id => Profile(id) is { } cached && cached.GuildStamp == currentGuilds[id] ? cached : null);
+        var missing = ids.Where(id => profiles[id] is null).ToArray();
         if (missing.Length != 0)
         {
             var loaded = await accounts.ReadAsync<Dictionary<long, ProfileSnapshot?>>(new ProfileSnapshotReadPlan(missing));
@@ -88,9 +91,10 @@ public sealed class SocialOwnerCache(AccountStore accounts, OwnerRegistry owners
             {
                 if (snapshot is null) _profiles.Remove(id);
                 else _profiles[id] = snapshot;
+                profiles[id] = snapshot;
             }
         }
-        return ids.ToDictionary(id => id, id => Profile(id));
+        return profiles;
     }
 
     internal Task<Dictionary<long, GuildStamp>> GuildStampsAsync(IEnumerable<long> roles)

@@ -6,7 +6,7 @@ namespace Ro3Emu.LoadTest;
 /// <summary>
 /// S10: a replay of a small production realm's capture (#484: 4.1 h, 11 players). In every group of 11 bots, 6 farm on
 /// auto battle with Bonus Time running, on the field maps the capture listed (two of them share the first one) and
-/// Geffen Tower 3; the other 5 stand around in Prontera and take a step now and then. The capture's per-farmer rates
+/// Geffen Tower 3; the other 5 stand around in Prontera, take a step now and then and look other players up, as the client does. The capture's per-farmer rates
 /// were 1.45 casts/s (31102) and 3.7 own-auction reads/s (82005). The hard run is --bots 132 --cast-interval-ms 250
 /// --disk-delay-ms 15 (about 30 hits/s on a VPS-like disk); run it for hours with --snapshot-minutes to see whether the
 /// loop degrades over time, and with RO3EMU_DB_SYNCHRONOUS=NORMAL as that server.
@@ -97,12 +97,24 @@ public sealed partial class ScenarioRunner
                 Count("town-walk");
                 await actor.Sender!.SendAsync(() => actor.Bot.WalkAsync(x, actor.Y, z, stop: true), ct);
                 actor.X = x; actor.Z = z;
+                await LookAroundAsync(actor, random);
                 if (n % 2 == 1) await actor.Sender!.SendAsync(() => actor.Bot.SendGameAsync(MsgId.Heartbeat, new Ping()), ct);
                 await Task.Delay(TownStepIntervalMs, ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception e) { _failures[500000 + index] = $"town: {e.GetType().Name}: {e.Message}"; }
+    }
+
+    private const int LookupRoles = 10;
+
+    /// <summary>What a real client does for the players it sees (UserDataService.getAttributeBatchByVersion, a micro call):
+    /// the profiles of a few of the realm's players, with every step in town.</summary>
+    private async Task LookAroundAsync(BotActor actor, Random random)
+    {
+        long[] roles = [.. _actors.Select(a => a.RoleId).Where(id => id > 0).OrderBy(_ => random.Next()).Take(LookupRoles)];
+        await actor.Bot.GetRoleAttributesAsync(roles);
+        Count("profile-lookup");
     }
 
     /// <summary>--snapshot-minutes: the server's cumulative metrics every N minutes, as {prefix}-tNNNm.json.</summary>
