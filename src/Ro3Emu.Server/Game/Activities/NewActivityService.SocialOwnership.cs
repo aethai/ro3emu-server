@@ -28,9 +28,14 @@ public sealed partial class NewActivityService
         return request.LevelAwardGetReward != null || request.FunctionPreviewGetReward != null
             || request.GetRewardCommon != null && _data.Row("NewActivityConfig", request.ActivityId) is { } row
                 && Ro3Emu.Server.Data.GameData.Int(row, "_iActivityType") == 8
+            || IsSeasonEvePoll(request)
             || request.BattlePassClaimReward != null || request.BattlePassMarkUnlockViewed != null
             || request.BattlePassBuyLevel != null || request.GainMonthCardDailyAward != null;
     }
+
+    /// <summary>Every client's red dot asks for the shared progress once a minute (LC_SeasonEveRedDotComponent.Update, 60 s).</summary>
+    private static bool IsSeasonEvePoll(CommonActivityReq request) =>
+        request.ActivityId == SeasonEveActivity && request.SeasonEveGetInfo != null;
 
     /// <summary>The Eve cycle entity the login's activity admission needs, from the same saved blob the login
     /// loads, reserved up front by the role select.</summary>

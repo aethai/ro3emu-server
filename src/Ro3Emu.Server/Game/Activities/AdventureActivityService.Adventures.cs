@@ -180,7 +180,8 @@ public sealed partial class AdventureActivityService
             res.Result = eveError;
             return true;
         }
-        await ReconcileEveGlobalAsync(session, req.ActivityId);
+        session.Activities.SeasonEveOpen = true;
+        var global = await ReconcileEveGlobalAsync(session, req.ActivityId);
         if (req.SeasonEveSelectWish != null)
         {
             res.SeasonEveSelectWish = new() { Req = req.SeasonEveSelectWish.Clone() };
@@ -206,7 +207,7 @@ public sealed partial class AdventureActivityService
             res.Result = await ClaimEveAsync(session, req.ActivityId, req.SeasonEveClaimAward);
             return true;
         }
-        res.SeasonEveGetInfo = EveGlobalInfo(session);
+        res.SeasonEveGetInfo = EveGlobalInfo(session, global);
         return true;
     }
 
@@ -427,10 +428,9 @@ public sealed partial class AdventureActivityService
         return await CommitAdventureAsync(session, next, [award.Award]);
     }
 
-    private SeasonEveGetGlobalInfoResp EveGlobalInfo(GameSession session)
+    private SeasonEveGetGlobalInfoResp EveGlobalInfo(GameSession session, DBSeasonEveInfo global)
     {
         const long activityId = 117;
-        var global = ReadEveGlobal(session, activityId);
         var result = new SeasonEveGetGlobalInfoResp { Progress = global.Progress };
         result.BulletInfo.AddRange(global.PlayerBullet);
         foreach (var row in _data.Table("SeasonEveChapterConfig").Values)
@@ -488,19 +488,24 @@ public sealed partial class AdventureActivityService
         builder.Add(new Ro3Emu.Server.Accounts.Persistence.ActivityEveGlobalPlan(activityId,
             session.Activities.NewActivities!.ActivityInfo[activityId].CycleStartTime, global.ToByteArray()));
 
-    private async Task ReconcileEveGlobalAsync(GameSession session, long activityId)
+    /// <summary>The cycle's shared state with the checkpoints due by now applied and saved.</summary>
+    private async Task<DBSeasonEveInfo> ReconcileEveGlobalAsync(GameSession session, long activityId)
     {
         await _adventureSocialGate.WaitAsync();
         try
         {
             var global = ReadEveGlobal(session, activityId);
-            if (!AdvanceEveGlobal(session, activityId, global)) return;
+            if (!AdvanceEveGlobal(session, activityId, global)) return global;
+            // The calendar refresh of this very request began a cycle whose key it does not hold: the next one saves it.
+            if (_loop.Owners is { } owners && !owners.CurrentCovers(
+                EveKey(session.Activities.NewActivities!.ActivityInfo[activityId].CycleStartTime))) return global;
             var transaction = _accounts.NewTransaction();
             SaveEveGlobal(session, activityId, global, transaction);
             transaction.WithEscrowEconomy(new EscrowEconomyIntent("activity/eve-reconcile",
                 session.Account ?? "", session.Role!.Id).Evidence(new
                 { Role = session.Role.Id, Activity = activityId, global.LastCalcTime, global.Progress }));
             await _roles.CommitAsync(transaction, "adventure/eve-reconcile");
+            return global;
         }
         finally { _adventureSocialGate.Release(); }
     }
@@ -525,7 +530,10 @@ public sealed partial class AdventureActivityService
         }
 
         long until = Math.Min(Now, end);
-        int population = _sessions.All().Count(s => ActivityError(s, activityId, 19) == 0);
+        if (global.LastCalcTime + interval > until)
+            return global.LastCalcTime != beforeTime || global.Progress != beforeProgress; // no checkpoint is due
+        // The other sessions belong to other loops: only the flag each keeps for itself is read here.
+        int population = _sessions.All().Count(s => s.Activities is { ActivitiesReady: true, SeasonEveOpen: true });
         long coefficient = EveCoefficient(population);
         for (long tick = global.LastCalcTime + interval; tick <= until; tick += interval)
         {

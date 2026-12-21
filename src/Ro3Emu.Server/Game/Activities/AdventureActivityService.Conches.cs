@@ -16,6 +16,8 @@ public sealed partial class AdventureActivityService
     private const int PillarFinishInteraction = 7000100, EnterMusicGameAction = 350;
     // NewActivityConfig._iActivityType of World Exploration (111).
     internal const int WorldExplorationType = 14;
+    /// <summary>NewActivityConfig 117 and its type (ActivityConstant.SeasonEveActivityId).</summary>
+    internal const int SeasonEveActivity = 117, SeasonEveType = 19;
     // NPCConfig _iNPCType/_iNPCSubType of the Genesis pickups (8000002-8000004, 8000301-8000315, 8100004).
     private const int ConchNpcType = 2, ConchNpcSubType = 12;
     // LC_ConditionDefine: CheckArea, the exploration chapter's activity time and function open.

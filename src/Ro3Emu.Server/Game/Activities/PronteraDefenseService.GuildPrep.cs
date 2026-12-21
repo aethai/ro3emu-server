@@ -25,7 +25,7 @@ namespace Ro3Emu.Server.Game;
 public sealed partial class PronteraDefenseService
 {
     /// <summary>Each guild's preparation exp in the current opening.</summary>
-    private readonly Dictionary<long, long> _prepExp = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, long> _prepExp = new();
     private readonly BuffService _buffs;
 
     /// <summary>The level and the exp in its bar for a guild's total preparation exp.</summary>
