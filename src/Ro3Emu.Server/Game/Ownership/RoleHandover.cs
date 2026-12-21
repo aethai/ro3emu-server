@@ -43,10 +43,18 @@ public sealed class RoleHandover(GameLoop loop, OwnerRegistry owners, RoleStore 
             return Task.CompletedTask;
         if (owner.Detaching is { } existing) return existing;
         lease.Cancelled = true;
-        owners.BeginQuiescing(owner, lease);
-        owners.CountHandover();
+        // Before the owner stops admitting: an operation of another loop that finds no handover to wait for (a letter's
+        // delivery) was then admitted before it, and still finishes.
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         owner.Detaching = completion.Task;
+        try { owners.BeginQuiescing(owner, lease); }
+        catch
+        {
+            owner.Detaching = null; // no handover began: whoever saw it goes on
+            completion.TrySetResult();
+            throw;
+        }
+        owners.CountHandover();
         session.HandoverShard = shard;
         loop.Shards?.HandingOver(owner.RoleId, shard);
         // Fresh loop permit: the caller may still own Realm and must release it before awaiting this task. Admitted,

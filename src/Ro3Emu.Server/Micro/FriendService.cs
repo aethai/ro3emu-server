@@ -32,8 +32,10 @@ public sealed class FriendService(AccountStore accounts, SocialOwnerCache cache,
             catch (Exception e) { log.LogError(e, "Friend relation hook failed for {Role}", role); }
     }
 
+    /// <summary>On the world's loop, the map loops running on: it reads and writes the relations of the roles it reserved,
+    /// and what a change means to a player is posted to their loop (<see cref="RelationChanged"/>).</summary>
     public async ValueTask<object?> InvokeAsync(MicroSession session, string method, object? args) =>
-        await loop.InvokeAsync(() => InvokeOnLoopAsync(session, method, args));
+        await loop.InvokeSharedAsync(() => InvokeOnLoopAsync(session, method, args));
 
     /// <summary>
     /// The caller's own role: the selected role of the game session bound to the micro session's verified account
@@ -43,8 +45,9 @@ public sealed class FriendService(AccountStore accounts, SocialOwnerCache cache,
     {
         string? account = session?.Account;
         if (string.IsNullOrEmpty(account)) return null;
-        return sessions.All().FirstOrDefault(s => s.Role != null
-            && string.Equals(s.Account, account, StringComparison.Ordinal))?.Role!.Id;
+        // Each role is read once: a logout on a map's loop clears it at any time.
+        return sessions.All().Where(s => string.Equals(s.Account, account, StringComparison.Ordinal))
+            .Select(s => s.Role?.Id).FirstOrDefault(id => id != null);
     }
 
     private async Task<object?> InvokeOnLoopAsync(MicroSession session, string method, object? args)
@@ -307,7 +310,9 @@ public sealed class PartyService(TeamService teams, TavernService tavern, Friend
     {
         // Team rosters and their protobuf directory snapshots belong to GameLoop, while the micro gate
         // reads on its network thread. Build the entire reply on the loop, not just the first lookup.
-        return await loop.InvokeAsync(async () => method switch
+        // Chat groups are stored rows, not a roster: they stop no map loop.
+        if (method == "getPartysByIDs") return await loop.InvokeSharedAsync(() => GetGroupsAsync(session, args));
+        return await loop.InvokeAsync(() => Task.FromResult(method switch
         {
             "getPartysSummary" => Summary(args),
             "getSubPartysCountByType" => new Dictionary<string, object?>
@@ -316,9 +321,8 @@ public sealed class PartyService(TeamService teams, TavernService tavern, Friend
                 ["GroupCount"] = Arg(args, 2) == TavernService.PartyType.ToString(CultureInfo.InvariantCulture) ? tavern.Counts() : teams.TargetCounts(Arg(args, 1) ?? ""),
             },
             "getParty" => GetParty(args),
-            "getPartysByIDs" => await GetGroupsAsync(session, args),
             _ => null,
-        });
+        }));
     }
 
     private object Summary(object? args)
@@ -387,8 +391,8 @@ public sealed class PartyService(TeamService teams, TavernService tavern, Friend
         // Group IDs are sequential; a caller's supplied ID is never authorization.
         string? account = session.Account;
         if (string.IsNullOrEmpty(account)) return MicroServiceRouter.Fail("TID_NO_DOCUMENT");
-        var active = sessions.All().Where(s => s.Role != null && string.Equals(s.Account, account, StringComparison.Ordinal))
-            .Select(s => s.Role!.Id).ToHashSet();
+        var active = sessions.All().Where(s => string.Equals(s.Account, account, StringComparison.Ordinal))
+            .Select(s => s.Role?.Id).OfType<long>().ToHashSet();
         var allowed = active.Count > 0 ? active : [.. (await roles.ForAccountAsync(account)).Select(r => r.Id)];
         var ids = args is IDictionary<object, object?> map && map.TryGetValue("PartyIDs", out var value) && value is object?[] list
             ? list.Take(MaxGroupsPerCall).Select(Convert.ToString).Where(id => id != null).Cast<string>() : [];

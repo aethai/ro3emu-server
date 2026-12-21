@@ -7,13 +7,14 @@ namespace Ro3Emu.Server.Game;
 public sealed partial class MailService
 {
     /// <summary>Micro list/read/delete can purge or mutate mail. They use the same owner as game
-    /// claim and offline delivery; a cached social projection never authorizes a mailbox write.</summary>
+    /// claim and offline delivery; a cached social projection never authorizes a mailbox write. The mailbox is a stored
+    /// row under the role's key, so the map loops run on.</summary>
     public async ValueTask<object?> InvokeAsync(MicroSession session, string method, object? args)
     {
         if (method is not ("getUserMailList" or "getMailContent" or "setMailHaveRead" or "deleteMail" or "syncGroupMail"))
             return null;
         if (loop?.Owners is not { } owners) return await InvokeMicroCoreAsync(session, method, args);
-        return await loop.InvokeAsync(async () =>
+        return await loop.InvokeSharedAsync(async () =>
         {
             var selected = sessions.ByAccount(session.Account);
             if (selected?.Role is not { } role) return MicroServiceRouter.Fail("no selected role");
