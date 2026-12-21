@@ -506,6 +506,7 @@ public sealed partial class NewActivityTests
                 var judged = SavedRound();
                 Assert.False(judged.Complete);
                 Assert.Equal([(long)answer], judged.Answers);
+                Assert.Contains(Ro3Emu.Server.Game.Ownership.ReservationKey.Role(roleId), Service<FestivalService>().RoundKeys());
                 // Bobo's verdict (ChatConfig 5409) reaches the candidate once the verdict is saved.
                 Assert.True(SpinWait.SpinUntil(() => Broadcasts(bot).Any(b => b.ChatId == 5409), TimeSpan.FromSeconds(5)));
                 _clock.AdvanceSeconds(checked((int)(judged.End - _clock.GetUtcNow().ToUnixTimeSeconds())));
@@ -527,6 +528,9 @@ public sealed partial class NewActivityTests
             await ReconcileFestival();
             Assert.Equal(before + item.Count + betItem.Count, Service<CharacterService>().CountOf(Session(bot), item.Entry));
             Assert.Equal(1, CountRows(completionCount, completionSource));
+            // The settled round stays loaded for days: its reconcile no longer reserves the players.
+            Assert.True(SavedRound().Complete);
+            Assert.DoesNotContain(Ro3Emu.Server.Game.Ownership.ReservationKey.Role(roleId), Service<FestivalService>().RoundKeys());
             // 5412 names the winner to everyone online.
             Assert.True(SpinWait.SpinUntil(() => Broadcasts(bot).Any(b => b.ChatId == 5412
                 && b.ParamList[1].Params.Single() == Session(bot).Role!.Name), TimeSpan.FromSeconds(5)));
