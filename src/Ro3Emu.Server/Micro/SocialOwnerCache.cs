@@ -28,15 +28,18 @@ public sealed class SocialOwnerCache(AccountStore accounts, OwnerRegistry owners
     {
         AssertLoop();
         var ids = roles.Distinct().ToArray();
-        var missing = ids.Where(id => force || Social(id) is null).ToArray();
-        if (missing.Length != 0)
+        // Each is judged once: a gift committed on a map's loop outdates a snapshot at any time, and the second look would
+        // take an existing role for a missing one. The caller judges again under the keys it changes them with.
+        var judged = ids.ToDictionary(id => id, id => force ? null : Social(id));
+        if (judged.Values.Any(snapshot => snapshot is null))
         {
             // This staging scope ends before command admission. Take the whole requested reader set
             // together so a cold snapshot cannot observe SQL commit ahead of its owner's Apply.
             using var scope = await owners.EnterAsync("social/snapshot",
                 [.. ids.Select(id => ReservationKey.Role(id))]);
-            missing = [.. ids.Where(id => force || Social(id) is null)];
-            if (missing.Length == 0) return ids.ToDictionary(id => id, id => Social(id));
+            foreach (long id in ids) judged[id] = force ? null : Social(id);
+            long[] missing = [.. ids.Where(id => judged[id] is null)];
+            if (missing.Length == 0) return judged;
             Interlocked.Increment(ref _socialSnapshotLoads);
             var loaded = await accounts.ReadAsync<Dictionary<long, SocialSnapshot?>>(new SocialSnapshotReadPlan(missing));
             // Publish the complete reader cut only after every owner has passed its lifecycle and revision checks.
@@ -50,9 +53,10 @@ public sealed class SocialOwnerCache(AccountStore accounts, OwnerRegistry owners
             {
                 if (snapshot is null) _social.TryRemove(id, out _);
                 else _social[id] = snapshot;
+                judged[id] = snapshot;
             }
         }
-        return ids.ToDictionary(id => id, id => Social(id));
+        return judged;
     }
 
     internal ProfileSnapshot? Profile(long role)

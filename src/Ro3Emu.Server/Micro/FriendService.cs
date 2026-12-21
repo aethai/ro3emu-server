@@ -45,8 +45,9 @@ public sealed class FriendService(AccountStore accounts, SocialOwnerCache cache,
     {
         string? account = session?.Account;
         if (string.IsNullOrEmpty(account)) return null;
-        return sessions.All().FirstOrDefault(s => s.Role != null
-            && string.Equals(s.Account, account, StringComparison.Ordinal))?.Role!.Id;
+        // Each role is read once: a logout on a map's loop clears it at any time.
+        return sessions.All().Where(s => string.Equals(s.Account, account, StringComparison.Ordinal))
+            .Select(s => s.Role?.Id).FirstOrDefault(id => id != null);
     }
 
     private async Task<object?> InvokeOnLoopAsync(MicroSession session, string method, object? args)
@@ -390,8 +391,8 @@ public sealed class PartyService(TeamService teams, TavernService tavern, Friend
         // Group IDs are sequential; a caller's supplied ID is never authorization.
         string? account = session.Account;
         if (string.IsNullOrEmpty(account)) return MicroServiceRouter.Fail("TID_NO_DOCUMENT");
-        var active = sessions.All().Where(s => s.Role != null && string.Equals(s.Account, account, StringComparison.Ordinal))
-            .Select(s => s.Role!.Id).ToHashSet();
+        var active = sessions.All().Where(s => string.Equals(s.Account, account, StringComparison.Ordinal))
+            .Select(s => s.Role?.Id).OfType<long>().ToHashSet();
         var allowed = active.Count > 0 ? active : [.. (await roles.ForAccountAsync(account)).Select(r => r.Id)];
         var ids = args is IDictionary<object, object?> map && map.TryGetValue("PartyIDs", out var value) && value is object?[] list
             ? list.Take(MaxGroupsPerCall).Select(Convert.ToString).Where(id => id != null).Cast<string>() : [];
