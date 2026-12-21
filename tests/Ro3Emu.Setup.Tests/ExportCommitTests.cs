@@ -204,7 +204,7 @@ public sealed class ExportCommitTests : IDisposable
 /// <summary>The whole export from the installed client (about a minute): complete, and up to date afterwards.</summary>
 public sealed class RealClientExportTests
 {
-    internal static readonly string Client = Environment.GetEnvironmentVariable("RO3_CLIENT_DIR") is { Length: > 0 } dir ? dir : @"D:\RO3\ROO_PC";
+    internal static readonly string Client = Environment.GetEnvironmentVariable("RO3_CLIENT_DIR") is { Length: > 0 } dir ? dir : @"D:\RO3\Genesis\ROO_PC";
 
     public sealed class ClientFactAttribute : FactAttribute
     {

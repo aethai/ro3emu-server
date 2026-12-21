@@ -4,10 +4,10 @@ using Ro3Emu.ClientPatching;
 
 namespace Ro3Emu.Setup.Tests;
 
-/// <summary>The client's Assembly-CSharp.dll (RO3_CLIENT_DIR or D:\RO3\ROO_PC, the pristine backup first); read only.</summary>
+/// <summary>The client's Assembly-CSharp.dll (RO3_CLIENT_DIR or D:\RO3\Genesis\ROO_PC, the pristine backup first); read only.</summary>
 static class ClientDll
 {
-    static readonly string Client = Environment.GetEnvironmentVariable("RO3_CLIENT_DIR") is { Length: > 0 } dir ? dir : @"D:\RO3\ROO_PC";
+    static readonly string Client = Environment.GetEnvironmentVariable("RO3_CLIENT_DIR") is { Length: > 0 } dir ? dir : @"D:\RO3\Genesis\ROO_PC";
 
     public static readonly string? Path = new[]
     {

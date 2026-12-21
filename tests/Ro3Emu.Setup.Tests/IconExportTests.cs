@@ -111,7 +111,7 @@ public class IconExportTests
 /// <summary>Pictures decoded from the installed client: each of the three shapes the client stores them in.</summary>
 public sealed class RealClientIconTests
 {
-    private static readonly string Client = Environment.GetEnvironmentVariable("RO3_CLIENT_DIR") is { Length: > 0 } dir ? dir : @"D:\RO3\ROO_PC";
+    private static readonly string Client = Environment.GetEnvironmentVariable("RO3_CLIENT_DIR") is { Length: > 0 } dir ? dir : @"D:\RO3\Genesis\ROO_PC";
 
     [RealClientExportTests.ClientFact]
     public void TheClientsIconsDecodeAndASecondExportKeepsThem()

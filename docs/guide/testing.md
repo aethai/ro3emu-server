@@ -116,8 +116,8 @@ CI has no client, so more than half of the server's tests never run there and no
 against the client. `tools/nightly-tests.ps1` does both on a machine that has an export, once a day:
 
 ```powershell
-pwsh tools/install-nightly-task.ps1 -Client D:\RO3\ROO_PC      # daily at 06:00, -At to change; -Uninstall removes it
-pwsh tools/nightly-tests.ps1 -Client D:\RO3\ROO_PC             # one run now
+pwsh tools/install-nightly-task.ps1 -Client D:\RO3\Genesis\ROO_PC      # daily at 06:00, -At to change; -Uninstall removes it
+pwsh tools/nightly-tests.ps1 -Client D:\RO3\Genesis\ROO_PC             # one run now
 Start-ScheduledTask 'RO3Emu nightly tests'                     # the same run as the schedule makes
 ```
 
