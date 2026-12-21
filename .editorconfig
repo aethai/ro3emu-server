@@ -66,31 +66,31 @@ dotnet_naming_rule.private_fields_are_underscore_camel_case.severity = warning
 # fields of DbPlan types and of the values they hold keep their names, because EconomyChildIntent and
 # EventPlanFingerprint write those names into stored receipts (ReceiptFieldNamesTests pins them).
 # 22: types that own disposable fields should be disposable
-dotnet_diagnostic.CA1001.severity = suggestion
+dotnet_diagnostic.CA1001.severity = warning
 # 29: do not declare visible instance fields
-dotnet_diagnostic.CA1051.severity = suggestion
+dotnet_diagnostic.CA1051.severity = warning
 # 386: specify IFormatProvider
-dotnet_diagnostic.CA1305.severity = suggestion
+dotnet_diagnostic.CA1305.severity = warning
 # 64: identifiers should not contain underscores
-dotnet_diagnostic.CA1707.severity = suggestion
+dotnet_diagnostic.CA1707.severity = warning
 # 5: identifiers should not have an incorrect suffix
-dotnet_diagnostic.CA1711.severity = suggestion
+dotnet_diagnostic.CA1711.severity = warning
 # 3: identifiers should not match keywords
-dotnet_diagnostic.CA1716.severity = suggestion
+dotnet_diagnostic.CA1716.severity = warning
 # 4: identifiers should not contain type names
-dotnet_diagnostic.CA1720.severity = suggestion
+dotnet_diagnostic.CA1720.severity = warning
 # 161: mark members as static
-dotnet_diagnostic.CA1822.severity = suggestion
+dotnet_diagnostic.CA1822.severity = warning
 # 368: use LoggerMessage delegates
-dotnet_diagnostic.CA1848.severity = suggestion
+dotnet_diagnostic.CA1848.severity = warning
 # 55: use concrete types for performance
-dotnet_diagnostic.CA1859.severity = suggestion
+dotnet_diagnostic.CA1859.severity = warning
 # 98: avoid constant arrays as arguments
-dotnet_diagnostic.CA1861.severity = suggestion
+dotnet_diagnostic.CA1861.severity = warning
 # 138: avoid potentially expensive logging
-dotnet_diagnostic.CA1873.severity = suggestion
+dotnet_diagnostic.CA1873.severity = warning
 # 28: naming rule violations (fields persisted by name, see above)
-dotnet_diagnostic.IDE1006.severity = suggestion
+dotnet_diagnostic.IDE1006.severity = warning
 
 # The client projects keep their block-scoped namespaces (built only against a local client).
 [src/Ro3Emu.{ClientHooks,Loc}/**.cs]
@@ -111,7 +111,7 @@ dotnet_diagnostic.IDE0303.severity = suggestion
 dotnet_diagnostic.IDE0304.severity = suggestion
 dotnet_diagnostic.IDE0305.severity = suggestion
 dotnet_diagnostic.IDE0290.severity = suggestion
-dotnet_diagnostic.IDE1006.severity = suggestion
+dotnet_diagnostic.IDE1006.severity = warning
 
 # Generated protobuf code is not ours to format or analyze.
 [**/obj/**.cs]

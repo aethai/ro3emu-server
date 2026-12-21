@@ -45,8 +45,10 @@ public sealed partial class RaidTrialsService
         TrialLater(a, TrialTickMs, () => TrialTickAsync(a));
     }
 
+    /// <summary>The script's work, on the loop of the room like the fight itself: it touches only the room's units and players,
+    /// so no other map waits for it.</summary>
     private void TrialLater(Attempt a, int ms, Func<Task> work) =>
-        _loop.ScheduleLegacy(Paced(ms), () => a.Settled || a.Room.Closed ? Task.CompletedTask : work(), "raid trial");
+        _loop.ScheduleRuntime(a.Room.WorldScene, Paced(ms), () => a.Settled || a.Room.Closed ? Task.CompletedTask : work(), "raid trial");
 
     private static MonsterUnit? TrialBoss(Attempt a) => a.Raid is { } raid
         ? a.Room.Monsters.FirstOrDefault(m => !m.Dead && m.Hp > 0 && raid.Script.Bosses.Contains(m.Template.NpcId)) : null;
