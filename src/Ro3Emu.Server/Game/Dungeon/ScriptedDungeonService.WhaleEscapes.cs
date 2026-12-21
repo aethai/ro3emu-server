@@ -103,7 +103,7 @@ public sealed partial class ScriptedDungeonService
         }
         if (to.Plan.SceneEntry == whale.Head) return; // the head's fight watches itself (FightBossAsync)
         int generation = whale.Generation;
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(WhaleWatchMs), () => WatchAsync(to, whale, generation), "ilmata escape watch");
+        WatchLater(to, whale, generation);
     }
 
     /// <summary>Gunners get off before the run moves on.</summary>
@@ -131,33 +131,39 @@ public sealed partial class ScriptedDungeonService
     /// </summary>
     private async Task WatchAsync(Attempt a, WhaleRun whale, int generation)
     {
-        if (whale.Generation != generation || a.Settled || a.Room.Closed) return;
+        if (!Watched(a, whale, generation)) return;
         if (a.Plan.SceneEntry == whale.Head)
         {
             if (!EscapeHpBp.ContainsKey(whale.Phase) || whale.Moving) return;
             if (Boss(a) is { } boss) TryEscape(a, whale, boss); // a hit no hook saw (damage over time, a companion)
-            if (!whale.Moving)
-                _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(WhaleWatchMs), () => WatchAsync(a, whale, generation), "ilmata escape watch");
+            if (!whale.Moving) WatchLater(a, whale, generation);
             return;
         }
         if (_loop.NowMs >= a.StartMs + a.Plan.DurationMs)
         {
-            await _dungeons.SettleAsync(a, false); // the stage's time limit runs on in the escapes
+            // The stage's time limit runs on in the escapes. The run ends, and changes rooms below, in a scope of its own.
+            _loop.PostLegacy(() => Watched(a, whale, generation) && !whale.Moving ? _dungeons.SettleAsync(a, false) : Task.CompletedTask, "ilmata time limit");
             return;
         }
         bool chute = a.Plan.SceneEntry == whale.Chute, boneyard = a.Plan.SceneEntry == whale.Boneyard;
         var loaded = Present(a).Where(s => a.Loaded.Contains(s) && !s.SceneLoading && s.Role != null).ToArray();
-        foreach (var s in loaded.Where(s => whale.Ready.Add(s)))
-            if (chute) await StartWhaleSlideAsync(a, s);
+        foreach (var s in loaded.Where(whale.Ready.Add).ToArray())
+            if (chute && Rides(a, s)) await StartWhaleSlideAsync(a, s);
+        if (!Watched(a, whale, generation)) return; // the run moved on or ended meanwhile
         if (chute || boneyard) EngageEscapeUnits(a, loaded);
-        if (!whale.Moving && whale.Generation == generation && loaded.Any(s => !s.Dead && AtTheEnd(a, whale, s)))
+        if (!whale.Moving && loaded.Any(s => !s.Dead && Rides(a, s) && AtTheEnd(a, whale, s)))
         {
-            await BackToHeadAsync(a, whale);
+            whale.Moving = true;
+            // A stop asked for before the move began ends the run here (Unmove).
+            _loop.PostLegacy(() => Watched(a, whale, generation) && !whale.StopPending ? BackToHeadAsync(a, whale) : Unmove(a, whale), "ilmata escape end");
             return;
         }
-        if (whale.Generation == generation)
-            _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(WhaleWatchMs), () => WatchAsync(a, whale, generation), "ilmata escape watch");
+        if (whale.Generation == generation) WatchLater(a, whale, generation);
     }
+
+    /// <summary>The run is still in the room, and the try, the watch belongs to.</summary>
+    private static bool Watched(Attempt a, WhaleRun whale, int generation) =>
+        whale.Generation == generation && !a.Settled && !a.Room.Closed;
 
     private bool AtTheEnd(Attempt a, WhaleRun whale, GameSession s)
     {
@@ -187,17 +193,18 @@ public sealed partial class ScriptedDungeonService
     {
         await SendQuietAsync(s, DungeonService.Event, DungeonService.InvokeClientFunc(a.Plan.SceneEntry, WhaleBackState,
             new EventParams { IntParams = { WhaleBackSliding } }));
-        if (s.Role is not { } role) return;
+        // One who left meanwhile belongs to another map's loop.
+        if (!Rides(a, s) || s.Role is not { } role) return;
         if (SetCustomData is { } set) await StartSlideForAsync(set, s, ChuteSideCm, ChuteDownCm, camera: 0);
-        await _buffs.AddAsync(s, SlideLookBuff, ChuteBuffMs, role.Id);
-        await _buffs.AddAsync(s, LopeButtonBuff, ChuteBuffMs, role.Id);
+        if (Rides(a, s)) await _buffs.AddAsync(s, SlideLookBuff, ChuteBuffMs, role.Id);
+        if (Rides(a, s)) await _buffs.AddAsync(s, LopeButtonBuff, ChuteBuffMs, role.Id);
     }
 
     /// <summary>The slide ends: also when the player leaves the Chute any other way (SceneService.Leaving).</summary>
     private async Task StopWhaleSlideAsync(GameSession s)
     {
         // The scene change may have cleared the buffs first (BuffConfig _iSceneClear): the Chute itself still counts.
-        _lopeUntil.Remove(s);
+        _lopeUntil.TryRemove(s, out _);
         await StopSlideAsync(s);
         bool chute = s.Buffs.Any(b => b.ConfigId == SlideLookBuff) || Whale(s.DungeonAttempt)?.Chute == s.SceneEntry;
         if (s.Role == null || !chute && !s.Buffs.Any(b => b.ConfigId == LopeButtonBuff)) return;

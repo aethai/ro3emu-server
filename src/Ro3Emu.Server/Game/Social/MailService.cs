@@ -537,7 +537,8 @@ public sealed partial class MailService(AccountStore accounts, RoleStore roles, 
             ownerContext.AssertRole(role);
             id = await DeliverCoreAsync(role, letter, expiresAt, days, persist, authorize, parentEconomy);
         }
-        else id = loop?.Owners is { } owners ? await loop.InvokeAsync(async () =>
+        // Shared: only the recipient's stored mailbox changes; one that commits more parks the map loops (Realm, HoldRealm).
+        else id = loop?.Owners is { } owners ? await loop.InvokeSharedAsync(async () =>
         {
             Ownership.ReservationKey[] keys = persist == null
                 ? [Ownership.ReservationKey.Role(role)] : [Ownership.ReservationKey.Realm];

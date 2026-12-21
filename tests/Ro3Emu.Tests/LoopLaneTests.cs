@@ -223,6 +223,27 @@ public sealed class LoopLaneTests
         }
     }
 
+    private static readonly System.Text.Json.JsonSerializerOptions WebJson = new(System.Text.Json.JsonSerializerDefaults.Web);
+
+    private static Task StopsEveryone() => Task.CompletedTask;
+
+    /// <summary>A park is in the metrics (and so in the loop profile of the log) under the work that asked for it.</summary>
+    [Fact]
+    public async Task AParkIsRecordedUnderTheWorkThatStoppedTheMapLoops()
+    {
+        using var metrics = new Ro3Emu.Server.Diagnostics.ServerMetrics(observeRuntime: false);
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance, metrics);
+        Shards(loop, threads: true);
+        await loop.StartAsync(default);
+        for (int i = 0; i < 3; i++) await loop.InvokeAsync(StopsEveryone);
+        await loop.InvokeSharedAsync(() => Task.CompletedTask); // the last park is over and recorded
+        var census = new Ro3Emu.Server.Diagnostics.SessionCensus(new SessionRegistry(NullLogger<SessionRegistry>.Instance));
+        var parks = System.Text.Json.JsonSerializer.SerializeToElement(metrics.Snapshot(census.Current), WebJson).GetProperty("loop").GetProperty("parks");
+        var entry = Assert.Single(parks.EnumerateObject(), p => p.Name.Contains(nameof(StopsEveryone), StringComparison.Ordinal));
+        Assert.Equal(3, entry.Value.GetProperty("count").GetInt64());
+        await loop.StopAsync(default);
+    }
+
     private sealed class MicroProbe(string name, Ro3Emu.Server.Micro.MicroAdmission admission) : Ro3Emu.Server.Micro.IMicroService
     {
         public string Name => name;

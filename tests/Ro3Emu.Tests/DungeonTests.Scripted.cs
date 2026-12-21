@@ -435,6 +435,39 @@ public sealed partial class DungeonTests
         await Load(alice, 1000401);
     }
 
+    /// <summary>A ride's steps run on the loop of its scene: while the Deniro walks off, the other maps' loops run on.</summary>
+    [ClientDataFact]
+    public async Task WithThreadsARideParksNoMapLoop()
+    {
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+        (_mapLoops, _threads) = (4, true);
+        await InitializeAsync();
+        const long scene = 1000301;
+        Service<IOptions<ServerOptions>>().Value.ScriptedScenePacePercent = 10;
+        await using var alice = await InWorld("Alice");
+        await Gm(alice, "!quest accept 10104300");
+        Assert.Equal(0, await Enter(alice, new EnterDungeonReq { SceneEntry = scene }));
+        await Load(alice, scene);
+        foreach (var (npc, interaction) in new[] { (5300041, 5300028), (5300055, 5300010) })
+        {
+            var actor = await Offered(alice, npc);
+            await Beside(alice, actor.X, actor.Y, actor.Z);
+            Assert.Equal(0, await Interact(alice, actor, interaction));
+        }
+        var deniro = await Offered(alice, 5300005);
+        await Beside(alice, deniro.X, deniro.Y, deniro.Z);
+        long Parks() => System.Text.Json.JsonSerializer.SerializeToElement(Service<GameLoop>().ParkStats).GetProperty("parks").GetInt64();
+        long before = Parks();
+        Assert.Equal(0, await Interact(alice, deniro, 5300009)); // fed, it walks off by itself
+        await Stage(alice, 4, quest: 5); // it parked; waiting on the packet, as asking the server would park the loops itself
+        long parked = Parks() - before;
+        Assert.True(parked <= 2, $"{parked} parks in a ride");
+    }
+
+    private async Task<SceneActorUnit> Offered(BotClient bot, int npc) =>
+        (await ActorsWhen(bot, all => all.Any(a => a.NpcId == npc && a.Buffs.Count > 0))).Single(a => a.NpcId == npc);
+
     // After Maya's nest the story goes on on the field (10104320 tracks map 10540), and its quest stays hidden in the scene.
     [ClientDataFact]
     public async Task MayasNestReturnsThePlayerToTheFieldAfterItsClear()

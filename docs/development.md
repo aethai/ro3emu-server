@@ -70,7 +70,7 @@ an open field map with a few others and sends what a live server's farming playe
 205 ms, its own auction list every 525 ms, a walk when the target is out of reach, a ping). S3's bots cast about once
 every 7 s, S9's about five times a second, so S9 is the one to size a server for players on auto battle. S10 replays
 a live realm's capture: farmers on auto battle spread over field maps, who revive when they die and swing their job's
-normal attacks while the skill bar rests, beside a few players idling in town; `--cast-interval-ms 250` with
+normal attacks while the skill bar rests, beside a few players idling in town and looking up the profiles of other players; `--cast-interval-ms 250` with
 `--bots 132` gives about 30 hits a second. `--disk-delay-ms 15` makes every database commit of the local server wait
 15 ms (`Ro3Emu:Testing:WriterCommitDelayMs`), so a fast local disk behaves like a VPS disk and every loop wait on the
 database writer shows up; `--snapshot-minutes N` saves the server's metrics every N minutes beside the report. The

@@ -20,6 +20,7 @@ public sealed class RaidTrialTests : IAsyncLifetime
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), "ro3emu-raid-" + Guid.NewGuid().ToString("N"));
     private WebApplication _app = null!;
     private string _http = "";
+    private bool _threads;
 
     private T Service<T>() where T : notnull => _app.Services.GetRequiredService<T>();
     private Task OnLoop(Func<Task> work) => Service<GameLoop>().InvokeAsync(work);
@@ -37,6 +38,8 @@ public sealed class RaidTrialTests : IAsyncLifetime
             o.HttpPort = httpPort;
             o.MicroGatePort = microPort;
             o.GameGatePort = gamePort;
+            o.Loops.Threads = _threads;
+            o.Loops.MapLoops = _threads ? 4 : 0;
         }, TimeProvider.System);
         SureHitRolls.Install(_app);
         await _app.StartAsync();
@@ -595,6 +598,25 @@ public sealed class RaidTrialTests : IAsyncLifetime
         await UntilBuff(alice, 14721601); // Suffocation
         await UntilGoneFromRoom<SceneActorUnit>(instance, u => bubbles.Contains(u.NpcId));
         Assert.Equal(0, await BuffOf(alice, notes)); // the note ends with the concerto
+    }
+
+    /// <summary>A raid's script runs on the loop of its room: while it fights, the other maps' loops run on.</summary>
+    [ClientDataFact]
+    public async Task WithThreadsARaidsScriptParksNoMapLoop()
+    {
+        await DisposeAsync();
+        _threads = true;
+        await InitializeAsync();
+        await using var alice = await InWorld("Alice");
+        await RaidFight(alice, 100101, 1, 3020101, 14720026);
+        Pace(25); // a window of 6.25 s
+        await Gm(alice, "!raidtrial 1");
+        await Tip(alice, 4110011);
+        long Parks() => System.Text.Json.JsonSerializer.SerializeToElement(Service<GameLoop>().ParkStats).GetProperty("parks").GetInt64();
+        long before = Parks();
+        await MechanicHit(alice, 14721101); // the window's ticks, its bubbles moving, its verdict; nothing here enters the loop
+        long parked = Parks() - before;
+        Assert.True(parked <= 2, $"{parked} parks in a raid's trial");
     }
 
     private static readonly string[] RaidNames = ["Alice", "Bob", "Cara", "Dan", "Eve", "Fay"];

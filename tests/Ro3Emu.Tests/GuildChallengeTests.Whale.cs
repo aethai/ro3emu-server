@@ -140,18 +140,7 @@ public sealed partial class GuildChallengeTests
         var boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
         await Fight(alice, boss);
         SceneActorUnit[] Notes() => [.. a.Room.Props.OfType<SceneActorUnit>().Where(n => n.NpcId is 6000016 or 6000017)];
-        await OnLoop(() => // test aids: outlast the blows, and pass the earlier thresholds without their holds
-        {
-            Session(alice).GmCombat |= GmCombatSwitches.Unlimited;
-            boss.GuardHp = 0;
-            boss.Hp = boss.Template.MaxHp * 3100 / 10000;
-            return Task.CompletedTask;
-        });
-        await OnLoop(() => { boss.BusyUntilMs = 0; return Task.CompletedTask; });
-        await Until(() => boss.GuardHp == boss.Template.MaxHp * 3000 / 10000);
-        await Until(() => boss.BossSkills is { ActiveSkill: >= 6008000 and < 6009000 }); // the passed 90 % step's harp is out of the way
-        await OnLoop(() => { boss.Wound(boss.Template.MaxHp); boss.BusyUntilMs = 0; return Task.CompletedTask; }); // to the 30 % hold
-        await Next(alice, DungeonService.Event, DungeonEventNotify.Parser, e => e.Vars.Any(v => v.VarId == 10 && v.Vi64[0] == 2));
+        await ToTheMovement(alice, boss);
         await Next(alice, DungeonService.Event, DungeonEventNotify.Parser, e => e.CliFuncname == "SetMainCameraConfigId");
         Assert.True(boss.Invulnerable);
         var form = await Next(alice, CombatService.AoiAttrChange, AOIAttrChange.Parser,
@@ -191,6 +180,97 @@ public sealed partial class GuildChallengeTests
         await Next(alice, CombatService.SkillEffect, SkillEffectDisplayNotify.Parser, e => e.EffectId == 6009018); // back, the movement lost
         await Until(() => Notes().Length == 0 && !Session(alice).Buffs.Any(b => b.ConfigId is 6000102 or 6000303 or 6000601 or 6000701));
         await Until(() => !boss.Invulnerable && boss.GuardHp == boss.Template.MaxHp * 1500 / 10000);
+    }
+
+    /// <summary>The boss is hit down to 30 % and the musical staff rises.</summary>
+    private async Task ToTheMovement(BotClient alice, MonsterUnit boss)
+    {
+        await OnLoop(() => // test aids: outlast the blows, and pass the earlier thresholds without their holds
+        {
+            Session(alice).GmCombat |= GmCombatSwitches.Unlimited;
+            boss.GuardHp = 0;
+            boss.Hp = boss.Template.MaxHp * 3100 / 10000;
+            return Task.CompletedTask;
+        });
+        await OnLoop(() => { boss.BusyUntilMs = 0; return Task.CompletedTask; });
+        await Until(() => boss.GuardHp == boss.Template.MaxHp * 3000 / 10000);
+        await Until(() => boss.BossSkills is { ActiveSkill: >= 6008000 and < 6009000 }); // the passed 90 % step's harp is out of the way
+        await OnLoop(() => { boss.Wound(boss.Template.MaxHp); boss.BusyUntilMs = 0; return Task.CompletedTask; }); // to the 30 % hold
+        await Next(alice, DungeonService.Event, DungeonEventNotify.Parser, e => e.Vars.Any(v => v.VarId == 10 && v.Vi64[0] == 2));
+    }
+
+    /// <summary>The musical staff, too, runs on the loop of its room.</summary>
+    [ClientDataFact]
+    public async Task WithThreadsTheMusicalStaffParksNoMapLoop()
+    {
+        await RestartWithThreadsAsync();
+        await using var alice = await InWorld("Alice");
+        var a = await MelodyAsync(alice);
+        var boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
+        await Fight(alice, boss);
+        await ToTheMovement(alice, boss);
+        Assert.InRange(await ParksIn(QuietMs), 0, 2);
+        await Until(() => a.Room.Props.OfType<SceneActorUnit>().Any(n => n.NpcId is 6000016 or 6000017)); // it plays on
+    }
+
+    /// <summary>The Temple of Melody's script runs on the loop of its room: while it watches the boss, the other maps' loops run on.</summary>
+    [ClientDataFact]
+    public async Task WithThreadsTheTempleOfMelodyParksNoMapLoop()
+    {
+        await RestartWithThreadsAsync();
+        await using var alice = await InWorld("Alice");
+        await MelodyAsync(alice);
+        Assert.InRange(await ParksIn(QuietMs), 0, 2);
+    }
+
+    /// <summary>So do the fight on the whale's back and the watch of an escape scene.</summary>
+    [ClientDataFact]
+    public async Task WithThreadsTheWhaleParksNoMapLoop()
+    {
+        await RestartWithThreadsAsync();
+        await using var alice = await InWorld("Alice");
+        Service<IOptions<ServerOptions>>().Value.ScriptedScenePacePercent = 10;
+        Service<IOptions<ServerOptions>>().Value.BossSkills.DamagePercent = 0;
+        long guild = await Guild(alice);
+        var store = Service<GuildChallengeStore>();
+        var state = store.Load(guild);
+        state.Season = Service<SeasonService>().SeasonId; state.PassedDifficulty = 2;
+        store.Save(guild, state);
+        await Gm(alice, "!guildchallenge open");
+        state = store.Load(guild);
+        state.Progress[3] = 1;
+        store.Save(guild, state);
+        Assert.Equal(0, await Open(alice, 3, 2));
+        Assert.Equal(0, await Enter(alice, 3011108)); await Load(alice, 3011108);
+        var whale = Session(alice).DungeonAttempt!.Mode!.Whale!;
+        await Command(alice, "DungeonStart");
+        await OnLoop(() => { Session(alice).GmCombat |= GmCombatSwitches.Unlimited; return Task.CompletedTask; });
+        await Cannons([alice], whale, phase: 1);
+        Assert.InRange(await ParksIn(QuietMs), 0, 2); // on the back
+        await HitDown(alice, whale);
+        await Load(alice, whale.Boneyard, stage: 1);
+        Assert.InRange(await ParksIn(QuietMs), 0, 2); // in the Wastes
+        await At(alice, whale.Boneyard, 28);
+        await Load(alice, whale.Head, stage: 1); // the watch still brings the run back
+        Assert.Equal(WhalePhase.Rally, whale.Phase);
+    }
+
+    /// <summary>Several of a script's looks (every 500 ms).</summary>
+    private const int QuietMs = 3000;
+
+    private async Task RestartWithThreadsAsync()
+    {
+        await _app.StopAsync(); await _app.DisposeAsync();
+        (_mapLoops, _threads) = (4, true);
+        await InitializeAsync();
+    }
+
+    /// <summary>How often all map loops stopped in the next <paramref name="ms"/>, while the test itself stays off the loop.</summary>
+    private async Task<long> ParksIn(int ms)
+    {
+        long before = Parks(), since = Service<GameLoop>().NowMs;
+        await Until(() => Service<GameLoop>().NowMs >= since + ms);
+        return Parks() - before;
     }
 
     private static CustomParam? Mark(Ro3Emu.Server.Maps.MonsterUnit boss, long id) => boss.CustomData.FirstOrDefault(c => c.Id == id)?.CustomParam;
@@ -314,9 +394,12 @@ public sealed partial class GuildChallengeTests
         var s = Session(bot);
         await OnLoop(() => { s.Combat.SkillCds.Clear(); s.Combat.SkillModeCds.Clear(); s.SkillCast = null; return Task.CompletedTask; });
         await bot.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = skill, OpUnitId = s.Role!.Id, TargetPos = s.Position.Clone() });
+        float seat = s.Position.X + seatStop;
         if (seatStop > 0)
-            await bot.SendGameAsync(MsgId.Walk, new WalkReq { Pos = new Vec3 { X = s.Position.X + seatStop, Y = s.Position.Y, Z = s.Position.Z }, BStop = true, SpeedRate = 1 });
+            await bot.SendGameAsync(MsgId.Walk, new WalkReq { Pos = new Vec3 { X = seat, Y = s.Position.Y, Z = s.Position.Z }, BStop = true, SpeedRate = 1 });
         Assert.Equal(0, (await Next(bot, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
+        // Landed before the test moves the player itself: a stop handled later would put it back at the gun.
+        if (seatStop > 0) await Until(() => s.Position.X == seat);
     }
 
     /// <summary>Takes the boss one hit above the health that ends the phase, then swings until the run moves on.</summary>

@@ -97,6 +97,25 @@ public sealed partial class GuildChallengeTests
         await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6207401);
     }
 
+    /// <summary>The court's script runs on the loop of its room: through its first moves the other maps' loops run on.</summary>
+    [ClientDataFact]
+    public async Task WithThreadsTheChaosCourtParksNoMapLoop()
+    {
+        await RestartWithThreadsAsync();
+        await using var alice = await InWorld("Alice");
+        var a = await ChaosCourt(alice);
+        await OnLoop(() => { Session(alice).GmCombat |= GmCombatSwitches.Unlimited; return Task.CompletedTask; });
+        await Fight(alice, ChaosBoss(a));
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6200401); // the first move, Piccolo
+        long before = Parks();
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6206501); // the fourth, the memory game
+        long parked = Parks() - before;
+        Assert.True(parked <= 2, $"{parked} parks in the court's first moves");
+    }
+
+    private long Parks() =>
+        System.Text.Json.JsonSerializer.SerializeToElement(Service<GameLoop>().ParkStats).GetProperty("parks").GetInt64();
+
     private static long[] ChaosStatues(DungeonService.Attempt a) =>
         [.. a.Room.Monsters.Where(m => m.Template.NpcId is 6020011 or 6020012).Select(m => m.Uid)];
 }

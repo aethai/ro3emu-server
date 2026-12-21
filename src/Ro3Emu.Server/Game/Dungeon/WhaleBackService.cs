@@ -76,7 +76,7 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
     private GameLoop _loop => dungeons.Loop;
 
     /// <summary>The fight on the back each attempt is in.</summary>
-    private readonly Dictionary<Attempt, BackRun> _runs = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Attempt, BackRun> _runs = [];
 
     private sealed class BackRun(InstanceService.Room room, int fight, MonsterUnit boss, bool easy)
     {
@@ -108,7 +108,7 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
     /// and the boss's moves on their cooldowns.</summary>
     internal async Task BeginAsync(Attempt a, MonsterUnit boss)
     {
-        foreach (var gone in _runs.Keys.Where(k => k.Settled || k.Room.Closed).ToArray()) _runs.Remove(gone);
+        foreach (var gone in _runs.Keys.Where(k => k.Settled || k.Room.Closed).ToArray()) _runs.TryRemove(gone, out _);
         var run = new BackRun(a.Room, a.FightGeneration, boss, IsEasy(boss));
         _runs[a] = run;
         Rewind(run);
@@ -135,14 +135,19 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
         && ReferenceEquals(a.Room, run.Room) && !a.Room.Closed && !a.Settled && a.FightGeneration == run.Fight && !run.Boss.Dead
         && a.Mode?.Whale is { Moving: false } whale && FightsOnBack(whale);
 
-    private void Later(Attempt a, BackRun run, int ms, Func<Task> work) =>
-        _loop.ScheduleLegacy(dungeons.Raids.Paced(Math.Max(0, ms)), () => Live(a, run) ? work() : EndAsync(a, run), "ilmata whale back");
+    /// <summary>The script's work, on the loop of its room: it touches only the room's units and players, so no other map
+    /// waits for it.</summary>
+    private void Later(Attempt a, BackRun run, int ms, Func<Task> work)
+    {
+        if (run.Room.Closed) _runs.TryRemove(new(a, run)); // its loop is gone with it
+        else _loop.ScheduleRuntime(run.Room.WorldScene, dungeons.Raids.Paced(Math.Max(0, ms)),
+            () => Live(a, run) ? work() : EndAsync(a, run), "ilmata whale back");
+    }
 
     /// <summary>The fight is over (won, left for another scene, or the room gone): its units and guns go.</summary>
     private async Task EndAsync(Attempt a, BackRun run)
     {
-        if (!_runs.TryGetValue(a, out var current) || !ReferenceEquals(current, run)) return;
-        _runs.Remove(a);
+        if (!_runs.TryRemove(new(a, run))) return;
         var units = run.Jellies.Keys.Concat(run.Mouths.Keys).Concat(run.Minions).Concat(run.Elites).ToArray();
         run.Jellies.Clear(); run.Mouths.Clear(); run.Minions.Clear(); run.Elites.Clear();
         foreach (var unit in units.Where(u => !run.Room.Closed && run.Room.Monsters.Contains(u)))
@@ -164,6 +169,7 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
         await TellOfJelliesAsync(a, run);
         await JelliesAsync(a, run, now);
         await BulletsAsync(a, run, now);
+        if (!Live(a, run)) return; // over while a sting or a bullet landed
         if (run.Boss.Target == null)
         {
             if (run.Pulled && run.Boss.Hp >= run.Boss.Template.MaxHp) await StartOverAsync(a, run);
@@ -175,13 +181,13 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
             run.NextMinionsMs = now + PacedMs(CdMs(run.Easy ? SummonEasy : SummonHard));
             await MinionsAsync(a, run);
         }
-        if (!run.Easy && now >= run.NextCloudMs)
+        if (!run.Easy && Live(a, run) && now >= run.NextCloudMs)
         {
             bool tracking = run.Clouds++ % 2 == 1;
             run.NextCloudMs = now + PacedMs(CdMs(tracking ? CloudTracking : CloudExplosion));
             await CloudAsync(a, run, tracking);
         }
-        if (now >= run.NextElitesMs)
+        if (Live(a, run) && now >= run.NextElitesMs)
         {
             run.NextElitesMs = now + PacedMs(CdMs(run.Easy ? ElitesEasy : ElitesHard));
             await ElitesAsync(a, run);

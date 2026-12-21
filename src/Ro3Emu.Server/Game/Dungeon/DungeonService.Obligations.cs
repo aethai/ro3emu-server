@@ -34,7 +34,7 @@ public sealed partial class DungeonService
         var unobserved = a.Room.Monsters.Where(m => !a.Killed.Contains(m.Uid)
             && (ReferenceEquals(m, monster) || m.DeathDurable)).ToArray();
         if (a.Killed.Count + unobserved.Length != a.Spawned) return;
-        await a.FreezeGate.WaitAsync();
+        using var admission = await EnterFreezeAsync(a);
         try
         {
             if (killer.Role?.Id != roleId || !ReferenceEquals(killer.Attachment, attachment)
@@ -67,7 +67,7 @@ public sealed partial class DungeonService
                 a.TerminalKillSource = monster.RewardSource.Key;
                 if (AfterTerminalKillsPrecountedForTest is { } afterPrecounted)
                     await afterPrecounted(a);
-                await FreezeLockedAsync(a, _loop.Now - a.StartedAt < TimeSpan.FromMilliseconds(a.Plan.DurationMs),
+                await FreezeLockedAsync(a, admission, _loop.Now - a.StartedAt < TimeSpan.FromMilliseconds(a.Plan.DurationMs),
                     a.TerminalKillSource);
             }
             catch
@@ -96,24 +96,38 @@ public sealed partial class DungeonService
 
     private async Task FreezeAsync(Attempt a, bool won)
     {
-        await a.FreezeGate.WaitAsync();
-        try { if (!a.ObligationsFrozen) await FreezeLockedAsync(a, won); }
+        if (a.ObligationsFrozen) return;
+        using var admission = await EnterFreezeAsync(a);
+        try { if (!a.ObligationsFrozen) await FreezeLockedAsync(a, admission, won); }
         finally { a.FreezeGate.Release(); }
     }
 
-    private async Task FreezeLockedAsync(Attempt a, bool won, string? killSourceKey = null)
+    /// <summary>The recipients' keys, then the room's freeze gate, which the caller releases. Never the gate first: its
+    /// holder would wait for the keys while the time limit's settlement, holding the realm, waits for the gate.</summary>
+    private async Task<Ownership.LegacyOwnerScope> EnterFreezeAsync(Attempt a)
+    {
+        while (true)
+        {
+            var roles = Recipients(a).ToHashSet();
+            var scope = await _owners.EnterAsync("dungeon/freeze", [.. roles.Select(id => Ownership.ReservationKey.Role(id))]);
+            try { await a.FreezeGate.WaitAsync(); }
+            catch { scope.Dispose(); throw; }
+            if (roles.IsSupersetOf(Recipients(a))) return scope;
+            a.FreezeGate.Release(); // one more finished loading meanwhile
+            scope.Dispose();
+        }
+    }
+
+    private static IEnumerable<long> Recipients(Attempt a) =>
+        Present(a).Where(a.Loaded.Contains).Select(s => s.Role?.Id).OfType<long>();
+
+    private async Task FreezeLockedAsync(Attempt a, Ownership.LegacyOwnerScope admission, bool won, string? killSourceKey = null)
     {
         bool success = won && a.PlayBook == _seasons.PlayBook && a.SeasonId == _seasons.SeasonId;
-        var observed = Present(a).Where(a.Loaded.Contains)
-            .Select(s => (Session: s, Role: s.Role!.Id, Attachment: s.Attachment)).ToArray();
-        using var ownerScope = await _owners.EnterAsync("dungeon/freeze",
-            [.. observed.Select(p => Ownership.ReservationKey.Role(p.Role))]);
         if (a.Settled || a.Room.Closed) throw new OperationCanceledException("Dungeon room ended before reward freeze.");
-        var participants = observed.Where(p => p.Session.Role?.Id == p.Role
-            && ReferenceEquals(p.Session.Attachment, p.Attachment)
-            && Present(a).Contains(p.Session)).OrderBy(p => p.Role).Select(p => p.Session).ToArray();
+        var participants = Present(a).Where(a.Loaded.Contains).OrderBy(s => s.Role!.Id).ToArray();
         foreach (var participant in participants)
-            if (participant.Owner is { } owner) ownerScope.Context.Pin(owner);
+            if (participant.Owner is { } owner) admission.Context.Pin(owner);
         long duration = Math.Max(1, (long)(_loop.Now - a.StartedAt).TotalMilliseconds);
         var rows = new List<DungeonRewardObligation>();
         long lethalDamage = killSourceKey != null ? a.TerminalMonster?.StagedLethalDamage ?? 0 : 0;

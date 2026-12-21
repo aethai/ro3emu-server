@@ -218,8 +218,11 @@ public sealed partial class ScriptedDungeonService
         if (!EscapeHpBp.ContainsKey(whale.Phase)) return;
         boss.GuardHp = EscapeFloor(boss, whale);
         int generation = whale.Generation;
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(WhaleWatchMs), () => WatchAsync(a, whale, generation), "ilmata escape watch");
+        WatchLater(a, whale, generation);
     }
+
+    private void WatchLater(Attempt a, WhaleRun whale, int generation) =>
+        InRoomLater(a, TimeSpan.FromMilliseconds(WhaleWatchMs), () => WatchAsync(a, whale, generation), "ilmata escape watch");
 
     /// <summary>The health that ends phase II or IV; 0 in any other phase.</summary>
     private static long EscapeFloor(MonsterUnit boss, WhaleRun whale) =>

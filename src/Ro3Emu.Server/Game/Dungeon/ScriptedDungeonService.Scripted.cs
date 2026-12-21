@@ -324,7 +324,7 @@ public sealed partial class ScriptedDungeonService
         {
             if (step.TeleportAfter != 0 && _catalog.ScenePoint(a.Plan.SceneEntry, step.TeleportAfter) is { } to)
                 foreach (var member in Present(a).Where(m => a.Loaded.Contains(m) && !m.SceneLoading))
-                    await _scenes.TeleportInMapAsync(member, to);
+                    if (Rides(a, member)) await _scenes.TeleportInMapAsync(member, to); // not one who left while another was moved
             // The next step or the settlement runs in its own owner scope, like the room's timers: the message that
             // completed the step (a walk, an interaction, a plot end) reserves only what its own route needs. A completing
             // reaction's line is read first (inferred).

@@ -88,9 +88,20 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
     private NoteColour? NoteOf(GameSession s) => s.Dead || DungeonService.Active(s) is not { } a || !_staffs.ContainsKey(a) ? null
         : NoteColours.FirstOrDefault(c => s.Buffs.Any(b => b.ConfigId == c.Buff));
 
+    /// <summary>The movement's later work, on the loop of its room: it touches only the room's units and players, so no other
+    /// map waits for it. A closed room has no loop any more, and its staff ends with it.</summary>
+    private void Later(Attempt a, TimeSpan delay, Func<Task> work, string name)
+    {
+        if (a.Room.Closed) _staffs.TryRemove(a, out _);
+        else _loop.ScheduleRuntime(a.Room.WorldScene, delay, work, name);
+    }
+
+    /// <summary>Still in the fight: one who left while the others were served belongs to another map's loop.</summary>
+    private static bool Here(Attempt a, GameSession p) => p.Role != null && DungeonService.Active(p) == a;
+
     /// <summary>As soon as the boss is done with the row she plays, she starts her movement.</summary>
     internal void PlayWhenFree(Fight fight, int delayMs = 0) =>
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(delayMs), () =>
+        Later(fight.Attempt, TimeSpan.FromMilliseconds(delayMs), () =>
         {
             if (!fight.Live()) return Task.CompletedTask;
             if (fight.Boss.BusyUntilMs <= _loop.NowMs) return PlayAsync(fight);
@@ -123,10 +134,10 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
     }
 
     private void StaffStep(StaffRun staff, int atMs, Func<Task> step) =>
-        _loop.ScheduleLegacy(Paced(atMs), () => Live(staff) ? step() : Task.CompletedTask, "ilmata staff");
+        Later(staff.Attempt, Paced(atMs), () => Live(staff) ? step() : Task.CompletedTask, "ilmata staff");
 
     private void ScheduleStaffTick(StaffRun staff) =>
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(StaffTickMs), () => StaffTickAsync(staff), "ilmata staff");
+        Later(staff.Attempt, TimeSpan.FromMilliseconds(StaffTickMs), () => StaffTickAsync(staff), "ilmata staff");
 
     /// <summary>The stage is centred on her: she blinks to the arena's middle (Almagia's point 20) while her show hides her.</summary>
     private async Task ToMiddleAsync(StaffRun staff)
@@ -156,7 +167,7 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
         await ColourAsync(staff);
         foreach (var p in Fighters(staff.Attempt))
         {
-            if (staff.Staged.TryGetValue(p, out long entry) && entry == p.SceneGeneration) continue;
+            if (!Here(staff.Attempt, p) || staff.Staged.TryGetValue(p, out long entry) && entry == p.SceneGeneration) continue;
             staff.Staged[p] = p.SceneGeneration;
             await StageForAsync(staff, p);
         }
@@ -229,7 +240,7 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
         Random.Shared.Shuffle(fighters);
         foreach (var p in fighters)
         {
-            if (p.Role is not { } role || left <= 0) continue;
+            if (!Here(a, p) || p.Role is not { } role || left <= 0) continue;
             if (NoteOf(p) is { } worn) staff.Colours[role.Id] = worn;
             if (!staff.Colours.TryGetValue(role.Id, out var colour))
             {
@@ -237,7 +248,7 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
                 staff.Colours[role.Id] = colour = red == blue ? NoteColours[Random.Shared.Next(2)] : red < blue ? RedNote : BlueNote;
             }
             foreach (int buff in new[] { colour.Buff, colour.RingBuff })
-                if (!p.Buffs.Any(b => b.ConfigId == buff)) await buffs.AddAsync(p, buff, (int)left, role.Id);
+                if (Here(a, p) && !p.Buffs.Any(b => b.ConfigId == buff)) await buffs.AddAsync(p, buff, (int)left, role.Id);
             await FormAsync(p);
         }
     }
@@ -270,6 +281,11 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
             NpcId = colour.Npc, Point = 0, EntityType = (int)row.NPCType, Camp = row.Camp, Name = "", BornMs = _loop.NowMs,
         };
         if (!await dungeons.Instances.AddPropAsync(a.Room, unit)) return;
+        if (staff.Over) // the movement ended while the note was placed
+        {
+            if (!a.Room.Closed) await dungeons.Instances.RemovePropAsync(a.Room, unit);
+            return;
+        }
         staff.Notes.Add(new GiantNote(unit, colour));
         await world.ShowFromAfarAsync(unit);
     }
@@ -291,7 +307,7 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
         var a = staff.Attempt;
         if (!staff.Notes.Remove(note) || a.Room.Closed) return;
         await PlayAtAsync(note.Unit, effect);
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(NoteFadeMs),
+        Later(a, TimeSpan.FromMilliseconds(NoteFadeMs),
             () => a.Room.Closed ? Task.CompletedTask : dungeons.Instances.RemovePropAsync(a.Room, note.Unit), "ilmata note");
     }
 
@@ -317,7 +333,7 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
         await combat.FightingAsync(staff.Boss);
         foreach (var p in Fighters(staff.Attempt))
         {
-            if (p.Role == null) continue; // left while the others were served
+            if (!Here(staff.Attempt, p)) continue; // left while the others were served
             monsters.Engage(staff.Boss, p);
             await combat.FightingAsync(p);
             if (NoteOf(p) is { } colour) await TouchNotesAsync(staff, p, colour);
@@ -354,8 +370,9 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
         if (!played) staff.Boss.BusyUntilMs = staff.Boss.NextSwingMs = _loop.NowMs + RebuildGapMs; // cut short: the next try does not wait for it
         if (a.Room.Closed) return;
         foreach (var note in staff.Notes.ToArray()) await RemoveNoteAsync(staff, note, note.Colour.Taken);
-        foreach (var p in DungeonService.Present(a).Where(p => p.Role != null))
+        foreach (var p in DungeonService.Present(a))
         {
+            if (!DungeonService.Present(a).Contains(p)) continue; // left while the others were served
             foreach (var buff in p.Buffs.Where(b => NoteColours.Any(c => b.ConfigId == c.Buff || b.ConfigId == c.RingBuff)).ToArray())
                 await buffs.RemoveAsync(p, buff);
             await FormAsync(p);
@@ -374,7 +391,7 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
         var boss = staff.Boss;
         if (boss.Dead || !a.Room.Monsters.Contains(boss)) return;
         var viewers = await world.HideFromViewersAsync(boss);
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(RebuildGapMs), async () =>
+        Later(a, TimeSpan.FromMilliseconds(RebuildGapMs), async () =>
         {
             if (a.Room.Closed) return;
             await world.ShowAgainAsync(boss, viewers);

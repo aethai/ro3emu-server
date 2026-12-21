@@ -28,11 +28,16 @@ public sealed class UserDataService(SocialOwnerCache cache, OwnerRegistry owners
     /// </summary>
     internal const int MaxRolesPerBatch = 50;
 
+    /// <summary>Reads that hold no character, before one that does.</summary>
+    private const int FreeReads = 3;
+
     public string Name => "UserDataService";
     public MicroAdmission Admission => MicroAdmission.SelfManaged;
 
+    /// <summary>Shared, not exclusive (Loops:Threads): every client asks about every player it sees, so a lookup must not
+    /// stop the map loops. The rows and guilds are the world loop's; what a session holds is read on its own (<see cref="LiveAsync"/>).</summary>
     public async ValueTask<object?> InvokeAsync(MicroSession session, string method, object? args) =>
-        method == "getAttributeBatchByVersion" ? await loop.InvokeAsync(() => GetAttributesAsync(args)) : null;
+        method == "getAttributeBatchByVersion" ? await loop.InvokeSharedAsync(() => GetAttributesAsync(args)) : null;
 
     private async Task<object?> GetAttributesAsync(object? args)
     {
@@ -44,7 +49,10 @@ public sealed class UserDataService(SocialOwnerCache cache, OwnerRegistry owners
                 .Where(id => id > 0).Distinct().ToArray();
             // Clients ask for everyone around them, so a lookup holds nobody's character unless a read ran ahead of a commit:
             // a profile is for display, and holding them made players' own casts and heartbeats wait behind others' lookups.
-            var profiles = await cache.TryProfilesAsync(ids, await cache.GuildStampsAsync(ids));
+            // Such a commit is over in moments, so another read comes before holding them on their own loops.
+            IReadOnlyDictionary<long, Accounts.Persistence.ProfileSnapshot?>? profiles = null;
+            for (int read = 0; read < FreeReads && profiles is null; read++)
+                profiles = await cache.TryProfilesAsync(ids, await cache.GuildStampsAsync(ids));
             // Guild state has an entity revision separate from the role vector. Until guild publication
             // reaches this projection, a small worker snapshot validates it on every batch.
             while (profiles is null)
@@ -57,17 +65,40 @@ public sealed class UserDataService(SocialOwnerCache cache, OwnerRegistry owners
                 if (ids.Any(id => stamps[id] != stable[id])) continue;
                 profiles = await cache.LoadProfilesAsync(ids, stable);
             }
+            var live = (await Task.WhenAll(profiles.Values.OfType<Accounts.Persistence.ProfileSnapshot>().Select(LiveAsync)))
+                .OfType<LiveProfile>().ToDictionary(l => l.Role);
             foreach (var key in asks)
             {
                 if (!long.TryParse(key.ToString(), out long uid)) continue;
                 var asked = uids[key] is IDictionary<object, object?> types
                     ? types.Keys.Select(t => t?.ToString() ?? "").ToHashSet() : [];
-                if (profiles.TryGetValue(uid, out var profile) && profile is not null) results.Add(Entry(profile, asked));
+                if (profiles.TryGetValue(uid, out var profile) && profile is not null) results.Add(Entry(profile, live.GetValueOrDefault(uid), asked));
                 else if (GuildEntry(uid) is { } guild) results.Add(guild);
             }
         }
         log.LogDebug("getAttributeBatchByVersion -> {Count} role(s)", results.Count);
         return new Dictionary<string, object?> { ["Ret"] = MicroServiceRouter.Ret(true), ["Results"] = results.ToArray() };
+    }
+
+    /// <summary>What an online player's session shows of it, copied on the session's loop; a null part is not loaded.</summary>
+    private sealed record LiveProfile(long Role, (int Level, int Career, int JobLevel)? Progress, Dictionary<int, int>? Appearances,
+        long FashionScore, PersonalInfo? Card, SocialOutfitData? Outfit);
+
+    private async Task<LiveProfile?> LiveAsync(Accounts.Persistence.ProfileSnapshot profile)
+    {
+        var role = profile.Role;
+        if (sessions.ByRole(role.Id) is not { } session) return null;
+        return await loop.OnSessionAsync(session, () =>
+        {
+            if (session.Role?.Id != role.Id) return Task.FromResult<LiveProfile?>(null); // left meanwhile
+            var progress = session.Progress;
+            var wardrobe = session.Profile.Wardrobe;
+            var outfit = session.Social.SocialOutfit;
+            return Task.FromResult<LiveProfile?>(new(role.Id, progress is null ? null : (progress.Level, progress.Career, progress.JobLevel),
+                wardrobe?.CurUseAppearances.ToDictionary(p => p.Key, p => p.Value), WardrobeService.FashionScore(data, wardrobe),
+                session.Social.Personal is { } personal ? personalCards.PublicCard(personal).Clone() : null,
+                outfit is null ? null : SocialOutfitService.Worn(data, role.Sex, progress?.Career ?? role.Career, outfit, clock.GetUtcNow().ToUnixTimeSeconds())));
+        });
     }
 
     /// <summary>
@@ -113,11 +144,10 @@ public sealed class UserDataService(SocialOwnerCache cache, OwnerRegistry owners
     /// Membership comes from the exclusive guild index; a stale personal 5047 blob cannot restore a departed guild.
     /// GuildSnap bytes also reset after leaving (LC_DAL_RolePublic.lua:960-980).
     /// </summary>
-    private Dictionary<string, object?> Entry(Accounts.Persistence.ProfileSnapshot profile, IReadOnlySet<string> asked)
+    private Dictionary<string, object?> Entry(Accounts.Persistence.ProfileSnapshot profile, LiveProfile? online, IReadOnlySet<string> asked)
     {
         var role = profile.Role;
-        var session = sessions.ByRole(role.Id);
-        var live = session?.Progress;
+        var live = online?.Progress;
         var guild = profile.Guild;
         var member = guild?.Members.GetValueOrDefault(role.Id);
         var personal = profile.PersonalGuild is { } blob ? DBRoleGuildInfo.Parser.ParseFrom(blob) : null;
@@ -129,21 +159,19 @@ public sealed class UserDataService(SocialOwnerCache cache, OwnerRegistry owners
             GuildID = guild?.Id ?? 0, GuildOfficial = member?.Official ?? 0,
             CantBeInvited = personal?.CantBeInvited ?? false, Offlinetime = offline,
         };
-        additional.Appearances.Add(session?.Profile.Wardrobe?.CurUseAppearances.ToDictionary(p => p.Key, p => p.Value)
-            ?? RoleProto.Appearances(role, profile.Wardrobe));
+        additional.Appearances.Add(online?.Appearances ?? RoleProto.Appearances(role, profile.Wardrobe));
         // The card's "Fashion" (UI_Sys_Personal_InfoWidgetCtrl._refreshPlayerBaseInfoShow reads Base.fashionScore).
-        additional.FashionScore = (int)Math.Min(int.MaxValue, WardrobeService.FashionScore(data, session?.Profile.Wardrobe
-            ?? (profile.Wardrobe is { Length: > 0 } wardrobe ? DBWardRobeInfo.Parser.ParseFrom(wardrobe) : null)));
+        additional.FashionScore = (int)Math.Min(int.MaxValue, online?.Appearances != null ? online.FashionScore : WardrobeService.FashionScore(data,
+            profile.Wardrobe is { Length: > 0 } wardrobe ? DBWardRobeInfo.Parser.ParseFrom(wardrobe) : null));
         // The profile card's current preset: Base carries its avatar, frame and title (inferred mirror of PersonalInfo).
-        var card = personalCards.PublicCard(session?.Social.Personal
-            ?? (profile.Personal is { Length: > 0 } stored ? DBPersonalInfo.Parser.ParseFrom(stored) : null));
+        var card = online?.Card ?? personalCards.PublicCard(profile.Personal is { Length: > 0 } stored ? DBPersonalInfo.Parser.ParseFrom(stored) : null);
         additional.AvatarId = card.AvatarId;
         additional.AvatarFrameId = card.AvatarFrameId;
         additional.PersonalTitleId = card.PersonalTitleId;
         // The worn chat cosmetics (slot type to outfit): other players' chat bubble, honor, overhead title and profile card
         // index them unguarded (UI_Sys_Chat_BgWidgetCtrl, UI_Sys_Personal_InfoWidgetCtrl), so the defaults are sent too.
-        additional.SocialOutfitData = SocialOutfitService.Worn(data, role.Sex, live?.Career ?? role.Career, session?.Social.SocialOutfit
-            ?? (profile.SocialOutfit is { Length: > 0 } outfits ? DBSocialOutfit.Parser.ParseFrom(outfits) : null),
+        additional.SocialOutfitData = online?.Outfit ?? SocialOutfitService.Worn(data, role.Sex, live?.Career ?? role.Career,
+            profile.SocialOutfit is { Length: > 0 } outfits ? DBSocialOutfit.Parser.ParseFrom(outfits) : null,
             clock.GetUtcNow().ToUnixTimeSeconds());
         var fields = new Dictionary<string, object?>
         {

@@ -82,13 +82,13 @@ public sealed partial class DungeonTests
             Assert.Contains(actors[1].Uid, attempt.Precounted);
             Assert.False(attempt.ObligationsFrozen);
 
+            // Alice's kill may publish now, but the freeze holds both roles until the report is written: her Killed callback
+            // comes after it and finds the kill counted already.
             releaseFirst.TrySetResult();
-            await firstObserved.Task.WaitAsync(Wait); // Alice's Killed callback removed her precount marker
-            Assert.DoesNotContain(actors[0].Uid, attempt.Precounted);
-            Assert.Contains(actors[1].Uid, attempt.Precounted);
+            releaseFreeze.TrySetResult();
+            await firstObserved.Task.WaitAsync(Wait);
             Assert.Equal(1, attempt.Stats[(long)alice.Self!.Uuid].KillNpcData[5300036].LongValue);
 
-            releaseFreeze.TrySetResult();
             var firstHit = await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser,
                 hit => hit.SrcID == (long)alice.Self!.Uuid && hit.Dsts.Any(d => d.DstID == actors[0].Uid && d.IsDead));
             var secondHit = await Next(bob, CombatService.SkillHit, SkillHitInfo.Parser,

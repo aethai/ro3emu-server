@@ -91,47 +91,6 @@ public sealed partial class ScriptedDungeonService
     private float RideSpeed(SceneActorUnit carrier) =>
         NPCConfig.Get(_data, carrier.NpcId) is { } npc && UnitConfig.Get(_data, npc.UnitId) is { } unit ? (float)unit.Speed / 100f : 0f;
 
-    /// <summary>The horizontal length of a route in metres, as the monsters' walks count distance.</summary>
-    internal static float RideLength(IReadOnlyList<(float X, float Y, float Z)> path)
-    {
-        float length = 0;
-        for (int i = 1; i < path.Count; i++) length += MonsterService.Distance(path[i - 1].X, path[i - 1].Z, path[i].X, path[i].Z);
-        return length;
-    }
-
-    /// <summary>The position and heading after <paramref name="metres"/> along a route (clamped to its ends).</summary>
-    internal static (float X, float Y, float Z, float Face) RideAt(IReadOnlyList<(float X, float Y, float Z)> path, float metres)
-    {
-        float left = Math.Max(0, metres);
-        for (int i = 1; i < path.Count; i++)
-        {
-            var (a, b) = (path[i - 1], path[i]);
-            float segment = MonsterService.Distance(a.X, a.Z, b.X, b.Z);
-            float face = MonsterService.Angle(a.X, a.Z, b.X, b.Z);
-            if (left <= segment || i == path.Count - 1)
-            {
-                float t = segment <= 0 ? 1 : Math.Min(1, left / segment);
-                return (a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t, a.Z + (b.Z - a.Z) * t, face);
-            }
-            left -= segment;
-        }
-        return (path[0].X, path[0].Y, path[0].Z, 0);
-    }
-
-    /// <summary>The route leg at <paramref name="metres"/>: its index and its two points.</summary>
-    internal static (int Leg, (float X, float Y, float Z) From, (float X, float Y, float Z) To) RideLeg(
-        IReadOnlyList<(float X, float Y, float Z)> path, float metres)
-    {
-        float left = Math.Max(0, metres);
-        for (int i = 1; i < path.Count; i++)
-        {
-            float segment = MonsterService.Distance(path[i - 1].X, path[i - 1].Z, path[i].X, path[i].Z);
-            if (left < segment || i == path.Count - 1) return (i - 1, path[i - 1], path[i]);
-            left -= segment;
-        }
-        return (0, path[0], path[0]);
-    }
-
     /// <summary>
     /// Starts the step's ride when it has one and the player used an actor that can carry (a route with at least two
     /// points, a positive speed). <paramref name="arrived"/> then runs when the route is walked; false means no ride
@@ -148,7 +107,7 @@ public sealed partial class ScriptedDungeonService
             }
             return false;
         }
-        float speed = RideSpeed(carrier) * step.RideSpeedPercent / 100f, length = RideLength(path);
+        float speed = RideSpeed(carrier) * step.RideSpeedPercent / 100f, length = RideRoute.Length(path);
         if (speed <= 0 || length <= 0)
         {
             LogRideNotStartedSpeed(a.Plan.SceneEntry, step.RideAfter, speed, length);
@@ -165,10 +124,18 @@ public sealed partial class ScriptedDungeonService
         LogRideStarts(a.Plan.SceneEntry, step.RideAfter, delayMs, length, speed, step.RideAlone, carrier.NpcId, carrier.X, carrier.Z,
             routeStart.X, routeStart.Z, routeEnd.X, routeEnd.Z);
         // A carrier that walks alone offers nothing on its way (the feeding it has just had would still show its button).
-        if (step.RideAlone) _loop.PostLegacy(() => SetActorBuffsAsync(carrier, []), "dungeon ride");
-        _loop.ScheduleLegacy(delay, () => RideTickAsync(a, ride, arrived), "dungeon ride");
+        if (step.RideAlone) RideLater(a, TimeSpan.Zero, () => SetActorBuffsAsync(carrier, []));
+        RideLater(a, delay, () => RideTickAsync(a, ride, arrived));
         return true;
     }
+
+    /// <summary>A ride's next step, on the loop of its scene: it moves only the scene's carrier and players, so no other map
+    /// waits for it. What follows the ride (FinishAsync) queues the run's own advance.</summary>
+    private void RideLater(Attempt a, TimeSpan delay, Func<Task> work) => InRoomLater(a, delay, work, "dungeon ride");
+
+    /// <summary>The ride's end, unless the step it belonged to is over already (its monsters fell during the ride).</summary>
+    private static Task ArriveAsync(Attempt a, int generation, Func<Task> arrived) =>
+        a.Settled || a.Room.Closed || a.StepGeneration != generation ? Task.CompletedTask : arrived();
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Scripted scene {Scene} ride: moving unit {Npc} failed")]
     private partial void LogRideMoveFailed(Exception e, long scene, int npc);
@@ -189,18 +156,6 @@ public sealed partial class ScriptedDungeonService
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Scripted scene {Scene} ride ended: carrier {Carrier} at {X:0.0},{Z:0.0}")]
     private partial void LogRideEnded(long scene, int carrier, float x, float z);
-
-    /// <summary>The route's points past <paramref name="from"/> and before <paramref name="to"/> metres, in route order.</summary>
-    internal static IEnumerable<(float X, float Y, float Z, float Face)> RideCorners(IReadOnlyList<(float X, float Y, float Z)> path,
-        float from, float to)
-    {
-        float reached = 0;
-        for (int i = 0; i < path.Count; i++)
-        {
-            if (i > 0) reached += MonsterService.Distance(path[i - 1].X, path[i - 1].Z, path[i].X, path[i].Z);
-            if (reached > from && reached < to) yield return RideAt(path, reached);
-        }
-    }
 
     /// <summary>Tells the viewers the carrier's walking speed in cm/s (attribute 113), when it is not that already; 0: its own.</summary>
     private async Task SetCarrierSpeedAsync(SceneActorUnit carrier, long speedCm)
@@ -255,9 +210,9 @@ public sealed partial class ScriptedDungeonService
         float walked = (float)(done * ride.Length);
         // The position follows the wall clock, so a late tick (a loaded loop) jumps ahead: the riders still pass every
         // point of the route walked since the last tick instead of being moved straight across its corners.
-        foreach (var corner in RideCorners(ride.Path, ride.Walked, walked)) await MoveRidersAsync(a, ride, corner);
+        foreach (var corner in RideRoute.Corners(ride.Path, ride.Walked, walked)) await MoveRidersAsync(a, ride, corner);
         ride.Walked = walked;
-        await MoveRidersAsync(a, ride, RideAt(ride.Path, walked));
+        await MoveRidersAsync(a, ride, RideRoute.At(ride.Path, walked));
         await WalkLegAsync(a, ride, walked);
         if (done >= 1)
         {
@@ -275,10 +230,10 @@ public sealed partial class ScriptedDungeonService
             // the vehicle (LC_PassengerComponent._detachFromVehicle), or its next scene change stops at the loading screen.
             bool seated = a.Riders.Count > 0;
             await PutDownRidersAsync(a);
-            if (seated) _loop.ScheduleLegacy(Paced(RideExitDelayMs), arrived, "dungeon ride end");
-            else await arrived();
+            if (seated) RideLater(a, Paced(RideExitDelayMs), () => ArriveAsync(a, ride.Generation, arrived));
+            else await ArriveAsync(a, ride.Generation, arrived);
         }
-        else _loop.ScheduleLegacy(Paced(RideTickMs), () => RideTickAsync(a, ride, arrived), "dungeon ride");
+        else RideLater(a, Paced(RideTickMs), () => RideTickAsync(a, ride, arrived));
     }
 
     /// <summary>
@@ -295,8 +250,8 @@ public sealed partial class ScriptedDungeonService
         a.Driving = null;
         bool seated = a.Riders.Count > 0;
         await PutDownRidersAsync(a);
-        if (seated) _loop.ScheduleLegacy(Paced(RideExitDelayMs), drive.Arrived, "dungeon ride end");
-        else await drive.Arrived();
+        if (seated) RideLater(a, Paced(RideExitDelayMs), () => ArriveAsync(a, drive.Generation, drive.Arrived));
+        else await ArriveAsync(a, drive.Generation, drive.Arrived);
     }
 
     private async Task MoveRidersAsync(Attempt a, Ride ride, (float X, float Y, float Z, float Face) at)
@@ -308,17 +263,22 @@ public sealed partial class ScriptedDungeonService
         {
             try
             {
+                if (!Rides(a, member)) continue; // left while another was moved
                 // A seated rider's client moves it with the seat, so a forced position would only shake it.
                 if (a.Riders.ContainsKey(member) && _vehicles.IsSeatedOnSceneActor(member))
                 {
                     member.WorldState.PreviousPosition = member.Position;
                     member.Position = new Vec3 { X = at.X, Y = at.Y, Z = at.Z };
                 }
-                else await WalkRiderAsync(member, at);
+                else await WalkRiderAsync(a, member, at);
             }
             catch (Exception e) { LogRideMoveFailed(e, a.Plan.SceneEntry, 0); }
         }
     }
+
+    /// <summary>Still in the run's room; one who left belongs to another map's loop.</summary>
+    private static bool Rides(Attempt a, GameSession member) =>
+        ReferenceEquals(member.DungeonAttempt, a) && member.InstanceId == a.Room.Id && member.Role != null;
 
     /// <summary>
     /// A not-seated rider is not the client's controlled vehicle, so its own client must be told to walk there itself.
@@ -327,7 +287,7 @@ public sealed partial class ScriptedDungeonService
     /// a per-tick instant reposition (ResetPos/ForceTeleport) is what made the rider stagger. Other viewers are not
     /// this player's controlled unit, so they are told as if the rider had walked there, the ordinary multiplayer sync.
     /// </summary>
-    private async Task WalkRiderAsync(GameSession member, (float X, float Y, float Z, float Face) at)
+    private async Task WalkRiderAsync(Attempt a, GameSession member, (float X, float Y, float Z, float Face) at)
     {
         var pos = new Vec3 { X = at.X, Y = at.Y, Z = at.Z };
         await member.SendGameAsync(GameAoiSink.MovementChange, new MovementChangeNtf
@@ -335,6 +295,7 @@ public sealed partial class ScriptedDungeonService
             Uid = member.Role!.Id, TransType = MovementTransitionType.MoveTransServerControl,
             MovementInfo = new MovementInfo { Pos = pos, Face = at.Face, ServerTime = _loop.NowMs },
         });
+        if (!Rides(a, member)) return;
         member.WorldState.PreviousPosition = member.Position;
         member.Position = pos;
         member.Face = at.Face;
@@ -344,7 +305,7 @@ public sealed partial class ScriptedDungeonService
     /// <summary>Tells the viewers to walk the leg the carrier has reached, as a monster's walk is sent (MonsterService).</summary>
     private async Task WalkLegAsync(Attempt a, Ride ride, float walked)
     {
-        var (leg, from, to) = RideLeg(ride.Path, walked);
+        var (leg, from, to) = RideRoute.Leg(ride.Path, walked);
         if (leg == ride.Leg) return;
         ride.Leg = leg;
         float metres = MonsterService.Distance(from.X, from.Z, to.X, to.Z);

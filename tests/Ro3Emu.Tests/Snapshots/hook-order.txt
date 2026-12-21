@@ -7,7 +7,7 @@ BuffService.Changed (7)
   ResonancePassives.RoyalGuardBuffsChangedAsync
   SkillCastingService.RefreshSkillParametersOnBuffsAsync
   SkillService.RefreshFollowUpsAsync
-  ScriptedDungeonService.LopeFormAsync
+  MelodyStaffService.FormAsync
   TalentProcs.OnBuffsChangedAsync
   StealthEffects.PublishAsync
 BuffService.ControlResisted (1)
@@ -458,7 +458,8 @@ SceneService.PlayerEntering (0)
 SceneService.PublicLineOpened (2)
   MvpService.ActivateLine
   StallsService.ActivateLine
-SceneService.Resync (2)
+SceneService.Resync (3)
+  ScriptedDungeonService.<WireWhale> lambda
   AdventureActivityService.ReloadConchesAsync
   WorldEffectsService.ReplayAsync
 SeasonService.ScheduleChanged (1)

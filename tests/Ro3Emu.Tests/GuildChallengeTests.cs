@@ -70,6 +70,7 @@ public sealed partial class GuildChallengeTests : IAsyncLifetime
     }
 
     private int _mapLoops;
+    private bool _threads;
 
     public async Task InitializeAsync()
     {
@@ -77,7 +78,7 @@ public sealed partial class GuildChallengeTests : IAsyncLifetime
         _app = ServerHost.Create([], o =>
         {
             o.DataDir = _dataDir; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data"); o.SeasonStart = "2026-08-01";
-            o.HttpPort = hp; o.MicroGatePort = mp; o.GameGatePort = gp; o.Loops.MapLoops = _mapLoops;
+            o.HttpPort = hp; o.MicroGatePort = mp; o.GameGatePort = gp; o.Loops.MapLoops = _mapLoops; o.Loops.Threads = _threads;
         }, _clock);
         SureHitRolls.Install(_app); // lethal hits are prepared; a FLEE miss would only be noise
         await _app.StartAsync();
@@ -181,7 +182,10 @@ public sealed partial class GuildChallengeTests : IAsyncLifetime
         await OnLoop(() =>
         {
             Service<MonsterService>().Engage(actor, Session(bot));
-            actor.Hp = 1; pos = actor.Pos; // test aid: actual wire attack and authoritative lethal-hit callback below
+            // It stays where it is: a boss that walked or cast before the swing came left the player out of reach.
+            actor.BusyUntilMs = Service<GameLoop>().NowMs + (long)Wait.TotalMilliseconds;
+            Session(bot).Position = actor.Pos.Clone();
+            actor.Hp = 1; pos = actor.Pos.Clone(); // test aid: actual wire attack and authoritative lethal-hit callback below
             return Task.CompletedTask;
         });
         await bot.SendGameAsync(MsgId.Walk, new WalkReq { Pos = pos, BStop = true, SpeedRate = 1 });
@@ -189,12 +193,25 @@ public sealed partial class GuildChallengeTests : IAsyncLifetime
         // (cooldown cleared as a test aid) until the authoritative lethal hit arrives.
         for (int swing = 0; ; swing++)
         {
+            // Temple of Melody: a look of its script at 1 HP opens the Lope window, and the basic attack is then Lope, which hurts no one.
+            await OnLoop(async () =>
+            {
+                foreach (var lope in Session(bot).Buffs.Where(b => b.ConfigId == 6000001).ToArray())
+                    await Service<BuffService>().RemoveAsync(Session(bot), lope);
+            });
             await bot.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = 1000001, TargetId = actor.Uid });
             int result = (await Next(bot, CombatService.UseSkill, CastSkillRsp.Parser)).Result;
             Assert.True(result == 0, $"swing {swing}: {result}");
-            var hit = await Next(bot, CombatService.SkillHit, SkillHitInfo.Parser, h => h.Dsts.Any(d => d.DstID == actor.Uid));
+            SkillHitInfo hit;
+            try { hit = await Next(bot, CombatService.SkillHit, SkillHitInfo.Parser, h => h.Dsts.Any(d => d.DstID == actor.Uid)); }
+            catch (TimeoutException e)
+            {
+                var s = Session(bot);
+                throw new TimeoutException($"swing {swing} hit nothing: the attacker is {(s.Dead ? "dead" : "alive")} at {s.Position}, the boss at "
+                    + $"{actor.Pos} with {actor.Hp} HP (dead {actor.Dead}, invulnerable {actor.Invulnerable}, target {actor.Target?.Account})", e);
+            }
             if (hit.Dsts.Any(d => d.DstID == actor.Uid && d.IsDead)) return;
-            Assert.True(swing < 20, "the basic attack never landed");
+            Assert.True(swing < 20, $"the basic attack never landed: the boss has {actor.Hp} HP (invulnerable {actor.Invulnerable}, guard {actor.GuardHp}), last {hit}");
             await OnLoop(() => { Session(bot).Combat.SkillCds.Clear(); Session(bot).Combat.SkillModeCds.Clear(); Session(bot).SwingLockUntilMs = 0; Session(bot).SkillCast = null; return Task.CompletedTask; });
         }
     }

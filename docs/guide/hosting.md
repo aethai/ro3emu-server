@@ -117,7 +117,8 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
 - **Loop profile in the log:** every 10 minutes (`Ro3Emu__LoopProfileLogMinutes`, `0` off) the server logs where the game
   loop spent that interval: busy share, tick p50/p99, overruns, CPU, gen2 GC and memory, then the tickers, messages and
   work items (await continuations and posted work, by the method they run) that took the most loop time, and the loop's
-  waits on the database. Attach a few of these lines to a performance report: they show what grew with uptime or players.
+  waits on the database. With several map loops it also says what stopped all of them at once (`map loops stopped`), how
+  often and for how long: such a stop is felt on every map. Attach a few of these lines to a performance report: they show what grew with uptime or players.
 - **Database size:** every reward, purchase and activity writes a receipt so a lost or repeated request is never paid
   twice. A retry comes within seconds, so receipts older than a day are trimmed to their hashes every hour, in small
   batches that run only while no game save is waiting (`Ro3Emu__ReceiptRetention__Days`, 1, `__BatchSize`, `__IntervalMinutes`; `Days` 0 keeps them whole).

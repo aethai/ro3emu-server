@@ -99,6 +99,71 @@ public sealed class SoloWorldBotBrainTests
         Assert.True(parks - realm <= 4 + 2, $"parks {parks}, of them Realm {realm}");
     }
 
+    /// <summary>The client asks for the profile of every player it sees: that stops no map loop, and no player is
+    /// missing from the answer while their progress is being saved.</summary>
+    [Fact]
+    public async Task WithThreadsAProfileLookupParksNoMapLoop()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o =>
+        {
+            o.Loops.MapLoops = 2;
+            o.Loops.Threads = true;
+            o.SoloWorld.Bots = 0;
+        });
+        await using var alice = await server.InWorldAsync("Alice");
+        await using var bob = await server.InWorldAsync("Bob");
+        long[] roles = [.. server.Service<SessionRegistry>().All().Where(s => s.Role != null).Select(s => s.Role!.Id)];
+        Assert.Equal(2, roles.Length);
+        long Parks() => System.Text.Json.JsonSerializer.SerializeToElement(server.Loop.ParkStats).GetProperty("parks").GetInt64();
+        await alice.GetRoleFieldsAsync(roles, "Base", "Personal"); // whatever the logins still had to do is done by now
+        long before = Parks();
+        for (int i = 0; i < 20; i++)
+        {
+            var bobs = server.Service<SessionRegistry>().All().Single(s => s.Role?.Id == roles[1]);
+            var saved = server.Loop.InvokeSharedAsync(() => server.Loop.OnSessionAsync(bobs, () => server.Service<CharacterService>().AddExpAsync(bobs, 1, 1)));
+            var answer = await alice.GetRoleFieldsAsync(roles, "Base", "Personal", "Team", "PopularityStar");
+            Assert.Equal(2, Assert.IsType<object[]>(answer["Results"]).Length);
+            await saved;
+        }
+        long parked = Parks() - before;
+        Assert.True(parked <= 2, $"{parked} parks in 20 lookups"); // two per lookup before; a login's background step may still park
+    }
+
+    /// <summary>Friend lists, friend requests, the mailbox and a letter's delivery stop no map loop.</summary>
+    [Fact]
+    public async Task WithThreadsFriendsAndMailParkNoMapLoop()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(o =>
+        {
+            o.Loops.MapLoops = 2;
+            o.Loops.Threads = true;
+            o.SoloWorld.Bots = 0;
+        });
+        await using var alice = await server.InWorldAsync("Alice");
+        await using var bob = await server.InWorldAsync("Bob");
+        long RoleOf(string name) => server.Service<SessionRegistry>().All().Single(s => s.Role?.Name == name).Role!.Id;
+        long a = RoleOf("Alice");
+        string alices = $"{a}", bobs = $"{RoleOf("Bob")}";
+        async Task Friend(Ro3Emu.Bot.BotClient bot, string method, Dictionary<string, object?> args) =>
+            Assert.True(Assert.IsType<object[]>((await bot.MicroAsync("FriendService", method, args))["Ret"])[0] is true, method);
+        long Parks() => System.Text.Json.JsonSerializer.SerializeToElement(server.Loop.ParkStats).GetProperty("parks").GetInt64();
+        await Friend(alice, "fetchFriendsInfo", new() { ["Uid"] = alices }); // whatever the logins still had to do is done by now
+        long before = Parks();
+        for (int i = 0; i < 5; i++)
+        {
+            await Friend(alice, "apply", new() { ["Uid"] = alices, ["Target"] = bobs });
+            await Friend(bob, "accept", new() { ["Uid"] = bobs, ["Applicant"] = alices });
+            await Friend(alice, "fetchFriendsInfo", new() { ["Uid"] = alices });
+            await Friend(alice, "remove", new() { ["Uid"] = alices, ["Target"] = bobs });
+            await server.Service<MailService>().SendRawAsync(a, "Title", "Text");
+            var list = await alice.MicroAsync("MailService", "getUserMailList", new()
+            { ["Uid"] = alices, ["Start"] = 0, ["Limit"] = 150, ["MailType"] = 1 });
+            Assert.True(Assert.IsType<object[]>(list["Ret"])[0] is true);
+        }
+        long parked = Parks() - before;
+        Assert.True(parked <= 2, $"{parked} parks in 30 calls"); // a login's background step may still park
+    }
+
     [Fact]
     public async Task WithTheLoopSplitTheBotsLiveOnTheLoopOfTheirMap()
     {

@@ -275,7 +275,7 @@ public sealed partial class ChaosCourtService
         {
             if (red is { Dead: false }) await BurstAsync(a, run, red, NoteAExplosion);
             if (blue is { Dead: false }) await BurstAsync(a, run, blue, NoteBExplosion);
-            await UndressNotesAsync(run);
+            await UndressNotesAsync(a, run);
         });
         return SkillMs(SummonNotes) + NoteLifeMs;
     }
@@ -285,23 +285,37 @@ public sealed partial class ChaosCourtService
         var all = Shuffled(Fighters(a), int.MaxValue);
         for (int i = 0; i < all.Length; i++)
         {
+            if (!Live(a, run)) return; // the fight ended while the others were dressed
             var s = all[i];
             (i % 2 == 0 ? run.Red : run.Blue).Add(s);
-            await buffs.AddAsync(s, i % 2 == 0 ? RedNoteBuff : BlueNoteBuff, (int)PacedMs(NoteLifeMs), run.Boss.Uid);
+            await GiveBuffAsync(a, s, i % 2 == 0 ? RedNoteBuff : BlueNoteBuff, (int)PacedMs(NoteLifeMs), run.Boss.Uid);
         }
     }
 
-    private async Task UndressNotesAsync(ChaosRun run)
+    private async Task UndressNotesAsync(Attempt a, ChaosRun run)
     {
-        foreach (var s in run.Red) await TakeBuffAsync(s, RedNoteBuff);
-        foreach (var s in run.Blue) await TakeBuffAsync(s, BlueNoteBuff);
+        GameSession[] red = [.. run.Red], blue = [.. run.Blue];
         run.Red.Clear();
         run.Blue.Clear();
+        foreach (var s in red) await TakeBuffAsync(a, s, RedNoteBuff);
+        foreach (var s in blue) await TakeBuffAsync(a, s, BlueNoteBuff);
     }
 
-    private async Task TakeBuffAsync(GameSession s, int config)
+    /// <summary>A buff for a player still in the room: one who left while the script waited belongs to another map's loop.</summary>
+    private Task GiveBuffAsync(Attempt a, GameSession s, int config, int ms, long source) =>
+        Present(a).Contains(s) ? buffs.AddAsync(s, config, ms, source) : Task.CompletedTask;
+
+    /// <summary>Takes the buff off, on the loop of the map a player who left is on now.</summary>
+    private Task TakeBuffAsync(Attempt a, GameSession s, int config)
     {
-        foreach (var buff in s.Buffs.Where(b => b.ConfigId == config).ToArray()) await buffs.RemoveAsync(s, buff);
+        if (Present(a).Contains(s)) return RemoveAsync();
+        _loop.PostRuntimeOn(s, RemoveAsync, "chaos court buff");
+        return Task.CompletedTask;
+
+        async Task RemoveAsync()
+        {
+            foreach (var buff in s.Buffs.Where(b => b.ConfigId == config).ToArray()) await buffs.RemoveAsync(s, buff);
+        }
     }
 
     private async Task BurstAsync(Attempt a, ChaosRun run, MonsterUnit note, int skill)

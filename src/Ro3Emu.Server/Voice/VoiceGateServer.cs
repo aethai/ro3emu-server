@@ -191,7 +191,7 @@ public sealed class VoiceGateServer(IOptions<ServerOptions> options, VoiceTicket
         var claim = tickets.Consume(roleId, token, payload[25..]);
         if (claim == null) return false;
         string account = claim.Account;
-        bool alive = await loop.InvokeAsync(() => Task.FromResult(sessions.All().Any(s =>
+        bool alive = await loop.InvokeSharedAsync(() => Task.FromResult(sessions.All().Any(s =>
             string.Equals(s.Account, account, StringComparison.Ordinal) && s.Role?.Id == roleId)));
         if (!alive) return false;
         var previous = rooms.Authenticate(account, roleId, connection);

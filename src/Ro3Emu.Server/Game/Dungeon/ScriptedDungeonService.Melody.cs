@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Romsg;
 using Ro3Emu.Server.Data.Config;
@@ -29,7 +30,7 @@ public sealed partial class ScriptedDungeonService
     private MelodyStaffService _staff = null!;
 
     /// <summary>When each player's last Lope lands; only Almagia's waves look at it.</summary>
-    private readonly Dictionary<GameSession, long> _lopeUntil = [];
+    private readonly ConcurrentDictionary<GameSession, long> _lopeUntil = [];
 
     // NPCConfig _iNPCType 1 (a monster), _iCamp 2 (the boss's side, campRelationshipConfig 1), _iNoSelected 1.
     private const int MonsterNpcType = 1, BossSideCamp = 2, NotSelectable = 1;
@@ -81,10 +82,11 @@ public sealed partial class ScriptedDungeonService
         ForgetGoneJumpers();
         await AlmagiaAsync(a, fight, window);
         foreach (var s in Present(a)) await GiveLopeAsync(s);
-        _loop.ScheduleLegacy(window, () =>
+        if (a.Room.Closed) _lopeWindows.TryRemove(a, out _);
+        InRoomLater(a, window, () =>
         {
             // not a later window (a restart's, or the one a late Harp Performance stretched)
-            if (_lopeWindows.TryGetValue(a, out var open) && (open.Fight != a.FightGeneration || open.EndMs <= end)) _lopeWindows.Remove(a);
+            if (_lopeWindows.TryGetValue(a, out var open) && (open.Fight != a.FightGeneration || open.EndMs <= end)) _lopeWindows.TryRemove(a, out _);
             ForgetGoneJumpers();
             return Task.CompletedTask;
         }, "ilmata lope window");
@@ -104,7 +106,7 @@ public sealed partial class ScriptedDungeonService
                 almagias.Add(almagia);
             }
         if (stay is not { } time) return [.. almagias];
-        _loop.ScheduleLegacy(time, async () =>
+        InRoomLater(a, time, async () =>
         {
             foreach (var almagia in almagias.Where(u => !a.Room.Closed && a.Room.Monsters.Contains(u)))
                 await _instances.RemoveMonsterAsync(a.Room, almagia);
@@ -122,9 +124,10 @@ public sealed partial class ScriptedDungeonService
         _lopeWindows[a] = (fight, end);
         ForgetGoneJumpers();
         foreach (var s in Present(a)) await GiveLopeAsync(s);
-        _loop.ScheduleLegacy(TimeSpan.FromMilliseconds(ms), () =>
+        if (a.Room.Closed) _lopeWindows.TryRemove(a, out _);
+        InRoomLater(a, TimeSpan.FromMilliseconds(ms), () =>
         {
-            if (_lopeWindows.TryGetValue(a, out var now) && (now.Fight != a.FightGeneration || now.EndMs <= _loop.NowMs)) _lopeWindows.Remove(a);
+            if (_lopeWindows.TryGetValue(a, out var now) && (now.Fight != a.FightGeneration || now.EndMs <= _loop.NowMs)) _lopeWindows.TryRemove(a, out _);
             ForgetGoneJumpers();
             return Task.CompletedTask;
         }, "ilmata lope window");
@@ -134,7 +137,7 @@ public sealed partial class ScriptedDungeonService
     internal bool InLopeAir(GameSession s) => _lopeUntil.TryGetValue(s, out long until) && _loop.NowMs <= until;
 
     /// <summary>The open Lope window of each Melody attempt: its fight and when it ends.</summary>
-    private readonly Dictionary<Attempt, (int Fight, long EndMs)> _lopeWindows = [];
+    private readonly ConcurrentDictionary<Attempt, (int Fight, long EndMs)> _lopeWindows = [];
 
     /// <summary>The window of the player's attempt, while its fight is on.</summary>
     private long LopeWindowEnd(GameSession s) => Active(s) is { } a && _lopeWindows.TryGetValue(a, out var open)
@@ -153,7 +156,7 @@ public sealed partial class ScriptedDungeonService
     private void ForgetGoneJumpers()
     {
         _staff.ForgetGoneForms();
-        foreach (var s in _lopeUntil.Keys.Where(s => Active(s) == null).ToArray()) _lopeUntil.Remove(s);
+        foreach (var s in _lopeUntil.Keys.Where(s => Active(s) == null).ToArray()) _lopeUntil.TryRemove(s, out _);
     }
 
     // AttributeId.TransformMark: LC_UnitBase takes it as a TransformConfig id.
