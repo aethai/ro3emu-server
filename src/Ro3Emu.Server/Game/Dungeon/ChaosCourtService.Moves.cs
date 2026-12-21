@@ -285,6 +285,7 @@ public sealed partial class ChaosCourtService
         var all = Shuffled(Fighters(a), int.MaxValue);
         for (int i = 0; i < all.Length; i++)
         {
+            if (!Live(a, run)) return; // the fight ended while the others were dressed
             var s = all[i];
             (i % 2 == 0 ? run.Red : run.Blue).Add(s);
             await GiveBuffAsync(a, s, i % 2 == 0 ? RedNoteBuff : BlueNoteBuff, (int)PacedMs(NoteLifeMs), run.Boss.Uid);

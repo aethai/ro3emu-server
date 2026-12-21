@@ -120,6 +120,11 @@ public sealed partial class ScriptedDungeonService
         _lopeWindows[a] = (fight, end);
         ForgetGoneJumpers();
         foreach (var s in Present(a)) await GiveLopeAsync(s);
+        if (a.Room.Closed)
+        {
+            _lopeWindows.TryRemove(a, out _); // its loop is gone with it
+            return;
+        }
         _loop.ScheduleRuntime(a.Room.WorldScene, TimeSpan.FromMilliseconds(ms), () =>
         {
             if (_lopeWindows.TryGetValue(a, out var now) && (now.Fight != a.FightGeneration || now.EndMs <= _loop.NowMs)) _lopeWindows.TryRemove(a, out _);

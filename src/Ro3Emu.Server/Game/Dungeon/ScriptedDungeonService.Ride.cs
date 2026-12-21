@@ -165,7 +165,7 @@ public sealed partial class ScriptedDungeonService
         LogRideStarts(a.Plan.SceneEntry, step.RideAfter, delayMs, length, speed, step.RideAlone, carrier.NpcId, carrier.X, carrier.Z,
             routeStart.X, routeStart.Z, routeEnd.X, routeEnd.Z);
         // A carrier that walks alone offers nothing on its way (the feeding it has just had would still show its button).
-        if (step.RideAlone) _loop.PostRuntime(a.Room.WorldScene, () => SetActorBuffsAsync(carrier, []), "dungeon ride");
+        if (step.RideAlone) RideLater(a, TimeSpan.Zero, () => SetActorBuffsAsync(carrier, []));
         RideLater(a, delay, () => RideTickAsync(a, ride, arrived));
         return true;
     }
@@ -176,6 +176,10 @@ public sealed partial class ScriptedDungeonService
     {
         if (!a.Room.Closed) _loop.ScheduleRuntime(a.Room.WorldScene, delay, work, "dungeon ride");
     }
+
+    /// <summary>The ride's end, unless the step it belonged to is over already (its monsters fell during the ride).</summary>
+    private static Task ArriveAsync(Attempt a, int generation, Func<Task> arrived) =>
+        a.Settled || a.Room.Closed || a.StepGeneration != generation ? Task.CompletedTask : arrived();
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Scripted scene {Scene} ride: moving unit {Npc} failed")]
     private partial void LogRideMoveFailed(Exception e, long scene, int npc);
@@ -282,8 +286,8 @@ public sealed partial class ScriptedDungeonService
             // the vehicle (LC_PassengerComponent._detachFromVehicle), or its next scene change stops at the loading screen.
             bool seated = a.Riders.Count > 0;
             await PutDownRidersAsync(a);
-            if (seated) RideLater(a, Paced(RideExitDelayMs), arrived);
-            else await arrived();
+            if (seated) RideLater(a, Paced(RideExitDelayMs), () => ArriveAsync(a, ride.Generation, arrived));
+            else await ArriveAsync(a, ride.Generation, arrived);
         }
         else RideLater(a, Paced(RideTickMs), () => RideTickAsync(a, ride, arrived));
     }
@@ -302,8 +306,8 @@ public sealed partial class ScriptedDungeonService
         a.Driving = null;
         bool seated = a.Riders.Count > 0;
         await PutDownRidersAsync(a);
-        if (seated) RideLater(a, Paced(RideExitDelayMs), drive.Arrived);
-        else await drive.Arrived();
+        if (seated) RideLater(a, Paced(RideExitDelayMs), () => ArriveAsync(a, drive.Generation, drive.Arrived));
+        else await ArriveAsync(a, drive.Generation, drive.Arrived);
     }
 
     private async Task MoveRidersAsync(Attempt a, Ride ride, (float X, float Y, float Z, float Face) at)
