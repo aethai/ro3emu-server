@@ -148,7 +148,7 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
         return false;
     }
 
-    private ReservationKey[] RoundKeys(params long[] additionalRoles)
+    internal ReservationKey[] RoundKeys(params long[] additionalRoles)
     {
         var keys = new List<ReservationKey> { ReservationKey.Entity("festival_runtime", ActivityId.ToString(CultureInfo.InvariantCulture)) };
         var cycles = new HashSet<long>();
@@ -160,8 +160,11 @@ public sealed partial class FestivalService : IGameTicker, IStartupInitializer
             cycles.Add(candidate.Start);
         foreach (long cycle in cycles.Order())
             keys.Add(ReservationKey.Entity("festival_round", cycle.ToString(CultureInfo.InvariantCulture)));
-        var participants = (_current?.Candidates.Keys ?? Enumerable.Empty<long>())
-            .Concat(_current?.Bets.Keys ?? Enumerable.Empty<long>()).Concat(additionalRoles).Where(id => id > 0).Distinct();
+        // A settled round stays loaded until the next occurrence and writes nothing more for its players, so the 1 s
+        // reconcile stops reserving them (from the world loop each one parks that role's map loop) once the last has left.
+        var live = _current is { Complete: false } || _room is { ActiveMembers.Count: > 0 } ? _current : null;
+        var participants = (live?.Candidates.Keys ?? Enumerable.Empty<long>())
+            .Concat(live?.Bets.Keys ?? Enumerable.Empty<long>()).Concat(additionalRoles).Where(id => id > 0).Distinct();
         foreach (long id in participants)
         {
             keys.Add(ReservationKey.Role(id));
