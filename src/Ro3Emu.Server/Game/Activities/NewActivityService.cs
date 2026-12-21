@@ -115,6 +115,8 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
 
     private const int ExplorationActivity = AdventureActivityService.ExplorationActivity;
     private const int WorldExplorationType = AdventureActivityService.WorldExplorationType;
+    private const int SeasonEveActivity = AdventureActivityService.SeasonEveActivity;
+    private const int SeasonEveType = AdventureActivityService.SeasonEveType;
     private void InitializeAdventure(GameSession session, JsonElement row, PlayerActivityInfo info) => Adventures.InitializeAdventure(session, row, info);
     private Task<bool> HandleAdventureCommonAsync(GameSession session, CommonActivityReq req, CommonActivityRes res) =>
         Adventures.HandleAdventureCommonAsync(session, req, res);
@@ -261,6 +263,7 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
             await SyncAsync(session);
             if (!_deadlines.IsCurrent(session, lease)) return;
             session.Activities.ActivitiesReady = true;
+            NoteSeasonEve(session);
             await SyncConchesAsync(session);
             await _life.SyncRestrictionsAsync(session);
             _tasks.OnStateChanged(session); // the open activities' quests (TaskService.ActivityTasks.cs)
@@ -370,7 +373,11 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
                     : req.FragmentGatherAskFinished != null ? "activity/fragment-status" : "activity/pass-gift",
                 req.FragmentGatherSend?.AskID ?? req.FragmentGatherAskFinished?.AskID ?? 0)
             : _loop.Owners != null ? await EnterLocalWithGateAsync(session, "activity/common", req) : null,
-            () => CommonAdmittedAsync(session, req, lease), ownNotices: social);
+            // The poll runs as the world's request (its Eve key), whose sends wait for its end: its increments must leave
+            // before those of a refresh this session's loop runs next.
+            () => IsSeasonEvePoll(req)
+                ? _loop.SendNowOnSessionAsync(session, () => CommonAdmittedAsync(session, req, lease))
+                : CommonAdmittedAsync(session, req, lease), ownNotices: social);
     }
 
     private async Task CommonAdmittedAsync(GameSession session, CommonActivityReq req, DeadlineLease lease)
@@ -604,12 +611,17 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         if (!_deadlines.IsCurrent(session, lease)) return;
         if (session.Activities.ActivitiesReady)
         {
+            NoteSeasonEve(session);
             await SyncConchesAsync(session);
             if (exploration != null) await _life.SyncRestrictionsAsync(session);
             ScheduleDeadline(session);
         }
         foreach (var changed in ProjectionChanged.Handlers) changed(session);
     }
+
+    /// <summary>Keeps <see cref="SessionActivityState.SeasonEveOpen"/> current, on the session's own loop.</summary>
+    private void NoteSeasonEve(GameSession session) =>
+        session.Activities.SeasonEveOpen = ActivityError(session, SeasonEveActivity, SeasonEveType) == 0;
 
     public Task ReconcileAsync(GameSession session) => ReconcileAsync(session, null);
 

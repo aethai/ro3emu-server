@@ -25,6 +25,7 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
     private readonly Dictionary<string, BotClient> _clients = [];
     private readonly FixedClock _clock = new();
     private int _mapLoops;
+    private bool _threads;
 
     private sealed class FixedClock : TimeProvider
     {
@@ -46,6 +47,7 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
             o.PlayBook = 101;
             o.SeasonStart = "2026-10-05";
             o.Loops.MapLoops = _mapLoops;
+            o.Loops.Threads = _threads;
         }, _clock);
         await _app.StartAsync();
         _http = $"http://127.0.0.1:{httpPort}";
@@ -176,6 +178,62 @@ public sealed class ActivityAdventuresTests : IAsyncLifetime
             .ReconcileAsync(registry.All().Single(s => s.Role?.Id == carolId));
         Assert.Single(Letters(carolId));
         Assert.Contains(JsonSerializer.Deserialize<MailService.Mailbox>(roles.LoadMailbox(carolId)!)!.Letters, m => m.TemplateId == 11451);
+    }
+
+    /// <summary>
+    /// The red dot asks for the shared progress once a minute from every client (LC_SeasonEveRedDotComponent.Update):
+    /// the answer, with a checkpoint due each time, stops no other map's loop.
+    /// </summary>
+    [ClientDataFact]
+    public async Task WithThreadsTheSeasonEvePollParksNoMapLoop()
+    {
+        (_mapLoops, _threads) = (4, true);
+        await _app.StopAsync(); await _app.DisposeAsync(); await InitializeAsync();
+        var window = _app.Services.GetRequiredService<ActivityClock>()
+            .Segments(1011, _clock.GetUtcNow().ToUnixTimeSeconds()).Single();
+        long now = window.Start + 3600;
+        _clock.Set(now);
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        var sessions = _app.Services.GetRequiredService<SessionRegistry>();
+        int Open() => sessions.All().Count(s => s.Activities is { ActivitiesReady: true, SeasonEveOpen: true });
+        async Task Refresh()
+        {
+            foreach (var session in sessions.All())
+                await _app.Services.GetRequiredService<NewActivityService>().ReconcileAsync(session);
+        }
+        Assert.Equal(0, Open()); // the activity opens at level 99
+        await Gm("alice", "!lvl 99"); await Gm("bob", "!lvl 99");
+        await Refresh();
+        Assert.Equal(2, Open());
+        long request = 0;
+        async Task<long> Poll(BotClient bot)
+        {
+            long id = Interlocked.Increment(ref request);
+            await bot.SendGameAsync(NewActivityService.Common, new CommonActivityReq
+            { ActivityId = 117, RequestId = id, SeasonEveGetInfo = new SeasonEveGetGlobalInfoReq() });
+            var answer = await Next(bot, NewActivityService.Common, CommonActivityRes.Parser, r => r.RequestId == id);
+            Assert.Equal(0, answer.Result);
+            return answer.SeasonEveGetInfo.Progress;
+        }
+        long Parks() => JsonSerializer.SerializeToElement(_app.Services.GetRequiredService<GameLoop>().ParkStats)
+            .GetProperty("parks").GetInt64();
+
+        long first = await Poll(alice), last = first, before = Parks();
+        for (int minute = 1; minute <= 10; minute++)
+        {
+            _clock.Set(now + minute * 60);
+            long[] seen = await Task.WhenAll(Poll(alice), Poll(bob));
+            Assert.Equal(seen[0], seen[1]); // one progress for the realm
+            last = seen[0];
+        }
+        long parked = Parks() - before;
+        Assert.True(last > first, $"progress {first} -> {last}");
+        Assert.True(parked <= 2, $"{parked} parks in 20 polls");
+
+        _clock.Set(window.End + 1);
+        await Refresh();
+        Assert.Equal(0, Open());
     }
 
     [ClientDataFact]
