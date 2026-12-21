@@ -77,19 +77,8 @@ public sealed partial class ScriptedDungeonService
     /// a scene change clears it, _iSceneClear) for the window; then Almagia goes.</summary>
     private async Task LopeWindowAsync(Attempt a, int fight, TimeSpan window)
     {
-        long end = _loop.NowMs + (long)window.TotalMilliseconds;
-        _lopeWindows[a] = (fight, end);
-        ForgetGoneJumpers();
         await AlmagiaAsync(a, fight, window);
-        foreach (var s in Present(a)) await GiveLopeAsync(s);
-        if (a.Room.Closed) _lopeWindows.TryRemove(a, out _);
-        InRoomLater(a, window, () =>
-        {
-            // not a later window (a restart's, or the one a late Harp Performance stretched)
-            if (_lopeWindows.TryGetValue(a, out var open) && (open.Fight != a.FightGeneration || open.EndMs <= end)) _lopeWindows.TryRemove(a, out _);
-            ForgetGoneJumpers();
-            return Task.CompletedTask;
-        }, "ilmata lope window");
+        if (MelodyLive(a, fight)) await OpenLopeWindowAsync(a, (int)window.TotalMilliseconds);
     }
 
     /// <summary>Almagia (the stage's hidden, invulnerable unit) over the arena for <paramref name="stay"/>, then gone; with
@@ -105,6 +94,9 @@ public sealed partial class ScriptedDungeonService
                 almagia.Invulnerable = true;
                 almagias.Add(almagia);
             }
+        // Nobody can hit her, so she would know only the nearest player, and that one's death would cut her row short.
+        foreach (var almagia in almagias)
+            foreach (var s in Present(a).Where(s => !s.Dead && !s.SceneLoading && s.Role != null)) _monsters.Engage(almagia, s);
         if (stay is not { } time) return [.. almagias];
         InRoomLater(a, time, async () =>
         {
@@ -132,6 +124,18 @@ public sealed partial class ScriptedDungeonService
             return Task.CompletedTask;
         }, "ilmata lope window");
     }
+
+    /// <summary>The try ended with a wipe: its Lope window closes and the button goes, or its members would come back to a bar
+    /// with nothing but the jump.</summary>
+    private async Task CloseLopeWindowAsync(Attempt a)
+    {
+        if (!_lopeWindows.TryRemove(a, out _)) return;
+        foreach (var s in Present(a))
+            if (s.Buffs.FirstOrDefault(b => b.ConfigId == LopeButtonBuff) is { } button) await _buffs.RemoveAsync(s, button);
+    }
+
+    /// <summary>Test aid: the player is in the air of a Lope for <paramref name="ms"/> from now.</summary>
+    internal void StayInLopeAir(GameSession s, int ms) => _lopeUntil[s] = _loop.NowMs + ms;
 
     /// <summary>The player is in the air of a Lope now.</summary>
     internal bool InLopeAir(GameSession s) => _lopeUntil.TryGetValue(s, out long until) && _loop.NowMs <= until;
