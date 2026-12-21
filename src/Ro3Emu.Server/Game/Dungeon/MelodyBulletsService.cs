@@ -7,9 +7,9 @@ using Attempt = Ro3Emu.Server.Game.DungeonService.Attempt;
 namespace Ro3Emu.Server.Game;
 
 /// <summary>
-/// The Circling Fins of the Temple of Melody (TenChallengeHandbookIDConfig 1000101: many fins swim outward around the
+/// What the Temple of Melody sends across its floor, for the rows that have no area of their own: the blow is the bullet's.
+/// Circling Fins (TenChallengeHandbookIDConfig 1000101: many fins swim outward around the
 /// field and deal minor damage on touch): what Ilmata's four Bagpipe Sound Blades (S01_gve01_skill02_1 to _4) send out.
-/// Their rows have no area of their own; the blow is the fins'.
 /// <list type="bullet">
 /// <item>A fin is NPCConfig 6000003 ("fish fin bullet"), UnitConfig 91003: 7 m/s. Its lane is the family's warning,
 /// Lua_Config_EffectData 6002001 (70 x 3 m, 1.5 s) for the first two rows and 6002201 (60 x 3 m, 2 s) for the last two.</item>
@@ -19,28 +19,41 @@ namespace Ro3Emu.Server.Game;
 /// <item>Square Formation starts on the scene's points 71-74 ("2-4 square sound blade" left, upper middle, right and lower
 /// start).</item>
 /// </list>
+/// Incoming Wave (1000103: "sending waves forth from the temple throne ... Lope to evade the waves"): Almagia's Kun Water
+/// Wall (S01_gve01kun_skill03_1), NPCConfig 6000007 ("water wall bullet"), UnitConfig 91007, 7 m/s, from the scene's five
+/// "water wall" points 21-25 at the show's blow, 7.67 s in.
+/// Tidal Resonance (1000105: "Almakia circles the field and gathers waves ... within the space inside the waves"): her Kun
+/// Water Vortex (S01_gve01kun_skill04_1), the ring of EffectData 6024003, 20 to 45 m around her, warned 2.5 s.
+/// (inferred) A wall is as wide as its points are apart, so the row leaves no gap, and it crosses the arena; the vortex
+/// strikes its ring every 5 s, as the Chaos Court's does.
 /// (inferred) How many fins a row sends, the first two shapes (a ring; three rings, each turned), the third corner of the
 /// triangle, the 10 m between the square's lanes (the spacing of the scene's water columns, points 26-42), which pair of
 /// sides starts first, that Easy's row sends the first pair only, and a second warning on a lane longer than one (the
 /// scene's points 80-82 set the outermost lanes' warnings further in; every lane is warned whole here): the script
 /// (KunBenBoss_GVE) is server-only. A touch deals the row's own damage, once per player for the fins that start together.
 /// </summary>
-internal sealed class MelodyFinsService(DungeonService dungeons, World world, CombatService combat, MonsterService monsters, Func<long> nextActorUid)
+internal sealed class MelodyBulletsService(DungeonService dungeons, World world, CombatService combat, MonsterService monsters, Func<long> nextActorUid)
 {
     private readonly GameLoop _loop = dungeons.Loop;
 
     private const string Family = "S01_gve01_skill02_", SquareStem = Family + "4", SquareEasyLogic = SquareStem + "_2";
+    internal const string WaterWallStem = "S01_gve01kun_skill03_1", VortexStem = "S01_gve01kun_skill04_1";
     private const int FinNpc = 6000003, LongWarning = 6002001, ShortWarning = 6002201;
     private const int LongWarningMs = 1500, ShortWarningMs = 2000, FirstShowBlowMs = 3533, SecondShowBlowMs = 2533;
-    private const float LongLane = 70, ShortLane = 60, LaneHalfWidth = 1.5f, FinSpeed = 7;
+    private const float LongLane = 70, ShortLane = 60, FinHalfWidth = 1.5f, BulletSpeed = 7;
+    private const int WallNpc = 6000007, VortexWarning = 6024003, VortexWarningMs = 2500;
+    private const float VortexInner = 20, VortexOuter = 45;
+
+    /// <summary>When the water walls leave the throne, on the row's show (60230), and how long they swim.</summary>
+    internal const int WallBlowMs = 7667, WallSwimMs = 13_800;
     private const long ArenaMiddlePoint = 20;
 
     // (inferred)
-    private const int RingFins = 12, SpinFins = 8, SpinRings = 3, SpinEveryMs = 1000, FileFins = 3, SecondPairMs = 2000, TickMs = 200;
-    private const float SquareSpacing = 10, SquareReach = 41, FileSpacing = 5;
+    private const int RingFins = 12, SpinFins = 8, SpinRings = 3, SpinEveryMs = 1000, FileFins = 3, SecondPairMs = 2000, TickMs = 200, VortexPulses = 5, VortexPulseMs = 5000;
+    private const float SquareSpacing = 10, SquareReach = 41, FileSpacing = 5, WallHalfWidth = 11.5f, StrikeDepth = 1.5f;
 
-    /// <summary>A lane: where its fin starts and how far it swims.</summary>
-    internal sealed record Lane(float X, float Z, float Face, float Length)
+    /// <summary>A lane: where its bullet starts, how far it swims and how wide it is to each side.</summary>
+    internal sealed record Lane(float X, float Z, float Face, float Length, float HalfWidth = FinHalfWidth)
     {
         internal Vec3 At(float along, float y)
         {
@@ -57,15 +70,26 @@ internal sealed class MelodyFinsService(DungeonService dungeons, World world, Co
 
     private sealed record Fin(SceneActorUnit Unit, Lane Lane, HashSet<long> Struck);
 
-    /// <summary>A cast's fins: the row, its caster, the cast's serial and whether the try it began in is still on.</summary>
-    private sealed record Cast(Attempt Attempt, MonsterUnit Boss, BossSkill Skill, long Serial, Func<bool> Live, float Height);
+    /// <summary>A cast: the row, its caster, who strikes (the boss: Almagia leaves before her walls are across), the cast's
+    /// serial, its bullet's NPC and whether the try it began in is still on.</summary>
+    private sealed record Cast(Attempt Attempt, MonsterUnit Caster, MonsterUnit Boss, BossSkill Skill, long Serial, int Npc, Func<bool> Live, float Height);
 
-    /// <summary>The row is one of the bagpipe's: its fins are on their way, and it has no blow of its own.</summary>
-    internal bool Play(Attempt a, MonsterUnit boss, BossSkill skill, Func<bool> live)
+    /// <summary>The row is one of these: its bullets are on their way, and it has no blow of its own.</summary>
+    internal bool Play(Attempt a, MonsterUnit caster, MonsterUnit boss, BossSkill skill, Func<bool> live)
     {
-        if (!skill.Logic.StartsWith(Family, StringComparison.OrdinalIgnoreCase)
-            || dungeons.Catalog.ScenePoint(a.Plan.SceneEntry, ArenaMiddlePoint) is not { } middle) return false;
-        var cast = new Cast(a, boss, skill, boss.BossSkills?.CastSerial ?? 0, live, middle.Y);
+        bool Is(string stem) => skill.Logic.StartsWith(stem, StringComparison.OrdinalIgnoreCase);
+        if (dungeons.Catalog.ScenePoint(a.Plan.SceneEntry, ArenaMiddlePoint) is not { } middle) return false;
+        var cast = new Cast(a, caster, boss, skill, caster.BossSkills?.CastSerial ?? 0, Is(WaterWallStem) ? WallNpc : FinNpc, live, middle.Y);
+        if (Is(Family) && caster == boss) SendFins(cast);
+        else if (Is(WaterWallStem)) Later(cast, WallBlowMs, () => LaunchAsync(cast, new Volley(0, Walls(id => dungeons.Catalog.ScenePoint(a.Plan.SceneEntry, id)))));
+        else if (Is(VortexStem)) Vortex(cast);
+        else return false;
+        return true;
+    }
+
+    private void SendFins(Cast cast)
+    {
+        var (a, boss, skill) = (cast.Attempt, cast.Caster, cast.Skill);
         bool first = skill.Logic.Length > Family.Length && skill.Logic[Family.Length] is '1' or '2';
         int blow = first ? FirstShowBlowMs : SecondShowBlowMs, warned = first ? LongWarningMs : ShortWarningMs;
         foreach (var volley in Volleys(skill.Logic, boss.X, boss.Z, boss.Face, id => dungeons.Catalog.ScenePoint(a.Plan.SceneEntry, id)))
@@ -73,8 +97,24 @@ internal sealed class MelodyFinsService(DungeonService dungeons, World world, Co
             Later(cast, blow + volley.AtMs - warned, () => WarnAsync(cast, volley, first ? LongWarning : ShortWarning, first ? LongLane : ShortLane));
             Later(cast, blow + volley.AtMs, () => LaunchAsync(cast, volley));
         }
-        return true;
     }
+
+    /// <summary>The water walls, side by side from the throne to the lower end of the arena.</summary>
+    internal static Lane[] Walls(Func<long, MapPoint?> point) => point(74) is not { } lower ? []
+        : [.. Enumerable.Range(21, 5).Select(id => point(id)).OfType<MapPoint>().Select(p => new Lane(p.X, p.Z, p.Face, lower.Z - p.Z, WallHalfWidth))];
+
+    /// <summary>The ring around Almagia, warned and struck in pulses.</summary>
+    private void Vortex(Cast cast)
+    {
+        var at = cast.Caster.Pos;
+        for (int i = 0; i < VortexPulses; i++)
+        {
+            Later(cast, i * VortexPulseMs, () => combat.Effects.PlayWarningRangeAsync(cast.Caster, at, 0, VortexWarning, cast.Skill.Id));
+            Later(cast, i * VortexPulseMs + VortexWarningMs, () => StrikeAsync(cast, [], p => InVortex(p.X - at.X, p.Z - at.Z)));
+        }
+    }
+
+    internal static bool InVortex(float dx, float dz) => MathF.Sqrt(dx * dx + dz * dz) is >= VortexInner and <= VortexOuter;
 
     /// <summary>The row's lanes, from the caster at (<paramref name="x"/>, <paramref name="z"/>) or from the scene's points.</summary>
     internal static Volley[] Volleys(string logic, float x, float z, float face, Func<long, MapPoint?> point)
@@ -144,7 +184,7 @@ internal sealed class MelodyFinsService(DungeonService dungeons, World world, Co
     {
         if (!cast.Attempt.Room.Closed)
             _loop.ScheduleRuntime(cast.Attempt.Room.WorldScene, dungeons.Raids.Paced(atMs), () =>
-                Live(cast) && combat.Effects.BossCastCurrent(cast.Boss, cast.Serial) ? work() : Task.CompletedTask, "ilmata fins");
+                Live(cast) && combat.Effects.BossCastCurrent(cast.Caster, cast.Serial) ? work() : Task.CompletedTask, "ilmata fins");
     }
 
     private static bool Live(Cast cast) => cast.Live() && !cast.Boss.Dead && !cast.Attempt.Room.Closed;
@@ -153,13 +193,13 @@ internal sealed class MelodyFinsService(DungeonService dungeons, World world, Co
     {
         foreach (var lane in volley.Lanes)
             foreach (float along in lane.Warnings(length))
-                await combat.Effects.PlayWarningRangeAsync(cast.Boss, lane.At(along, cast.Height), lane.Face, warning, cast.Skill.Id);
+                await combat.Effects.PlayWarningRangeAsync(cast.Caster, lane.At(along, cast.Height), lane.Face, warning, cast.Skill.Id);
     }
 
     private async Task LaunchAsync(Cast cast, Volley volley)
     {
         var a = cast.Attempt;
-        if (NPCConfig.Get(dungeons.GameData, FinNpc) is not { } row) return;
+        if (NPCConfig.Get(dungeons.GameData, cast.Npc) is not { } row) return;
         long now = _loop.NowMs;
         var fins = new List<Fin>();
         var struck = new HashSet<long>(); // one blow for fins that start together, however close they start
@@ -169,7 +209,7 @@ internal sealed class MelodyFinsService(DungeonService dungeons, World world, Co
             var unit = new SceneActorUnit
             {
                 Uid = nextActorUid(), SceneEntry = a.Plan.SceneEntry, InstanceId = a.Room.Id, X = lane.X, Y = cast.Height, Z = lane.Z,
-                Face = lane.Face, NpcId = FinNpc, Point = 0, EntityType = (int)row.NPCType, Camp = row.Camp, Name = "", BornMs = now,
+                Face = lane.Face, NpcId = cast.Npc, Point = 0, EntityType = (int)row.NPCType, Camp = row.Camp, Name = "", BornMs = now,
                 ActiveMove = new MovementInfo
                 {
                     Pos = new Vec3 { X = lane.X, Y = cast.Height, Z = lane.Z }, ServerTime = now, MoveDuration = swim, Face = lane.Face,
@@ -186,7 +226,7 @@ internal sealed class MelodyFinsService(DungeonService dungeons, World world, Co
         ScheduleTick(cast, fins, now, now);
     }
 
-    private int SwimMs(Lane lane) => Math.Max(1, (int)dungeons.Raids.Paced((int)(lane.Length / FinSpeed * 1000)).TotalMilliseconds);
+    private int SwimMs(Lane lane) => Math.Max(1, (int)dungeons.Raids.Paced((int)(lane.Length / BulletSpeed * 1000)).TotalMilliseconds);
 
     private void ScheduleTick(Cast cast, List<Fin> fins, long from, long last)
     {
@@ -203,7 +243,11 @@ internal sealed class MelodyFinsService(DungeonService dungeons, World world, Co
             foreach (var fin in fins.ToArray())
             {
                 int swim = SwimMs(fin.Lane);
-                if (Live(cast)) await StrikeAsync(cast, fin, Swum(fin, last - from, swim), Swum(fin, now - from, swim));
+                if (Live(cast))
+                {
+                    float after = Swum(fin, last - from, swim), upTo = Swum(fin, now - from, swim);
+                    await StrikeAsync(cast, fin.Struck, p => Touches(fin.Lane, after, upTo, p.X, p.Z));
+                }
                 if (Live(cast) && now - from < swim) continue;
                 fins.Remove(fin);
                 if (!cast.Attempt.Room.Closed) await dungeons.Instances.RemovePropAsync(cast.Attempt.Room, fin.Unit);
@@ -214,22 +258,21 @@ internal sealed class MelodyFinsService(DungeonService dungeons, World world, Co
 
     private static float Swum(Fin fin, long ms, int swim) => fin.Lane.Length * Math.Clamp(ms, 0, swim) / swim;
 
-    private async Task StrikeAsync(Cast cast, Fin fin, float after, float upTo)
+    private async Task StrikeAsync(Cast cast, HashSet<long> struck, Func<Vec3, bool> reaches)
     {
         var hit = DungeonService.Present(cast.Attempt).Where(p => p.Role is { } role && !p.Dead && !p.SceneLoading
-            && !fin.Struck.Contains(role.Id) && !combat.EvadesHit(cast.Boss, p)
-            && Touches(fin.Lane, after, upTo, p.Position.X, p.Position.Z)).ToArray();
-        fin.Struck.UnionWith(hit.Select(p => p.Role?.Id ?? 0));
+            && !struck.Contains(role.Id) && !combat.EvadesHit(cast.Caster, p) && reaches(p.Position)).ToArray();
+        struck.UnionWith(hit.Select(p => p.Role?.Id ?? 0));
         if (hit.Length > 0)
             await combat.MonsterSkillHitAsync(cast.Boss, cast.Skill.Row, hit, cast.Boss.Uid,
                 damagePercent: monsters.BossOptions.DamagePercent, bossDebuffsOnly: true);
     }
 
-    /// <summary>Within the lane's half width of the stretch the fin swam.</summary>
+    /// <summary>In the lane, on the stretch the bullet swam or right before or behind it.</summary>
     internal static bool Touches(Lane lane, float after, float upTo, float x, float z)
     {
         var (dx, dz) = Ahead(lane.Face);
-        float px = x - lane.X, pz = z - lane.Z, along = Math.Clamp(px * dx + pz * dz, after, upTo);
-        return MathF.Sqrt((px - dx * along) * (px - dx * along) + (pz - dz * along) * (pz - dz * along)) <= LaneHalfWidth;
+        float px = x - lane.X, pz = z - lane.Z, along = px * dx + pz * dz;
+        return along >= after - StrikeDepth && along <= upTo + StrikeDepth && Math.Abs(px * dz - pz * dx) <= lane.HalfWidth;
     }
 }

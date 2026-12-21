@@ -638,7 +638,7 @@ public sealed partial class CombatService : IShardTicker
     /// <summary>A boss's area or targeted hit passes this player by (Ilmata's Almagia under a Lope, ScriptedDungeonService.Melody).</summary>
     internal Func<MonsterUnit, GameSession, bool>? EvadesBossHit { get; set; }
 
-    /// <summary>A script lands this cast of a boss itself (Ilmata's fins, MelodyFinsService): the row has no blow of its own.</summary>
+    /// <summary>A script lands this cast of a boss itself (Ilmata's fins, MelodyBulletsService): the row has no blow of its own.</summary>
     internal Func<MonsterUnit, BossSkill, bool>? ScriptedBlow { get; set; }
 
     /// <summary>The skill a player's form casts for the one asked (TransformConfig _kTransformBaseSkill), 0 to keep it.</summary>

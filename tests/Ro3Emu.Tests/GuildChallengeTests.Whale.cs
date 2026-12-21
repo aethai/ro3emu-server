@@ -123,6 +123,8 @@ public sealed partial class GuildChallengeTests
         Assert.True(boss.Invulnerable);
         await Next(alice, ScriptedDungeonService.SystemBroadcast, SystemBoardCastMsgNtf.Parser, c => c.ChatId == 4200005);
         await Until(() => a.Room.Monsters.Any(m => m.Template.NpcId == 6000040)); // the Shadows
+        await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6023000); // Kun Water Wall, with its Lope button
+        await Next(alice, CombatService.AoiAttrChange, AOIAttrChange.Parser, c => c.Property.Any(p => p.Idx == 2706 && p.Data == 12));
         await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SkillID == 6024001); // Kun Water Vortex - Easy
         await Until(() => !boss.Invulnerable && boss.GuardHp == boss.Template.MaxHp * 3000 / 10000);
         // 15 minutes from the pull, at 1 % of the pace: the berserk bar.
@@ -131,14 +133,14 @@ public sealed partial class GuildChallengeTests
 
     /// <summary>Ilmata's bagpipe hurts through its fins: beside every lane nothing happens, in one it strikes, and the fins go.</summary>
     [ClientDataFact]
-    public async Task IlmatasBagpipeSendsFinsThatHurtOnTouch()
+    public async Task IlmatasBagpipeSendsBulletsThatHurtOnTouch()
     {
         await using var alice = await InWorld("Alice");
         var a = await MelodyAsync(alice);
         var boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
         MapPoint? Point(long id) => Service<DungeonService>().Catalog.ScenePoint(a.Plan.SceneEntry, id);
         var row = boss.Template.Skills!.Skills.Single(k => k.Logic.StartsWith("S01_gve01_skill02_4", StringComparison.Ordinal));
-        var volley = Assert.Single(MelodyFinsService.Volleys(row.Logic, boss.X, boss.Z, boss.Face, Point)); // Easy: one pair of sides
+        var volley = Assert.Single(MelodyBulletsService.Volleys(row.Logic, boss.X, boss.Z, boss.Face, Point)); // Easy: one pair of sides
         Assert.Equal(16, volley.Lanes.Length);
         Assert.Contains(volley.Lanes, l => l.Face == 90 && Math.Abs(l.Z - 56.8f) < 0.1f);
         Assert.Contains(volley.Lanes, l => l.Face == 270 && Math.Abs(l.Z - 51.8f) < 0.1f);
@@ -158,14 +160,15 @@ public sealed partial class GuildChallengeTests
             return Task.CompletedTask;
         });
         // Between a lane from the left (z 76.8) and one from the right (81.8), then in the first.
+        int struck = 0;
+        Service<CombatService>().Taken.Subscribe((m, _, _, _) => { if (m == boss) Interlocked.Increment(ref struck); });
         async Task<bool> HurtAt(float z)
         {
-            bool hurt = false;
+            int before = Volatile.Read(ref struck);
             await CastAsync(z);
             await Until(() => Fins().Length == 16);
-            await Until(() => (hurt |= Session(alice) is { Dead: true } or { CurrentHp: not null }) | Fins().Length == 0);
             await Until(() => Fins().Length == 0);
-            return hurt;
+            return Volatile.Read(ref struck) > before;
         }
         Service<IOptions<ServerOptions>>().Value.ScriptedScenePacePercent = 20;
         Assert.False(await HurtAt(79.3f));
@@ -187,6 +190,62 @@ public sealed partial class GuildChallengeTests
         Assert.Equal(0, await looked.Task);
     }
 
+    /// <summary>Almagia's Water Wall crosses the arena without a gap and hurts whoever stands there, not who jumps it;
+    /// inside her Vortex nobody is hurt.</summary>
+    [ClientDataFact]
+    public async Task AlmagiasWallsAreJumpedAndHerVortexIsSafeInside()
+    {
+        await using var alice = await InWorld("Alice");
+        Service<IOptions<ServerOptions>>().Value.ScriptedScenePacePercent = 10;
+        Service<MonsterService>().BossOptions.DamagePercent = 1; // she lives through a blow, and the fight goes on
+        var a = await MelodyAsync(alice);
+        var boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
+        MapPoint Point(long id) => Service<DungeonService>().Catalog.ScenePoint(a.Plan.SceneEntry, id)!.Value;
+        var walls = MelodyBulletsService.Walls(id => Point(id));
+        for (float x = 26; x <= 118; x++) Assert.Contains(walls, w => MelodyBulletsService.Touches(w, 0, w.Length, x, 90));
+
+        var scripted = Service<DungeonService>().Scripted;
+        int struck = 0; // blows, landed or missed: her health may be whole again when looked at
+        Service<CombatService>().Taken.Subscribe((m, _, _, _) => { if (m == boss) Interlocked.Increment(ref struck); });
+        // Alice stands still at (x, z) with a full bar while a fresh Almagia casts; true when
+        // she was struck. With walls, Almagia leaves as soon as they are out: they swim on without her.
+        async Task<bool> HurtBy(string stem, float x, float z, bool jumps, int walled)
+        {
+            MonsterUnit? almagia = null;
+            int before = Volatile.Read(ref struck);
+            var over = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await OnLoop(async () =>
+            {
+                boss.BusyUntilMs = boss.NextSwingMs = boss.NextSpecialMs = long.MaxValue / 2;
+                var s = Session(alice);
+                s.Position = new Vec3 { X = x, Y = boss.Y, Z = z };
+                s.CurrentHp = null; // full
+                if (jumps) scripted.StayInLopeAir(s, 60_000);
+                foreach (var old in a.Room.Monsters.Where(m => a.ScriptSpawned.Contains(m.Uid)).ToArray())
+                    await Service<InstanceService>().RemoveMonsterAsync(a.Room, old);
+                almagia = await Service<InstanceService>().SpawnAsync(a.Room, 6000043, Point(20));
+                a.ScriptSpawned.Add(almagia!.Uid);
+                almagia.Invulnerable = true;
+                almagia.NextSwingMs = almagia.NextSpecialMs = long.MaxValue / 2;
+                Assert.True(Service<MonsterService>().CastBossSkillNow(almagia, s,
+                    almagia.Template.Skills!.Skills.First(k => k.Logic.StartsWith(stem, StringComparison.OrdinalIgnoreCase)).Id));
+                Service<GameLoop>().ScheduleRuntime(a.Room.WorldScene, TimeSpan.FromSeconds(3.5), () =>
+                {
+                    over.SetResult(Volatile.Read(ref struck) > before);
+                    return Task.CompletedTask;
+                }, "test look");
+            });
+            if (walled > 0) await Until(() => { lock (a.Room.Gate) return a.Room.Props.OfType<SceneActorUnit>().Count(p => p.NpcId == 6000007) == walled; });
+            if (walled > 0) await OnLoop(() => Service<InstanceService>().RemoveMonsterAsync(a.Room, almagia!));
+            return await over.Task;
+        }
+        Assert.False(await HurtBy(MelodyBulletsService.VortexStem, 72, 90, jumps: false, 0)); // inside the waves
+        Assert.True(await HurtBy(MelodyBulletsService.VortexStem, 72, 115, jumps: false, 0));
+        Assert.False(await HurtBy(MelodyBulletsService.WaterWallStem, 72, 90, jumps: true, walls.Length));
+        await OnLoop(() => { scripted.StayInLopeAir(Session(alice), 0); return Task.CompletedTask; });
+        Assert.True(await HurtBy(MelodyBulletsService.WaterWallStem, 72, 90, jumps: false, walls.Length));
+    }
+
     /// <summary>Every bagpipe lane is warned from end to end; the triangle's sides join its corners.</summary>
     [Fact]
     public void EveryFinSwimsWithinItsWarning()
@@ -204,15 +263,15 @@ public sealed partial class GuildChallengeTests
         };
         foreach (var (stem, volleys, length) in new[] { ("1", 1, 70f), ("2", 3, 70f), ("3", 1, 60f), ("4", 2, 60f), ("4_2", 1, 60f) })
         {
-            var sent = MelodyFinsService.Volleys("S01_gve01_skill02_" + stem, 50, 50, 0, Point);
+            var sent = MelodyBulletsService.Volleys("S01_gve01_skill02_" + stem, 50, 50, 0, Point);
             Assert.Equal(volleys, sent.Length);
             foreach (var lane in sent.SelectMany(v => v.Lanes))
                 for (float at = 0; at <= lane.Length; at += 1)
                     Assert.Contains(lane.Warnings(length), w => at >= w && at <= w + length + 2.5f);
         }
-        var side = MelodyFinsService.Volleys("S01_gve01_skill02_3", 50, 50, 0, Point)[0].Lanes[1]; // the file's middle fin
-        Assert.True(MelodyFinsService.Touches(side, side.Length - 1, side.Length, 50, 86));
-        Assert.False(MelodyFinsService.Touches(side, 0, side.Length, 50, 50));
+        var side = MelodyBulletsService.Volleys("S01_gve01_skill02_3", 50, 50, 0, Point)[0].Lanes[1]; // the file's middle fin
+        Assert.True(MelodyBulletsService.Touches(side, side.Length - 1, side.Length, 50, 86));
+        Assert.False(MelodyBulletsService.Touches(side, 0, side.Length, 50, 50));
     }
 
     /// <summary>The Temple of Melody's script runs on the loop of its room: while it watches the boss, the other maps' loops run on.</summary>
