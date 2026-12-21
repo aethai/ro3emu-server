@@ -142,21 +142,22 @@ public sealed class SoloWorldBotBrainTests
         await using var alice = await server.InWorldAsync("Alice");
         await using var bob = await server.InWorldAsync("Bob");
         long RoleOf(string name) => server.Service<SessionRegistry>().All().Single(s => s.Role?.Name == name).Role!.Id;
-        long a = RoleOf("Alice"), b = RoleOf("Bob");
+        long a = RoleOf("Alice");
+        string alices = $"{a}", bobs = $"{RoleOf("Bob")}";
         async Task Friend(Ro3Emu.Bot.BotClient bot, string method, Dictionary<string, object?> args) =>
             Assert.True(Assert.IsType<object[]>((await bot.MicroAsync("FriendService", method, args))["Ret"])[0] is true, method);
         long Parks() => System.Text.Json.JsonSerializer.SerializeToElement(server.Loop.ParkStats).GetProperty("parks").GetInt64();
-        await Friend(alice, "fetchFriendsInfo", new() { ["Uid"] = a.ToString() }); // whatever the logins still had to do is done by now
+        await Friend(alice, "fetchFriendsInfo", new() { ["Uid"] = alices }); // whatever the logins still had to do is done by now
         long before = Parks();
         for (int i = 0; i < 5; i++)
         {
-            await Friend(alice, "apply", new() { ["Uid"] = a.ToString(), ["Target"] = b.ToString() });
-            await Friend(bob, "accept", new() { ["Uid"] = b.ToString(), ["Applicant"] = a.ToString() });
-            await Friend(alice, "fetchFriendsInfo", new() { ["Uid"] = a.ToString() });
-            await Friend(alice, "remove", new() { ["Uid"] = a.ToString(), ["Target"] = b.ToString() });
+            await Friend(alice, "apply", new() { ["Uid"] = alices, ["Target"] = bobs });
+            await Friend(bob, "accept", new() { ["Uid"] = bobs, ["Applicant"] = alices });
+            await Friend(alice, "fetchFriendsInfo", new() { ["Uid"] = alices });
+            await Friend(alice, "remove", new() { ["Uid"] = alices, ["Target"] = bobs });
             await server.Service<MailService>().SendRawAsync(a, "Title", "Text");
             var list = await alice.MicroAsync("MailService", "getUserMailList", new()
-            { ["Uid"] = a.ToString(), ["Start"] = 0, ["Limit"] = 150, ["MailType"] = 1 });
+            { ["Uid"] = alices, ["Start"] = 0, ["Limit"] = 150, ["MailType"] = 1 });
             Assert.True(Assert.IsType<object[]>(list["Ret"])[0] is true);
         }
         long parked = Parks() - before;
