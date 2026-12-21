@@ -36,7 +36,7 @@ public sealed partial class RaidTrialsService
     }
 
     /// <summary>The player's estimated place as a point at their reported height.</summary>
-    private static Romsg.Vec3 WherePoint(GameSession p)
+    internal static Romsg.Vec3 WherePoint(GameSession p)
     {
         var (x, z) = Where(p);
         return new Romsg.Vec3 { X = x, Y = p.Position.Y, Z = z };

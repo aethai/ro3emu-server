@@ -80,7 +80,9 @@ public sealed partial class ScriptedDungeonService
         _combat.DealtAsync.Subscribe(WhaleBossHitAsync);
         var evades = _combat.EvadesBossHit;
         _combat.EvadesBossHit = (m, p) => evades?.Invoke(m, p) == true || EvadesMelodyWave(m, p);
-        _buffs.Changed.Subscribe(LopeFormAsync);
+        _staff = new MelodyStaffService(_dungeons, _world, _buffs, _combat, _monsters, s => InLopeForm(s) ? LopeTransform : 0, NextSceneActorUid);
+        _buffs.Changed.Subscribe(_staff.FormAsync);
+        _scenes.Resync.Subscribe(s => Active(s) is { } a && _melodyRuns.ContainsKey(a) ? _staff.ResyncAsync(a, s) : Task.CompletedTask);
         _scenes.Loaded.Subscribe(GiveLopeAsync);
         var form = _combat.FormSkill;
         _combat.FormSkill = (s, req) => form?.Invoke(s, req) is int f and > 0 ? f : LopeFormSkill(s, req);

@@ -101,4 +101,42 @@ public sealed partial class World
         }
         finally { hold.Release(); }
     }
+
+    /// <summary>
+    /// The first half of building a unit anew on its viewers' screens: each client drops its copy, with the effects bound to
+    /// it, while the server keeps the unit in view. <see cref="ShowAgainAsync"/> gives it back.
+    /// </summary>
+    internal async Task<IReadOnlyList<GameSession>> HideFromViewersAsync(WorldUnit unit)
+    {
+        loop.Shards?.TouchMap(unit.WorldScene, "world");
+        await unit.PresentationGate.WaitAsync();
+        try
+        {
+            if (unit.Removed) return [];
+            GameSession[] viewers = [.. unit.Viewers];
+            foreach (var player in viewers) await Safe(player, () => sink.UnitsChangedAsync(player, [], [unit.Uid]));
+            return viewers;
+        }
+        finally { unit.PresentationGate.Release(); }
+    }
+
+    /// <summary>The second half: the unit comes back, as it stands now, to those of <paramref name="players"/> still viewing it.</summary>
+    internal async Task ShowAgainAsync(WorldUnit unit, IReadOnlyList<GameSession> players)
+    {
+        loop.Shards?.TouchMap(unit.WorldScene, "world");
+        var shown = new List<GameSession>();
+        await unit.PresentationGate.WaitAsync();
+        try
+        {
+            if (unit.Removed) return;
+            foreach (var player in players.Where(unit.Viewers.Contains))
+            {
+                await Safe(player, () => sink.UnitsChangedAsync(player, [unit], []));
+                shown.Add(player);
+            }
+        }
+        finally { unit.PresentationGate.Release(); }
+        foreach (var player in shown)
+            if (!unit.Removed && player.VisibleUnits.Contains(unit)) await AfterUnitEnteredAsync(player, unit);
+    }
 }
