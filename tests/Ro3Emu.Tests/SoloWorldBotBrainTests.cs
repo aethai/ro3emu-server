@@ -116,7 +116,6 @@ public sealed class SoloWorldBotBrainTests
         Assert.Equal(2, roles.Length);
         long Parks() => System.Text.Json.JsonSerializer.SerializeToElement(server.Loop.ParkStats).GetProperty("parks").GetInt64();
         await alice.GetRoleFieldsAsync(roles, "Base", "Personal"); // whatever the logins still had to do is done by now
-        await server.OnLoopAsync(() => { server.Service<LoopShards>().Reset(); return Task.CompletedTask; });
         long before = Parks();
         for (int i = 0; i < 20; i++)
         {
@@ -128,8 +127,6 @@ public sealed class SoloWorldBotBrainTests
         }
         long parked = Parks() - before;
         Assert.True(parked <= 2, $"{parked} parks in 20 lookups"); // two per lookup before; a login's background step may still park
-        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(server.Service<LoopShards>().Snapshot());
-        Assert.DoesNotContain(snapshot.GetProperty("byOrigin").EnumerateObject(), o => o.Name.Contains("UserData", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -28,6 +28,9 @@ public sealed class UserDataService(SocialOwnerCache cache, OwnerRegistry owners
     /// </summary>
     internal const int MaxRolesPerBatch = 50;
 
+    /// <summary>Reads that hold no character, before one that does.</summary>
+    private const int FreeReads = 3;
+
     public string Name => "UserDataService";
     public MicroAdmission Admission => MicroAdmission.SelfManaged;
 
@@ -46,7 +49,10 @@ public sealed class UserDataService(SocialOwnerCache cache, OwnerRegistry owners
                 .Where(id => id > 0).Distinct().ToArray();
             // Clients ask for everyone around them, so a lookup holds nobody's character unless a read ran ahead of a commit:
             // a profile is for display, and holding them made players' own casts and heartbeats wait behind others' lookups.
-            var profiles = await cache.TryProfilesAsync(ids, await cache.GuildStampsAsync(ids));
+            // Such a commit is over in moments, so another read comes before holding them on their own loops.
+            IReadOnlyDictionary<long, Accounts.Persistence.ProfileSnapshot?>? profiles = null;
+            for (int read = 0; read < FreeReads && profiles is null; read++)
+                profiles = await cache.TryProfilesAsync(ids, await cache.GuildStampsAsync(ids));
             // Guild state has an entity revision separate from the role vector. Until guild publication
             // reaches this projection, a small worker snapshot validates it on every batch.
             while (profiles is null)
