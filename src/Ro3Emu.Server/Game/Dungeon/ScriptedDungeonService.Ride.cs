@@ -165,9 +165,16 @@ public sealed partial class ScriptedDungeonService
         LogRideStarts(a.Plan.SceneEntry, step.RideAfter, delayMs, length, speed, step.RideAlone, carrier.NpcId, carrier.X, carrier.Z,
             routeStart.X, routeStart.Z, routeEnd.X, routeEnd.Z);
         // A carrier that walks alone offers nothing on its way (the feeding it has just had would still show its button).
-        if (step.RideAlone) _loop.PostLegacy(() => SetActorBuffsAsync(carrier, []), "dungeon ride");
-        _loop.ScheduleLegacy(delay, () => RideTickAsync(a, ride, arrived), "dungeon ride");
+        if (step.RideAlone) _loop.PostRuntime(a.Room.WorldScene, () => SetActorBuffsAsync(carrier, []), "dungeon ride");
+        RideLater(a, delay, () => RideTickAsync(a, ride, arrived));
         return true;
+    }
+
+    /// <summary>A ride's next step, on the loop of its scene: it moves only the scene's carrier and players, so no other map
+    /// waits for it. What follows the ride (FinishAsync) queues the run's own advance.</summary>
+    private void RideLater(Attempt a, TimeSpan delay, Func<Task> work)
+    {
+        if (!a.Room.Closed) _loop.ScheduleRuntime(a.Room.WorldScene, delay, work, "dungeon ride");
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Scripted scene {Scene} ride: moving unit {Npc} failed")]
@@ -275,10 +282,10 @@ public sealed partial class ScriptedDungeonService
             // the vehicle (LC_PassengerComponent._detachFromVehicle), or its next scene change stops at the loading screen.
             bool seated = a.Riders.Count > 0;
             await PutDownRidersAsync(a);
-            if (seated) _loop.ScheduleLegacy(Paced(RideExitDelayMs), arrived, "dungeon ride end");
+            if (seated) RideLater(a, Paced(RideExitDelayMs), arrived);
             else await arrived();
         }
-        else _loop.ScheduleLegacy(Paced(RideTickMs), () => RideTickAsync(a, ride, arrived), "dungeon ride");
+        else RideLater(a, Paced(RideTickMs), () => RideTickAsync(a, ride, arrived));
     }
 
     /// <summary>
@@ -295,7 +302,7 @@ public sealed partial class ScriptedDungeonService
         a.Driving = null;
         bool seated = a.Riders.Count > 0;
         await PutDownRidersAsync(a);
-        if (seated) _loop.ScheduleLegacy(Paced(RideExitDelayMs), drive.Arrived, "dungeon ride end");
+        if (seated) RideLater(a, Paced(RideExitDelayMs), drive.Arrived);
         else await drive.Arrived();
     }
 
@@ -308,17 +315,22 @@ public sealed partial class ScriptedDungeonService
         {
             try
             {
+                if (!Rides(a, member)) continue; // left while another was moved
                 // A seated rider's client moves it with the seat, so a forced position would only shake it.
                 if (a.Riders.ContainsKey(member) && _vehicles.IsSeatedOnSceneActor(member))
                 {
                     member.WorldState.PreviousPosition = member.Position;
                     member.Position = new Vec3 { X = at.X, Y = at.Y, Z = at.Z };
                 }
-                else await WalkRiderAsync(member, at);
+                else await WalkRiderAsync(a, member, at);
             }
             catch (Exception e) { LogRideMoveFailed(e, a.Plan.SceneEntry, 0); }
         }
     }
+
+    /// <summary>Still in the run's room; one who left belongs to another map's loop.</summary>
+    private static bool Rides(Attempt a, GameSession member) =>
+        ReferenceEquals(member.DungeonAttempt, a) && member.InstanceId == a.Room.Id && member.Role != null;
 
     /// <summary>
     /// A not-seated rider is not the client's controlled vehicle, so its own client must be told to walk there itself.
@@ -327,7 +339,7 @@ public sealed partial class ScriptedDungeonService
     /// a per-tick instant reposition (ResetPos/ForceTeleport) is what made the rider stagger. Other viewers are not
     /// this player's controlled unit, so they are told as if the rider had walked there, the ordinary multiplayer sync.
     /// </summary>
-    private async Task WalkRiderAsync(GameSession member, (float X, float Y, float Z, float Face) at)
+    private async Task WalkRiderAsync(Attempt a, GameSession member, (float X, float Y, float Z, float Face) at)
     {
         var pos = new Vec3 { X = at.X, Y = at.Y, Z = at.Z };
         await member.SendGameAsync(GameAoiSink.MovementChange, new MovementChangeNtf
@@ -335,6 +347,7 @@ public sealed partial class ScriptedDungeonService
             Uid = member.Role!.Id, TransType = MovementTransitionType.MoveTransServerControl,
             MovementInfo = new MovementInfo { Pos = pos, Face = at.Face, ServerTime = _loop.NowMs },
         });
+        if (!Rides(a, member)) return;
         member.WorldState.PreviousPosition = member.Position;
         member.Position = pos;
         member.Face = at.Face;

@@ -31,6 +31,7 @@ public sealed partial class DungeonTests : IAsyncLifetime
     private WebApplication _app = null!;
     private string _http = "";
     private int _mapLoops;
+    private bool _threads;
 
     private T Service<T>() where T : notnull => _app.Services.GetRequiredService<T>();
     private Task OnLoop(Func<Task> work) => Service<GameLoop>().InvokeAsync(work);
@@ -47,6 +48,7 @@ public sealed partial class DungeonTests : IAsyncLifetime
             o.MicroGatePort = microPort;
             o.GameGatePort = gamePort;
             o.Loops.MapLoops = _mapLoops;
+            o.Loops.Threads = _threads;
         }, _clock);
         SureHitRolls.Install(_app); // lethal hits are prepared; a FLEE miss would only be noise
         await _app.StartAsync();

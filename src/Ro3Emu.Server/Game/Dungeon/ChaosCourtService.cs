@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Romsg;
 using Ro3Emu.Server.Data;
 using Ro3Emu.Server.Data.Config;
@@ -51,7 +52,7 @@ public sealed partial class ChaosCourtService(DungeonService dungeons, MonsterSe
     private ScriptedDungeonService _scripted => dungeons.Scripted;
 
     /// <summary>The run of each Chaos Court fight.</summary>
-    private readonly Dictionary<Attempt, ChaosRun> _runs = [];
+    private readonly ConcurrentDictionary<Attempt, ChaosRun> _runs = [];
 
     internal sealed class ChaosRun(int fight, MonsterUnit boss)
     {
@@ -90,13 +91,18 @@ public sealed partial class ChaosCourtService(DungeonService dungeons, MonsterSe
     private bool Live(Attempt a, ChaosRun run) => _runs.TryGetValue(a, out var current) && ReferenceEquals(current, run)
         && a.FightGeneration == run.Fight && a.Started && !a.Settled && !a.Room.Closed && !run.Boss.Dead && run.Boss.Hp > 0;
 
-    private void Later(Attempt a, ChaosRun run, int ms, Func<Task> work, string name = "chaos court") =>
-        _loop.ScheduleLegacy(Paced(Math.Max(0, ms)), () => Live(a, run) ? work() : Forget(a, run), name);
+    /// <summary>The script's work, on the loop of its room: it touches only the room's units and players, so no other map
+    /// waits for it.</summary>
+    private void Later(Attempt a, ChaosRun run, int ms, Func<Task> work, string name = "chaos court")
+    {
+        if (a.Room.Closed) _runs.TryRemove(new(a, run)); // its loop is gone with it
+        else _loop.ScheduleRuntime(a.Room.WorldScene, Paced(Math.Max(0, ms)), () => Live(a, run) ? work() : Forget(a, run), name);
+    }
 
     /// <summary>A run whose fight is over is let go (its units and players with it).</summary>
     private async Task Forget(Attempt a, ChaosRun run)
     {
-        if (_runs.TryGetValue(a, out var current) && ReferenceEquals(current, run)) _runs.Remove(a);
+        _runs.TryRemove(new(a, run));
         run.Red.Clear();
         run.Blue.Clear();
         // A won fight's lights, rings and fields go at once rather than with the room.
@@ -114,7 +120,7 @@ public sealed partial class ChaosCourtService(DungeonService dungeons, MonsterSe
     internal async Task BeginAsync(Attempt a)
     {
         if (a.Room.Monsters.FirstOrDefault(m => !m.Dead && NPCConfig.Get(_data, m.Template.NpcId)?.AISpecial == BossAi) is not { } boss) return;
-        foreach (var gone in _runs.Keys.Where(k => k.Settled || k.Room.Closed).ToArray()) _runs.Remove(gone);
+        foreach (var gone in _runs.Keys.Where(k => k.Settled || k.Room.Closed).ToArray()) _runs.TryRemove(gone, out _);
         var run = new ChaosRun(a.FightGeneration, boss);
         _runs[a] = run;
         boss.GuardHp = Floor(boss, 0);
@@ -230,14 +236,15 @@ public sealed partial class ChaosCourtService(DungeonService dungeons, MonsterSe
     /// Kun's pull and push fade.</summary>
     private async Task ClearAsync(Attempt a, ChaosRun run)
     {
-        foreach (var unit in run.Summoned.ToArray())
-            if (!a.Room.Closed && a.Room.Monsters.Contains(unit)) await _instances.RemoveMonsterAsync(a.Room, unit);
+        MonsterUnit[] summoned = [.. run.Summoned];
         run.Summoned.Clear();
-        await UndressNotesAsync(run);
+        foreach (var unit in summoned)
+            if (!a.Room.Closed && a.Room.Monsters.Contains(unit)) await _instances.RemoveMonsterAsync(a.Room, unit);
+        await UndressNotesAsync(a, run);
         foreach (var s in Present(a))
         {
-            await TakeBuffAsync(s, BlackholePull);
-            await TakeBuffAsync(s, PowerOfTide);
+            await TakeBuffAsync(a, s, BlackholePull);
+            await TakeBuffAsync(a, s, PowerOfTide);
         }
     }
 
