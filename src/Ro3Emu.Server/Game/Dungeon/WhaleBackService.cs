@@ -169,6 +169,7 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
         await TellOfJelliesAsync(a, run);
         await JelliesAsync(a, run, now);
         await BulletsAsync(a, run, now);
+        if (!Live(a, run)) return; // over while a sting or a bullet landed
         if (run.Boss.Target == null)
         {
             if (run.Pulled && run.Boss.Hp >= run.Boss.Template.MaxHp) await StartOverAsync(a, run);
@@ -180,13 +181,13 @@ public sealed class WhaleBackService(DungeonService dungeons, MonsterService mon
             run.NextMinionsMs = now + PacedMs(CdMs(run.Easy ? SummonEasy : SummonHard));
             await MinionsAsync(a, run);
         }
-        if (!run.Easy && now >= run.NextCloudMs)
+        if (!run.Easy && Live(a, run) && now >= run.NextCloudMs)
         {
             bool tracking = run.Clouds++ % 2 == 1;
             run.NextCloudMs = now + PacedMs(CdMs(tracking ? CloudTracking : CloudExplosion));
             await CloudAsync(a, run, tracking);
         }
-        if (now >= run.NextElitesMs)
+        if (Live(a, run) && now >= run.NextElitesMs)
         {
             run.NextElitesMs = now + PacedMs(CdMs(run.Easy ? ElitesEasy : ElitesHard));
             await ElitesAsync(a, run);

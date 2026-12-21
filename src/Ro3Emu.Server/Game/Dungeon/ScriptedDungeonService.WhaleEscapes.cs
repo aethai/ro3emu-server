@@ -151,10 +151,11 @@ public sealed partial class ScriptedDungeonService
             if (chute && Rides(a, s)) await StartWhaleSlideAsync(a, s);
         if (!Watched(a, whale, generation)) return; // the run moved on or ended meanwhile
         if (chute || boneyard) EngageEscapeUnits(a, loaded);
-        if (!whale.Moving && loaded.Any(s => !s.Dead && AtTheEnd(a, whale, s)))
+        if (!whale.Moving && loaded.Any(s => !s.Dead && Rides(a, s) && AtTheEnd(a, whale, s)))
         {
             whale.Moving = true;
-            _loop.PostLegacy(() => Watched(a, whale, generation) ? BackToHeadAsync(a, whale) : Unmove(a, whale), "ilmata escape end");
+            // A stop asked for before the move began ends the run here (Unmove).
+            _loop.PostLegacy(() => Watched(a, whale, generation) && !whale.StopPending ? BackToHeadAsync(a, whale) : Unmove(a, whale), "ilmata escape end");
             return;
         }
         if (whale.Generation == generation) WatchLater(a, whale, generation);
