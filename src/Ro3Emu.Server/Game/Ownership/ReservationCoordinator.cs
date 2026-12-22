@@ -132,6 +132,17 @@ public sealed class ReservationCoordinator(TimeProvider? clock = null)
     private bool TryReserveLocked(long operation, ReservationKey[] keys)
     {
         if (_held.ContainsKey(operation)) throw new InvalidOperationException("Operation already reserved; pass its explicit owner context to nested work.");
+        // A runtime intent owns an operation but no keys. Keep its identity and release checks,
+        // without building the overlap predicates (including their captured state) on every tick.
+        if (keys.Length > 0) return TryReserveKeysLocked(operation, keys);
+        _waitingWriters.Remove(operation);
+        _realmWaiting.Remove(operation);
+        _held.Add(operation, []);
+        return true;
+    }
+
+    private bool TryReserveKeysLocked(long operation, ReservationKey[] keys)
+    {
         var ordered = keys.Distinct().ToArray();
         if (ordered.Length > 1) Array.Sort(ordered, KeyOrder);
         if (_recovery.Values.Any(held => held.Any(a => ordered.Any(a.Overlaps))))

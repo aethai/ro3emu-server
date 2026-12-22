@@ -383,20 +383,20 @@ public sealed partial class GameLoop
         }
     }
 
-    private void TickOwned(IGameTicker ticker, GameTime time)
+    private void TickOwned(IGameTicker ticker, GameTime time, string origin)
     {
         if (Shards != null && ticker is Maps.MapInstance map)
         {
             // With a lane per loop a map ticks on its loop's lane, by where it was placed when added: placing it again
             // here would put a map removed meanwhile back (World.TryRemoveInstance unplaces it as the removal is queued).
             using var shard = Shards.Enter(Threaded ? CurrentLane!.Index : Shards.ShardOf(map.SceneEntry));
-            TickOwnedCore(ticker, time);
+            TickOwnedCore(ticker, time, origin);
             return;
         }
-        TickOwnedCore(ticker, time);
+        TickOwnedCore(ticker, time, origin);
     }
 
-    private void TickOwnedCore(IGameTicker ticker, GameTime time)
+    private void TickOwnedCore(IGameTicker ticker, GameTime time, string origin)
     {
         if (Owners is not { } owners || ticker is Deadlines) { ticker.Tick(time); return; }
         // These families only enqueue intents here; their durable phases declare complete role/event/source keys.
@@ -409,7 +409,11 @@ public sealed partial class GameLoop
         // inside Tick throws: the owner audit over the full suite with every ticker under runtime found none. Work a tick
         // starts with TrackDetached/Post runs later on its own permit without an owner context; it must admit its own
         // keys (the lazy role parts write through their revision CAS instead).
-        var tick = owners.RunRuntimeAsync("ticker/" + ticker.GetType().Name, () => { ticker.Tick(time); return Task.CompletedTask; });
+        var tick = owners.RunRuntimeAsync(origin, (ticker, time), static step =>
+        {
+            step.ticker.Tick(step.time);
+            return Task.CompletedTask;
+        });
         // Waiting here for work that has not finished would block the lane (stage E2.3: maybe on another lane's work).
         if (!tick.IsCompleted) throw new InvalidOperationException($"Ticker {ticker.GetType().Name} did not finish synchronously.");
         tick.GetAwaiter().GetResult();

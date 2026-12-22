@@ -129,7 +129,7 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   [thread scheduler statistics](https://docs.kernel.org/scheduler/sched-stats.html) where available. A null value
   means unavailable. Some kernels leave the counter at zero. It does not expose host hypervisor steal time.
   `IdleWaitMs` includes wake-up delay. `LifecycleMs` measures contested acquisitions of the loop lifecycle
-  monitor on this lane, not all locks. `ParkMs` measures barrier waits. `ProcessGcMs` is the change in the
+  monitor on this lane. Phase snapshot reads do not take that lock. `ParkMs` measures barrier waits. `ProcessGcMs` is the change in the
   process-wide GC pause counter. Counters can overlap and GC updates can arrive late. Avoid adding these times
   or treating the remainder as CPU starvation. Compare the same UTC window across lanes.
 - **Loop profile in the log:** every 10 minutes (`Ro3Emu__LoopProfileLogMinutes`, `0` off) the server logs where the game

@@ -6,6 +6,24 @@ namespace Ro3Emu.Tests;
 /// held key (the rule it replaced), whatever mix of role, lifecycle, account, entity and realm keys is held.</summary>
 public sealed class ReservationIndexTests
 {
+    [Fact]
+    public void KeylessWorkStillHasItsOwnLifetimeUnderARealmHold()
+    {
+        var reservations = new ReservationCoordinator(new FrozenClock());
+        Assert.True(reservations.TryReserve(1, [ReservationKey.Realm]));
+        Assert.True(reservations.TryReserve(2, []));
+        Assert.Equal(2, reservations.Active);
+        Assert.Throws<InvalidOperationException>(() => reservations.TryReserve(2, []));
+        var waiting = reservations.TryReserveOrWait(3, [ReservationKey.Role(7)]);
+        Assert.NotNull(waiting);
+        reservations.Release(2);
+        Assert.False(waiting.IsCompleted);
+        Assert.Throws<InvalidOperationException>(() => reservations.Release(2));
+        reservations.Release(1);
+        Assert.True(waiting.IsCompleted);
+        Assert.Equal(0, reservations.Active);
+    }
+
     private sealed class FrozenClock : TimeProvider
     {
         public override long GetTimestamp() => 1_000_000; // no realm priority ever comes due
