@@ -34,6 +34,25 @@ public sealed class SkillParameterCacheTests : IDisposable
         SkillParameterRules.Parse(System.Text.Json.JsonDocument.Parse(json).RootElement)!.Value;
 
     [Fact]
+    public void EachCastUsesTheCurrentModifiersWithoutChangingTheConfiguredCost()
+    {
+        var session = new GameSession(null!, null!);
+        using var skill = System.Text.Json.JsonDocument.Parse("""{"_iID":77701,"_iSkillID":777,"_kCost":[[1,2001,0,100]]}""");
+        int Cost() => new SkillParameterRules.CastParameters(session, _data).Apply(skill.RootElement)
+            .GetProperty("_kCost")[0][3].GetInt32();
+
+        Assert.Equal(100, Cost());
+        session.Buffs.Add(Buff(1, 1));
+        Assert.Equal(90, Cost());
+        Assert.Equal(90, Cost());
+        session.Buffs[0] = Buff(1, 1, piles: 2);
+        Assert.Equal(81, Cost());
+        session.Buffs[0] = Buff(1, 1, expireMs: 1);
+        Assert.Equal(100, Cost());
+        Assert.Equal(100, skill.RootElement.GetProperty("_kCost")[0][3].GetInt32());
+    }
+
+    [Fact]
     public void RenewingABuffKeepsTheCachedModifiersAndOnlyAModifierBuffChangesThem()
     {
         var session = new GameSession(null!, null!);

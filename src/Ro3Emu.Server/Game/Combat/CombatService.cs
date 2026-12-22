@@ -1151,15 +1151,19 @@ public sealed partial class CombatService : IShardTicker
                 foreach (var unit in s.Combat.SkillObjects.ToArray()) _loop.TrackRuntimeDetached(s, "skill object tick", () => TickSkillObjectAsync(unit));
             if (s.Attack is { } a && !s.Dead && now >= a.NextSwingMs)
             {
+                // One reach check for this tick. SwingAsync still revalidates the skill after taking the role lock.
+                var skill = EffectiveSkillRow(s, a.SkillId);
+                float distance = MonsterService.Distance(a.Target, s);
+                float limit = skill is { } reach ? Range(reach) + a.Target.Template.DamageRadius + 1.5f : 0;
                 bool gaveUp = false;
-                if (EffectiveSkillRow(s, a.SkillId) is { } reach && MonsterService.Distance(a.Target, s) > Range(reach) + a.Target.Template.DamageRadius + 1.5f)
+                if (skill != null && distance > limit)
                 {
                     if (a.OutOfReachSinceMs == 0) a.OutOfReachSinceMs = now;
                     gaveUp = now - a.OutOfReachSinceMs > AttackOutOfReachMs;
                 }
                 else a.OutOfReachSinceMs = 0;
                 // A sleeping bot (Game/Bots) fights on for nobody: its attack ends with its map.
-                if (gaveUp || s.SceneLoading || !CanHitMonster(s, a.Target) || MonsterService.Distance(a.Target, s) > 30 || Bots.BotBrain.Sleeps(s))
+                if (gaveUp || s.SceneLoading || !CanHitMonster(s, a.Target) || distance > 30 || Bots.BotBrain.Sleeps(s))
                 {
                     s.Attack = null;
                     if (s.SkillCast?.Request.SkillId == a.SkillId)
@@ -1170,7 +1174,7 @@ public sealed partial class CombatService : IShardTicker
                         InterruptedInfo = new SkillInterruptedInfo { Type = SkillInterruptedInfo.Types.SkillInterruptType.LockerInvalid },
                     }));
                 }
-                else if (SwingPlayedOut(s.SkillCast, now) && EffectiveSkillRow(s, a.SkillId) is { } row && MonsterService.Distance(a.Target, s) <= Range(row) + a.Target.Template.DamageRadius + 1.5f)
+                else if (SwingPlayedOut(s.SkillCast, now) && skill is { } row && distance <= limit)
                 {
                     _character.ReuseStatsInThisWork(s);
                     a.NextSwingMs = NextSwing(a.NextSwingMs, now, SkillMs(s, row));

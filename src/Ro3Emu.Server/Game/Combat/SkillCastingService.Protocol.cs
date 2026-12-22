@@ -34,15 +34,22 @@ public sealed partial class SkillCastingService
     public JsonElement? EffectiveSkillRow(GameSession session, int requestedRowId)
     {
         if (session.Progress == null || _data.Row("SkillConfig", requestedRowId) is not { } requested) return null;
+        var parameters = new SkillParameterRules.CastParameters(session, _data);
+        return SelectModeRow(requested, parameters.Modifiers) is { } selected ? parameters.Apply(selected) : null;
+    }
+
+    // Only the configured mode selects the row id. Slot reconciliation and admission checks need no rewritten JSON.
+    private JsonElement? SelectModeRow(JsonElement requested, IReadOnlyList<SkillParameterRules.Modifier> modifiers)
+    {
         int group = (int)GameData.Int(requested, "_iSkillID"), level = (int)GameData.Int(requested, "_iLevel");
-        int mode = SkillParameterRules.Mode(group, SkillParameterRules.CategoriesOf(_data, requested), SkillParameterRules.Active(session, _data));
+        int mode = SkillParameterRules.Mode(group, SkillParameterRules.CategoriesOf(_data, requested), modifiers);
         int requestedMode = (int)GameData.Int(requested, "_iMode");
         if (requestedMode != 0 && requestedMode != mode) return null;
         if (mode != 0 && ConfiguredModeRows.TryGetValue((group, level, mode), out int selectedId)
             && _data.Row("SkillConfig", selectedId) is { } selected)
-            return SkillParameterRules.Effective(session, _data, selected);
+            return selected;
         if (requestedMode != 0) return null;
-        return SkillParameterRules.Effective(session, _data, requested);
+        return requested;
     }
 
     /// <summary>A group's configured row of a level in one mode, or null when that mode has none.</summary>
@@ -59,7 +66,8 @@ public sealed partial class SkillCastingService
     }
 
     public bool SkillModeAllowed(GameSession session, JsonElement row) =>
-        EffectiveSkillRow(session, (int)GameData.Int(row, "_iID")) is { } effective
+        session.Progress != null && _data.Row("SkillConfig", (int)GameData.Int(row, "_iID")) is { } requested
+        && SelectModeRow(requested, SkillParameterRules.Active(session, _data)) is { } effective
         && GameData.Int(effective, "_iID") == GameData.Int(row, "_iID");
 
     /// <summary>SkillConfig._iQueue plus BuffConfig type 44; never trusts a request's queue claim.</summary>
@@ -204,6 +212,7 @@ public sealed partial class SkillCastingService
         var old = session.Combat.SkillProtocol.TemporarySlotRows;
         var plan = session.Combat.SkillPlans is { } state && state.CurrentPlanIndex >= 0 && state.CurrentPlanIndex < state.SkillAssignPlans.Count
             ? state.SkillAssignPlans[state.CurrentPlanIndex] : null;
+        IReadOnlyList<SkillParameterRules.Modifier>? modifiers = null;
         foreach (int slot in session.Progress!.SkillBar.Keys.Concat(old.Keys).Distinct().Order())
         {
             int group = session.Progress.SkillBar.GetValueOrDefault(slot);
@@ -211,7 +220,9 @@ public sealed partial class SkillCastingService
             int selected = plan != null && slot > 0 && slot <= plan.ManualLoadSkill.Count
                 && plan.ManualLoadSkill[slot - 1].SkillId == group ? plan.ManualLoadSkill[slot - 1].SkillLevel : learned;
             int baseId = learned > 0 && selected > 0 && selected <= learned ? _skills.RealId(group, selected) : 0;
-            int next = baseId > 0 && EffectiveSkillRow(session, baseId) is { } row ? (int)GameData.Int(row, "_iID") : baseId;
+            int next = baseId > 0 && _data.Row("SkillConfig", baseId) is { } requested
+                && SelectModeRow(requested, modifiers ??= SkillParameterRules.Active(session, _data)) is { } row
+                ? (int)GameData.Int(row, "_iID") : baseId;
             int current = old.GetValueOrDefault(slot);
             if (next == baseId && current == 0) continue;
             if (current == next) continue;
@@ -223,6 +234,7 @@ public sealed partial class SkillCastingService
                     Type = 1, SourceSkillId = current == 0 ? baseId : current, SkillId = next,
                     Slot = slot, Enable = true,
                 });
+            modifiers = null; // a send can yield and change the session's active buffs
             if (next == baseId) old.Remove(slot);
             else old[slot] = next;
         }
