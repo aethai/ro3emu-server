@@ -3,7 +3,10 @@ using Romsg;
 using Ro3Emu.Bot;
 using Ro3Emu.Server;
 using Ro3Emu.Server.Accounts;
+using Ro3Emu.Server.Data;
+using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Game;
+using Ro3Emu.Server.Game.Ownership;
 using Ro3Emu.Server.Maps;
 
 namespace Ro3Emu.Tests;
@@ -129,6 +132,132 @@ public sealed partial class GuildChallengeTests
         await Until(() => !boss.Invulnerable && boss.GuardHp == boss.Template.MaxHp * 3000 / 10000);
         // 15 minutes from the pull, at 1 % of the pace: the berserk bar.
         await Until(() => Mark(boss, BossBarMarks.BossWildData)?.ListLongParam[0] == BossBarMarks.BerserkMark);
+    }
+
+    /// <summary>Opening Movement at 30 % by the client's handbook (1000104): the player is a note, its own colour's giant
+    /// note goes at a touch, the other colour's knocks it away, and one left at the end of its round explodes.</summary>
+    [ClientDataFact]
+    public async Task IlmatasOpeningMovementIsPlayedOnTheMusicalStaff()
+    {
+        await using var alice = await InWorld("Alice");
+        Service<IOptions<ServerOptions>>().Value.ScriptedScenePacePercent = 20; // a round lasts 3 s
+        var a = await MelodyAsync(alice);
+        var boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
+        await Fight(alice, boss);
+        SceneActorUnit[] Notes() => [.. a.Room.Props.OfType<SceneActorUnit>().Where(n => n.NpcId is 6000016 or 6000017)];
+        await ToTheMovement(alice, boss);
+        await Next(alice, DungeonService.Event, DungeonEventNotify.Parser, e => e.CliFuncname == "SetMainCameraConfigId");
+        Assert.True(boss.Invulnerable);
+        var form = await Next(alice, CombatService.AoiAttrChange, AOIAttrChange.Parser,
+            c => c.EntityUuid == (ulong)Session(alice).Role!.Id && c.Property.Any(p => p.Idx == 2706 && p.Data is 10 or 11));
+        bool red = form.Property.Any(p => p.Data == 10);
+        await Until(() => Notes().Length == 1); // alone: only the player's own colour comes
+        var first = Notes()[0];
+        Assert.Equal(red ? 6000016 : 6000017, first.NpcId);
+        await Next(alice, ScriptedDungeonService.SystemBroadcast, SystemBoardCastMsgNtf.Parser, c => c.ChatId == (red ? 4200003 : 4200004));
+        await OnLoop(() => { Session(alice).Position = first.Pos.Clone(); return Task.CompletedTask; }); // test aid: at the note
+        await Until(() => !Notes().Contains(first));
+        await Until(() => Notes().Length == 1); // the next round, left alone: it explodes
+        // A reconnected client gets the stage and its form again; she remembers a player who has not hit her for long.
+        await OnLoop(() => Service<SceneService>().Resync.InvokeAsync(Session(alice)));
+        await Next(alice, CombatService.AoiAttrChange, AOIAttrChange.Parser, c => c.Property.Any(p => p.Idx == 2706 && p.Data is 10 or 11));
+        await Next(alice, DungeonService.Event, DungeonEventNotify.Parser, e => e.Vars.Any(v => v.VarId == 10 && v.Vi64[0] == 2));
+        await OnLoop(() => { boss.ThreatTable.Clear(); return Task.CompletedTask; });
+        await Until(() => boss.ThreatTable.ContainsKey(Session(alice)));
+        var wrong = Notes()[0];
+        await OnLoop(async () => // test aid: the player wears the other colour, on the note
+        {
+            var s = Session(alice);
+            s.GmCombat &= ~GmCombatSwitches.Unlimited;
+            foreach (var buff in s.Buffs.Where(b => b.ConfigId is 6000102 or 6000303).ToArray()) await Service<BuffService>().RemoveAsync(s, buff);
+            await Service<BuffService>().AddAsync(s, red ? 6000303 : 6000102, 60_000, s.Role!.Id);
+            s.Position = new Vec3 { X = wrong.X + 1, Y = wrong.Y, Z = wrong.Z };
+        });
+        var pushed = await Next(alice, CombatService.SkillMove, SkillStartMoveNotify.Parser, m => m.EntityID == (ulong)Session(alice).Role!.Id);
+        Assert.True(pushed.EndPos.X > pushed.StartPos.X); // away from the note, which stays
+        Assert.Contains(wrong, Notes());
+        var blast = await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser,
+            h => h.SkillId == 6009001 && h.Dsts.Any(d => d.DstID == Session(alice).Role!.Id)); // it explodes
+        Assert.Equal(CombatService.DefaultHitEffect, blast.ShowPoint); // not the show's own 6009001, the stage: it would lie there for 52 s
+        await OnLoop(() => { Session(alice).GmCombat |= GmCombatSwitches.Unlimited; return Task.CompletedTask; });
+        await Next(alice, DungeonService.Event, DungeonEventNotify.Parser, e => e.Vars.Any(v => v.VarId == 10 && v.Vi64[0] == 0));
+        await Next(alice, DungeonService.Event, DungeonEventNotify.Parser, e => e.CliFuncname == "ResetMainCameraConfigId");
+        await Next(alice, DungeonService.Event, DungeonEventNotify.Parser, e => e.CliFuncname == "ResetBGM");
+        Assert.True(boss.Invulnerable && boss.BusyUntilMs > Service<GameLoop>().NowMs); // idle while her viewers have no copy of her
+        await Next(alice, CombatService.SkillEffect, SkillEffectDisplayNotify.Parser, e => e.EffectId == 6009018); // back, the movement lost
+        await Until(() => Notes().Length == 0 && !Session(alice).Buffs.Any(b => b.ConfigId is 6000102 or 6000303 or 6000601 or 6000701));
+        await Until(() => !boss.Invulnerable && boss.GuardHp == boss.Template.MaxHp * 1500 / 10000);
+    }
+
+    /// <summary>The boss is hit down to 30 % and the musical staff rises.</summary>
+    private async Task ToTheMovement(BotClient alice, MonsterUnit boss)
+    {
+        await OnLoop(() => // test aids: outlast the blows, and pass the earlier thresholds without their holds
+        {
+            Session(alice).GmCombat |= GmCombatSwitches.Unlimited;
+            boss.GuardHp = 0;
+            boss.Hp = boss.Template.MaxHp * 3100 / 10000;
+            return Task.CompletedTask;
+        });
+        await OnLoop(() => { boss.BusyUntilMs = 0; return Task.CompletedTask; });
+        await Until(() => boss.GuardHp == boss.Template.MaxHp * 3000 / 10000);
+        await Until(() => boss.BossSkills is { ActiveSkill: >= 6008000 and < 6009000 }); // the passed 90 % step's harp is out of the way
+        await OnLoop(() => { boss.Wound(boss.Template.MaxHp); boss.BusyUntilMs = 0; return Task.CompletedTask; }); // to the 30 % hold
+        await Next(alice, DungeonService.Event, DungeonEventNotify.Parser, e => e.Vars.Any(v => v.VarId == 10 && v.Vi64[0] == 2));
+    }
+
+    /// <summary>A player logging out as a boss's blow lands takes none, and the others still take theirs.</summary>
+    [ClientDataFact]
+    public async Task ABossBlowPassesOverAPlayerWhoIsLoggingOut()
+    {
+        await using var alice = await InWorld("Alice");
+        var bob = await InWorld("Bob");
+        await Guild(alice, bob);
+        await Gm(alice, "!guildchallenge open");
+        Assert.Equal(0, await Open(alice, 1));
+        foreach (var b in new[] { alice, bob }) { Assert.Equal(0, await Enter(b, 3011130)); await Load(b, 3011130); }
+        await Command(alice, "DungeonStart");
+        var a = Session(alice).DungeonAttempt!;
+        var boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
+        var leaving = Session(bob);
+        var parked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handover = Service<RoleHandover>();
+        handover.BeforeCleanupForTest = s =>
+        {
+            if (!ReferenceEquals(s, leaving)) return Task.CompletedTask;
+            parked.TrySetResult();
+            return release.Task;
+        };
+        try
+        {
+            await bob.DisposeAsync();
+            await parked.Task.WaitAsync(Wait);
+            Assert.Equal(RoleOwnerState.Quiescing, leaving.Owner!.State);
+            int hits = -1;
+            await OnLoop(async () => hits = await Service<CombatService>().MonsterSkillHitAsync(boss, SkillConfig.Get(Service<GameData>(), 6024001)!.Value.Row,
+                [leaving, Session(alice)], boss.Uid, maxHpBasisPoints: 100));
+            Assert.Equal(1, hits);
+        }
+        finally
+        {
+            release.TrySetResult();
+            handover.BeforeCleanupForTest = null;
+        }
+    }
+
+    /// <summary>The musical staff, too, runs on the loop of its room.</summary>
+    [ClientDataFact]
+    public async Task WithThreadsTheMusicalStaffParksNoMapLoop()
+    {
+        await RestartWithThreadsAsync();
+        await using var alice = await InWorld("Alice");
+        var a = await MelodyAsync(alice);
+        var boss = a.Room.Monsters.Single(m => !a.ScriptSpawned.Contains(m.Uid));
+        await Fight(alice, boss);
+        await ToTheMovement(alice, boss);
+        Assert.InRange(await ParksIn(QuietMs), 0, 2);
+        await Until(() => a.Room.Props.OfType<SceneActorUnit>().Any(n => n.NpcId is 6000016 or 6000017)); // it plays on
     }
 
     /// <summary>Ilmata's bagpipe hurts through its fins: beside every lane nothing happens, in one it strikes, and the fins go.</summary>

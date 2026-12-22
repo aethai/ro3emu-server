@@ -26,6 +26,9 @@ public sealed partial class ScriptedDungeonService
     /// <summary>(inferred) How long after its start a Lope keeps its jumper above the waves: its action time and a margin.</summary>
     private const int LopeAirMs = 900;
 
+    /// <summary>Opening Movement, the 30 % phase (set when the scene is wired).</summary>
+    private MelodyStaffService _staff = null!;
+
     /// <summary>When each player's last Lope lands; only Almagia's waves look at it.</summary>
     private readonly ConcurrentDictionary<GameSession, long> _lopeUntil = [];
 
@@ -156,7 +159,7 @@ public sealed partial class ScriptedDungeonService
     /// <summary>Players no longer in a dungeon (gone, or another role selected) are not kept.</summary>
     private void ForgetGoneJumpers()
     {
-        foreach (var s in _lopeForm.Keys.Where(s => Active(s) == null).ToArray()) _lopeForm.TryRemove(s, out _);
+        _staff.ForgetGoneForms();
         foreach (var s in _lopeUntil.Keys.Where(s => Active(s) == null).ToArray()) _lopeUntil.TryRemove(s, out _);
     }
 
@@ -165,25 +168,9 @@ public sealed partial class ScriptedDungeonService
     // _kTransformBaseSkill is the Lope (4122201): no table links the two, and the buff alone adds nothing to the bar.
     private const int LopeTransform = 12, NormalAttackSlot = 1;
 
-    /// <summary>The players whose client was last told they wear the Lope form.</summary>
-    private readonly ConcurrentDictionary<GameSession, bool> _lopeForm = [];
-
     /// <summary>In the form: the button's buff in an open window of a Melody fight (not the Whale's Chute, which has the
     /// buff for its slide), alive (a ghost's client does not leave a form: LC_UnitBase skips IsGhostState).</summary>
     private bool InLopeForm(GameSession s) => !s.Dead && s.Buffs.Any(b => b.ConfigId == LopeButtonBuff) && LopeWindowEnd(s) > 0;
-
-    /// <summary>The form comes and goes with the button's buff (BuffService.Changed: added, removed, expired, scene-cleared).</summary>
-    private async Task LopeFormAsync(GameSession s)
-    {
-        bool on = InLopeForm(s);
-        if (s.Role is not { } role || on == _lopeForm.ContainsKey(s)) return;
-        if (on) _lopeForm.TryAdd(s, true);
-        else _lopeForm.TryRemove(s, out _);
-        await _combat.ToPlayerAndViewersAsync(s, CombatService.AoiAttrChange, new AOIAttrChange
-        {
-            EntityUuid = (ulong)role.Id, Property = { new AoIProperty { Idx = AttributeId.TransformMark, Data = on ? LopeTransform : 0 } },
-        });
-    }
 
     /// <summary>(inferred) In the Lope form the jump key casts the bar's first slot, the career's normal attack, and the
     /// client keeps that slot's icon (as the recording shows): TransformConfig 12 _kTransformBaseSkill [[1, 4122201]]

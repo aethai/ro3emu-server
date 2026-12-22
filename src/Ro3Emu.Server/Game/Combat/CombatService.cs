@@ -231,8 +231,8 @@ public sealed partial class CombatService : IShardTicker
         IReadOnlyList<MonsterUnit>? chosenTargets = null, IReadOnlyList<GameSession>? chosenAllies = null) =>
         Effects.ApplyEffectsAsync(s, action, center, field, chosenTargets, chosenAllies);
     internal Task ResolveCastAsync(GameSession s, ActiveSkillCast action) => Effects.ResolveCastAsync(s, action);
-    internal static int[] CleanseKinds(JsonElement row) => CombatEffectsService.CleanseKinds(row);
-    internal static bool Cleanses(int[] kinds, BuffConfig buff) => CombatEffectsService.Cleanses(kinds, buff);
+    internal static int[] CleanseKinds(JsonElement row) => SkillCleanse.Kinds(row);
+    internal static bool Cleanses(int[] kinds, BuffConfig buff) => SkillCleanse.Cleanses(kinds, buff);
     internal Task CastExtraAsync(GameSession s, JsonElement row, IReadOnlyList<MonsterUnit> targets, bool parametersApplied = false,
         long sessionId = 0) =>
         Effects.CastExtraAsync(s, row, targets, parametersApplied, sessionId);

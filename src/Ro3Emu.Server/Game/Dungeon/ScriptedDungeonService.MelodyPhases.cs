@@ -18,7 +18,8 @@ namespace Ro3Emu.Server.Game;
 /// <item>48.3 %: the boss holds 55 s while Almagia plays Kun Water Vortex (S01_gve01kun_skill04_1, its rows one after
 /// the other, 28.5 s each).</item>
 /// <item>37 %, 20 % and 4 %: 4200002 "Ilmatar's Shadow will appear at the edge. Defeat it quickly!" and the Shadows.</item>
-/// <item>30 %: the boss holds 55 s and plays Opening Movement (S01_gve01_skill09_1, its rows one after the other).</item>
+/// <item>30 %: the boss holds 55 s and plays Opening Movement once (S01_gve01_skill09_1): the musical staff
+/// (<see cref="MelodyStaffService"/>).</item>
 /// <item>15 %: the boss holds 33 s: the Lope window and Harp Performance's second row (S01_gve01_skill08_2), without
 /// the prompt (none shows at 15 % in the recording).</item>
 /// </list>
@@ -37,7 +38,7 @@ public sealed partial class ScriptedDungeonService
         (1500, MelodyStep.LastHarp, 33_000), (400, MelodyStep.Shadows, 0),
     ];
 
-    private const string HarpStem = "S01_gve01_skill08_1", LastHarpStem = "S01_gve01_skill08_2", MovementStem = "S01_gve01_skill09_1";
+    private const string HarpStem = "S01_gve01_skill08_1", LastHarpStem = "S01_gve01_skill08_2";
     private const string WaterWallStem = MelodyBulletsService.WaterWallStem, VortexStem = MelodyBulletsService.VortexStem;
 
     /// <summary>(inferred) How long before the water walls leave the throne the Lope button comes.</summary>
@@ -196,13 +197,20 @@ public sealed partial class ScriptedDungeonService
                 foreach (var almagia in await AlmagiaAsync(a, fight, stay: null)) CastInTurn(a, run, almagia, VortexStem, gone: true);
                 break;
             case MelodyStep.Movement:
-                CastInTurn(a, run, run.Boss, MovementStem);
+                PlayStaff(a, run);
                 break;
             case MelodyStep.Shadows:
                 await SayAsync(a, ChatShadow);
                 await ShadowsAsync(a, fight);
                 break;
         }
+    }
+
+    private void PlayStaff(Attempt a, MelodyRun run)
+    {
+        int serial = run.Serial;
+        _staff.PlayWhenFree(new MelodyStaffService.Fight(a, run.Boss, () => serial == run.Serial && MelodyRunLive(a, run),
+            until => run.HoldUntilMs = Math.Max(run.HoldUntilMs, until)));
     }
 
     private MelodyBulletsService _bullets = null!;
