@@ -505,7 +505,10 @@ public sealed partial class OwnerRegistry
     { using var scope = await EnterAsync(origin, keys); await work(); }
     /// <summary>Combat/scene continuations retain their existing runtime guards. Their durable sections
     /// must enter an exclusive scope; a suspended publication cannot reserve resources needed to finish itself.</summary>
-    internal async Task RunRuntimeAsync(string origin, Func<Task> work)
+    internal Task RunRuntimeAsync(string origin, Func<Task> work) =>
+        RunRuntimeAsync(origin, work, static run => run());
+
+    internal async Task RunRuntimeAsync<T>(string origin, T state, Func<T, Task> work)
     {
         AssertLoop();
         var permit = _loop.CurrentWork ?? throw new InvalidOperationException("Runtime intent needs an admitted operation.");
@@ -515,7 +518,7 @@ public sealed partial class OwnerRegistry
         if (!Reservations.TryReserve(operation, [])) throw new InvalidOperationException("Empty runtime declaration conflicted.");
         using var scope = new LegacyOwnerScope(this, permit, new OwnerContext(this, operation, NextAdmission(), origin, runtimeOnly: true), owns: true);
         Interlocked.Increment(ref _runtimeIntents);
-        await work();
+        await work(state);
     }
     internal Task RunEconomicRequestAsync(GameSession session, Func<Task> work)
     {

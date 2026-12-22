@@ -134,6 +134,40 @@ public sealed class LoopLaneTests
     /// <summary>Stopping (E-design §12 "Zamknięcie"): work in flight on a map loop finishes before the loop stops, even
     /// when it then needs the world's loop and its own again; the loop counts as stopped only once every lane exited.</summary>
     [Fact]
+    public async Task QuiescingRejectsNewRootsButDrainsMapPostsAndReservedCleanup()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var shards = Shards(loop, threads: true);
+        await loop.StartAsync(default);
+        using var reservation = loop.ReserveCompletion("connection")!;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int posted = 0, cleaned = 0;
+        var work = loop.InvokeSharedAsync(() => Task.WhenAll(Enumerable.Range(1, 2).Select(id =>
+            shards.RunAsync(id, async () =>
+            {
+                await gate.Task;
+                loop.Post(async () => { await Task.Yield(); Interlocked.Increment(ref posted); });
+            }))));
+        loop.Quiesce();
+        Assert.Equal(GameLoopPhase.Quiescing, loop.Phase);
+        Assert.True(loop.InvokeSharedAsync(() => Task.CompletedTask).IsCanceled);
+        Assert.True(loop.InvokeAsync(() => Task.CompletedTask).IsCanceled);
+        Assert.Throws<InvalidOperationException>(() => loop.Post(() => Task.CompletedTask));
+        var stopping = loop.StopAsync(default);
+        Assert.Equal(GameLoopPhase.Draining, loop.Phase);
+        gate.SetResult();
+        await loop.InvokeCleanupAsync(reservation, async () => { await Task.Yield(); cleaned++; });
+        reservation.Dispose();
+        await work.WaitAsync(TimeSpan.FromSeconds(10));
+        await stopping.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(2, posted);
+        Assert.Equal(1, cleaned);
+        Assert.Equal(GameLoopPhase.Stopped, loop.Phase);
+        Assert.True(loop.DrainStatus.Clean);
+        Assert.Equal(0, loop.DrainStatus.Outstanding);
+    }
+
+    [Fact]
     public async Task StoppingFinishesAMapLoopsWorkInFlightThatHopsAcrossLoops()
     {
         using var loop = new GameLoop(NullLogger<GameLoop>.Instance);

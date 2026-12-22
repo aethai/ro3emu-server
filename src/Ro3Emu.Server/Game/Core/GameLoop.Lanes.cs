@@ -34,7 +34,7 @@ public sealed partial class GameLoop
         /// <summary>The last tick's time: a timer due by then that the tick did not start is a leftover (Run).</summary>
         public TimeSpan LeftoverDueBy = TimeSpan.MinValue;
         public long LeftoverSeq;
-        public bool LeftoversRefused;
+        public bool CheckLeftovers;
         public TimeSpan NextTick = TickInterval;
         /// <summary>The serial of the lane's tick, from the loop's one counter: a cache keyed by it ("the tick moved on")
         /// never matches a tick of another lane.</summary>
@@ -124,22 +124,26 @@ public sealed partial class GameLoop
     internal Task<T> HopAsync<T>(int shard, Func<Task<T>> work)
     {
         var lane = LaneOf(shard);
-        if (!TryAdmit("hop", cleanup: false, out var permit)) return Task.FromCanceled<T>(new CancellationToken(true));
-        permit.Ownership = CurrentWork?.Ownership; // awaited nested work borrows the scope, as TrackAsync's does
-        permit.Hop = true;
-        permit.Work = work;
         var context = ExecutionContext.Capture();
         var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        WorkPermit permit;
         void Start()
         {
             _currentPermit.Value = permit; // the captured context carries the caller's
             _ = Complete(work, done, permit);
         }
-        EnqueueAdmitted(_ =>
+        using (EnterLifecycle())
         {
-            if (context == null) Start();
-            else ExecutionContext.Run(context, static state => ((Action)state!)(), (Action)Start);
-        }, null, permit, lane);
+            if (!TryAdmitLocked("hop", cleanup: false, out permit)) return Task.FromCanceled<T>(new CancellationToken(true));
+            permit.Ownership = CurrentWork?.Ownership; // awaited nested work borrows the scope, as TrackAsync's does
+            permit.Hop = true;
+            permit.Work = work;
+            EnqueueAdmittedLocked(_ =>
+            {
+                if (context == null) Start();
+                else ExecutionContext.Run(context, static state => ((Action)state!)(), (Action)Start);
+            }, null, permit, lane);
+        }
         return done.Task;
     }
 
@@ -203,15 +207,7 @@ public sealed partial class GameLoop
     internal Task<T> InvokeExclusiveAsync<T>(Func<Task<T>> work)
     {
         if (!Threaded || IsOnLoop) return InvokeAsync(work);
-        var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!TryAdmit("invoke", cleanup: false, out var permit)) done.TrySetCanceled();
-        else
-        {
-            permit.Work = work;
-            permit.Exclusive = true;
-            EnqueueAdmitted(_ => _ = Complete(work, done, permit), null, permit, W);
-        }
-        return done.Task;
+        return InvokeOnAsync(W, work, exclusive: true);
     }
 
     /// <summary>Whether an item of <paramref name="permit"/> runs with the map lanes parked: exclusive work on the world's

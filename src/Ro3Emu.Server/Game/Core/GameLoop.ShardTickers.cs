@@ -17,7 +17,9 @@ public sealed partial class GameLoop
         if (lane.ShardTickerDue.TryGetValue(ticker, out var due) ? time.Now < due : time.Now < ticker.Interval) return;
         lane.ShardTickerDue[ticker] = time.Now + ticker.Interval;
         var views = ShardViews(lane);
-        foreach (var view in Threaded && CurrentLane != null && !(_parked && lane == W) ? [views[lane.Index]] : views)
+        var steps = views.AsSpan();
+        if (Threaded && CurrentLane != null && !(_parked && lane == W)) steps = steps.Slice(lane.Index, 1);
+        foreach (var view in steps)
         {
             using var shard = Shards is { } shards ? shards.Enter(view.Shard) : default;
             try { ticker.Tick(time, view); }
