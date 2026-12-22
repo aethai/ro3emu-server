@@ -52,8 +52,8 @@ public sealed partial class PronteraDefenseService : IGameTicker
     private readonly Dictionary<long, long> _restore = [];
     private readonly Dictionary<int, MonsterTemplate> _invaders = [];
     private readonly HashSet<(int Round, int Point, int Wave)> _spawned = [];
-    private readonly Dictionary<long, long> _defensePoints = [];
-    private readonly Dictionary<long, long> _station = [];
+    /// <summary>Read by every session's activity projection on its own loop (<see cref="BuildGlobal"/>).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, long> _defensePoints = new(), _station = new();
     private int _activeRound;
     private long _lastSecond = -1;
     private long _lastDamageMinute = -1;
@@ -182,7 +182,7 @@ public sealed partial class PronteraDefenseService : IGameTicker
                     Opening(), guild!.Id, enlist.MapId, enlist.BStation));
                 response.Result = !enlist.BStation && changed == 0 ? ErrorCodes.Parameter : 0;
                 if (response.Result == 0)
-                { if (enlist.BStation) _station[guild.Id] = enlist.MapId; else _station.Remove(guild.Id); await NotifyAllAsync(); }
+                { if (enlist.BStation) _station[guild.Id] = enlist.MapId; else _station.TryRemove(guild.Id, out _); await NotifyAllAsync(); }
             }
         }
         else if (req.ActivityCase == CommonActivityReq.ActivityOneofCase.None)

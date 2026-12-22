@@ -157,6 +157,8 @@ public sealed class SessionActivityState(TimeProvider clock)
     public Romsg.DBNewActivityInfo? NewActivities { get; set; }
     public ActivityRuntimeState ActivityRuntime { get; set; } = new();
     public bool ActivitiesReady { get; set; }
+    /// <summary>Season Eve is open to this role: written on the session's loop, counted from any other for the shared progress.</summary>
+    public bool SeasonEveOpen { get; set; }
     /// <summary>The client has the pass challenge rows (Ro3Emu.ClientHooks.PassChallenges sent 77014).</summary>
     public bool PassChallengeRows { get; set; }
     public long? ActivityServerDay { get; set; }
