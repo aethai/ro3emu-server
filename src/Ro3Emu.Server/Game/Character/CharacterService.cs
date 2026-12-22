@@ -273,6 +273,7 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     internal RoleDetailInfo DetailInfo(GameSession session) => _stats.DetailInfo(session);
     internal void ReuseStatsInThisWork(GameSession session) => _stats.ReuseStatsInThisWork(session);
     public StatSheet Stats(GameSession session) => _stats.Stats(session);
+    internal StatSheet LoginPlanStats(GameSession session) => _stats.LoginPlanStats(session);
     public Task RefreshStatsAsync(GameSession session) => _stats.RefreshStatsAsync(session);
     public Task RefreshBuffStatsAsync(GameSession session) => _stats.RefreshBuffStatsAsync(session);
     public Task SetHpSpAsync(GameSession session, long? hp, long? sp) => _stats.SetHpSpAsync(session, hp, sp);

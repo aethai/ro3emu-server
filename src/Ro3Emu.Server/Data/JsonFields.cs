@@ -149,33 +149,40 @@ public static class JsonFields
 
         private Slots? Build(JsonElement obj)
         {
-            if (obj.GetPropertyCount() < MinProperties) return null;
-            var names = new List<string>();
-            var values = new List<JsonElement>();
+            int count = obj.GetPropertyCount();
+            if (count < MinProperties) return null;
+            var values = new JsonElement[count];
             try
             {
+                // Most rows repeat the first shape. Compare the encoded keys without allocating a
+                // string per property. A partial match is overwritten by the next pass.
+                var kept = Volatile.Read(ref _shapes);
+                foreach (var shape in kept)
+                {
+                    if (shape.Names.Length != count) continue;
+                    int at = 0;
+                    foreach (var property in obj.EnumerateObject())
+                    {
+                        if (!property.NameEquals(shape.Names[at])) break;
+                        values[at++] = property.Value;
+                    }
+                    if (at == count) return new Slots(shape, values);
+                }
+                var names = new string[count];
+                int index = 0;
                 foreach (var property in obj.EnumerateObject())
                 {
-                    names.Add(property.Name);
-                    values.Add(property.Value);
+                    names[index] = property.Name;
+                    values[index++] = property.Value;
                 }
+                var made = new Shape(names);
+                if (kept.Length < ShapesKept) Volatile.Write(ref _shapes, [.. kept, made]); // a racing writer may drop one
+                return new Slots(made, values);
             }
             catch (Exception e) when (e is InvalidOperationException or ArgumentException)
             {
                 return null; // a name that does not decode (a lone surrogate escape): TryGetProperty reads this row
             }
-            return new Slots(ShapeOf(names), [.. values]);
-        }
-
-        private Shape ShapeOf(List<string> names)
-        {
-            var kept = Volatile.Read(ref _shapes);
-            foreach (var shape in kept)
-                if (shape.Names.AsSpan().SequenceEqual(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(names)))
-                    return shape;
-            var made = new Shape([.. names]);
-            if (kept.Length < ShapesKept) Volatile.Write(ref _shapes, [.. kept, made]); // a racing writer may drop one
-            return made;
         }
     }
 

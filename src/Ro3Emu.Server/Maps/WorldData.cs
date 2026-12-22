@@ -385,7 +385,9 @@ public sealed partial class WorldData(IOptions<ServerOptions> options, GameData 
             return map;
         }
         using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
-        var se = doc.RootElement.Clone();
+        // Only NPC entries survive as JsonElements. Clone those leaves below so a cached map
+        // does not retain a second copy of the complete scene editor file and its metadata.
+        var se = doc.RootElement;
 
         MapPoint? Point(JsonElement p, string faceField) =>
             p.TryGetProperty("position", out var pos)
@@ -436,7 +438,7 @@ public sealed partial class WorldData(IOptions<ServerOptions> options, GameData 
                 else if (kind == WorldNpcKind.Npc)
                     y = map.RaisedGroundNpcHeight(GameData.Int(e, "Id"), x, y, z);
                 npcs.Add(new WorldNpc(NpcUidBase | sceneEntry << 16 | (long)npcs.Count, sceneEntry, kind, npcId,
-                    data.TextOf(npcRow, "_kName"), (int)GameData.Int(npcRow, "_iCamp"), x, y, z, face, e));
+                    data.TextOf(npcRow, "_kName"), (int)GameData.Int(npcRow, "_iCamp"), x, y, z, face, e.Clone()));
             }
         }
         if (_pointNpcs.TryGetValue(sceneEntry, out var placed)
@@ -447,7 +449,7 @@ public sealed partial class WorldData(IOptions<ServerOptions> options, GameData 
                     || !p.TryGetProperty("position", out var pos) || data.Row("NPCConfig", npcId) is not { } npcRow) continue;
                 npcs.Add(new WorldNpc(NpcUidBase | sceneEntry << 16 | (long)npcs.Count, sceneEntry, WorldNpcKind.Npc, npcId,
                     data.TextOf(npcRow, "_kName"), (int)GameData.Int(npcRow, "_iCamp"), WorldNpc.Float(pos, "x"),
-                    WorldNpc.Float(pos, "y"), WorldNpc.Float(pos, "z"), WorldNpc.Float(p, "direction"), p));
+                    WorldNpc.Float(pos, "y"), WorldNpc.Float(pos, "z"), WorldNpc.Float(p, "direction"), p.Clone()));
             }
         var spawnGroups = LoadSpawnGroups(se);
         log.LogInformation("Map {Scene} {Name}: {Npcs} NPC/portal/Kafra, {Groups} spawn groups, born {Born}, nav {W}x{H}",

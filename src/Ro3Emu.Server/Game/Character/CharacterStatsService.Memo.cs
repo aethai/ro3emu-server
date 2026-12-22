@@ -30,7 +30,7 @@ public sealed partial class CharacterStatsService
     /// </summary>
     private sealed class StatsMemoEntry
     {
-        internal required long BuiltMs, NextBuffExpiryMs;
+        internal required long BuiltMs, NextBuffExpiryMs, Work;
         internal required RoleProgress Progress;
         internal required int Career, S0, S1, S2, S3, S4, S5;
         internal required long Level, SpeedBonus, Mount, StatusBits, SceneGeneration, Skills, Items;
@@ -127,13 +127,14 @@ public sealed partial class CharacterStatsService
         return memo.Skills == SkillSignature(p) && memo.Items == ItemSignature(session.Items);
     }
 
-    private StatsMemoEntry Memo(GameSession session, RoleProgress p, long now, bool readHp, StatSheet sheet)
+    private StatsMemoEntry Memo(GameSession session, RoleProgress p, long now, bool readHp, StatSheet sheet, long serial)
     {
         long nextExpiry = long.MaxValue;
         foreach (var buff in session.Buffs)
             if (buff.ExpireMs > now && buff.ExpireMs < nextExpiry) nextExpiry = buff.ExpireMs;
         return new StatsMemoEntry
         {
+            Work = serial,
             BuiltMs = Math.Min(now, session.StatsBaseBuiltMs), NextBuffExpiryMs = nextExpiry, Progress = p, Career = p.Career, Level = p.Level,
             S0 = p.Stats[0], S1 = p.Stats[1], S2 = p.Stats[2], S3 = p.Stats[3], S4 = p.Stats[4], S5 = p.Stats[5],
             SpeedBonus = session.Combat.SpeedBonus, Mount = MountService.Rider(session), StatusBits = session.StatusBits,

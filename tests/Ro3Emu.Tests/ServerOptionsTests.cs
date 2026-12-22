@@ -100,6 +100,17 @@ public sealed class ServerOptionsTests
     }
 
     [Fact]
+    public void CollectionAfterPreloadRequiresAnExplicitOptIn()
+    {
+        var configuration = new ConfigurationManager();
+        ShippedDefaults.AddTo(configuration);
+        Assert.False(Assert.IsType<ServerOptions>(configuration.GetSection("Ro3Emu").Get<ServerOptions>()).CollectAfterPreload);
+        configuration.AddCommandLine(["--Ro3Emu:CollectAfterPreload=true"]);
+        Assert.True(Assert.IsType<ServerOptions>(configuration.GetSection("Ro3Emu").Get<ServerOptions>()).CollectAfterPreload);
+        Assert.False(new ServerOptions().CollectAfterPreload);
+    }
+
+    [Fact]
     public void TheReleasedServerSplitsItsLoopUnlessTheOperatorSaysOtherwise()
     {
         static LoopOptions Loops(params string[] args)

@@ -590,14 +590,16 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         var state = session.Activities.NewActivities.Clone();
         if (state.ActivityInfo.TryGetValue(118, out var info)) info.ActivityParam.PronteraDefense = _defense.BuildPlayerState(session);
         foreach (var id in state.ActivityInfo.Keys.ToArray())
-            if (_data.Row("NewActivityConfig", id) is not { } row || !Applies(session, row)) state.ActivityInfo.Remove(id);
-        if (TerritoryWarState is { } territory)
-            foreach (var (id, activity) in state.ActivityInfo)
-                if (_data.Row("NewActivityConfig", id) is { } row && GameData.Int(row, "_iActivityType") == 22)
-                {
-                    activity.ActivityParam ??= new();
-                    activity.ActivityParam.TerritoryWar = territory(session);
-                }
+        {
+            if (_data.Row("NewActivityConfig", id) is not { } row || !Applies(session, row))
+                state.ActivityInfo.Remove(id);
+            else if (TerritoryWarState is { } territory && GameData.Int(row, "_iActivityType") == 22)
+            {
+                var activity = state.ActivityInfo[id];
+                activity.ActivityParam ??= new();
+                activity.ActivityParam.TerritoryWar = territory(session);
+            }
+        }
         // The initial nested maps are handled in the projection partial; persistent state never contains wire markers.
         await SyncProjectionAsync(session, state, lease);
         if (!_deadlines.IsCurrent(session, lease)) return;

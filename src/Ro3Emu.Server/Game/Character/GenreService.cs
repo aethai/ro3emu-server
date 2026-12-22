@@ -34,18 +34,37 @@ public sealed partial class GenreService(
         var bytes = roles.LoadGenre(session.Role!.Id);
         var genre = bytes is null ? new DBGenre() : DBGenre.Parser.ParseFrom(bytes);
         genre.GenreMap ??= new DBGenreSystemMap();
+        var current = CurrentChildren(session);
         for (int index = 0; index < PlanCount; index++)
         {
             if (!genre.GenreMap.SystemMap.TryGetValue(index, out var plan)) genre.GenreMap.SystemMap[index] = plan = new DBGenrePlan();
             if (bytes is null || plan.GenrePlans.Count == 0)
-                foreach (var (type, selected) in CurrentChildren(session)) plan.GenrePlans[type] = selected;
+                foreach (var (type, selected) in current) plan.GenrePlans[type] = selected;
         }
         if (!genre.GenreMap.SystemMap.ContainsKey(genre.CurrentPlan)) genre.CurrentPlan = 0;
         genre.Inited = true;
         // The currently selected child combination is the only one guaranteed to represent today's effective state.
-        RefreshPlan(session, genre.GenreMap.SystemMap[genre.CurrentPlan], CurrentChildren(session));
+        RefreshLoginPlan(session, genre.GenreMap.SystemMap[genre.CurrentPlan], current);
         await SaveGenreAsync(session, genre);
         await SyncAsync(session);
+    }
+
+    private void RefreshLoginPlan(GameSession s, DBGenrePlan plan, Dictionary<int, int> current)
+    {
+        // StageSelection leaves current child plans alone except for applying the saved stat allocation.
+        // Validate that allocation on a copy. Missing plan slots or a different allocation need the full projection.
+        var progress = CharacterService.GenreCloneProgress(s.Progress!);
+        if (character.StageStatPlan(s.Profile.StatPlans.Info, progress, current[Attr]) != 0
+            || !progress.Stats.SequenceEqual(s.Progress!.Stats)
+            || !s.Profile.EquipmentPlans.EquipPlans.ContainsKey(current[Equip])
+            || !s.Profile.CardPlans!.StoragePlans.ContainsKey(current[Card]))
+        {
+            RefreshPlan(s, plan, current);
+            return;
+        }
+        plan.Property.Clear();
+        foreach (var (id, value) in character.LoginPlanStats(s).Data) plan.Property[id] = value;
+        plan.Power = power.LoginGenrePower(s);
     }
 
     private static Dictionary<int, int> CurrentChildren(GameSession s) => new()

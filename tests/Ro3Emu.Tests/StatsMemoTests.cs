@@ -135,6 +135,35 @@ public sealed class StatsMemoTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task LoginPlanUsesOnlyTheUnchangedSheetFromThisWorkAndDoesNotEnableGeneralReuse()
+    {
+        var s = await PlayerAsync();
+        await _server.OnLoopAsync(() =>
+        {
+            Character.Refresh(s);
+            long builds = StatsService.Builds;
+            Character.LoginPlanStats(s);
+            Assert.Equal(builds, StatsService.Builds);
+            Character.Stats(s);
+            Assert.Equal(builds + 1, StatsService.Builds);
+            s.StatsMemoBypass++;
+            try { Character.LoginPlanStats(s); }
+            finally { s.StatsMemoBypass--; }
+            Assert.Equal(builds + 2, StatsService.Builds);
+            s.Progress!.Stats[0]++;
+            try { Character.LoginPlanStats(s); }
+            finally { s.Progress.Stats[0]--; }
+            Assert.Equal(builds + 3, StatsService.Builds);
+        });
+        await _server.OnLoopAsync(() =>
+        {
+            long builds = StatsService.Builds;
+            Character.LoginPlanStats(s);
+            Assert.Equal(builds + 1, StatsService.Builds);
+        });
+    }
+
+    [Fact]
     public async Task ARefreshBuildsAndKeepsItsSheetAndAProjectionNeverServesTheMemo()
     {
         var s = await PlayerAsync();

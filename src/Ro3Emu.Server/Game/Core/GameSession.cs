@@ -151,7 +151,7 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
         Activities.ClearRoleLoadState();
         Instances.ClearRoleLoadState();
         SessionSlotRegistry.ClearRoleSlots(_slots);
-        Power = null; PowerPublishedMs = 0;
+        Power = null; LoginPower = null; PowerPublishedMs = 0;
     }
 
     private CancellationTokenSource _pendingCharacterIntents = new();
@@ -407,6 +407,7 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
 
     /// <summary>Last published role power (PowerService, 31502/31503/5066); null until this role's login publish.</summary>
     public PowerService.Snapshot? Power { get; set; }
+    internal PowerService.LoginScore? LoginPower { get; set; }
     internal long PowerPublishedMs { get; set; }
 
     /// <summary>Fills the stored plan power of 5007/5025/5026/5067 before the dataset is diffed (PowerService).</summary>

@@ -345,17 +345,14 @@ public sealed partial class AchievementService : IShardTicker
 
     /// <summary>Snapshot value of one target from committed owned state, or null when its source is not loaded.
     /// Predicates return R or 0. Parameter meanings beyond the formatters are inferred (spec §5).</summary>
-    private long? Snapshot(GameSession s, Row row, int index)
+    private long? Snapshot(GameSession s, Row row, int index, ref HashSet<long>? appearances)
     {
         var t = row.Targets[index];
         long r = row.Required[index];
         switch (t[0])
         {
-            case CEquipQuality: // [n, quality, grids...]: listed grids holding an item, or wearing a look, of quality >= p2
-                if (s.Profile.Wardrobe == null && t[3..].Any(AppearanceGrids.ContainsKey)) return null;
-                return t[3..].Count(grid => AppearanceGrids.TryGetValue(grid, out int slot)
-                    ? WornQuality(s, slot) >= t[2]
-                    : s.Items.Any(i => i.Grid == grid && Quality(i.Entry) >= t[2]));
+            case CEquipQuality or CAppearance or CAppearanceCount:
+                return AppearanceSnapshot(s, t, r, ref appearances);
             case CRefineLevel: // highest refine level on any grid
                 return s.Profile.EquipLevels.Refine.Values.DefaultIfEmpty(0).Max();
             case CCardQuality: // [1, type, subtype, quality]: a card of quality >= p4 seen (collection or bag)
@@ -395,13 +392,6 @@ public sealed partial class AchievementService : IShardTicker
                 return s.Guild == null ? null : s.Guild.GuildId != 0 ? r : 0;
             case CGuildPosition: // [op, value]: LC_InteractCondition.CheckGuildPosition, ePosition op p2 (5 = "<")
                 return s.Guild == null ? null : s.Guild.GuildId != 0 && Compare(t[1], s.Guild.Official, t[2]) ? r : 0;
-            case CAppearance: // [appearanceId]: costume or mount unlocked; R is the id itself
-                return s.Profile.Wardrobe == null && s.Mounts == null ? null : OwnedAppearances(s).Contains(t[1]) ? r : 0;
-            case CAppearanceCount: // [n, k, types...]: owned appearances of the listed WardRobeConfig._iType
-                if (s.Profile.Wardrobe == null && s.Mounts == null) return null;
-                var types = t.Skip(3).Take((int)Math.Max(0, t[2])).ToHashSet();
-                return OwnedAppearances(s).Count(id => types.Contains(_wardrobeType.GetOrAdd(id,
-                    key => _data.Row("WardRobeConfig", key) is { } w ? GameData.Int(w, "_iType") : -1)));
             case CTavernStar: // [n]: Star Power received from Tavern gifts (TavernService, 5043 popularity)
                 return s.Social.Tavern?.Popularity;
             case CFashionLevel: // [level]: the Wardrobe's Fashion Rating level
@@ -412,6 +402,49 @@ public sealed partial class AchievementService : IShardTicker
             default:
                 return null; // counters, friends and blocked conditions are not snapshots
         }
+    }
+
+    // An appearance expires or changes between sweeps. Share the set only within this synchronous
+    // evaluation of one role; it never becomes a session cache.
+    private long? AppearanceSnapshot(GameSession s, long[] t, long r, ref HashSet<long>? appearances)
+    {
+        switch (t[0])
+        {
+            case CEquipQuality: // [n, quality, grids...]: listed grids holding an item, or wearing a look, of quality >= p2
+                int equipped = 0;
+                foreach (long grid in t.AsSpan(3))
+                {
+                    if (AppearanceGrids.TryGetValue(grid, out int slot))
+                    {
+                        if (s.Profile.Wardrobe == null) return null;
+                        if (WornQuality(s, slot, appearances ??= OwnedAppearances(s)) >= t[2]) equipped++;
+                    }
+                    else if (HasQuality(s, grid, t[2])) equipped++;
+                }
+                return equipped;
+            case CAppearance: // [appearanceId]: costume or mount unlocked; R is the id itself
+                return s.Profile.Wardrobe == null && s.Mounts == null ? null : (appearances ??= OwnedAppearances(s)).Contains(t[1]) ? r : 0;
+            case CAppearanceCount: // [n, k, types...]: owned appearances of the listed WardRobeConfig._iType
+                if (s.Profile.Wardrobe == null && s.Mounts == null) return null;
+                int count = 0;
+                var types = t.AsSpan(3, (int)Math.Clamp(t[2], 0, t.Length - 3));
+                foreach (var id in appearances ??= OwnedAppearances(s))
+                {
+                    long type = _wardrobeType.GetOrAdd(id, static (key, data) =>
+                        WardRobeConfig.Get(data, key)?.Type ?? -1, _data);
+                    if (types.Contains(type)) count++;
+                }
+                return count;
+            default:
+                return null;
+        }
+    }
+
+    private bool HasQuality(GameSession s, long grid, long quality)
+    {
+        foreach (var item in s.Items)
+            if (item.Grid == grid && Quality(item.Entry) >= quality) return true;
+        return false;
     }
 
     private bool CardOf(int entry, long type, long subtype) => Item(entry) is var item && item.Type == type && item.SubType == subtype;
@@ -438,8 +471,8 @@ public sealed partial class AchievementService : IShardTicker
 
     /// <summary>WardRobeConfig._iQuality of the look worn in a wardrobe slot, -1 for none or an expired one. That the
     /// quality of 303004 reads this column for an appearance grid is (inferred): it is the item quality's counterpart.</summary>
-    private long WornQuality(GameSession s, int slot) =>
-        s.Profile.Wardrobe!.CurUseAppearances.TryGetValue(slot, out int id) && OwnedAppearances(s).Contains(id)
+    private long WornQuality(GameSession s, int slot, HashSet<long> appearances) =>
+        s.Profile.Wardrobe!.CurUseAppearances.TryGetValue(slot, out int id) && appearances.Contains(id)
             ? WardRobeConfig.Get(_data, id)?.Quality ?? -1 : -1;
 
     /// <summary>Lit-up costumes and owned mounts that have not expired (mount ids are WardRobeConfig ids).</summary>
@@ -459,6 +492,7 @@ public sealed partial class AchievementService : IShardTicker
     /// <summary>Re-reads every snapshot target; a slot only grows. Returns whether the state changed.</summary>
     private bool EvaluateSnapshots(GameSession s, DBRoleAchievementInfo state, long nowMs)
     {
+        HashSet<long>? appearances = null;
         bool changed = false;
         foreach (var row in Rows().Rows.Values)
         {
@@ -470,7 +504,7 @@ public sealed partial class AchievementService : IShardTicker
             {
                 long old = Slot(info, i);
                 long? value = CounterConditions.Contains(row.Targets[i][0]) || FriendConditions.Contains(row.Targets[i][0])
-                    ? null : Snapshot(s, row, i);
+                    ? null : Snapshot(s, row, i, ref appearances);
                 slots[i] = value is { } v ? Math.Max(old, Math.Clamp(v, 0, row.Required[i])) : old;
             }
             changed |= SetSlots(state, row, slots, nowMs);
@@ -481,6 +515,7 @@ public sealed partial class AchievementService : IShardTicker
     /// <summary>Whether a snapshot re-read would change anything (the tick's cheap read-only probe).</summary>
     private bool SnapshotImproves(GameSession s)
     {
+        HashSet<long>? appearances = null;
         var state = s.Activities.Achievements!;
         foreach (var row in Rows().Rows.Values)
         {
@@ -489,7 +524,7 @@ public sealed partial class AchievementService : IShardTicker
             for (int i = 0; i < row.Targets.Length; i++)
             {
                 if (CounterConditions.Contains(row.Targets[i][0]) || FriendConditions.Contains(row.Targets[i][0])) continue;
-                if (Snapshot(s, row, i) is { } v && Math.Clamp(v, 0, row.Required[i]) > Slot(info, i)) return true;
+                if (Snapshot(s, row, i, ref appearances) is { } v && Math.Clamp(v, 0, row.Required[i]) > Slot(info, i)) return true;
             }
         }
         return false;

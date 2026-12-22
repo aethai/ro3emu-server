@@ -35,6 +35,17 @@ public class JsonFieldsTests
     }
 
     [Fact]
+    public void EqualWidthsWithALateMismatchDoNotMixValuesAcrossShapes()
+    {
+        var prefix = string.Join(',', Enumerable.Range(0, 20).Select(i => $"\"f{i}\":{i}"));
+        using var document = JsonDocument.Parse($$"""[{{{prefix}},"x":1},{{{prefix}},"y":2},{{{prefix}},"\u0079":3}]""");
+        JsonFields.Register(document, readsBeforeIndex: 1);
+        foreach (var row in document.RootElement.EnumerateArray())
+            foreach (var name in new[] { "f0", "f19", "x", "y" })
+                AssertSame(row, name);
+    }
+
+    [Fact]
     public void OtherDocumentsAndNonObjectsAreReadAsBefore()
     {
         using var small = JsonDocument.Parse("""{"a":1,"b":2}""");

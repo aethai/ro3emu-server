@@ -23,6 +23,24 @@ public sealed class SyncedViewsTests
     }
 
     [Fact]
+    public void ANewTalentSyncKeepsNoReferenceToLivePlanNodes()
+    {
+        var views = new SyncedViews();
+        var live = new DBSeasonTalent();
+        live.Plan[0] = new SeasonTalentPlan();
+        var node = new DBSeasonTalentNode { TalentId = 42, CurrentLevel = 1 };
+        live.Plan[0].TalentNodes[42] = node;
+        const uint id = SeasonTalentService.TalentSync;
+        Assert.NotNull(views.Advance(id, live, 1));
+        node.CurrentLevel = 2;
+        Assert.False(views.Same(id, live));
+        Assert.Equal(1, Assert.IsType<DBSeasonTalent>(views[id]).Plan[0].TalentNodes[42].CurrentLevel);
+        Assert.NotNull(views.Advance(id, live, 2));
+        node.CurrentLevel = 3;
+        Assert.Equal(2, Assert.IsType<DBSeasonTalent>(views[id]).Plan[0].TalentNodes[42].CurrentLevel);
+    }
+
+    [Fact]
     public void WritingOrRemovingADatasetDropsItsParsedCopy()
     {
         var views = new SyncedViews();

@@ -368,6 +368,17 @@ public sealed partial class MvpService : IShardTicker
 
     public TimeSpan Interval => TimeSpan.Zero;
 
+    /// <summary>Load the field catalog and its static inputs before the first tick. Spawning, skills and respawn
+    /// checks still run on the map's own loop at their normal deadlines.</summary>
+    internal void PreloadFieldMaps(CancellationToken cancellationToken)
+    {
+        foreach (var state in States().Values)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_worldData.Map(state.Def.MapId) != null) _monsters.Template(state.Def.NpcId);
+        }
+    }
+
     public void Tick(GameTime time)
     {
         States(); // the field MVPs are filed on the loops of their maps when first loaded
