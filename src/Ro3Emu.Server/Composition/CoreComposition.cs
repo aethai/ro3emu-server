@@ -380,7 +380,10 @@ internal sealed partial class PreloadCollection(ILogger<PreloadCollection> log) 
         // gen 2 collection even when requesting only gen 1. Leave subsequent collections to the runtime.
         GC.Collect(1, GCCollectionMode.Forced, blocking: true, compacting: true);
         if (log.IsEnabled(LogLevel.Information))
-            LogCollection(log, System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        {
+            double elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            LogCollection(log, elapsedMs);
+        }
         return Task.CompletedTask;
     }
 
