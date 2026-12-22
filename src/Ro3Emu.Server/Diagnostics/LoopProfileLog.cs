@@ -82,6 +82,9 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
             : string.Create(CultureInfo.InvariantCulture, $"last {seconds / 60:F0} min: "));
         AppendHeader(text, loopA, loopB, seconds);
         AppendRuntime(text, before.GetProperty("runtime"), after.GetProperty("runtime"), seconds);
+        AppendDeadlines(text, loopA, loopB, seconds);
+        AppendReplies(text, before, after, CombatService.UseSkill);
+        AppendReplies(text, before, after, AuctionService.Self);
         AppendTop(text, "tickers (loop time)", SumDiffs(loopA.GetProperty("tickers"), loopB.GetProperty("tickers"), x => x));
         // Queued items and timers by the method they run; a message's loop time is under the method that dispatches it.
         AppendTop(text, "work items (loop time)", SumDiffs(loopA.GetProperty("itemWork"), loopB.GetProperty("itemWork"), x => x));
@@ -103,7 +106,7 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
     {
         var roles = census.Current.Roles;
         int bots = roles.Count(r => r.Bot);
-        var (p50, p99) = Percentiles(loopA.GetProperty("tickDurationMs"), loopB.GetProperty("tickDurationMs"));
+        var (p50, p99, _, _) = Percentiles(loopA.GetProperty("tickDurationMs"), loopB.GetProperty("tickDurationMs"));
         text.Append(CultureInfo.InvariantCulture, $"{roles.Count - bots} online");
         if (bots > 0) text.Append(CultureInfo.InvariantCulture, $" (+{bots} bots)");
         text.Append(CultureInfo.InvariantCulture, $", loop busy {Diff(loopA, loopB, "busyMs") / (seconds * 10):F1}%, ");
@@ -111,6 +114,50 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
     }
 
     private string Message(string id) => uint.TryParse(id, out uint msg) ? $"{id} {catalog.Name(msg)}" : id;
+
+    // Both counters cover all lanes. Compare missed deadlines against the planned total, including the ones skipped.
+    private static void AppendDeadlines(StringBuilder text, JsonElement a, JsonElement b, double seconds)
+    {
+        double ticks = Diff(a, b, "ticks"), skipped = Diff(a, b, "skippedTicks");
+        if (ticks + skipped <= 0) return;
+        var lanes = b.GetProperty("lanes");
+        var delay = Percentiles(a.GetProperty("tickStartDelayMs"), b.GetProperty("tickStartDelayMs"));
+        text.Append(CultureInfo.InvariantCulture,
+            $"\n  deadlines (lanes incl. world={lanes.EnumerateObject().Count()}): {ticks:F0} ticks, {skipped:F0} skipped ({100 * skipped / (ticks + skipped):F3}%)");
+        if (delay.Count > 0) text.Append(CultureInfo.InvariantCulture, $", start delay p99 <={delay.P99} ms");
+        if (!lanes.TryGetProperty("1", out _)) return;
+        var prior = a.GetProperty("lanes");
+        double Busy(JsonProperty lane) => Diff(Child(prior, lane.Name), lane.Value, "busyMs") / (seconds * 10);
+        var busiest = lanes.EnumerateObject().Where(l => l.Name != "0").MaxBy(Busy);
+        double world = Diff(Child(prior, "0"), lanes.GetProperty("0"), "busyMs") / (seconds * 10);
+        text.Append(CultureInfo.InvariantCulture, $", world busy {world:F1}%, busiest map lane {busiest.Name} busy {Busy(busiest):F1}%");
+        foreach (var lane in lanes.EnumerateObject())
+            AppendLane(text, lane.Name, Child(prior, lane.Name), lane.Value);
+    }
+
+    private static void AppendLane(StringBuilder text, string name, JsonElement before, JsonElement after)
+    {
+        var work = Percentiles(Child(before, "tickDurationMs"), after.GetProperty("tickDurationMs"));
+        var delay = Percentiles(Child(before, "tickStartDelayMs"), after.GetProperty("tickStartDelayMs"));
+        double skipped = Diff(before, after, "skippedTicks");
+        if (work.Count + delay.Count + skipped <= 0) return;
+        text.Append(CultureInfo.InvariantCulture,
+            $"\n  lane {name}: {work.Count:F0} ticks, {skipped:F0} skipped, tick p50 <={work.P50} ms p99 <={work.P99} ms, {work.Above50:F0} over 50 ms");
+        if (delay.Count > 0) text.Append(CultureInfo.InvariantCulture, $", start delay p99 <={delay.P99} ms");
+    }
+
+    // Server-side time through the first same-id socket reply. This excludes the trip back to the client.
+    private void AppendReplies(StringBuilder text, JsonElement before, JsonElement after, uint message)
+    {
+        string id = message.ToString(CultureInfo.InvariantCulture);
+        var a = Child(Child(before.GetProperty("inbound"), id), "wireReplyMs");
+        var b = Child(Child(after.GetProperty("inbound"), id), "wireReplyMs");
+        if (b.ValueKind != JsonValueKind.Object) return;
+        var replies = Percentiles(a, b);
+        if (replies.Count <= 0) return;
+        text.Append(CultureInfo.InvariantCulture,
+            $"\n  wire reply (receive to send) {Message(id)}: n={replies.Count:F0}, p99 <={replies.P99} ms, {replies.Above50:F0} over 50 ms");
+    }
 
     private static double Diff(JsonElement a, JsonElement b, string name) => Number(b, name) - Number(a, name);
 
@@ -125,11 +172,13 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) ? v : default;
 
     /// <summary>The interval's tick percentiles from the two cumulative histograms (bucket upper bounds, ms).</summary>
-    private static (string P50, string P99) Percentiles(JsonElement a, JsonElement b)
+    private static (string P50, string P99, double Count, double Above50) Percentiles(JsonElement a, JsonElement b)
     {
         var bounds = b.GetProperty("bounds").EnumerateArray().Select(x => x.GetDouble()).ToArray();
         var after = b.GetProperty("buckets").EnumerateArray().Select(x => x.GetDouble()).ToArray();
-        var before = a.GetProperty("buckets").EnumerateArray().Select(x => x.GetDouble()).ToArray();
+        // A message first seen within this interval has no previous histogram.
+        double[] before = a.ValueKind == JsonValueKind.Object
+            ? [.. a.GetProperty("buckets").EnumerateArray().Select(x => x.GetDouble())] : [];
         var counts = after.Select((c, i) => c - (i < before.Length ? before[i] : 0)).ToArray();
         double total = counts.Sum();
         string At(double share)
@@ -139,7 +188,7 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
                 if ((seen += counts[i]) >= total * share) return bounds[i] > 1e9 ? "inf" : bounds[i].ToString(CultureInfo.InvariantCulture);
             return "?";
         }
-        return total <= 0 ? ("?", "?") : (At(0.5), At(0.99));
+        return total <= 0 ? ("?", "?", 0, 0) : (At(0.5), At(0.99), total, counts.Where((_, i) => bounds[i] > 50).Sum());
     }
 
     /// <summary>Time per entry over the interval (the histograms' sums, ms), largest first.</summary>

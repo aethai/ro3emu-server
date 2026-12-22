@@ -152,13 +152,13 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     public Task WorkerExited => _workerExited.Task;
     public bool IsWorkerActive => _started && !_workerExited.Task.IsCompleted;
 
-    public GameLoopPhase Phase { get { lock (_lifecycle) return _phase; } }
+    public GameLoopPhase Phase { get { using (EnterLifecycle()) return _phase; } }
 
     public GameLoopDrainStatus DrainStatus
     {
         get
         {
-            lock (_lifecycle)
+            using (EnterLifecycle())
                 return new(_phase, _outstanding.Count, _queueDisposed ? 0 : _lanes.Sum(lane => lane.Queue.Count), _rejected,
                     _phase == GameLoopPhase.Stopped && !_drainFailed,
                     [.. _outstanding.Values.Select(p => new GameLoopDrainDebt(p.Id, p.Name,
@@ -191,7 +191,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         }
         if (lanes.Any(lane => lane != CurrentLane && lane.Thread.IsAlive))
         {
-            lock (_lifecycle)
+            using (EnterLifecycle())
             {
                 // A stopped loop never ticks this list again. Test phase and ordinary admission
                 // together so shutdown cannot begin between them.
@@ -249,7 +249,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     public void Quiesce()
     {
         StartDrainClock();
-        lock (_lifecycle)
+        using (EnterLifecycle())
         {
             if (_phase == GameLoopPhase.Accepting) _phase = GameLoopPhase.Quiescing;
             _metrics?.RecordLoopLifecycle((int)_phase, _outstanding.Count, _rejected, _drainFailed);
@@ -259,7 +259,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
 
     public void ReportCleanupFailure(string obligation)
     {
-        lock (_lifecycle)
+        using (EnterLifecycle())
         {
             _drainFailed = true;
             if (_failedObligations.Count < 64) _failedObligations.Add(obligation);
@@ -269,7 +269,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
 
     private bool TryAdmit(string name, bool cleanup, out WorkPermit permit)
     {
-        lock (_lifecycle)
+        using (EnterLifecycle())
         {
             var parent = _currentPermit.Value;
             bool continuation = IsOnLoop && parent != null && parent.IsOpen && ReferenceEquals(parent.Owner, this);
@@ -304,7 +304,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     /// </summary>
     private void EnqueueContinuation(SendOrPostCallback callback, object? state, WorkPermit? permit, Lane lane)
     {
-        lock (_lifecycle)
+        using (EnterLifecycle())
         {
             if (permit != null && permit.IsOpen && _phase != GameLoopPhase.Stopped)
             {
@@ -329,11 +329,11 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     }
 
     /// <summary>Continuations that resumed after their permit closed (see <see cref="EnqueueContinuation"/>).</summary>
-    public long OrphanContinuations { get { lock (_lifecycle) return _orphanContinuations; } }
+    public long OrphanContinuations { get { using (EnterLifecycle()) return _orphanContinuations; } }
 
     private void EnqueueAdmitted(SendOrPostCallback callback, object? state, WorkPermit permit, Lane lane)
     {
-        lock (_lifecycle)
+        using (EnterLifecycle())
         {
             if (_phase == GameLoopPhase.Stopped || !permit.IsOpen)
                 throw new InvalidOperationException($"A game loop continuation {Describe(callback, state)} lost permit {permit.Id}:{permit.Name} in {_phase}.");
@@ -427,7 +427,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     {
         var permit = reservation.Permit;
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        lock (_lifecycle)
+        using (EnterLifecycle())
         {
             if (!ReferenceEquals(permit.Owner, this) || !permit.IsOpen || _phase == GameLoopPhase.Stopped)
                 throw new InvalidOperationException("Connection cleanup has no live completion reservation.");
@@ -535,7 +535,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     /// </summary>
     private void Release(WorkPermit permit)
     {
-        lock (_lifecycle)
+        using (EnterLifecycle())
         {
             for (WorkPermit? next = permit; next != null && Close(next); next = next.Parent) { }
             TryFinishDrain();
@@ -567,7 +567,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        lock (_lifecycle)
+        using (EnterLifecycle())
         {
             ObjectDisposedException.ThrowIf(_disposeRequested, this);
             if (_phase != GameLoopPhase.Accepting) throw new InvalidOperationException("The game loop has stopped.");
@@ -589,7 +589,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         bool started;
-        lock (_lifecycle)
+        using (EnterLifecycle())
         {
             if (_phase is GameLoopPhase.Accepting or GameLoopPhase.Quiescing)
             {
@@ -618,7 +618,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         try { await WaitForDrainAsync(cancellationToken); }
         catch (Exception e) when (e is TimeoutException || (e is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
-            lock (_lifecycle)
+            using (EnterLifecycle())
             {
                 _drainFailed = true;
                 _metrics?.RecordLoopLifecycle((int)_phase, _outstanding.Count, _rejected, true);
@@ -638,7 +638,10 @@ public sealed partial class GameLoop : IHostedService, IDisposable
             SynchronizationContext.SetSynchronizationContext(lane.Context);
             ServerMetrics.LoopOwner = _metrics;
             using var waiter = new HighResolutionWaiter(lane.WorkAvailable);
+            using var history = _recorder == null ? null : new TickHistory(_recorder, lane.Index);
+            lane.History = history;
             lane.NextTick = TickInterval;
+            long queuedTicks = 0;
             long itemTicks = 0;
             int items = 0;
             while (!lane.Queue.IsCompleted)
@@ -647,7 +650,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                 if (now >= lane.NextTick)
                 {
                     long tickStart = Stopwatch.GetTimestamp();
-                    _metrics?.RecordTickStart((now - lane.NextTick).TotalMilliseconds);
+                    _metrics?.RecordTickStart((now - lane.NextTick).TotalMilliseconds, lane.Index);
                     // Independent deadlines cannot monopolize the tick: the rest of the due timers keep their deadline
                     // (the lateness metric exposes the debt) and take turns with queued work until the next tick.
                     int timers = 0;
@@ -684,6 +687,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                             if (lane == W) UnparkItem();
                             Release(tickerPermit);
                         }
+                        history?.Work(Stopwatch.GetTimestamp() - one, ticker.GetType().Name);
                         _metrics?.RecordTicker(ticker.GetType().Name, Stopwatch.GetElapsedTime(one).TotalMilliseconds);
                     }
                     lane.InTickerPass = false;
@@ -697,7 +701,9 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                         time.Delta.TotalMilliseconds, Stopwatch.GetElapsedTime(tickerStart, finished).TotalMilliseconds,
                         finished - tickStart, items, lane.Queue.Count, QueuedTotal(), lane.Index);
                     if (_metrics != null && lane.Queue.Count > BurstQueueLength) RecordBurst(lane);
-                    items = 0; itemTicks = 0;
+                    history?.Finish(finished, tickStart, tickerStart, itemTicks, queuedTicks,
+                        (now - lane.NextTick).TotalMilliseconds, items, lane.Queue.Count);
+                    items = 0; itemTicks = 0; queuedTicks = 0;
                     // Keep the 50 ms phase; skip missed deadlines rather than running a catch-up ticker storm.
                     lane.NextTick += TickInterval;
                     var after = Now;
@@ -705,7 +711,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                     {
                         long skipped = (after - lane.NextTick).Ticks / TickInterval.Ticks + 1;
                         lane.NextTick += TimeSpan.FromTicks(skipped * TickInterval.Ticks);
-                        _metrics?.RecordSkippedTicks(skipped);
+                        _metrics?.RecordSkippedTicks(skipped, lane.Index);
                     }
                 }
                 // A timer that was due at the last tick but did not fit in it runs now, one per turn, so a burst of
@@ -725,24 +731,34 @@ public sealed partial class GameLoop : IHostedService, IDisposable
                     Execute(lane, item);
                     long finished = Stopwatch.GetTimestamp();
                     itemTicks += finished - started; items++;
+                    queuedTicks += finished - started;
                     _metrics?.RecordQueueItem(item.EnqueuedAt, started, finished, lane.Index);
                     if (_metrics != null)
                     {
                         string work = WorkName(item);
+                        // WorkName may fall back to a caller-supplied permit label. Export only resolved method names.
+                        history?.Work(finished - started, work == item.Permit.Name ? "queue" : work);
                         double ms = Stopwatch.GetElapsedTime(started, finished).TotalMilliseconds;
                         _metrics.RecordItemWork(work, ms);
                         if (ms >= SlowItemMs) _metrics.RecordSlowItem(work, ms);
                     }
+                    else history?.Work(finished - started, "queue");
                 }
-                else if (!ranLeftover && !lane.Queue.IsCompleted) waiter.Wait(lane.NextTick - Now);
+                else if (!ranLeftover && !lane.Queue.IsCompleted)
+                {
+                    long start = history == null ? 0 : Stopwatch.GetTimestamp();
+                    waiter.Wait(lane.NextTick - Now);
+                    history?.Idle(start);
+                }
             }
         }
         finally
         {
+            lane.History = null;
             ServerMetrics.LoopOwner = null;
             Lane.Current = null;
             // Dispose may be requested from a callback on this thread; the queues are safe to free only after every lane exits.
-            lock (_lifecycle)
+            using (EnterLifecycle())
             {
                 if (--_lanesRunning == 0)
                 {
@@ -789,14 +805,17 @@ public sealed partial class GameLoop : IHostedService, IDisposable
             _currentPermit.Value = priorPermit; SynchronizationContext.SetSynchronizationContext(prior);
             if (lane == W) UnparkItem();
         }
-        double timerMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        long elapsed = Stopwatch.GetTimestamp() - started;
+        double timerMs = elapsed * 1000d / Stopwatch.Frequency;
         _metrics?.RecordTimer(lateness, timerMs);
         if (_metrics != null)
         {
             string work = PermitWork(permit);
+            lane.History?.Timer(elapsed, work);
             _metrics.RecordItemWork(work, timerMs);
             if (timerMs >= SlowItemMs) _metrics.RecordSlowItem(work, timerMs);
         }
+        else lane.History?.Timer(elapsed, "timer");
         return true;
     }
 
@@ -853,7 +872,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
 
     public void Dispose()
     {
-        lock (_lifecycle)
+        using (EnterLifecycle())
         {
             if (_queueDisposed) return;
             _disposeRequested = true;
@@ -886,7 +905,7 @@ public sealed partial class GameLoop : IHostedService, IDisposable
         if (now < _nextStuckScan) return;
         _nextStuckScan = now + (StuckWorkAge < TimeSpan.FromSeconds(5) ? StuckWorkAge : TimeSpan.FromSeconds(5));
         List<WorkPermit> stuck;
-        lock (_lifecycle)
+        using (EnterLifecycle())
             stuck = [.. _outstanding.Values.Where(p => !p.LongLived && !p.StuckReported
                 && Stopwatch.GetElapsedTime(p.StartedAt) >= StuckWorkAge)];
         if (stuck.Count == 0) return;

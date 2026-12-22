@@ -259,6 +259,19 @@ public sealed class ServerOptions
     /// <summary>Every this many minutes the server log gets where the game loop spent its time (LoopProfileLog; 0 off).</summary>
     public int LoopProfileLogMinutes { get; set; } = 10;
 
+    /// <summary>Capture slow ticks or late starts to DataDir/tick-recorder at this many milliseconds (0 off).</summary>
+    public int TickRecorderMs { get; set; }
+
+    internal void ValidateLoopDiagnostics(string parameter)
+    {
+        if (LoopProfileLogMinutes is < 0 or > 1440)
+            throw new ArgumentOutOfRangeException(parameter, LoopProfileLogMinutes,
+                "Ro3Emu:LoopProfileLogMinutes must be from 0 (off) to 1440.");
+        if (TickRecorderMs is < 0 or > 60000)
+            throw new ArgumentOutOfRangeException(parameter, TickRecorderMs,
+                "Ro3Emu:TickRecorderMs must be from 0 (off) to 60000.");
+    }
+
     /// <summary>Run SQLite PRAGMA quick_check(5) on startup before opening the writer. Fails fast on a corrupt file.</summary>
     public bool StartupIntegrityCheck { get; set; } = true;
 

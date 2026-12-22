@@ -151,6 +151,22 @@ public sealed class LoadTestRunnerTests
         Assert.Equal(1, delta["inbound"]!["1"]!["handlingMs"]!["buckets"]![2]!.GetValue<long>());
     }
 
+    [Fact]
+    public void CadenceIsPerLaneAndDoesNotHideAStalledMap()
+    {
+        var before = JsonNode.Parse("""{"elapsedSeconds":10,"loop":{"ticks":40,"lanes":{"0":{"tickDurationMs":{"count":40}}}}}""")!;
+        var after = JsonNode.Parse("""{"elapsedSeconds":20,"loop":{"ticks":440,"lanes":{"0":{"tickDurationMs":{"count":240}},"1":{"tickDurationMs":{"count":200}}}}}""")!;
+        var pair = new MetricsPair(before, after);
+        Assert.Equal((20d, 20d, false), pair.TickRates());
+        after["loop"]!["lanes"]!["1"]!["tickDurationMs"]!["count"] = 185d;
+        after["loop"]!["ticks"] = 425d;
+        Assert.Equal((18.5, 20d, false), pair.TickRates());
+        var legacy = JsonNode.Parse("""{"elapsedSeconds":20,"loop":{"ticks":440,"lanes":{"0":{},"1":{}}}}""")!;
+        Assert.Equal((20d, 20d, true), new MetricsPair(before, legacy).TickRates());
+        var single = JsonNode.Parse("""{"elapsedSeconds":20,"loop":{"ticks":240}}""")!;
+        Assert.Equal((20d, 20d, false), new MetricsPair(before, single).TickRates());
+    }
+
     /// <summary>With Loops:Threads the busy gate holds per lane: four lanes at 40% each pass (160% summed), and the
     /// lanes' busy times are diffed over the run like every other counter.</summary>
     [Fact]
