@@ -53,6 +53,22 @@ public sealed class MetricsPair(JsonNode before, JsonNode after)
     public double BusiestLaneMs() => After["loop"]?["lanes"] is JsonObject lanes && lanes.Count > 0
         ? lanes.Max(l => Delta($"loop.lanes.{l.Key}.busyMs")) : Delta("loop.busyMs");
     public int Lanes => (After["loop"]?["lanes"] as JsonObject)?.Count ?? 1;
+    // The global counter adds all lanes. Only the per-lane counts can expose a slow lane behind a healthy average.
+    public (double Min, double Max, bool AverageOnly) TickRates()
+    {
+        if (After["loop"]?["lanes"] is JsonObject lanes && lanes.Count > 1)
+        {
+            if (lanes.All(p => p.Value?["tickDurationMs"]?["count"] != null))
+            {
+                var rates = lanes.Select(p => Delta($"loop.lanes.{p.Key}.tickDurationMs.count") / Seconds).ToArray();
+                return (rates.Min(), rates.Max(), false);
+            }
+            double mean = Delta("loop.ticks") / lanes.Count / Seconds;
+            return (mean, mean, true);
+        }
+        double single = Delta("loop.ticks") / Seconds;
+        return (single, single, false);
+    }
     public MetricHistogram? Histogram(string path) => MetricHistogram.Delta(At(Before, path), At(After, path));
     public static JsonNode? At(JsonNode? root, string path)
     {
@@ -332,10 +348,14 @@ public static class TargetEvaluation
         var tick = m.Histogram("loop.tickDurationMs");
         if (tick is { Count: > 0 })
         {
-            double hz = m.Delta("loop.ticks") / m.Seconds;
-            bool quantilesOk = tick.P50 <= 5 && tick.P99 <= 20 && hz >= 19 && hz <= 21;
-            if (!quantilesOk || !double.IsNaN(tick.Max))
-                Set(0, quantilesOk && tick.Max <= 50, $"n={tick.Count}, p50≤{tick.P50:F1}, p99≤{tick.P99:F1}, max={(double.IsNaN(tick.Max) ? "UNKNOWN" : tick.Max.ToString("F1"))} ms; cadence={hz:F2} ticks/s (required 19–21)");
+            var rate = m.TickRates();
+            bool within = tick.P50 <= 5 && tick.P99 <= 20 && rate.Min >= 19 && rate.Max <= 21;
+            string peak = double.IsNaN(tick.Max) ? "UNKNOWN" : tick.Max.ToString("F1", CultureInfo.InvariantCulture);
+            string cadence = rate.AverageOnly ? $"mean {rate.Min:F2}" : $"{rate.Min:F2}–{rate.Max:F2}";
+            string detail = $"n={tick.Count}, p50≤{tick.P50:F1}, p99≤{tick.P99:F1}, max={peak} ms; cadence={cadence} ticks/s per lane (required 19–21)";
+            if (!within || tick.Max > 50 || (!rate.AverageOnly && !double.IsNaN(tick.Max)))
+                Set(0, within && tick.Max <= 50, detail);
+            else rows[0] = rows[0] with { Detail = detail };
         }
         double ticks = m.Delta("loop.ticks");
         if (ticks > 0) Set(1, m.Delta("loop.overruns") / ticks < .005, $"{m.Delta("loop.overruns")}/{ticks}");

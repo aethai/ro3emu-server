@@ -17,6 +17,7 @@ public sealed partial class GameLoop
         [ThreadStatic] internal static Lane? Current;
 
         public GameLoop Loop { get; } = loop;
+        public Diagnostics.TickHistory? History;
         /// <summary>The logical loop the lane runs (<see cref="LoopShards.World"/> for lane 0).</summary>
         public int Index { get; } = index;
         public Thread Thread { get; set; } = null!;
@@ -62,7 +63,7 @@ public sealed partial class GameLoop
     /// </summary>
     internal void UseLanes(int mapLoops)
     {
-        lock (_lifecycle)
+        using (EnterLifecycle())
         {
             if (_started) throw new InvalidOperationException("Lanes are set before the game loop starts.");
             _lanes = [W, .. Enumerable.Range(1, mapLoops).Select(NewLane)];
@@ -244,7 +245,9 @@ public sealed partial class GameLoop
                 try
                 {
                     arrived.Signal();
+                    long start = lane.History != null ? Stopwatch.GetTimestamp() : 0;
                     release.Wait();
+                    lane.History?.Park(start);
                 }
                 finally { Release(permit); }
             }, null, permit, lane);
@@ -252,6 +255,7 @@ public sealed partial class GameLoop
         long waitFrom = _parkedFrom = Stopwatch.GetTimestamp();
         arrived.Signal();
         arrived.Wait();
+        W.History?.Park(waitFrom);
         _parked = true;
         Interlocked.Increment(ref _parks);
         Interlocked.Add(ref _parkWaitTicks, Stopwatch.GetTimestamp() - waitFrom);

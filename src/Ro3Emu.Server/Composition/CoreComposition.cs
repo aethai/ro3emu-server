@@ -46,7 +46,13 @@ internal static partial class CoreComposition
         // A stop waits for every online character's logout (Ro3Emu:ShutdownDrainSeconds); the host's own stop timeout
         // leaves 30 seconds more for the database workers and the HTTP side after it.
         var drain = TimeSpan.FromSeconds(options.ShutdownDrainSeconds);
-        services.AddSingleton(sp => ActivatorUtilities.CreateInstance<GameLoop>(sp).WithDrainBudget(drain));
+        if (options.TickRecorderMs > 0)
+        {
+            services.AddSingleton<Diagnostics.TickRecorder>();
+            services.AddHostedService(sp => sp.GetRequiredService<Diagnostics.TickRecorder>());
+        }
+        services.AddSingleton(sp => ActivatorUtilities.CreateInstance<GameLoop>(sp)
+            .WithDrainBudget(drain).WithRecorder(sp.GetService<Diagnostics.TickRecorder>()));
         services.Configure<HostOptions>(h => h.ShutdownTimeout = drain + TimeSpan.FromSeconds(30));
         services.AddSingleton<Deadlines>();
         // Startup initializers run persisted state loads and migrations before tickers, loop, and gates open.

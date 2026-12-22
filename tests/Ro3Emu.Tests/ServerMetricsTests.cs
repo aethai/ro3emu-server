@@ -34,6 +34,34 @@ public sealed class ServerMetricsTests
 
     private static readonly double[] LaneBusyMs = [500, 0, 1250];
 
+    [Fact]
+    public void PerLaneHistogramsKeepTheWorldSeparateAndResetWithTheirEpoch()
+    {
+        using var metrics = new ServerMetrics(observeRuntime: false);
+        for (int i = 0; i < 200; i++)
+        {
+            metrics.RecordTickStart(0);
+            metrics.RecordTick(1, 50, 0, 0, 0, 0, 0);
+        }
+        metrics.RecordTickStart(21, 4);
+        metrics.RecordTick(76, 50, 0, 0, 0, 0, 0, 4);
+        metrics.RecordSkippedTicks(2, 4);
+        var loop = Snapshot(metrics).GetProperty("loop");
+        var lanes = loop.GetProperty("lanes");
+        Assert.Equal(1, loop.GetProperty("tickDurationMs").GetProperty("p99").GetDouble());
+        Assert.Equal(76, lanes.GetProperty("4").GetProperty("tickDurationMs").GetProperty("p99").GetDouble());
+        Assert.Equal(21, lanes.GetProperty("4").GetProperty("tickStartDelayMs").GetProperty("max").GetDouble());
+        Assert.Equal(2, lanes.GetProperty("4").GetProperty("skippedTicks").GetInt64());
+        Assert.Equal(0, lanes.GetProperty("0").GetProperty("skippedTicks").GetInt64());
+        Assert.Equal(0, lanes.GetProperty("1").GetProperty("tickDurationMs").GetProperty("count").GetInt64());
+        metrics.Reset();
+        metrics.RecordTick(2, 50, 0, 0, 0, 0, 0, 4);
+        var reset = Snapshot(metrics).GetProperty("loop").GetProperty("lanes").GetProperty("4");
+        Assert.Equal(2, reset.GetProperty("tickDurationMs").GetProperty("max").GetDouble());
+        Assert.Equal(0, reset.GetProperty("skippedTicks").GetInt64());
+        Assert.Equal(0, reset.GetProperty("tickStartDelayMs").GetProperty("count").GetInt64());
+    }
+
     /// <summary>With Loops:Threads each lane's busy time is its own (the loop's busyRatio sums them), and the current queue
     /// length counts every lane's items.</summary>
     [Fact]

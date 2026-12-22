@@ -114,11 +114,40 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   zone: the client works out event windows itself in its PC's zone (`LC_TimeLimitHelper`, `os.date`), so a player in
   another zone sees them open and close shifted by the difference. Set it before the realm opens: changing it on a live
   realm moves the reset hour, and a day can reset twice. `Ro3Emu__Testing__LocalUtcOffsetMinutes`, when set, wins over it.
+- **Slow tick recorder** (optional). Set `Ro3Emu__TickRecorderMs=80` for a diagnostic run, then restart.
+  The default is `0` (off). A lane captures up to 600 tick completions, about 30 seconds, when its panel tick
+  duration or start delay reaches the threshold. An asynchronous writer rotates six JSON files per lane in
+  `<DataDir>/tick-recorder`. Lane 0 is the world. Archive the files soon after the incident. A 30-second cooldown
+  per lane limits reports. The largest further spike is saved when the cooldown expires or the lane shuts down.
+  A spike at least twice the size of the last report triggers an immediate capture instead. A full writer queue drops reports.
+  Check `DroppedReports` and the server log for write failures. To disable recording, remove the setting and restart.
+
+  `EndUtc` timestamps the sample. `WindowMs` spans consecutive tick completions and includes idle time.
+  `BusyMs` uses the panel's tick formula (queued work and leftover timers since the previous tick, then the
+  timer and ticker pass). `StartDelayMs` measures lateness against the deadline. The trigger is also the last
+  sample. `ThreadCpuMs` covers the entire window, with coarse accounting on Windows. Linux `RunQueueMs` uses
+  [thread scheduler statistics](https://docs.kernel.org/scheduler/sched-stats.html) where available. A null value
+  means unavailable. Some kernels leave the counter at zero. It does not expose host hypervisor steal time.
+  `IdleWaitMs` includes wake-up delay. `LifecycleMs` measures contested acquisitions of the loop lifecycle
+  monitor on this lane, not all locks. `ParkMs` measures barrier waits. `ProcessGcMs` is the change in the
+  process-wide GC pause counter. Counters can overlap and GC updates can arrive late. Avoid adding these times
+  or treating the remainder as CPU starvation. Compare the same UTC window across lanes.
 - **Loop profile in the log:** every 10 minutes (`Ro3Emu__LoopProfileLogMinutes`, `0` off) the server logs where the game
   loop spent that interval: busy share, tick p50/p99, overruns, CPU, gen2 GC and memory, then the tickers, messages and
   work items (await continuations and posted work, by the method they run) that took the most loop time, and the loop's
   waits on the database. With several map loops it also says what stopped all of them at once (`map loops stopped`), how
   often and for how long: such a stop is felt on every map. Attach a few of these lines to a performance report: they show what grew with uptime or players.
+  The deadlines line counts world and map lanes together. The skipped percentage uses completed plus skipped ticks.
+  Lane busy percentages measure elapsed time in work, including waits. The wire reply lines cover skill use and
+  personal auction reads when replies were observed. They measure receive through the first same-ID socket send,
+  excluding the trip back to the client. Each p99 is an upper bucket bound for this interval.
+  With threaded map loops, each lane also reports its tick distribution, work over 50 ms, start delay and skipped
+  deadlines separately. Lane 0 runs the world. The per-lane histograms in `loop.lanes` reset with the global metrics.
+- **GC scheduling on shared hosts (optional).** If skipped deadlines coincide with long Server GC pauses,
+  test `DOTNET_GCNoAffinitize=1` in the server process environment and restart. This lets the scheduler
+  move GC threads among the allowed CPUs. It can also reduce locality. Keep the executable, heap count,
+  map loops and CPU limits fixed. Compare similar traffic after warmup, including pause totals, skipped
+  deadlines, tick p99 and CPU use. Restore the previous environment and restart to undo the experiment.\
 - **Database size:** every reward, purchase and activity writes a receipt so a lost or repeated request is never paid
   twice. A retry comes within seconds, so receipts older than a day are trimmed to their hashes every hour, in small
   batches that run only while no game save is waiting (`Ro3Emu__ReceiptRetention__Days`, 1, `__BatchSize`, `__IntervalMinutes`; `Days` 0 keeps them whole).

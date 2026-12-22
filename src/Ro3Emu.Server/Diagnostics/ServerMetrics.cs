@@ -137,10 +137,21 @@ public sealed class ServerMetrics : IDisposable
         e.TimerDurationMs.Record(durationMs);
     }
     /// <summary>How late a tick started after its 50 ms deadline (scheduling delay, apart from how long it ran).</summary>
-    public void RecordTickStart(double delayMs) => Current.TickStartDelayMs.Record(Math.Max(0, delayMs));
+    public void RecordTickStart(double delayMs, int lane = 0)
+    {
+        var e = Current;
+        double delay = Math.Max(0, delayMs);
+        e.TickStartDelayMs.Record(delay);
+        e.Timing(lane)?.StartDelay.Record(delay);
+    }
 
     /// <summary>Deadlines the loop skipped to keep its 50 ms phase after an overrun (GameLoop does not catch up).</summary>
-    public void RecordSkippedTicks(long count) => Interlocked.Add(ref Current.SkippedTicks, count);
+    public void RecordSkippedTicks(long count, int lane = 0)
+    {
+        var e = Current;
+        Interlocked.Add(ref e.SkippedTicks, count);
+        if (e.Timing(lane) is { } timing) Interlocked.Add(ref timing.Skipped, count);
+    }
 
     /// <param name="queueLength">The lane's queue (the histogram); <paramref name="queuedTotal"/>: every lane's.</param>
     /// <param name="lane">The loop's lane (Loops:Threads gives each logical loop one; 0 without).</param>
@@ -150,6 +161,7 @@ public sealed class ServerMetrics : IDisposable
         var e = Current;
         e.Lane(lane, timerAndTickerTicks);
         e.TickDurationMs.Record(durationMs);
+        e.Timing(lane)?.Duration.Record(durationMs);
         e.CadenceMs.Record(cadenceMs);
         e.TickerDurationMs.Record(tickerMs);
         e.ItemsPerTick.Record(items);
@@ -223,7 +235,7 @@ public sealed class ServerMetrics : IDisposable
                 // Keyed by lane index (an object, not an array: load-test reports diff it member by member).
                 lanes = e.LaneBusyTicks.Take((int)Volatile.Read(ref e.Lanes)).Select(t => t * 1000.0 / Stopwatch.Frequency)
                     .Select((ms, lane) => (lane, ms)).ToDictionary(x => x.lane.ToString(CultureInfo.InvariantCulture),
-                        x => new { busyMs = x.ms, busyRatio = x.ms / Math.Max(elapsed * 1000, 1) }),
+                        x => e.LaneSnapshot(x.lane, x.ms, elapsed)),
                 overruns = Volatile.Read(ref e.Overruns),
                 skippedTicks = Volatile.Read(ref e.SkippedTicks), tickStartDelayMs = e.TickStartDelayMs.Snapshot(),
                 tickDurationMs = tick, cadenceMs = e.CadenceMs.Snapshot(), queueLength = e.QueueLength.Snapshot(),
@@ -322,6 +334,12 @@ public sealed class ServerMetrics : IDisposable
             Volatile.Read(ref e.ErrorLogs), Volatile.Read(ref e.Commits));
     }
 
+    internal sealed class LaneTiming
+    {
+        public readonly FixedHistogram Duration = new(), StartDelay = new();
+        public long Skipped;
+    }
+
     internal sealed class Epoch
     {
         public readonly string Id = Guid.NewGuid().ToString("N");
@@ -347,6 +365,26 @@ public sealed class ServerMetrics : IDisposable
         public readonly ConcurrentDictionary<string, long> HookErrors = new();
         /// <summary>Busy time per lane of the loop (Loops:Threads); <see cref="BusyTicks"/> sums them.</summary>
         public readonly long[] LaneBusyTicks = new long[65];
+        private readonly LaneTiming?[] _timings = new LaneTiming?[65];
+        public LaneTiming? Timing(int lane)
+        {
+            if ((uint)lane >= (uint)_timings.Length) return null;
+            ref var slot = ref _timings[lane];
+            if (Volatile.Read(ref slot) is { } timing) return timing;
+            var created = new LaneTiming();
+            return Interlocked.CompareExchange(ref slot, created, null) ?? created;
+        }
+
+        public object LaneSnapshot(int lane, double busyMs, double elapsed)
+        {
+            var timing = Timing(lane) ?? throw new ArgumentOutOfRangeException(nameof(lane));
+            return new
+            {
+                busyMs, busyRatio = busyMs / Math.Max(elapsed * 1000, 1),
+                tickDurationMs = timing.Duration.Snapshot(), tickStartDelayMs = timing.StartDelay.Snapshot(),
+                skippedTicks = Volatile.Read(ref timing.Skipped),
+            };
+        }
         public long Lanes = 1;
         public void Lane(int lane, long ticks)
         {
