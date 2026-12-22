@@ -158,9 +158,13 @@ public sealed class ServerOptions
     /// Formatting and writes run off the game loop; keep it off for load tests and production.</summary>
     public string TrafficLog { get; set; } = "off";
 
-    /// <summary>Parse all client config tables before the gates open (tools/run-server.ps1 turns it on). Off by
+    /// <summary>Parse client config tables and load Rift and field MVP maps before the gates open (tools/run-server.ps1 turns it on). Off by
     /// default so the hundreds of short-lived test hosts load only the tables they touch.</summary>
     public bool PreloadGameData { get; set; }
+
+    /// <summary>Collect young generations after preloading, before the loop and gates start. Only for a
+    /// dedicated server process, since a collection affects all hosts sharing the process.</summary>
+    public bool CollectAfterPreload { get; set; }
 
     /// <summary>
     /// Folder with the data exported from the client: config/ (tools/ConfigExport), sceneeditor/ and nav/

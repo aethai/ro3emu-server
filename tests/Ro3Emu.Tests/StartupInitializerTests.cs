@@ -4,9 +4,11 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Ro3Emu.Server;
 using Ro3Emu.Server.Accounts;
+using Ro3Emu.Server.Diagnostics;
 using Ro3Emu.Server.Game;
 
 namespace Ro3Emu.Tests;
@@ -18,6 +20,53 @@ public sealed class StartupInitializerTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_dir, recursive: true); } catch (IOException) { }
+    }
+
+    [Fact]
+    public async Task PreloadCollectionRunsOnlyAfterPreloadAndBeforeTheLoop()
+    {
+        await using var server = TestServer.CreateSyntheticUnstarted(options =>
+        {
+            options.PreloadGameData = true;
+            options.CollectAfterPreload = true;
+        });
+        var services = server.App.Services.GetServices<IHostedService>().Select(s => s.GetType()).ToList();
+        int maps = services.IndexOf(typeof(ActivityMapPreload));
+        int collect = services.IndexOf(typeof(PreloadCollection));
+        int loop = services.IndexOf(typeof(GameLoop));
+        Assert.True(maps >= 0 && maps < collect && collect < loop);
+        Assert.Single(services, type => type == typeof(PreloadCollection));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task PreloadCollectionRequiresBothOptions(bool preload, bool collect)
+    {
+        await using var server = TestServer.CreateSyntheticUnstarted(options =>
+        {
+            options.PreloadGameData = preload;
+            options.CollectAfterPreload = collect;
+        });
+        Assert.Empty(server.App.Services.GetServices<IHostedService>().OfType<PreloadCollection>());
+    }
+
+    [Fact]
+    public async Task PreloadReadsTheFieldMapBeforeTheFirstTickWithoutSpawningTheBoss()
+    {
+        await using var server = await TestServer.StartSyntheticAsync(options =>
+        {
+            options.PreloadGameData = true;
+            options.Loops.MapLoops = 4;
+            options.Loops.Threads = true;
+        }, TestServer.CreateFakeClock(), args: ["--Logging:LogLevel:Ro3Emu.Server.Maps.WorldData=Information"]);
+        Assert.Equal(0, server.Loop.TickSerial);
+        var log = server.Service<RecentLogBuffer>();
+        Assert.Single(log.Matching("Map 10112 ", null, 10, DateTimeOffset.MinValue));
+        var mvps = server.Service<MvpService>();
+        var where = await server.Loop.InvokeAsync(() => mvps.GmAsync(["where", "1"]));
+        Assert.Contains("not alive", where, StringComparison.Ordinal);
     }
 
     [Fact]

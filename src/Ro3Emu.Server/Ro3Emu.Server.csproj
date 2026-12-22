@@ -11,6 +11,10 @@
          pause 624 to 109 s, tick p99 15 to 10 ms (max 174 to 92), working set 4.35 to 4.47 GB, CPU unchanged. Pause p99
          15 to 20 ms. Without DATAS the runtime keeps one heap per core; DOTNET_GCHeapCount caps it on a large host. -->
     <GarbageCollectionAdaptationMode>0</GarbageCollectionAdaptationMode>
+    <!-- A first hit, buff or kill otherwise compiles the combat and reward paths on the map thread.
+         Precompile the two release bundles. Keep normal builds and portable publishes unchanged. -->
+    <PublishReadyToRun Condition="'$(PublishReadyToRun)' == '' and '$(Configuration)' == 'Release' and '$(PublishSingleFile)' == 'true'
+        and ('$(RuntimeIdentifier)' == 'win-x64' or '$(RuntimeIdentifier)' == 'linux-x64')">true</PublishReadyToRun>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

@@ -90,6 +90,19 @@ public sealed partial class GenreTests : IAsyncLifetime
         Assert.Equal(1, restored.GenreMap.All.SystemMap[1].GenrePlans[3]);
         Assert.Equal(1, restored.GenreMap.All.SystemMap[1].GenrePlans[1]);
         Assert.Equal(5, again.Self!.Property.Single(p => p.Idx == 1).Data);
+        var published = await Next(again, PowerService.ChangeNtf, PlayerChangePowerNtf.Parser);
+        await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() =>
+        {
+            var session = _app.Services.GetRequiredService<SessionRegistry>().All().Single(s => s.Role?.Id == (long)again.Self!.Uuid);
+            var power = _app.Services.GetRequiredService<PowerService>();
+            var (total, package) = power.Compute(session);
+            Assert.Equal(total, published.CurPower);
+            Assert.Equal(package, published.PowerPackage);
+            Assert.Equal(power.GenrePower(session), restored.GenreMap.All.SystemMap[1].Power);
+            var stats = _app.Services.GetRequiredService<CharacterService>().Stats(session);
+            Assert.Equal(stats[1], restored.GenreMap.All.SystemMap[1].Property[1]);
+            return Task.CompletedTask;
+        });
         var skillSync = await Next(again, SkillService.SkillDataSync, DBSkillDataIncrement.Parser);
         Assert.Equal(1, skillSync.CurrentPlanIndex);
     }

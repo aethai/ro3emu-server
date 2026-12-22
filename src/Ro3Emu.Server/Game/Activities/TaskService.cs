@@ -621,7 +621,7 @@ public sealed partial class TaskService
     {
         if (session.Tasks == null || session.Progress == null) return;
         AcceptReady(session);
-        EvaluatePassive(session);
+        // SettleAsync evaluates passive targets at the start of every round, including the first.
         await SettleAsync(session);
     }
 

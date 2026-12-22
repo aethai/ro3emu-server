@@ -55,6 +55,7 @@ public sealed partial class PowerService : IShardTicker
 
     /// <summary>What the client was last told: total, best total and the package (the units are never mutated).</summary>
     public sealed record Snapshot(PowerUnit Current, PowerUnit History, PlayerPowerPackage Package);
+    internal sealed record LoginScore(long Work, PowerUnit Total, PlayerPowerPackage Package);
 
     /// <summary>Persisted with the Soul Echo state: the last published and the best total, per unit part.</summary>
     public sealed class Record
@@ -125,14 +126,16 @@ public sealed partial class PowerService : IShardTicker
     /// <summary>The role's package and total from its live (or Genre-projected) state.</summary>
     public (PowerUnit Total, PlayerPowerPackage Package) Compute(GameSession s)
     {
+        var worn = Worn(s);
+        var grids = _character.WornGrids(worn);
         var package = new PlayerPowerPackage
         {
             LevelUpAddPointScore = Normal(StatPoints(s.Progress!.Stats)),
             SkillAddPointScore = Normal(SkillScore(LearnedSkills(s))),
             TitleScore = Normal(TitleScore(TitleId?.Invoke(s) ?? 0)),
-            EquipRankScore = EquipRank(s, Worn(s)),
-            EquipRefineScore = EquipRefine(s, Worn(s)),
-            EquipStrengthenScore = Normal(EquipStrengthen(s, Worn(s))),
+            EquipRankScore = EquipRank(s, worn),
+            EquipRefineScore = EquipRefine(s, grids),
+            EquipStrengthenScore = Normal(EquipStrengthen(s, grids)),
             CardSuitScore = new PowerUnit(),
             CardFillInEquipScore = Normal(s.Items.Where(i => i.Grid < 0).Sum(CardScore)),
             TotemScore = Normal(TotemScore(s)),
@@ -151,6 +154,21 @@ public sealed partial class PowerService : IShardTicker
     public PowerUnit GenrePower(GameSession s)
     {
         var (total, package) = Compute(s);
+        return PlanShare(s, total, package);
+    }
+
+    // The login 5008 shows the current child plans. Keep the unmodified total for the adjacent
+    // 31502 only when still in the same selection callback. Never share a projected preset.
+    internal PowerUnit LoginGenrePower(GameSession s)
+    {
+        var (total, package) = Compute(s);
+        if (_loop.IsOnLoop && s.Owner?.State == Ownership.RoleOwnerState.Loading)
+            s.LoginPower = new(_loop.WorkSerial, total, package);
+        return PlanShare(s, total.Clone(), package);
+    }
+
+    private PowerUnit PlanShare(GameSession s, PowerUnit total, PlayerPowerPackage package)
+    {
         total.NormalPower -= BasePower(s.Progress!.Level) + package.TitleScore.NormalPower + package.CardSuitScore.NormalPower;
         total.SeasonPower -= package.TitleScore.SeasonPower + package.CardSuitScore.SeasonPower;
         return total;
@@ -227,15 +245,15 @@ public sealed partial class PowerService : IShardTicker
         return unit;
     }
 
-    private PowerUnit EquipRefine(GameSession s, IEnumerable<InvItem> worn) => new()
+    private PowerUnit EquipRefine(GameSession s, HashSet<int> grids) => new()
     {
-        NormalPower = _character.WornGrids(worn)
+        NormalPower = grids
             .Sum(g => _character.RefineRow(g, s.Profile.EquipLevels.Refine.GetValueOrDefault(g)) is { } row ? new RefiningTable(row).Power : 0)
             + RefineResonance(s),
         SeasonPower = _seasonRefine.ActiveGroups(s).Sum(group => new RefiningSeasonAttrConfig(group).SeasonPower),
     };
 
-    private long EquipStrengthen(GameSession s, IEnumerable<InvItem> worn) => _character.WornGrids(worn)
+    private long EquipStrengthen(GameSession s, HashSet<int> grids) => grids
         .Sum(g => _character.StrengthenRow(g, s.Profile.EquipLevels.Strength.GetValueOrDefault(g)) is { } row ? new StrengthenTable(row).Power : 0)
         + StrengthenResonance(s);
 
@@ -325,10 +343,11 @@ public sealed partial class PowerService : IShardTicker
             .Where(p => p.Item != null && !CharacterInventoryService.IsTwoHandRepeat(_data, plan, p.Grid, p.Item.Guid, p.Item.Entry))
             .Select(p => { var copy = p.Item!.Clone(); copy.Grid = p.Grid; return copy; }).ToList();
         var rank = EquipRank(s, placed);
-        var refine = EquipRefine(s, placed);
+        var grids = _character.WornGrids(placed);
+        var refine = EquipRefine(s, grids);
         return new PowerUnit
         {
-            NormalPower = rank.NormalPower + refine.NormalPower + EquipStrengthen(s, placed),
+            NormalPower = rank.NormalPower + refine.NormalPower + EquipStrengthen(s, grids),
             SeasonPower = rank.SeasonPower + refine.SeasonPower,
         };
     }
@@ -345,10 +364,12 @@ public sealed partial class PowerService : IShardTicker
     /// Compute and, when it changed (or <paramref name="always"/>), send 31502 then 31503 and the 5066 pair. The caller
     /// holds the character lock (or runs the role's login). A higher total raises and saves maxHistoryPower.
     /// </summary>
-    public async Task PublishAsync(GameSession s, bool always = false)
+    public Task PublishAsync(GameSession s, bool always = false) => PublishCoreAsync(s, always, null);
+
+    private async Task PublishCoreAsync(GameSession s, bool always, LoginScore? login)
     {
         if (s.Role == null || s.Progress == null) return;
-        var (total, package) = Compute(s);
+        var (total, package) = login == null ? Compute(s) : (login.Total, login.Package);
         var before = s.Power;
         if (!always && before != null && before.Current.Equals(total) && before.Package.Equals(package)) return;
         var previous = before?.Current ?? Current(s);
@@ -385,7 +406,12 @@ public sealed partial class PowerService : IShardTicker
     }
 
     /// <summary>Login: one publish after every power owner (pets, Build) is loaded, before functions open panels.</summary>
-    public Task LoginAsync(GameSession s) => PublishAsync(s, always: true);
+    public Task LoginAsync(GameSession s)
+    {
+        var login = s.LoginPower;
+        s.LoginPower = null;
+        return PublishCoreAsync(s, true, _loop.IsOnLoop && login?.Work == _loop.WorkSerial ? login : null);
+    }
 
     private static bool Live(GameSession s) => s.Power != null && s.PowerPublishedMs > 0 && s.Role != null && s.Progress != null;
 

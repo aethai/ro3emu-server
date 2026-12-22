@@ -25,6 +25,10 @@ public sealed partial class CharacterService
             NextVersion(session, msgId);
             return Task.CompletedTask;
         }
+        // Talent plans are not decorated by FillPlans. Advance stores their bytes and SendGameAsync
+        // serializes the frame before yielding, so neither keeps the live graph (five plans of nodes).
+        if (msgId == SeasonTalentService.TalentSync && live is DBSeasonTalent && prepare == null && SyncedViews.Packed.Contains(msgId))
+            return SyncAsync(session, msgId, live);
         return SyncAsync(session, msgId, snapshot(), prepare);
     }
 

@@ -104,18 +104,22 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
     /// new HP needs a new sheet, not only new HP values.</param>
     internal StatSheet Stats(GameSession session, out bool readsHp) => Sheet(session, fresh: false, out readsHp);
 
+    // The active Build follows PetService's refresh. Reuse its tracked sheet only in that work item.
+    internal StatSheet LoginPlanStats(GameSession session) => Sheet(session, false, out _, loginPlan: true);
+
     /// <param name="fresh">A <see cref="Refresh"/>: always from the inputs, and kept as the memo in any work item.</param>
-    private StatSheet Sheet(GameSession session, bool fresh, out bool readsHp, bool keepBase = false)
+    private StatSheet Sheet(GameSession session, bool fresh, out bool readsHp, bool keepBase = false, bool loginPlan = false)
     {
         var p = session.Progress!;
         long serial = character.WorkSerial?.Invoke() ?? -1;
         if (fresh) session.StatsMemo = null; // a refresh publishes what changed
         // Not in a hot path's work, inside a build or a projection: always fresh.
         bool nested = session.StatsBuildDepth != 0 || session.StatsMemoBypass != 0;
-        bool reuse = !fresh && !nested && serial >= 0 && serial == session.StatsReuseSerial;
+        bool reuse = !fresh && !nested && !loginPlan && serial >= 0 && serial == session.StatsReuseSerial;
         long now = session.NowMs; // one reading for the memo's checks and its verification
         StatSheet sheet;
-        if (reuse && session.StatsMemo is StatsMemoEntry memo && Unchanged(memo, session, p, now))
+        if (session.StatsMemo is StatsMemoEntry memo && (reuse || loginPlan && !nested && serial >= 0 && memo.Work == serial)
+            && Unchanged(memo, session, p, now))
         {
             sheet = memo.Sheet.Share();
             readsHp = memo.ReadHp;
@@ -133,7 +137,7 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
             // The memo keeps the built sheet and the caller writes on a share of it (StatSheet.Share).
             if ((reuse || fresh && !nested) && character.MatchAttributes?.Invoke(session) == null)
             {
-                session.StatsMemo = Memo(session, p, now, readsHp, sheet);
+                session.StatsMemo = Memo(session, p, now, readsHp, sheet, serial);
                 sheet = sheet.Share();
             }
         }
