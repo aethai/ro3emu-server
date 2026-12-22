@@ -290,7 +290,9 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
         await world.ShowFromAfarAsync(unit);
     }
 
-    /// <summary>The countdown of the notes still on the field ended: they explode, and everyone takes the blow once.</summary>
+    /// <summary>The countdown of the notes still on the field ended: they explode, and everyone takes the blow once. It shows a
+    /// plain hit: the one picked from her show's range is 6009001, the 52 s stage itself, which every blow then left on the
+    /// arena's floor (LC_DamageHelper plays the m_kActionDamge of the hit's showPoint).</summary>
     private async Task BlastNotesAsync(StaffRun staff)
     {
         var a = staff.Attempt;
@@ -300,7 +302,8 @@ internal sealed class MelodyStaffService(DungeonService dungeons, World world, B
         if (SkillConfig.Get(dungeons.GameData, staff.Skill) is { } row)
             foreach (var p in Fighters(a))
                 if (Live(staff) && Here(a, p)) // not after a fight that ended while an earlier one took the blow
-                    await combat.MonsterSkillHitAsync(staff.Boss, row.Row, [p], staff.Boss.Uid, maxHpBasisPoints: NoteBlastBp);
+                    await combat.MonsterSkillHitAsync(staff.Boss, row.Row, [p], staff.Boss.Uid, maxHpBasisPoints: NoteBlastBp,
+                        showPoint: CombatService.DefaultHitEffect);
     }
 
     /// <summary>The note goes with its burst (EffectData 6009013-6009016, bound to it).</summary>

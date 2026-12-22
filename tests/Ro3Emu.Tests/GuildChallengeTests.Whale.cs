@@ -176,7 +176,9 @@ public sealed partial class GuildChallengeTests
         var pushed = await Next(alice, CombatService.SkillMove, SkillStartMoveNotify.Parser, m => m.EntityID == (ulong)Session(alice).Role!.Id);
         Assert.True(pushed.EndPos.X > pushed.StartPos.X); // away from the note, which stays
         Assert.Contains(wrong, Notes());
-        await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, h => h.Dsts.Any(d => d.DstID == Session(alice).Role!.Id)); // it explodes
+        var blast = await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser,
+            h => h.SkillId == 6009001 && h.Dsts.Any(d => d.DstID == Session(alice).Role!.Id)); // it explodes
+        Assert.Equal(CombatService.DefaultHitEffect, blast.ShowPoint); // not the show's own 6009001, the stage: it would lie there for 52 s
         await OnLoop(() => { Session(alice).GmCombat |= GmCombatSwitches.Unlimited; return Task.CompletedTask; });
         await Next(alice, DungeonService.Event, DungeonEventNotify.Parser, e => e.Vars.Any(v => v.VarId == 10 && v.Vi64[0] == 0));
         await Next(alice, DungeonService.Event, DungeonEventNotify.Parser, e => e.CliFuncname == "ResetMainCameraConfigId");
