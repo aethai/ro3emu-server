@@ -112,6 +112,9 @@ public class MonsterUnit : WorldUnit
     public GameSession? Target { get; set; }
     /// <summary>Tower pet currently drawing this monster's attacks; owner remains the fallback target (inferred).</summary>
     public TowerPetUnit? PetTarget { get; set; }
+    /// <summary>The allied companion this monster answers when no player or tower pet holds it.
+    /// Keep it with the other targets: the map checks this even for every unseen, idle monster.</summary>
+    internal CompanionUnit? CompanionTarget { get; set; }
     public long NextSwingMs { get; set; }
     public long NextChaseMs { get; set; }
     /// <summary>When its target hid (MonsterService.HoldForHidden), 0 while it is seen.</summary>
