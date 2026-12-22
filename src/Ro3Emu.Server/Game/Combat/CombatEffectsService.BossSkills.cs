@@ -28,7 +28,7 @@ public sealed partial class CombatEffectsService
         _monsters.EffectiveChant = (monster, skill) => ChantMilliseconds(_data, skill.Row, MonsterStats(monster));
     }
 
-    private bool BossCastCurrent(MonsterUnit boss, long serial) =>
+    internal bool BossCastCurrent(MonsterUnit boss, long serial) =>
         !boss.Dead && boss.Hp > 0 && _world.Holds(boss) && !_buffs.UnitForbidden(boss, ForbiddenState.CastSkill)
             && boss.BossSkills is { } rt && rt.CastSerial == serial;
 
@@ -85,14 +85,14 @@ public sealed partial class CombatEffectsService
         }, highLevel: skill.HighLevel);
         if (!skill.Once && skill.CdMs > 0) await BossCooldownStartedAsync(boss, skill.Id, now + skill.CdMs);
         await FightingAsync(boss);
+        if (_combat.ScriptedBlow?.Invoke(boss, skill) == true) return; // the script warns of it too
         // A position warning lies on the target for an area there, else on the boss; a target warning needs the target.
         BossGroundWarnings(boss, skill, serial, skill.Area is BossSkillArea.Target or BossSkillArea.AroundTarget && hasTarget ? targetPos : origin,
             hasTarget ? role?.Id ?? pet!.Uid : 0, face, chant);
         int show = HitEffect(GameData.Int(skill.Row, "_iScriptShow"));
         for (int i = 0; i < skill.HitMs.Length; i++)
         {
-            var hit = new BossSkillHit(boss, player, role, pet, skill, serial, session, origin, center, face, show,
-                i, options);
+            var hit = new BossSkillHit(boss, player, role, pet, skill, serial, session, origin, center, face, show, i, options);
             ScheduleRuntime(boss.WorldScene, TimeSpan.FromMilliseconds(Math.Max(0, skill.HitMs[i] + chant - skill.ChantMs)), () =>
                 BossSkillHitAsync(hit));
         }

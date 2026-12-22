@@ -13,7 +13,8 @@ namespace Ro3Emu.Server.Game;
 /// <item>90 %: the boss holds 35 s. ChatConfig 4200001 "Use Lope to avoid damage from the ripples on the ground.", the
 /// Lope window, and Harp Performance (S01_gve01_skill08_1, 30.3 s of rings).</item>
 /// <item>70 %: 4200005 "Watch out for the spirits' attacks.", the Shadows, and Almagia's Kun Water Wall
-/// (S01_gve01kun_skill03_1) around the arena.</item>
+/// (S01_gve01kun_skill03_1) from the throne across the arena, with the Lope button while it comes (its handbook text; the
+/// recording was not checked for the button).</item>
 /// <item>48.3 %: the boss holds 55 s while Almagia plays Kun Water Vortex (S01_gve01kun_skill04_1, its rows one after
 /// the other, 28.5 s each).</item>
 /// <item>37 %, 20 % and 4 %: 4200002 "Ilmatar's Shadow will appear at the edge. Defeat it quickly!" and the Shadows.</item>
@@ -37,7 +38,10 @@ public sealed partial class ScriptedDungeonService
     ];
 
     private const string HarpStem = "S01_gve01_skill08_1", LastHarpStem = "S01_gve01_skill08_2", MovementStem = "S01_gve01_skill09_1";
-    private const string WaterWallStem = "S01_gve01kun_skill03_1", VortexStem = "S01_gve01kun_skill04_1";
+    private const string WaterWallStem = MelodyBulletsService.WaterWallStem, VortexStem = MelodyBulletsService.VortexStem;
+
+    /// <summary>(inferred) How long before the water walls leave the throne the Lope button comes.</summary>
+    private const int WallLopeLeadMs = 2000;
 
     /// <summary>How often the script looks at the boss, and retries a cast the boss or Almagia is too busy for.</summary>
     private const int MelodyTickMs = 500;
@@ -106,6 +110,7 @@ public sealed partial class ScriptedDungeonService
         if (boss.Target == null && boss.Hp >= boss.Template.MaxHp && (run.Next > 0 || run.HoldUntilMs > 0))
         {
             RestartMelody(run);
+            await CloseLopeWindowAsync(a);
             run.Bar.StopCountdown(); // the next pull starts its own
             return;
         }
@@ -185,7 +190,7 @@ public sealed partial class ScriptedDungeonService
             case MelodyStep.WaterWall:
                 await SayAsync(a, ChatSpirits);
                 await ShadowsAsync(a, fight);
-                foreach (var almagia in await AlmagiaAsync(a, fight, stay: null)) CastInTurn(a, run, almagia, WaterWallStem, gone: true);
+                foreach (var almagia in await AlmagiaAsync(a, fight, stay: null)) CastInTurn(a, run, almagia, WaterWallStem, gone: true, onCast: () => LopeForWallsAsync(a, run, almagia));
                 break;
             case MelodyStep.Vortex:
                 foreach (var almagia in await AlmagiaAsync(a, fight, stay: null)) CastInTurn(a, run, almagia, VortexStem, gone: true);
@@ -198,6 +203,30 @@ public sealed partial class ScriptedDungeonService
                 await ShadowsAsync(a, fight);
                 break;
         }
+    }
+
+    private MelodyBulletsService _bullets = null!;
+
+    /// <summary>"While the melody is playing, players' skill wheels are replaced with a single Lope button" (handbook
+    /// 12110100002): (inferred) from shortly before the walls leave until they are across.</summary>
+    private Task LopeForWallsAsync(Attempt a, MelodyRun run, MonsterUnit almagia)
+    {
+        int serial = run.Serial;
+        long cast = almagia.BossSkills?.CastSerial ?? 0;
+        InRoomLater(a, Paced(MelodyBulletsService.WallBlowMs - WallLopeLeadMs), () =>
+            serial == run.Serial && MelodyRunLive(a, run) && _combat.Effects.BossCastCurrent(almagia, cast)
+                ? OpenLopeWindowAsync(a, (int)Paced(WallLopeLeadMs + MelodyBulletsService.WallSwimMs).TotalMilliseconds)
+                : Task.CompletedTask, "ilmata lope window");
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The boss or the Almagia of a Temple of Melody fight casts a row whose blow is what it sends out.</summary>
+    private bool SendsBullets(MonsterUnit boss, BossSkill skill)
+    {
+        if (_melodyRuns.FirstOrDefault(r => r.Value.Boss == boss
+            || r.Key.Room.WorldScene == boss.WorldScene && r.Key.ScriptSpawned.Contains(boss.Uid)) is not { Key: { } a, Value: { } run }) return false;
+        int serial = run.Serial;
+        return _bullets.Play(a, boss, run.Boss, skill, () => serial == run.Serial && MelodyRunLive(a, run));
     }
 
     /// <summary>The Shadows at the arena's edge points; one still standing from an earlier threshold is not doubled.</summary>
