@@ -46,6 +46,19 @@ public sealed class ActiveSkillCast
     public long SourceId => Operator?.Uid ?? OwnerId;
 }
 
+file static class SkillTiming
+{
+    internal static long SwingDuration(GameData data, StatSheet stats, JsonElement row) =>
+        (long)ActionMs(stats, row) + CombatService.ChantMilliseconds(data, row, stats);
+
+    internal static int ActionMs(StatSheet stats, JsonElement row)
+    {
+        double aspd = Math.Clamp(stats[AttributeId.BaseAspd] / 100.0, 0.1, 5);
+        double influence = GameData.Int(row, "_iActionTimeInfluence") / 100.0;
+        return (int)Math.Round(Math.Max(1, GameData.Int(row, "_iActionTime")) / Math.Max(0.1, 1 + (aspd - 1) * influence));
+    }
+}
+
 public sealed partial class SkillCastingService
 {
     public const uint SkillMove = 31112, TrapDamage = 31128;
@@ -136,9 +149,14 @@ public sealed partial class SkillCastingService
         bool unlimited = (s.GmCombat & GmCombatSwitches.Unlimited) != 0;
         // A refused cast pays nothing, so its costs are never resolved: they read the character's stats, and on auto
         // battle most requests are refused (cooldown, busy). S9 at 50 players: a third of the loop's work.
-        var costs = error == 0 && row is { } value && !unlimited ? ResolveCosts(s, value) : new CastCosts();
-        long errorParam = 0;
-        if (error == 0) (error, errorParam) = ValidateCosts(s, costs);
+        if (error != 0)
+        {
+            if (!lineup) await RefuseCastAsync(s, req, error, 0);
+            return;
+        }
+        StatSheet? costStats = null;
+        var costs = unlimited ? new CastCosts() : ResolveCosts(s, row!.Value, out costStats);
+        (error, long errorParam) = ValidateCosts(s, costs, costStats);
         if (error == 0 && !unlimited && !_buffs.CanSpendEnergy(s, row!.Value)) error = ErrorCodes.SkillEnergyShort;
         if (error != 0)
         {
@@ -181,7 +199,7 @@ public sealed partial class SkillCastingService
             s.Attack = new AttackLoop
             {
                 Target = target, SkillId = loopSkill,
-                NextSwingMs = Now + lead + SkillMs(s, row.Value) + ChantMs(s, row.Value),
+                NextSwingMs = Now + lead + SkillTiming.SwingDuration(_data, _character.Stats(s), row.Value),
                 StartX = s.Position.X, StartZ = s.Position.Z, StartedWalking = s.WorldState.Walking, StartMs = Now,
                 ArrivalSpeed = s.Speed / 100f, WalkFromUtc = s.WorldState.LastWalkUtc
             };
@@ -190,7 +208,7 @@ public sealed partial class SkillCastingService
         else if (new SkillConfig(row.Value).IfAutoAtk != 1) s.Attack = null;
         if (GameData.Int(row.Value, "_iIfAutoAtk") == 2 && owned == null && playerTarget != null)
             EventAttacks[s] = new CombatService.EventAttack(playerTarget, loopSkill,
-                Now + lead + SkillMs(s, row.Value) + ChantMs(s, row.Value) + 1,
+                Now + lead + SkillTiming.SwingDuration(_data, _character.Stats(s), row.Value) + 1,
                 s.Position.X, s.Position.Z);
         if (own is { Rule: var ownRule }) await ownRule.CastOwnSkillAsync(s, req.SkillId);
         else await StartCooldownAsync(s, row.Value, SkillConfig.Get(_data, request.SkillId) is { } asked ? (int)asked.Mode : null);
@@ -617,45 +635,49 @@ public sealed partial class SkillCastingService
         public bool Invalid { get; set; }
     }
 
-    private CastCosts ResolveCosts(GameSession s, JsonElement row)
+    // Resolve and validate together before any await. Payment reads live HP/SP again after admission.
+    private CastCosts ResolveCosts(GameSession s, JsonElement row, out StatSheet? stats)
     {
         var result = new CastCosts();
-        var stats = _character.Stats(s);
+        stats = null;
         foreach (var tuple in Tuples(row, "_kCost"))
         {
-            var c = tuple.EnumerateArray().Select(v => (long)(GameData.Number(v) ?? 0)).ToArray();
+            int length = tuple.GetArrayLength();
+            long Value(int index) => (long)(GameData.Number(tuple[index]) ?? 0);
+            long type = length > 0 ? Value(0) : 0;
             // (inferred) retained opaque type-4 markers follow the live client checker, which skips them.
             // Lua_GameDefine.enum_SkillCostType / LC_Skill_Function.CheckSkillCost only consume 1/2/3/6/7/8.
-            if (c.Length == 2 && c[0] == 4) continue;
-            if (c.Length < 3) { result.Invalid = true; continue; }
-            int key = (int)c[1];
-            long amount = c.Length > 3 ? c[3] : c[2];
-            switch (c[0])
+            if (length == 2 && type == 4) continue;
+            if (length < 3) { result.Invalid = true; continue; }
+            int key = (int)Value(1);
+            long basis = Value(2), amount = length > 3 ? Value(3) : basis;
+            switch (type)
             {
-                case 1 when c.Length >= 4 && key is 2000 or 2001:
-                    amount += stats[key == 2000 ? 101 : 102] * c[2] / 10000;
+                case 1 when length >= 4 && key is 2000 or 2001:
+                    stats ??= _character.Stats(s);
+                    amount += stats[key == 2000 ? 101 : 102] * basis / 10000;
                     result.Attrs[key] = result.Attrs.GetValueOrDefault(key) + Math.Max(0, amount);
                     break;
-                case 7 when c.Length >= 4 && key is 2000 or 2001:
+                case 7 when length >= 4 && key is 2000 or 2001:
+                    stats ??= _character.Stats(s);
                     // AttrConvert [7, resource, basis-property, ratio], LC_Skill_Function cost checker.
-                    result.Attrs[key] = result.Attrs.GetValueOrDefault(key) + Math.Max(0, stats[(int)c[2]] * c[3] / 10000);
+                    result.Attrs[key] = result.Attrs.GetValueOrDefault(key) + Math.Max(0, stats[(int)basis] * amount / 10000);
                     break;
-                case 2: result.Items.Add((key, Math.Max(0, c[2]))); break;
-                case 3: result.Buffs[key] = result.Buffs.GetValueOrDefault(key) + Math.Max(0, c[2]); break;
+                case 2: result.Items.Add((key, Math.Max(0, basis))); break;
+                case 3: result.Buffs[key] = result.Buffs.GetValueOrDefault(key) + Math.Max(0, basis); break;
                 case 8: result.Energy[key] = result.Energy.GetValueOrDefault(key) + Math.Max(0, amount); break;
                 default: result.Invalid = true; break; // reject an unsupported cost rather than grant a free cast.
             }
         }
-        if (result.Attrs.TryGetValue(AttributeId.Sp, out long sp)) result.Attrs[AttributeId.Sp] = ModifiedSpCost(stats, sp);
+        if (stats != null && result.Attrs.TryGetValue(AttributeId.Sp, out long sp)) result.Attrs[AttributeId.Sp] = ModifiedSpCost(stats, sp);
         return result;
     }
 
-    private (int Error, long Parameter) ValidateCosts(GameSession s, CastCosts costs)
+    private (int Error, long Parameter) ValidateCosts(GameSession s, CastCosts costs, StatSheet? stats)
     {
         if (costs.Invalid) return (ErrorCodes.SkillRequirements, 0);
-        var stats = _character.Stats(s);
         foreach (var (attr, cost) in costs.Attrs)
-            if (cost > stats[attr] || attr == 2000 && cost >= stats[attr]) return (ErrorCodes.SkillCostShort, attr);
+            if (stats == null || cost > stats[attr] || attr == 2000 && cost >= stats[attr]) return (ErrorCodes.SkillCostShort, attr);
         foreach (var (group, count) in costs.Buffs)
             if (!_buffs.HasBuffPiles(s, group, (int)count))
                 return (ErrorCodes.SkillBuffCostShort, group);
@@ -846,11 +868,11 @@ public sealed partial class SkillCastingService
 
     internal async Task<bool> AdmitAutomaticCostAsync(GameSession s, JsonElement row, CastSkillReq request, long id)
     {
-        var costs = ResolveCosts(s, row);
+        var costs = ResolveCosts(s, row, out var stats);
         // Sacrifice's normal attack rows (modes 1-10 of 10011, 10012, 11400) cost [1, 2000, 0, 30]: "Each Normal Attack
         // consumes 30 HP" holds for the loop's own swings too, not only for the ones the client sends.
         if (costs is { Items.Count: 0, Attrs.Count: 0, Buffs.Count: 0, Energy.Count: 0, Invalid: false }) return true;
-        if (ValidateCosts(s, costs).Error != 0 || !_buffs.CanSpendEnergy(s, row)) return false;
+        if (ValidateCosts(s, costs, stats).Error != 0 || !_buffs.CanSpendEnergy(s, row)) return false;
         var lease = s.Attachment;
         long scene = s.SceneGeneration, worldScene = s.WorldScene;
         bool Current() => lease?.Cancelled != true && ReferenceEquals(s.Attachment, lease) &&
@@ -868,11 +890,13 @@ public sealed partial class SkillCastingService
         var origin = actor?.Pos ?? s.Position.Clone();
         var target = FindMonster(s.WorldScene, req.TargetId);
         float face = target != null ? MonsterService.Angle(origin.X, origin.Z, target.X, target.Z) : req.Face;
+        long start = Now + leadMs;
+        var stats = _character.Stats(s);
         var action = new ActiveSkillCast
         {
             Id = id, OwnerId = s.Role!.Id, WorldScene = s.WorldScene, SceneGeneration = s.SceneGeneration,
             Attachment = s.Attachment, Request = req, Row = row, Origin = origin, StartedWalking = actor == null && s.WorldState.Walking, WalkFromUtc = s.WorldState.LastWalkUtc,
-            StartMs = Now + leadMs, ChantMs = ChantMs(s, row), ActionMs = SkillMs(s, row), Operator = actor,
+            StartMs = start, ChantMs = CombatService.ChantMilliseconds(_data, row, stats), ActionMs = SkillTiming.ActionMs(stats, row), Operator = actor,
         };
         s.SkillCast = action;
         // A caster the client holds in place (the Walk bit of 2702 below, WalkHoldMs) saves up no walking distance until the
@@ -972,12 +996,7 @@ public sealed partial class SkillCastingService
         skill.Movement == 0 && !skill.IsNormalAttack(data) && !skill.Skilltag.Contains(NormalAttackTag)
         && !(chantMs > 0 && skill.ChantMoveEffect != 0);
 
-    internal int SkillMs(GameSession s, JsonElement row)
-    {
-        double aspd = Math.Clamp(_character.Stats(s)[115] / 100.0, 0.1, 5);
-        double influence = GameData.Int(row, "_iActionTimeInfluence") / 100.0;
-        return (int)Math.Round(Math.Max(1, GameData.Int(row, "_iActionTime")) / Math.Max(0.1, 1 + (aspd - 1) * influence));
-    }
+    internal int SkillMs(GameSession s, JsonElement row) => SkillTiming.ActionMs(_character.Stats(s), row);
 
     public async Task InterruptAsync(GameSession s, SkillInterruptReq? req = null)
     {

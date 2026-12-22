@@ -237,9 +237,19 @@ internal static class SkillParameterRules
 
     /// <summary><see cref="Effective(JsonElement, IReadOnlyList{Modifier}, int[])"/> for a session's live buffs,
     /// cached per row until the buff set changes.</summary>
-    internal static JsonElement Effective(GameSession session, GameData data, JsonElement row)
+    internal static JsonElement Effective(GameSession session, GameData data, JsonElement row) =>
+        Effective(data, row, Cache(session, data));
+
+    // Selecting a mode and applying its parameters are one synchronous read of the same buff and equipment state.
+    internal readonly ref struct CastParameters(GameSession session, GameData data)
     {
-        var cache = Cache(session, data);
+        private readonly SessionCache _cache = Cache(session, data);
+        public IReadOnlyList<Modifier> Modifiers => _cache.Modifiers;
+        public JsonElement Apply(JsonElement row) => Effective(data, row, _cache);
+    }
+
+    private static JsonElement Effective(GameData data, JsonElement row, SessionCache cache)
+    {
         if (cache.Modifiers.Count == 0) return row;
         int id = (int)GameData.Int(row, "_iID");
         if (cache.Rows.TryGetValue(id, out var hit)) return hit;

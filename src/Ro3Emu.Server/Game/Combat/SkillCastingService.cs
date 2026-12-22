@@ -79,7 +79,6 @@ public sealed partial class SkillCastingService
 
     private void ScheduleRuntime(long worldScene, TimeSpan delay, Func<Task> work) => _combat.ScheduleRuntime(worldScene, delay, work);
     private static bool CurrentCastMap(GameSession s, ActiveSkillCast action) => CombatService.CurrentCastMap(s, action);
-    private int ChantMs(GameSession s, JsonElement row) => _combat.ChantMs(s, row);
     private int HitEffect(long scriptShow) => _combat.HitEffect(scriptShow);
     private Task ToPlayerAndViewersAsync(GameSession s, uint msgId, IMessage message) => _combat.ToPlayerAndViewersAsync(s, msgId, message);
     private Task FightingAsync(GameSession s) => _combat.FightingAsync(s);

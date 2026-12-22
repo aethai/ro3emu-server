@@ -30,12 +30,11 @@ public sealed partial class SkillCastingService
         float asked = _data.Row("SkillConfig", request.SkillId) is { } askedRow ? Range(askedRow) : 0;
         if (ValidateTarget(s, row, probe, s.Position, askedRange: asked) != 0) return false;
         _character.ReuseStatsInThisWork(s);
-        var costs = ResolveCosts(s, row);
-        if (costs.Items.Count > 0 || ValidateCosts(s, costs).Error != 0 || !_buffs.CanSpendEnergy(s, row)) return false;
-        var stats = _character.Stats(s);
+        var costs = ResolveCosts(s, row, out var stats);
+        if (costs.Items.Count > 0 || ValidateCosts(s, costs, stats).Error != 0 || !_buffs.CanSpendEnergy(s, row)) return false;
         // An HP cost of half the max or more (Energy Release) is never paid; a smaller one only while half the HP stays.
         return !costs.Attrs.TryGetValue(AttributeId.Hp, out long hp)
-            || hp < stats[AttributeId.MaxHp] / 2 && stats[AttributeId.Hp] - hp >= stats[AttributeId.MaxHp] / 2;
+            || stats != null && hp < stats[AttributeId.MaxHp] / 2 && stats[AttributeId.Hp] - hp >= stats[AttributeId.MaxHp] / 2;
     }
 
     /// <summary>
