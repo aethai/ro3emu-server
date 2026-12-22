@@ -147,7 +147,7 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   test `DOTNET_GCNoAffinitize=1` in the server process environment and restart. This lets the scheduler
   move GC threads among the allowed CPUs. It can also reduce locality. Keep the executable, heap count,
   map loops and CPU limits fixed. Compare similar traffic after warmup, including pause totals, skipped
-  deadlines, tick p99 and CPU use. Restore the previous environment and restart to undo the experiment.\
+  deadlines, tick p99 and CPU use. Restore the previous environment and restart to undo the experiment.
 - **Database size:** every reward, purchase and activity writes a receipt so a lost or repeated request is never paid
   twice. A retry comes within seconds, so receipts older than a day are trimmed to their hashes every hour, in small
   batches that run only while no game save is waiting (`Ro3Emu__ReceiptRetention__Days`, 1, `__BatchSize`, `__IntervalMinutes`; `Days` 0 keeps them whole).
