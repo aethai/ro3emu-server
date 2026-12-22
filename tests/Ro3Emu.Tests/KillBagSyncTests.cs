@@ -44,6 +44,28 @@ public sealed class KillBagSyncTests
     }
 
     [Fact]
+    public void ConcurrentTransfersToOneOwnerPreserveHoldsUntilThatOwnerDropsThem()
+    {
+        using var loop = new GameLoop(Microsoft.Extensions.Logging.Abstractions.NullLogger<GameLoop>.Instance);
+        _ = new LoopShards(loop, Options.Create(new ServerOptions { Loops = { MapLoops = 4, Threads = true } }));
+        var sync = new KillBagSync(Options.Create(new ServerOptions { KillBagSyncMs = 2000 }), null!, loop, TestServer.CreateFakeClock());
+        var players = Enumerable.Range(0, 512).Select(i => new GameSession(null!, null!)
+        {
+            Role = Farmer(), ArrivalShard = 1 + i % 4
+        }).ToArray();
+        foreach (var player in players) Assert.True(sync.Defer(player));
+        for (int id = 1; id <= 4; id++) sync.Tick(default, new ShardView(id));
+        foreach (var player in players) player.ArrivalShard = 4;
+        Parallel.For(1, 5, id => sync.Tick(default, new ShardView(id)));
+        Assert.Equal(players.Length, sync.HeldCount);
+        sync.Tick(default, new ShardView(4));
+        Assert.Equal(players.Length, sync.HeldCount);
+        foreach (var player in players) player.Role = null;
+        sync.Tick(default, new ShardView(4));
+        Assert.Equal(0, sync.HeldCount);
+    }
+
+    [Fact]
     public void ZeroTurnsHoldingOff()
     {
         var sync = Sync(TestServer.CreateFakeClock(), quietMs: 0);

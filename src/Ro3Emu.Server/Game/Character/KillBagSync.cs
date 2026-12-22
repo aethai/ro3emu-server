@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Options;
 using Ro3Emu.Server.Accounts;
 
@@ -31,6 +32,9 @@ public sealed class KillBagSync(IOptions<ServerOptions> options, CharacterServic
 
     /// <summary>The sessions each loop checks for a held sync (a session that moved is handed to its new loop).</summary>
     private readonly ShardLocal<HashSet<GameSession>> _holding = new(loop, () => []);
+    // Several lanes can hand sessions to the same owner while it is walking its set.
+    // Only the owner's Tick may mutate that set, including for a newly deferred reward.
+    private readonly ShardLocal<ConcurrentQueue<GameSession>> _incoming = new(loop, () => new());
     private readonly ShardLocal<List<(GameSession Session, long RoleId)>> _due = new(loop, () => []);
 
     private long Now => clock.GetUtcNow().ToUnixTimeMilliseconds();
@@ -44,11 +48,11 @@ public sealed class KillBagSync(IOptions<ServerOptions> options, CharacterServic
         var held = session.GetSlot(HeldSlot);
         if (held == null || held.RoleId != role.Id)
         {
-            session.SetSlot(HeldSlot, held = new Held { RoleId = role.Id, FirstKill = now });
+            session.SetSlot(HeldSlot, new Held { RoleId = role.Id, FirstKill = now, LastKill = now });
             loop.Shards?.Touch(session, "dirty");
-            _holding.For(session).Add(session);
+            _incoming.For(session).Enqueue(session);
         }
-        held.LastKill = now;
+        else held.LastKill = now;
         return true;
     }
 
@@ -63,6 +67,8 @@ public sealed class KillBagSync(IOptions<ServerOptions> options, CharacterServic
     public void Tick(GameTime time, ShardView shard)
     {
         var holding = _holding[shard.Shard];
+        var incoming = _incoming[shard.Shard];
+        while (incoming.TryDequeue(out var arrival)) holding.Add(arrival);
         if (holding.Count == 0) return;
         long now = Now, quiet = options.Value.KillBagSyncMs, max = Math.Max(options.Value.KillBagSyncMaxMs, quiet);
         var due = _due[shard.Shard];
@@ -70,7 +76,7 @@ public sealed class KillBagSync(IOptions<ServerOptions> options, CharacterServic
         {
             int owner = loop.Shards?.ShardOf(session) ?? LoopShards.World;
             // Moved to another loop since the kill: that loop checks it (without this one reading it).
-            if (owner != shard.Shard) { _holding[owner].Add(session); due.Add((session, -1)); continue; }
+            if (owner != shard.Shard) { _incoming[owner].Enqueue(session); due.Add((session, -1)); continue; }
             if (session.GetSlot(HeldSlot) is not { } held) { due.Add((session, -1)); continue; }
             bool left = session.Role?.Id != held.RoleId;
             // In reconnect grace an increment would go out on the lost transport yet count as sent (Synced): keep
@@ -90,7 +96,8 @@ public sealed class KillBagSync(IOptions<ServerOptions> options, CharacterServic
     }
 
     /// <summary>The sessions holding a kill's bag sync (tests).</summary>
-    internal int HeldCount => _holding.All.SelectMany(set => set).Distinct().Count(s => s.GetSlot(HeldSlot) != null);
+    internal int HeldCount => _holding.All.SelectMany(set => set).Concat(_incoming.All.SelectMany(queue => queue))
+        .Distinct().Count(s => s.GetSlot(HeldSlot) != null);
 
     private async Task FlushAsync(GameSession session, long roleId)
     {
