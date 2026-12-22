@@ -18,10 +18,6 @@ public sealed partial class MonsterService
     private const int CompanionFirstSwingMs = 300, CompanionChaseMs = 400;
     private const float CompanionReachSlack = 0.5f, CompanionApproachShare = 0.8f;
 
-    private static readonly UnitSlot<CompanionUnit> CompanionTargetSlot = new();
-    /// <summary>The companion a monster answers, on the monster. A removed companion is dropped at the monster's next tick.</summary>
-    private readonly UnitMap<CompanionUnit> _companionTargets = new(CompanionTargetSlot);
-
     /// <summary>Set by CombatService: a monster's normal attack on a companion (the brain decides when).</summary>
     internal Func<MonsterUnit, CompanionUnit, Task>? AttackCompanion { get; set; }
 
@@ -29,25 +25,25 @@ public sealed partial class MonsterService
     internal void Engage(MonsterUnit m, CompanionUnit companion)
     {
         if (m.Dead || m.Hp <= 0 || companion.Dead || companion.Hp <= 0 || companion.Removed || m.WorldScene != companion.WorldScene) return;
-        if (_companionTargets.TryGetValue(m, out var held) && !held.Dead && !held.Removed) return;
+        if (m.CompanionTarget is { Dead: false, Removed: false }) return;
         if (m.Target == null) m.NextSwingMs = NowMs + CompanionFirstSwingMs;
-        _companionTargets[m] = companion;
+        m.CompanionTarget = companion;
     }
 
-    private Task ForgetCompanionTargets(WorldUnit unit)
+    private static Task ForgetCompanionTargets(WorldUnit unit)
     {
-        if (unit is MonsterUnit monster) _companionTargets.Remove(monster);
+        if (unit is MonsterUnit monster) monster.CompanionTarget = null;
         return Task.CompletedTask;
     }
 
     /// <summary>Tick's step for a monster no player holds: true when it is fighting a companion (or took a player).</summary>
     private bool FightsCompanion(MonsterUnit m, MapInstance map, long now)
     {
-        if (!_companionTargets.TryGetValue(m, out var target)) return false;
+        if (m.CompanionTarget is not { } target) return false;
         if (target.Dead || target.Removed || target.Hp <= 0 || target.WorldScene != m.WorldScene
             || OutOfLeash(m, target.X, target.Z))
         {
-            _companionTargets.Remove(m);
+            m.CompanionTarget = null;
             Disengage(m, map);
             return true;
         }
@@ -57,7 +53,7 @@ public sealed partial class MonsterService
         {
             // It cannot walk to the companion: it stops answering it, and the rest of the tick (player scan, return
             // home) runs as when idle. A later hit of the companion draws it again only while it is in reach.
-            _companionTargets.Remove(m);
+            m.CompanionTarget = null;
             return false;
         }
         if (TakesPlayer(m)) return true;
