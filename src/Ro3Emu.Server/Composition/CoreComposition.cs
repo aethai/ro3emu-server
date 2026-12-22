@@ -379,7 +379,8 @@ internal sealed partial class PreloadCollection(ILogger<PreloadCollection> log) 
         // Pay for scanning the preload before the first tick. A second pass can trigger a background
         // gen 2 collection even when requesting only gen 1. Leave subsequent collections to the runtime.
         GC.Collect(1, GCCollectionMode.Forced, blocking: true, compacting: true);
-        LogCollection(log, System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        if (log.IsEnabled(LogLevel.Information))
+            LogCollection(log, System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         return Task.CompletedTask;
     }
 

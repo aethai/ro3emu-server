@@ -49,7 +49,7 @@ public sealed partial class GenreService(
         await SyncAsync(session);
     }
 
-    private void RefreshLoginPlan(GameSession s, DBGenrePlan plan, IReadOnlyDictionary<int, int> current)
+    private void RefreshLoginPlan(GameSession s, DBGenrePlan plan, Dictionary<int, int> current)
     {
         // StageSelection leaves current child plans alone except for applying the saved stat allocation.
         // Validate that allocation on a copy. Missing plan slots or a different allocation need the full projection.
