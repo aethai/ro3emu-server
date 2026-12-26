@@ -10,6 +10,21 @@ public sealed class HeartbeatPongTests
 {
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
 
+    [Theory]
+    [InlineData("ro3pt:42")]
+    [InlineData("")]
+    public async Task PongEchoesThePingTagAndIncludesTheSceneClock(string tag)
+    {
+        await using var host = await SyntheticHost.StartAsync();
+        await using var alice = await host.InWorldAsync("Alice");
+        using var reply = alice.Inbox.Expect(e => e.IsGame(MsgId.Heartbeat));
+        await alice.SendGameAsync(MsgId.Heartbeat, new Ping { StrDebugTag = tag });
+        var pong = Pong.Parser.ParseFrom((await reply.WaitAsync(Wait)).Body);
+        Assert.Equal(tag, pong.StrDebugTag);
+        Assert.True(pong.ServerTimeMs > 0);
+        Assert.Equal(pong.ServerTimeMs, pong.SceneServerTimeMs);
+    }
+
     [Fact]
     public async Task PongAnswersWhileOwnRoleIsReserved()
     {

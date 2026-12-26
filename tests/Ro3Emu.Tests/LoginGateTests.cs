@@ -93,6 +93,25 @@ public sealed class LoginGateTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task BeforeSignInEachPongEchoesOnlyItsOwnTag()
+    {
+        await using var bot = new BotClient(_http, _pem);
+        await bot.LoginAsync("ping", "pw");
+        await bot.OpenGateAsync();
+
+        string[] tags = ["ro3pt:1", "ro3pt:2", ""];
+        foreach (string tag in tags)
+        {
+            using var reply = bot.Inbox.Expect(e => e.IsGame(MsgId.Heartbeat));
+            await bot.SendGameAsync(MsgId.Heartbeat, new Romsg.Ping { StrDebugTag = tag });
+            var pong = Romsg.Pong.Parser.ParseFrom((await reply.WaitAsync(TimeSpan.FromSeconds(5))).Body);
+            Assert.Equal(tag, pong.StrDebugTag);
+            Assert.True(pong.ServerTimeMs > 0);
+            Assert.Equal(pong.ServerTimeMs, pong.SceneServerTimeMs);
+        }
+    }
+
+    [Fact]
     public async Task BeforeTheAccountSignsInOnlyTheHeartbeatIsAnswered()
     {
         await using var bot = new BotClient(_http, _pem);
