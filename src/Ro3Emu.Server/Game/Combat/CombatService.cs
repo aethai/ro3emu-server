@@ -806,7 +806,8 @@ public sealed partial class CombatService : IShardTicker
         if (forceCrit || Rolls.Crit() < CritRate(a, b, skill) + bonusCrit)
         {
             dmg *= CritMultiplier(a, b);
-            result = DamageHitResult.Critical;
+            double doubleCrit = (a.Attributes?.Invoke(DamageAttributes.DoubleCritChance) ?? 0) / 10000.0;
+            result = doubleCrit > 0 && Rolls.Crit() < doubleCrit ? DamageHitResult.DoubleCritical : DamageHitResult.Critical;
         }
         return (Math.Max(1, (long)Math.Round(dmg)), result);
     }
@@ -860,7 +861,8 @@ public sealed partial class CombatService : IShardTicker
         // The defender's ele_reduce (236) takes off the attacker's advantage: a player's from its sheet, a monster's template.
         int element = (int)GameData.Int(skill, "_iEleType") is var se and > 1 ? se : a.Element;
         long counterResistance = b.Attributes?.Invoke(AttributeId.EleReduce) ?? b.ElementCounterResistance;
-        dmg *= Math.Clamp(1 + DamageAttributes.CounteredElement(ElementFactor(element, b.Element), counterResistance) / 10000.0, 0.1, 10);
+        long counterIgnore = a.Attributes?.Invoke(AttributeId.EleDmg) ?? 0;
+        dmg *= Math.Clamp(1 + DamageAttributes.CounteredElement(ElementFactor(element, b.Element), counterResistance, counterIgnore) / 10000.0, 0.1, 10);
         if (a.Attributes == null && b.Attributes == null) return dmg;
         var row = new Data.Config.SkillConfig(skill);
         // A player's Element here is the hit's, and the element monster attributes (321-340) only name monsters: a monster's
