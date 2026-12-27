@@ -710,6 +710,8 @@ public sealed partial class CombatService : IShardTicker
                 };
                 await _world.ToUnitViewersAsync(m, SkillHit, hit);
                 if (!m.Viewers.Contains(p)) await p.SendGameAsync(SkillHit, hit);
+                await RecordDamageStatisticAsync(p,
+                    DamageStatisticsRules.TakenDamage(m.Uid, p.Role.Id, damage, shieldDamage, result, m.Template.NormalSkill));
                 await _character.SetHpSpAsync(p, null, null); // publish the reserved/current HP; never undo a later hit
                 await TakenAsync.InvokeAsync(m, p, damage);
                 await FightingAsync(p);

@@ -296,6 +296,11 @@ public sealed partial class PetCombatService
             ShowPoint = HealEffect(_data.Row("SkillConfig", skillId) is { } row ? GameData.Int(row, "_iScriptShow") : 0),
             Dsts = { new DamageInfo { DstID = target, Damage = actual, DamageType = DamageType.Heal, DstElement = 1 } },
         });
+        if (actual > 0)
+            await _combat.RecordDamageStatisticAsync(source, new DamageStatistics
+            {
+                DamageSourceId = owner, DamageTargetId = target, DamageValue = actual, DamageType = DamageType.Heal, SkillId = skillId,
+            });
         if (!current()) return;
         Healed.Invoke(source, actual);
         HealedRecipient.Invoke(source, recipient, actual);

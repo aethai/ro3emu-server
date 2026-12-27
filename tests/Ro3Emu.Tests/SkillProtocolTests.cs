@@ -142,6 +142,16 @@ public sealed class SkillProtocolTests : IAsyncLifetime
         Assert.Equal(42, Assert.Single(report.Damages).DamageValue);
         Assert.Null(report.Damages[0].DamageCalStep);
 
+        var taken = new Romsg.DamageStatistics
+        {
+            DamageSourceId = 999999, DamageTargetId = session.Role!.Id, DamageValue = 17, DamageBeShield = 5,
+            DamageType = DamageType.Damage, SkillId = 1100101,
+        };
+        await Run(() => combat.RecordDamageStatisticAsync(session, taken));
+        var takenReport = await Next(alice, CombatService.DamageStatistics, DamageStatisticsNotify.Parser);
+        Assert.Equal(17, Assert.Single(takenReport.Damages).DamageValue);
+        Assert.Equal(5, takenReport.Damages[0].DamageBeShield);
+
         await alice.SendGameAsync(CombatService.BossAllSkillCds, new BossAllSkillShowCdReq { BossUId = 999 });
         var boss = await Next(alice, CombatService.BossAllSkillCds, BossAllSkillShowCdRes.Parser);
         Assert.Equal(ErrorCodes.SkillTargetInvalid, boss.Result);
