@@ -449,12 +449,7 @@ public sealed partial class CombatEffectsService
                 double formula = DamageFormula.HealFactor(new SkillConfig(ctx.Row), id => stats[id], s.Progress!.Level);
                 long amount = (long)Math.Max(0, Math.Round(stats[AttributeId.Matk] * multiplier * formula / 10000 + flat));
                 foreach (var modifier in ExtraHeal.Handlers) amount = modifier(s, amount);
-                var healResult = DamageHitResult.Normal;
-                if (Rolls.Crit() < HealCritRate(stats[AttributeId.Cri], stats[DamageAttributes.CritChance], new SkillConfig(ctx.Row).SkillCri))
-                {
-                    amount = (long)Math.Round(amount * HealCritMultiplier(stats[DamageAttributes.CritDamage]));
-                    healResult = DamageHitResult.Critical;
-                }
+                (amount, var healResult) = HealingCriticals.Roll(stats, amount, Rolls, new SkillConfig(ctx.Row).SkillCri);
                 var before = _character.Stats(recipient);
                 amount = ModifiedHealing(HealerAttributes(s), before, amount);
                 long actual = Math.Min(amount, Math.Max(0, before[101] - before[2000]));

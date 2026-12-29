@@ -129,6 +129,7 @@ public sealed partial class SkillCombatTests
     public async Task AGuardianHealKeepsItsOwnEffect()
     {
         await using var alice = await InWorld("Alice");
+        _app.Services.GetRequiredService<CombatService>().Rolls = new CritRolls(-1);
         await EquipGuardian(alice, 21001, 1621001, pieces: 40);
         var s = Session("alice");
         await Loop.InvokeAsync(() => Character.SetHpSpAsync(s, 1, null));
@@ -136,6 +137,7 @@ public sealed partial class SkillCombatTests
         Assert.Equal(0, (await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
         var heal = await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser, h => h.SkillId == 2348101);
         Assert.Equal(DamageType.Heal, Assert.Single(heal.Dsts).DamageType);
+        Assert.Equal(DamageHitResult.Critical, heal.Dsts.Single().HitResult);
         Assert.Equal(2348107, heal.ShowPoint);
     }
 

@@ -14,6 +14,18 @@ public sealed partial class SkillCombatTests
         public override double Crit() => crit;
     }
 
+    [Fact]
+    public void PeriodicHealingUsesTheUnscaledChanceButGuardianSkillsRespectTheirRow()
+    {
+        var healer = new StatSheet { [AttributeId.Cri] = 1000, [DamageAttributes.CritDamage] = 2000 };
+        var rolls = new CritRolls(0.04);
+        Assert.Equal((160L, DamageHitResult.Critical), HealingCriticals.Roll(healer, 100, rolls));
+        Assert.Equal((100L, DamageHitResult.Normal), HealingCriticals.Roll(healer, 100, new CritRolls(0.05)));
+        Assert.Equal((100L, DamageHitResult.Normal), HealingCriticals.Roll(healer, 100, rolls, 0));
+        Assert.Equal((100L, DamageHitResult.Normal), HealingCriticals.Roll(healer, 100, rolls, 5000));
+        Assert.Equal((160L, DamageHitResult.Critical), HealingCriticals.Roll(healer, 100, rolls, 10000));
+    }
+
     private async Task<(long Amount, DamageHitResult Result)> HealBob(Ro3Emu.Bot.BotClient alice, Ro3Emu.Bot.BotClient bob)
     {
         await Loop.InvokeAsync(() => Character.SetHpSpAsync(Session("bob"), 1, null));
@@ -63,13 +75,13 @@ public sealed partial class SkillCombatTests
     [InlineData(1000, 0, 0, 0.0)] // a row that cannot crit
     [InlineData(0, -500, 10000, 0.0)] // not below zero
     public void AHealsCritChanceFollowsTheClientsFormula(long cri, long chance, long skillCri, double rate) =>
-        Assert.Equal(rate, CombatService.HealCritRate(cri, chance, skillCri), 6);
+        Assert.Equal(rate, HealingCriticals.Rate(cri, chance, skillCri), 6);
 
     [Theory]
     [InlineData(0, 1.5)]
     [InlineData(2000, 1.6)] // half of Crit Damage counts, FormulaParamHealCriC 0.5
     public void AHealsCritAmountFollowsTheClientsFormula(long critDamage, double multiplier) =>
-        Assert.Equal(multiplier, CombatService.HealCritMultiplier(critDamage), 6);
+        Assert.Equal(multiplier, HealingCriticals.Multiplier(critDamage), 6);
 
     /// <summary>BuffConfig 1601101: STR +5. AttributeConversionConfig 1 gives a melee job ATK and DEF per point, as a point spent does.</summary>
     [ClientDataFact]
