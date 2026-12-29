@@ -286,7 +286,7 @@ public sealed partial class PetCombatService
         foreach (var modifier in ExtraHeal.Handlers) amount = modifier(source, amount);
         var sourceStats = _character.Stats(source);
         var skill = Data.Config.SkillConfig.Get(_data, skillId);
-        (amount, var healResult) = CombatService.RollHeal(sourceStats, amount, Rolls, skill?.SkillCri ?? 0);
+        (amount, var healResult) = HealingCriticals.Roll(sourceStats, amount, Rolls, skill?.SkillCri ?? 0);
         var stats = ReferenceEquals(source, recipient) ? sourceStats : _character.Stats(recipient);
         amount = ModifiedHealing(CombatService.HealerAttributes(source, sourceStats), stats, amount);
         long actual = Math.Min(Math.Max(0, amount), Math.Max(0, stats[AttributeId.MaxHp] - stats[AttributeId.Hp]));
