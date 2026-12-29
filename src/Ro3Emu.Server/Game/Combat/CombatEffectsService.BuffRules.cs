@@ -230,7 +230,7 @@ public sealed partial class CombatEffectsService
         // The healer who put it on, when still here (a talent or potion puts it on the player itself).
         var healer = FindPlayer(p, buff.SourceId) ?? p;
         var healerStats = ReferenceEquals(healer, p) ? stats : _character.Stats(healer);
-        (amount, var healResult) = CombatService.RollHeal(healerStats, amount, Rolls);
+        (amount, var healResult) = HealingCriticals.Roll(healerStats, amount, Rolls);
         amount = ModifiedHealing(CombatService.HealerAttributes(healer, healerStats), stats, amount);
         long actual = Math.Min(amount, Math.Max(0, stats[AttributeId.MaxHp] - stats[AttributeId.Hp]));
         if (actual <= 0) return;

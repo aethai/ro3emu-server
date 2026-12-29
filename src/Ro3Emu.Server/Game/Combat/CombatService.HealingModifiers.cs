@@ -1,5 +1,3 @@
-using Romsg;
-
 namespace Ro3Emu.Server.Game;
 
 public sealed partial class CombatService
@@ -18,23 +16,6 @@ public sealed partial class CombatService
         if (!healer.Buffs.Any(b => b.IsTotemOwned)) return stats;
         double totem = healer.Buffs.Where(b => b.IsTotemOwned).SelectMany(b => b.Changes).Where(c => c.Attr == AttributeId.PerTreat).Sum(c => c.Value);
         return new StatSheet { [AttributeId.PerTreat] = stats[AttributeId.PerTreat] - (long)totem, [AttributeId.PerTreat1] = stats[AttributeId.PerTreat1] };
-    }
-
-    /// <summary>LC_PlayerInfoHelper._doFormulaHealsCriticalHits: CRI * FormulaParamHealCriA 0.5 / (CRI * 0.5 * FormulaParamHealCriB 0 + ParCri 10000),
-    /// the row's _iSkillCri as on a hit. (inferred) Crit chance % adds to it as Formula_CureCriticalProbability, with no resistance: the target is a friend.</summary>
-    internal static double HealCritRate(long cri, long critChance, long skillCri) =>
-        Math.Max(0, cri * 0.5 + critChance) / 10000.0 * skillCri / 10000.0;
-
-    /// <summary>LC_PlayerInfoHelper._doFormulaHealsCriticalDmg: FormulaParamCriDmg 1.5 + Crit Damage * FormulaParamHealCriC 0.5.</summary>
-    internal static double HealCritMultiplier(long critDamage) => 1.5 + critDamage / 10000.0 * 0.5;
-
-    // Periodic buffs have no SkillCri field. (inferred) Use the healer's unscaled chance.
-    // A skill with an explicit zero, on the other hand, cannot crit.
-    internal static (long Amount, DamageHitResult Result) RollHeal(StatSheet source, long amount, CombatRolls rolls, long skillCri = 10000)
-    {
-        if (skillCri <= 0 || rolls.Crit() >= HealCritRate(source[AttributeId.Cri], source[DamageAttributes.CritChance], skillCri))
-            return (amount, DamageHitResult.Normal);
-        return ((long)Math.Round(amount * HealCritMultiplier(source[DamageAttributes.CritDamage])), DamageHitResult.Critical);
     }
 
     /// <summary>AttributeConfig sp_dedution/per_sp_dedution (1231/1232); Marionette increases the latter.
