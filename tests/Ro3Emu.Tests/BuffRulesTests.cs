@@ -456,10 +456,16 @@ public sealed class BuffRulesTests : IAsyncLifetime
         await Eventually(() => monster.Hp < 100_000, "the monster losing HP");
     }
 
+    private sealed class NoCritRolls : CombatRolls
+    {
+        public override double Crit() => 1;
+    }
+
     [ClientDataFact]
     public async Task BreathMedicineHealsThirtyEverySecond()
     {
         await Server();
+        _app!.Services.GetRequiredService<CombatService>().Rolls = new NoCritRolls();
         await using var alice = await InWorld("Alice");
         var p = Session("alice");
         var character = _app!.Services.GetRequiredService<CharacterService>();
