@@ -706,13 +706,14 @@ public sealed partial class CombatService : IShardTicker
                 var hit = new SkillHitInfo
                 {
                     SrcID = m.Uid, SkillId = m.Template.NormalSkill, ShowPoint = 1000002, SessionId = session, SrcElement = m.Template.Element,
-                    Dsts = { new DamageInfo { DstID = p.Role.Id, Damage = damage, SheildDamage = shieldDamage, HitResult = result, DstElement = ArmorElement(p), IsDead = hp == 0 } },
+                    Dsts = { new DamageInfo { DstID = targetRole.Id, Damage = damage, SheildDamage = shieldDamage, HitResult = result, DstElement = ArmorElement(p), IsDead = hp == 0 } },
                 };
                 await _world.ToUnitViewersAsync(m, SkillHit, hit);
                 if (!m.Viewers.Contains(p)) await p.SendGameAsync(SkillHit, hit);
-                await RecordDamageStatisticAsync(p,
-                    DamageStatisticsRules.TakenDamage(m.Uid, p.Role.Id, damage, shieldDamage, result, m.Template.NormalSkill));
                 await _character.SetHpSpAsync(p, null, null); // publish the reserved/current HP; never undo a later hit
+                if (ReferenceEquals(p.Role, targetRole) && p.WorldScene == targetScene && p.SceneGeneration == targetGeneration)
+                    await RecordDamageStatisticAsync(p,
+                        DamageStatisticsRules.TakenDamage(m.Uid, targetRole.Id, damage, shieldDamage, result, m.Template.NormalSkill));
                 await TakenAsync.InvokeAsync(m, p, damage);
                 await FightingAsync(p);
                 await FightingAsync(m);

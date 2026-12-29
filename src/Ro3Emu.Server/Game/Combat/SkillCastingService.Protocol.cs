@@ -597,8 +597,18 @@ public sealed partial class SkillCastingService
     }
 
     /// <summary>31129 records an actual resolved result (dealt, taken, or healed); omit FormulaInfo until real calculation steps exist.</summary>
-    public Task RecordDamageStatisticAsync(GameSession source, Romsg.DamageStatistics entry) =>
-        DamageStatisticsRules.PublishAsync(source, entry, _world, _sessions, PartyMembers, OwnsActiveSkillSource);
+    public Task RecordDamageStatisticAsync(GameSession source, Romsg.DamageStatistics entry)
+    {
+        if (source.Role is not { } role || source.SceneLoading || entry.SkillId == 0 && entry.BuffId == 0)
+            return Task.CompletedTask;
+        bool taken = entry.DamageType == DamageType.Damage && entry.DamageTargetId == role.Id;
+        if (!taken && entry.DamageSourceId != role.Id && !OwnsActiveSkillSource(source, entry.DamageSourceId))
+            return Task.CompletedTask;
+        var viewers = _world.Viewers(source);
+        if (PartyMembers?.Invoke(role.Id) is { Count: > 1 } members)
+            _sessions.AppendSceneMembers(viewers, members, role.Id, source.WorldScene);
+        return DamageStatisticsRules.PublishAsync(source, entry, viewers);
+    }
 
     /// <summary>31133 toggles whether 31129 reaches this viewer; numeric 2 is Lua Resume/proto CancelPause.</summary>
     public async Task TrainingOperationAsync(GameSession session, BattleTrainingGroundOpReq request)
@@ -627,33 +637,22 @@ internal static class DamageStatisticsRules
             DamageType = DamageType.Heal, HitResult = result, BuffId = buffId,
         };
 
-    public static async Task PublishAsync(GameSession source, Romsg.DamageStatistics entry, Maps.World world,
-        SessionRegistry sessions, Func<long, IReadOnlyCollection<long>?>? partyMembers,
-        Func<GameSession, long, bool> ownsSkillSource)
+    public static async Task PublishAsync(GameSession source, Romsg.DamageStatistics entry, List<GameSession> viewers)
     {
-        if (source.Role == null) return;
-        bool allowed = entry.DamageSourceId == source.Role.Id || entry.DamageTargetId == source.Role.Id
-            || ownsSkillSource(source, entry.DamageSourceId);
-        if (!allowed || entry.SkillId == 0 && entry.BuffId == 0) return;
+        long scene = source.WorldScene;
+        bool Shows(GameSession viewer) => viewer.Role != null && !viewer.SceneLoading && viewer.WorldScene == scene
+            && !viewer.Combat.SkillProtocol.TrainingPaused;
+        if (viewers.Count == 0 && !Shows(source)) return;
         var notification = new DamageStatisticsNotify { Damages = { entry } };
-        var recipients = Recipients(source, world, sessions, partyMembers);
-        if (recipients.Count == 0) return;
-        if (recipients.Count == 1) { await recipients[0].SendGameAsync(SkillCastingService.DamageStatistics, notification); return; }
+        if (viewers.Count == 0)
+        {
+            await source.SendGameAsync(SkillCastingService.DamageStatistics, notification);
+            return;
+        }
+        // The observer list is a private copy. Party members have already been merged without duplicates.
         var prepared = new PreparedMessage(SkillCastingService.DamageStatistics, notification);
-        foreach (var viewer in recipients) await viewer.SendPreparedAsync(prepared);
-    }
-
-    private static List<GameSession> Recipients(GameSession source, Maps.World world, SessionRegistry sessions,
-        Func<long, IReadOnlyCollection<long>?>? partyMembers)
-    {
-        var seen = new HashSet<GameSession>();
-        var list = new List<GameSession>();
-        void Add(GameSession? v) { if (v?.Role != null && !v.Combat.SkillProtocol.TrainingPaused && seen.Add(v)) list.Add(v); }
-        Add(source);
-        foreach (var viewer in world.Viewers(source)) Add(viewer);
-        if (source.Role != null && partyMembers?.Invoke(source.Role.Id) is { Count: > 1 } members)
-            foreach (long id in members)
-                if (sessions.ByRole(id) is { } mate && mate.WorldScene == source.WorldScene && !mate.SceneLoading) Add(mate);
-        return list;
+        if (Shows(source)) await source.SendPreparedAsync(prepared);
+        foreach (var viewer in viewers)
+            if (!ReferenceEquals(viewer, source) && Shows(viewer)) await viewer.SendPreparedAsync(prepared);
     }
 }

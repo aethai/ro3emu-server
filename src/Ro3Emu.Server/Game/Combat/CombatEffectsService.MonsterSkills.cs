@@ -71,9 +71,10 @@ public sealed partial class CombatEffectsService
                 var hitViewers = _world.Viewers(p).Append(p).Distinct().ToArray();
                 await SendHitBulletsAsync(hitViewers, row, hit, caster.Uid);
                 foreach (var viewer in hitViewers) await viewer.SendGameAsync(SkillHit, hit);
-                await RecordDamageStatisticAsync(p,
-                    DamageStatisticsRules.TakenDamage(sourceId, targetRole.Id, damage, shieldDamage, result, skillId));
                 await _character.SetHpSpAsync(p, null, null);
+                if (Current())
+                    await RecordDamageStatisticAsync(p,
+                        DamageStatisticsRules.TakenDamage(sourceId, targetRole.Id, damage, shieldDamage, result, skillId));
                 await TakenAsync.InvokeAsync(caster, p, damage);
                 await FightingAsync(p);
                 if (hp == 0)

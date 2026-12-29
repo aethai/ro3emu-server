@@ -45,9 +45,56 @@ public sealed class PartyUnitTests
         Assert.Equal(teamId, (await Next(bob, CombatService.EntityBaseChange, EntityBase.Parser, e => TeamInfo(e, bobId))).TeamId);
         Assert.Equal(teamId, (await Next(alice, CombatService.EntityBaseChange, EntityBase.Parser, e => TeamInfo(e, bobId))).TeamId);
         Assert.Equal(teamId, (await Next(bob, CombatService.EntityBaseChange, EntityBase.Parser, e => TeamInfo(e, aliceId))).TeamId);
+        var teams = host.Service<TeamService>();
+        var joined = teams.PublishedMembers(aliceId);
+        Assert.Same(joined, teams.PublishedMembers(bobId));
+        Assert.Contains(bobId, joined);
 
         await bob.SendGameAsync(TeamService.TeamLeave, new LeaveTeamReq());
         Assert.Equal(0, (await Next(alice, CombatService.EntityBaseChange, EntityBase.Parser, e => TeamInfo(e, bobId))).TeamId);
+        Assert.Empty(teams.PublishedMembers(bobId));
+        Assert.Equal(aliceId, Assert.Single(teams.PublishedMembers(aliceId)));
+        Assert.Contains(bobId, joined);
+    }
+
+    [Fact]
+    public async Task DamageStatisticsReachASameScenePartyMemberOnceAndRespectPause()
+    {
+        await using var host = await SyntheticHost.StartAsync();
+        await using var alice = await host.InWorldAsync("Alice");
+        await using var bob = await host.InWorldAsync("Bob");
+        long a = (long)alice.Self!.Uuid, b = (long)bob.Self!.Uuid;
+        await PartyOfTwoAsync(alice, bob, b);
+        await Next(alice, CombatService.EntityBaseChange, EntityBase.Parser, e => TeamInfo(e, b));
+        var sessions = host.Service<SessionRegistry>();
+        var source = sessions.ByRole(a)!;
+        var member = sessions.ByRole(b)!;
+        var combat = host.Service<CombatService>();
+        await host.Service<GameLoop>().InvokeAsync(async () =>
+        {
+            var members = host.Service<TeamService>().PublishedMembers(a);
+            var viewers = new List<GameSession>();
+            sessions.AppendSceneMembers(viewers, members, a, source.WorldScene + 1);
+            Assert.Empty(viewers);
+            sessions.AppendSceneMembers(viewers, members, a, source.WorldScene);
+            sessions.AppendSceneMembers(viewers, members, a, source.WorldScene);
+            Assert.Same(member, Assert.Single(viewers));
+
+            Task Report(int damage) => combat.RecordDamageStatisticAsync(source,
+                DamageStatisticsRules.TakenDamage(99999, a, damage, 5, DamageHitResult.Normal, 99101));
+            await Report(17);
+            member.Combat.SkillProtocol.TrainingPaused = true;
+            await Report(18);
+            member.Combat.SkillProtocol.TrainingPaused = false;
+            await Report(19);
+        });
+        foreach (int expected in new[] { 17, 19 })
+        {
+            var packet = await Next(bob, CombatService.DamageStatistics, DamageStatisticsNotify.Parser);
+            var hit = Assert.Single(packet.Damages);
+            Assert.Equal(expected, hit.DamageValue);
+            Assert.Equal(5, hit.DamageBeShield);
+        }
     }
 
     [Fact]

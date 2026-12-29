@@ -84,9 +84,9 @@ internal static class SocialComposition
             ? (await social.LoadSocialAsync([role.Id])).GetValueOrDefault(role.Id)?.Friends.LongLength : null; // 103019
         app.Services.GetRequiredService<FriendService>().RelationChanged.Add(questTasks.OnRelationChanged);
         // Connect quests (TaskService.Connect.cs) and DamageStatistics (31129): party and raid members.
-        var teamMembers = app.Services.GetRequiredService<TeamService>().MembersOf;
-        questTasks.PartyMembers = teamMembers;
-        app.Services.GetRequiredService<SkillCastingService>().PartyMembers = teamMembers;
+        var teams = app.Services.GetRequiredService<TeamService>();
+        questTasks.PartyMembers = teams.MembersOf;
+        app.Services.GetRequiredService<SkillCastingService>().PartyMembers = teams.PublishedMembers;
         DungeonComposition.WireDungeonConnectHook(app);
         questTasks.GainIntimacy = app.Services.GetRequiredService<FriendExtraService>().GainIntimacy;
         questTasks.QuestDelivered.Subscribe(questTasks.OnConnectDelivered);

@@ -477,6 +477,12 @@ public sealed class BuffRulesTests : IAsyncLifetime
         var heal = await Next(alice, CombatService.SkillHit, SkillHitInfo.Parser,
             h => h.Dsts.Any(d => d.DstID == p.Role!.Id && d.DamageType == DamageType.Heal));
         Assert.Equal(30, heal.Dsts.Single().Damage);
+        var report = await Next(alice, CombatService.DamageStatistics, DamageStatisticsNotify.Parser,
+            n => n.Damages.Any(d => d.BuffId == 980101));
+        var tick = Assert.Single(report.Damages);
+        Assert.Equal(DamageType.Heal, tick.DamageType);
+        Assert.Equal(heal.Dsts.Single().HitResult, tick.HitResult);
+        Assert.Equal(heal.Dsts.Single().Damage, tick.DamageValue);
         await Eventually(() => character.Stats(p)[2000] >= 40, "the healed HP");
     }
 }
