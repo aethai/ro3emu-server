@@ -99,7 +99,6 @@ public sealed partial class PetCombatService
         _combat.ToPlayerAndViewersAsync(s, msgId, message);
     private static long ModifiedHealing(StatSheet healer, StatSheet target, long amount) =>
         CombatService.ModifiedHealing(healer, target, amount);
-    private StatSheet HealerAttributes(GameSession s) => _combat.HealerAttributes(s);
     private bool Stealthed(GameSession p) => _combat.Stealthed(p);
     private static bool Airborne(GameSession p) => CombatService.Airborne(p);
     private static long ScaleMonsterDamage(long damage, int ratio) => CombatService.ScaleMonsterDamage(damage, ratio);

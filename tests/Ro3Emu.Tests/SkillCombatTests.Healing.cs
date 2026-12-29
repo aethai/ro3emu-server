@@ -14,6 +14,18 @@ public sealed partial class SkillCombatTests
         public override double Crit() => crit;
     }
 
+    [Fact]
+    public void PeriodicHealingUsesTheUnscaledChanceButGuardianSkillsRespectTheirRow()
+    {
+        var healer = new StatSheet { [AttributeId.Cri] = 1000, [DamageAttributes.CritDamage] = 2000 };
+        var rolls = new CritRolls(0.04);
+        Assert.Equal((160L, DamageHitResult.Critical), CombatService.RollHeal(healer, 100, rolls));
+        Assert.Equal((100L, DamageHitResult.Normal), CombatService.RollHeal(healer, 100, new CritRolls(0.05)));
+        Assert.Equal((100L, DamageHitResult.Normal), CombatService.RollHeal(healer, 100, rolls, 0));
+        Assert.Equal((100L, DamageHitResult.Normal), CombatService.RollHeal(healer, 100, rolls, 5000));
+        Assert.Equal((160L, DamageHitResult.Critical), CombatService.RollHeal(healer, 100, rolls, 10000));
+    }
+
     private async Task<(long Amount, DamageHitResult Result)> HealBob(Ro3Emu.Bot.BotClient alice, Ro3Emu.Bot.BotClient bob)
     {
         await Loop.InvokeAsync(() => Character.SetHpSpAsync(Session("bob"), 1, null));

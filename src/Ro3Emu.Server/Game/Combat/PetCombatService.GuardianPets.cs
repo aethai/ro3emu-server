@@ -285,15 +285,10 @@ public sealed partial class PetCombatService
         if (!current() || source.Role == null || recipient.Role == null) return;
         foreach (var modifier in ExtraHeal.Handlers) amount = modifier(source, amount);
         var sourceStats = _character.Stats(source);
-        long skillCri = _data.Row("SkillConfig", skillId) is { } skillRow ? new Data.Config.SkillConfig(skillRow).SkillCri : 0;
-        var healResult = DamageHitResult.Normal;
-        if (Rolls.Crit() < CombatService.HealCritRate(sourceStats[AttributeId.Cri], sourceStats[DamageAttributes.CritChance], skillCri))
-        {
-            amount = (long)Math.Round(amount * CombatService.HealCritMultiplier(sourceStats[DamageAttributes.CritDamage]));
-            healResult = DamageHitResult.Critical;
-        }
-        var stats = _character.Stats(recipient);
-        amount = ModifiedHealing(HealerAttributes(source), stats, amount);
+        var skill = Data.Config.SkillConfig.Get(_data, skillId);
+        (amount, var healResult) = CombatService.RollHeal(sourceStats, amount, Rolls, skill?.SkillCri ?? 0);
+        var stats = ReferenceEquals(source, recipient) ? sourceStats : _character.Stats(recipient);
+        amount = ModifiedHealing(CombatService.HealerAttributes(source, sourceStats), stats, amount);
         long actual = Math.Min(Math.Max(0, amount), Math.Max(0, stats[AttributeId.MaxHp] - stats[AttributeId.Hp]));
         long owner = source.Role!.Id, target = recipient.Role!.Id;
         await _character.SetHpSpAsync(recipient, stats[AttributeId.Hp] + actual, null);
@@ -301,7 +296,7 @@ public sealed partial class PetCombatService
         await ToPlayerAndViewersAsync(source, SkillHit, new SkillHitInfo
         {
             SrcID = owner, SkillId = skillId, SessionId = castId, RootCtxGuid = castId,
-            ShowPoint = HealEffect(_data.Row("SkillConfig", skillId) is { } row ? GameData.Int(row, "_iScriptShow") : 0),
+            ShowPoint = HealEffect(skill?.ScriptShow ?? 0),
             Dsts = { new DamageInfo { DstID = target, Damage = actual, DamageType = DamageType.Heal, HitResult = healResult, DstElement = 1 } },
         });
         if (!current()) return;

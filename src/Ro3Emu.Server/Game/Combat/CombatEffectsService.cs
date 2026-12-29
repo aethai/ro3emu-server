@@ -146,8 +146,6 @@ public sealed partial class CombatEffectsService
         _combat.SendHitBulletsAsync(viewers, row, hit, masterId);
     private Task RecordDamageStatisticAsync(GameSession source, DamageStatistics entry) => _combat.RecordDamageStatisticAsync(source, entry);
     private static int ChantMilliseconds(GameData data, JsonElement row, StatSheet stats) => CombatService.ChantMilliseconds(data, row, stats);
-    private static double HealCritRate(long cri, long critChance, long skillCri) => CombatService.HealCritRate(cri, critChance, skillCri);
-    private static double HealCritMultiplier(long critDamage) => CombatService.HealCritMultiplier(critDamage);
     private static long ModifiedHealing(StatSheet healer, StatSheet target, long amount) => CombatService.ModifiedHealing(healer, target, amount);
     private StatSheet HealerAttributes(GameSession s) => _combat.HealerAttributes(s);
     private static bool Airborne(GameSession p) => CombatService.Airborne(p);

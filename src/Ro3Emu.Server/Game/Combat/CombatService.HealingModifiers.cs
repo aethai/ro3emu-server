@@ -1,3 +1,5 @@
+using Romsg;
+
 namespace Ro3Emu.Server.Game;
 
 public sealed partial class CombatService
@@ -9,9 +11,10 @@ public sealed partial class CombatService
             * Math.Max(0, 1 + (target[AttributeId.PerCure] + target[AttributeId.PerCure1]) / 10000.0)), 0, long.MaxValue);
 
     /// <summary>What a healer's heal reads: the sheet, without a totem's 207, which TotemEffects.HealingMultiplier already applied.</summary>
-    internal StatSheet HealerAttributes(GameSession healer)
+    internal StatSheet HealerAttributes(GameSession healer) => HealerAttributes(healer, _character.Stats(healer));
+
+    internal static StatSheet HealerAttributes(GameSession healer, StatSheet stats)
     {
-        var stats = _character.Stats(healer);
         if (!healer.Buffs.Any(b => b.IsTotemOwned)) return stats;
         double totem = healer.Buffs.Where(b => b.IsTotemOwned).SelectMany(b => b.Changes).Where(c => c.Attr == AttributeId.PerTreat).Sum(c => c.Value);
         return new StatSheet { [AttributeId.PerTreat] = stats[AttributeId.PerTreat] - (long)totem, [AttributeId.PerTreat1] = stats[AttributeId.PerTreat1] };
@@ -24,6 +27,15 @@ public sealed partial class CombatService
 
     /// <summary>LC_PlayerInfoHelper._doFormulaHealsCriticalDmg: FormulaParamCriDmg 1.5 + Crit Damage * FormulaParamHealCriC 0.5.</summary>
     internal static double HealCritMultiplier(long critDamage) => 1.5 + critDamage / 10000.0 * 0.5;
+
+    // Periodic buffs have no SkillCri field. (inferred) Use the healer's unscaled chance.
+    // A skill with an explicit zero, on the other hand, cannot crit.
+    internal static (long Amount, DamageHitResult Result) RollHeal(StatSheet source, long amount, CombatRolls rolls, long skillCri = 10000)
+    {
+        if (skillCri <= 0 || rolls.Crit() >= HealCritRate(source[AttributeId.Cri], source[DamageAttributes.CritChance], skillCri))
+            return (amount, DamageHitResult.Normal);
+        return ((long)Math.Round(amount * HealCritMultiplier(source[DamageAttributes.CritDamage])), DamageHitResult.Critical);
+    }
 
     /// <summary>AttributeConfig sp_dedution/per_sp_dedution (1231/1232); Marionette increases the latter.
     /// (inferred) Apply the flat then percent change once to the summed SP cost, rounding up.</summary>
