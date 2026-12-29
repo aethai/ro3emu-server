@@ -72,4 +72,13 @@ public sealed class SkillShieldTests
         Assert.False(SkillShieldRules.IsMagic(JsonSerializer.SerializeToElement(new { _iID = 1, _iDmgType = 1 })));
         Assert.False(SkillShieldRules.IsMagic(null));
     }
+
+    [Fact]
+    public void ShieldBonusAndReceivedShieldBonusScaleTheShield()
+    {
+        var caster = new StatSheet { [101] = 4000, [1205] = 2000 };
+        var recipient = new StatSheet { [101] = 9000, [1206] = 1000 };
+        // floor(600 * (1 + 2000 / 10000) * (1 + 1000 / 10000)) = floor(600 * 1.2 * 1.1) = 792
+        Assert.Equal(792, SkillShieldRules.Amount(MaxHpShield(ShieldTag), caster, recipient));
+    }
 }

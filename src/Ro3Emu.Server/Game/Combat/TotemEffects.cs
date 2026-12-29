@@ -190,14 +190,16 @@ public sealed class TotemEffects : IShardTicker
         double bonus = Magic(skill) ? Bonus(s, 213) : Bonus(s, 211)
             + Bonus(s, skill.DistanceType == 2 ? 229 : 227);
         double resultFactor = Math.Max(0, 1 + bonus / 10000d);
-        if (result == DamageHitResult.Critical) resultFactor *= Math.Max(0, (15000 + Bonus(s, 209)) / 15000d);
+        if (result is DamageHitResult.Critical or DamageHitResult.DoubleCritical)
+            resultFactor *= Math.Max(0, (15000 + Bonus(s, DamageAttributes.CritDamage)) / 15000d);
         return resultFactor;
     }
 
     public double IncomingMultiplier(GameSession s, DamageHitResult result)
     {
         double factor = Math.Max(0, 1 - Bonus(s, 216) / 10000d);
-        if (result == DamageHitResult.Critical) factor *= Math.Max(0, (15000 - Bonus(s, 210)) / 15000d);
+        if (result is DamageHitResult.Critical or DamageHitResult.DoubleCritical)
+            factor *= Math.Max(0, (15000 - Bonus(s, DamageAttributes.CritDamageTaken)) / 15000d);
         return factor;
     }
 

@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Romsg;
 using Ro3Emu.Server.Game;
 
 namespace Ro3Emu.Tests;
@@ -82,4 +84,42 @@ public sealed class DamageAttributesTests
     [InlineData(0, 20000, 1)] // a crit never does less than a normal hit
     public void CritDamageStartsFromTheClientsParameter(long dealt, long taken, double multiplier) =>
         Assert.Equal(multiplier, DamageAttributes.CritMultiplier(dealt, taken), 6);
+
+    [Fact]
+    public void PvpAttributesApplyOnlyBetweenPlayers()
+    {
+        var pvp = PhysicalMelee with { Attacker = DamageAttributes.Kind.Player, Target = DamageAttributes.Kind.Player };
+        var pve = PhysicalMelee with { Attacker = DamageAttributes.Kind.Player, Target = DamageAttributes.Kind.Normal };
+        Assert.Equal(1.5, DamageAttributes.Factor(Sheet((233, 10000)), null, pvp), 6);
+        Assert.Equal(0.5, DamageAttributes.Factor(null, Sheet((234, 10000)), pvp), 6);
+        Assert.Equal(1.0, DamageAttributes.Factor(Sheet((233, 10000)), Sheet((234, 10000)), pve), 6);
+        var incoming = pve with { Attacker = DamageAttributes.Kind.Boss, Target = DamageAttributes.Kind.Player };
+        Assert.Equal(1.0, DamageAttributes.Factor(Sheet((233, 10000)), Sheet((234, 10000)), incoming), 6);
+    }
+
+    [Fact]
+    public async Task DoubleCritUpgradesOnlyACriticalHitAndKeepsCritDamage()
+    {
+        await using var host = await SyntheticHost.StartAsync();
+        var combat = host.Service<CombatService>();
+        var skill = JsonSerializer.SerializeToElement(new { _iID = 987654, _iSkillHit = 10000, _iSkillCri = 0, _iDmgType = 1 });
+        var attacker = new CombatService.Fighter(1000, 0, 0, 0, 50, 1) { FixedDamage = true, Attributes = Sheet((209, 2500)) };
+        var upgraded = attacker with { Attributes = Sheet((209, 2500), (254, 10000)) };
+        var defender = new CombatService.Fighter(0, 0, 0, 0, 50, 1);
+        var critical = combat.Damage(attacker, defender, skill, forceCrit: true);
+        var doubleCritical = combat.Damage(upgraded, defender, skill, forceCrit: true);
+        var normal = combat.Damage(upgraded, defender, skill);
+        Assert.Equal(DamageHitResult.Normal, normal.Result);
+        Assert.Equal(DamageHitResult.Critical, critical.Result);
+        Assert.Equal(DamageHitResult.DoubleCritical, doubleCritical.Result);
+        Assert.Equal((long)Math.Round(normal.Damage * 1.75), doubleCritical.Damage);
+    }
+
+    [Theory]
+    [InlineData(5000, 5000, 5000, 2500)]   // advantage reduced by ele_reduce (236) only
+    [InlineData(-5000, 5000, 5000, -2500)] // disadvantage reduced by ele_dmg (235) only
+    [InlineData(-5000, 0, 10000, 0)]       // full elemental counter ignore leaves hit neutral
+    [InlineData(-5000, 10000, 0, -5000)]   // ele_reduce does not alter attacker's disadvantage
+    public void ElementalCounterResistanceAndIgnoreActOnTheirOwnSides(double correction, long resist, long ignore, double expected) =>
+        Assert.Equal(expected, DamageAttributes.CounteredElement(correction, resist, ignore), 6);
 }

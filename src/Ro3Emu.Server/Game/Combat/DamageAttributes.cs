@@ -16,9 +16,9 @@ internal static class DamageAttributes
     private const int Skill = 225, SkillTaken = 226;
     private const int VsRace = 400, FromRace = 410, ElementDealt = 300, ElementTaken = 310, VsElement = 320, FromElement = 330;
     private const int SizeBase = 499; // 501/502 small, 503/504 medium, 505/506 large
-    private const int HuntingMastery = 231, HuntingProtection = 232;
+    private const int HuntingMastery = 231, HuntingProtection = 232, PvpDamage = 233, PvpProtection = 234;
     private const int VsBoss = 601, FromBoss = 602, VsNormal = 603, FromNormal = 604; // boss_type, be_boss_type, normal_type, be_normal_type
-    internal const int CritDamage = 209, CritDamageTaken = 210, CritChance = 237, CritChanceTaken = 238;
+    internal const int CritDamage = 209, CritDamageTaken = 210, CritChance = 237, CritChanceTaken = 238, DoubleCritChance = 254;
     internal const int IgnoreDef = 217, IgnoreDefPercent = 218, IgnoreMdef = 219, IgnoreMdefPercent = 220;
 
     /// <summary>PublicParamConfig BOSSDamageMin / NonBOSSDamageMin 0.1 and BOSSDamageMax / NonBOSSDamageMax 10.</summary>
@@ -57,19 +57,28 @@ internal static class DamageAttributes
         // and Formula_PvEaram. (inferred) As factors of their own, at x / (x + FormulaParamPVE) as the panel's type 7 shows 1328 and 1329.
         if (hit.Target != Kind.Player) factor *= 1 + PveShare(A(HuntingMastery));
         if (hit.Attacker != Kind.Player) factor *= 1 - PveShare(B(HuntingProtection));
+        // PvP DMG (233) and PvP RES (234): Formula_APvpDmg, Formula_BPvpBeDmg and Formula_Pvpparam (PublicParamConfig FormulaParamPVP 10000).
+        // (inferred) Same diminishing share as PvE when both sides are players.
+        if (hit.Attacker == Kind.Player && hit.Target == Kind.Player)
+        {
+            factor *= 1 + PveShare(A(PvpDamage));
+            factor *= 1 - PveShare(B(PvpProtection));
+        }
         return Math.Clamp(factor, MinFactor, MaxFactor);
     }
 
     /// <summary>
-    /// The element correction (EleConfig, per 10000) after the defender's ele_reduce (AttributeConfig 236, "B Element
-    /// Counter RES%": "Reduces damage taken when your defensive element is at a disadvantage"). DubugDamageFormulaEnum
-    /// (MG_Common.proto) puts Formula_ElementReduce right after Formula_FinalElementCorrection. BuffConfig 910801 "Element
-    /// Counter Immunity" ("Element advantages and disadvantages do not affect you") carries 10000 of it, as every Phantom
-    /// Realm and Realm of the Gods boss row of AttriMonsterConfig does. (inferred) It takes its share off a positive
-    /// correction only, so 10000 leaves the hit as a neutral one and a disadvantaged attacker keeps its penalty.
+    /// The element correction (EleConfig, per 10000) after the defender's ele_reduce (AttributeConfig 236,
+    /// "Elemental Counter Resistance": reduces damage taken when your defensive element is at a disadvantage) and the
+    /// attacker's ele_dmg (AttributeConfig 235, "Elemental Counter Ignore": increases damage dealt when your attack
+    /// element is at a disadvantage). DubugDamageFormulaEnum (MG_Common.proto) puts Formula_ElementReduce (31) and
+    /// Formula_ElementDmg (32) right after Formula_FinalElementCorrection (30). (inferred) Each reduces only its own
+    /// disadvantaged side toward 0, so 10000 leaves the hit neutral.
     /// </summary>
-    internal static double CounteredElement(double correction, long counterResistance) =>
-        correction > 0 ? correction * Math.Clamp(1 - counterResistance / BasisPoints, 0, 1) : correction;
+    internal static double CounteredElement(double correction, long counterResistance, long counterIgnore = 0) =>
+        correction > 0 ? correction * Math.Clamp(1 - counterResistance / BasisPoints, 0, 1)
+        : correction < 0 ? correction * Math.Clamp(1 - counterIgnore / BasisPoints, 0, 1)
+        : correction;
 
     /// <summary>PublicParamConfig FormulaParamPVE 10000.</summary>
     internal static double PveShare(long value) => value <= 0 ? 0 : value / (value + BasisPoints);

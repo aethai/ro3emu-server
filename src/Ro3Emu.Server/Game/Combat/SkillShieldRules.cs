@@ -32,7 +32,7 @@ internal static class SkillShieldRules
     /// </summary>
     internal const long KyrieEleisonGroup = 14117;
 
-    private const int ShieldBonus = 1205;
+    private const int ShieldBonus = 1205, ReceivedShieldBonus = 1206;
     private const long MagicDamage = 2; // _iDmgType 2, as CombatService.BaseDamage reads it
     private const double BasisPoints = 10000.0;
 
@@ -45,8 +45,9 @@ internal static class SkillShieldRules
         if (!IsShield(buff)) return 0;
         long share = PetCombatRules.AttributeAmount(buff.Row, caster, recipient);
         long amount = share > 0 ? share : MagicRatio(buff, caster);
-        // 1205 per_shieldbonus: Prayer of Gratitude "Shield Efficiency +${1}%" (inferred: the caster's).
-        return (long)Math.Floor(amount * Math.Max(0, 1 + caster[ShieldBonus] / BasisPoints));
+        // 1205 per_shieldbonus (caster) and 1206 per_beshieldbonus (recipient): "Increases the effects of Shield Skills...".
+        return (long)Math.Floor(amount * Math.Max(0, 1 + caster[ShieldBonus] / BasisPoints)
+            * Math.Max(0, 1 + recipient[ReceivedShieldBonus] / BasisPoints));
     }
 
     private static long MagicRatio(BuffConfig buff, StatSheet caster) =>
