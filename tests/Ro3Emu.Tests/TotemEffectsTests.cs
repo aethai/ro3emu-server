@@ -43,7 +43,11 @@ public sealed class TotemEffectsTests : IAsyncLifetime
         await bot.EnterGateAsync();
         long role = (await bot.CreateRoleAsync("Effect")).RoleBaseInfo.Id;
         await bot.EnterWorldAsync(role);
+        await _app.Services.GetRequiredService<GameLoop>().InvokeAsync(() => CheckActivePlanAsync(role));
+    }
 
+    private async Task CheckActivePlanAsync(long role)
+    {
         var registry = _app.Services.GetRequiredService<SessionRegistry>();
         var session = registry.All().Single(s => s.Role?.Id == role);
         var effects = _app.Services.GetRequiredService<TotemEffects>();
@@ -69,6 +73,7 @@ public sealed class TotemEffectsTests : IAsyncLifetime
         Assert.Equal(1.01, effects.OutgoingMultiplier(session, magic, DamageHitResult.Normal), 3);
         Assert.Equal(0.99, effects.IncomingMultiplier(session, DamageHitResult.Normal), 3);
         Assert.Equal(1.01, effects.HealingMultiplier(session), 3);
+        CheckDoubleCriticalModifiers(session, effects, magic, item.Guid);
 
         // Client preview opcode 10 uses inclusive >=80% and BaseLv-scaled component 1043.
         session.CurrentHp = null;
@@ -106,6 +111,23 @@ public sealed class TotemEffectsTests : IAsyncLifetime
         Assert.Equal(1d, effects.HealingMultiplier(session));
     }
 
+    private static void CheckDoubleCriticalModifiers(GameSession session, TotemEffects effects, System.Text.Json.JsonElement magic, long source)
+    {
+        var bonus = new ActiveBuff(99123, 99123, long.MaxValue, 0,
+            [(DamageAttributes.CritDamage, 3000), (DamageAttributes.CritDamageTaken, 3000)], source, IsTotemOwned: true);
+        session.Buffs.Add(bonus);
+        try
+        {
+            double dealt = effects.OutgoingMultiplier(session, magic, DamageHitResult.Critical);
+            double taken = effects.IncomingMultiplier(session, DamageHitResult.Critical);
+            Assert.True(dealt > effects.OutgoingMultiplier(session, magic, DamageHitResult.Normal));
+            Assert.True(taken < effects.IncomingMultiplier(session, DamageHitResult.Normal));
+            Assert.Equal(dealt, effects.OutgoingMultiplier(session, magic, DamageHitResult.DoubleCritical));
+            Assert.Equal(taken, effects.IncomingMultiplier(session, DamageHitResult.DoubleCritical));
+        }
+        finally { session.Buffs.Remove(bonus); }
+    }
+
     [ClientDataFact]
     public async Task RoleSwitchRemovesOldTotemStacksWithoutPreWorldPropertyPackets()
     {
@@ -119,16 +141,20 @@ public sealed class TotemEffectsTests : IAsyncLifetime
         var registry = _app.Services.GetRequiredService<SessionRegistry>();
         var session = registry.All().Single(s => s.Role?.Id == first);
         var buffs = _app.Services.GetRequiredService<BuffService>();
-        await buffs.AddStackAsync(session, 2500301, 60000, 990002, 2);
+        // EnterWorldAsync can return before the loaded hooks finish enumerating the role's buffs.
+        var loop = _app.Services.GetRequiredService<GameLoop>();
+        await loop.InvokeAsync(() => buffs.AddStackAsync(session, 2500301, 60000, 990002, 2));
         await bot.Inbox.WaitAsync(e => e.IsGame(CharacterService.OnePropertyChange), TimeSpan.FromSeconds(10));
-        Assert.Contains(session.Buffs, b => b.IsTotemOwned && b.ConfigId == 2500301);
-
-        // Expiry/removal during an ordinary map load must still update the later ENTITYSELF snapshot.
-        session.SceneLoading = true;
-        await buffs.RemoveAsync(session, session.Buffs.Single(b => b.IsTotemOwned && b.ConfigId == 2500301));
-        Assert.Equal(attack, session.EntityProperties.Single(p => p.Id == 103).Value);
-        session.SceneLoading = false;
-        await buffs.AddStackAsync(session, 2500301, 60000, 990002, 2);
+        await loop.InvokeAsync(async () =>
+        {
+            Assert.Contains(session.Buffs, b => b.IsTotemOwned && b.ConfigId == 2500301);
+            // Expiry/removal during an ordinary map load must still update the later ENTITYSELF snapshot.
+            session.SceneLoading = true;
+            await buffs.RemoveAsync(session, session.Buffs.Single(b => b.IsTotemOwned && b.ConfigId == 2500301));
+            Assert.Equal(attack, session.EntityProperties.Single(p => p.Id == 103).Value);
+            session.SceneLoading = false;
+            await buffs.AddStackAsync(session, 2500301, 60000, 990002, 2);
+        });
         await bot.Inbox.WaitAsync(e => e.IsGame(CharacterService.OnePropertyChange), TimeSpan.FromSeconds(10));
 
         await bot.SwitchRoleAsync();
