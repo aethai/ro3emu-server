@@ -139,6 +139,11 @@ public sealed partial class SkillCombatTests
         Assert.Equal(DamageType.Heal, Assert.Single(heal.Dsts).DamageType);
         Assert.Equal(DamageHitResult.Critical, heal.Dsts.Single().HitResult);
         Assert.Equal(2348107, heal.ShowPoint);
+        var report = await Next(alice, CombatService.DamageStatistics, DamageStatisticsNotify.Parser,
+            n => n.Damages.Any(d => d.SkillId == 2348101 && d.DamageType == DamageType.Heal));
+        var result = Assert.Single(report.Damages);
+        Assert.Equal(DamageHitResult.Critical, result.HitResult);
+        Assert.Equal(heal.Dsts.Single().Damage, result.DamageValue);
     }
 
     [ClientDataFact]

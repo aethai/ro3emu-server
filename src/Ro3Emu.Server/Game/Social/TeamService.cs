@@ -330,7 +330,7 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
         team.Members.Add(role);
         team.Joined[role] = _loop.NowSec;
         _byMember[role] = team;
-        _teamed[role] = 0;
+        PublishMembers(team);
     }
 
     private async Task RemoveAsync(Team team, long role, int leaveType, bool notifyLeaver = true)
@@ -349,6 +349,7 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
         team.Offline.Remove(role);
         _byMember.Remove(role);
         _teamed.TryRemove(role, out _);
+        PublishMembers(team);
         _log.LogInformation("{Name} leaves party {Team} ({Left} left)", name, team.Id, team.Members.Count);
         await NotifyRosterAsync([.. team.Members, role]);
         if (team.Members.Count == 0)
@@ -410,7 +411,18 @@ public sealed partial class TeamService(SessionRegistry sessions, CharacterServi
 
     // Role id -> its last card (written by the role's loop, read by the world's); the roles in a team (read by every loop).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long, MemberCard> _cards = new();
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, byte> _teamed = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, IReadOnlyList<long>> _teamed = new();
+
+    // The world loop owns Team.Members. Map loops need only membership (not slot order)
+    // for damage statistics. Publish one shared, read-only snapshot per roster change.
+    private void PublishMembers(Team team)
+    {
+        if (team.Members.Count == 0) return;
+        var members = Array.AsReadOnly(team.Members.ToArray());
+        foreach (long id in team.Members) _teamed[id] = members;
+    }
+
+    internal IReadOnlyList<long> PublishedMembers(long role) => _teamed.TryGetValue(role, out var members) ? members : [];
 
     /// <summary>Takes <paramref name="s"/>'s card on the loop that owns it.</summary>
     private void TakeCard(GameSession s)

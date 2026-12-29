@@ -229,16 +229,20 @@ public sealed partial class CombatEffectsService
         amount *= Math.Max(1, buff.PileCount);
         // The healer who put it on, when still here (a talent or potion puts it on the player itself).
         var healer = FindPlayer(p, buff.SourceId) ?? p;
+        long sourceId = healer.Role?.Id ?? effect.TargetId;
         var healerStats = ReferenceEquals(healer, p) ? stats : _character.Stats(healer);
         (amount, var healResult) = HealingCriticals.Roll(healerStats, amount, Rolls);
         amount = ModifiedHealing(CombatService.HealerAttributes(healer, healerStats), stats, amount);
         long actual = Math.Min(amount, Math.Max(0, stats[AttributeId.MaxHp] - stats[AttributeId.Hp]));
         if (actual <= 0) return;
         await _character.SetHpSpAsync(p, stats[AttributeId.Hp] + actual, null);
+        if (p.Role?.Id != effect.TargetId || p.SceneLoading) return;
         await ToPlayerAndViewersAsync(p, SkillHit, new SkillHitInfo
         {
-            SrcID = p.Role.Id, SessionId = NextSessionId(),
-            Dsts = { new DamageInfo { DstID = p.Role.Id, Damage = actual, DamageType = DamageType.Heal, HitResult = healResult, DstElement = 1 } },
+            SrcID = sourceId, SessionId = NextSessionId(),
+            Dsts = { new DamageInfo { DstID = effect.TargetId, Damage = actual, DamageType = DamageType.Heal, HitResult = healResult, DstElement = 1 } },
         });
+        if (healer.Role?.Id == sourceId && healer.WorldScene == p.WorldScene && p.Role?.Id == effect.TargetId)
+            await RecordDamageStatisticAsync(healer, DamageStatisticsRules.BuffHeal(sourceId, effect.TargetId, actual, healResult, buff.ConfigId));
     }
 }

@@ -24,6 +24,8 @@ public sealed partial class SkillCastingService
     /// <summary>Whether a BeforeCast handler will write durable state for this cast (the mount's dismount): the cast then
     /// writes the role's field journal before it pays anything (stage C3). Installed by composition.</summary>
     internal Func<GameSession, int, bool>? BeforeCastWrites { get; set; }
+    /// <summary>Party and raid member role ids for 31129 DamageStatistics broadcast across a map. Installed by composition.</summary>
+    internal Func<long, IReadOnlyList<long>>? PartyMembers { get; set; }
     private readonly World _world;
     private readonly MonsterService _monsters;
     private readonly CharacterService _character;

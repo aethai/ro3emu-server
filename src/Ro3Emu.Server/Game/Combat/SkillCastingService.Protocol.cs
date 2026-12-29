@@ -596,27 +596,19 @@ public sealed partial class SkillCastingService
         if (viewer.Role != null) await viewer.SendGameAsync(BossClearSkillCds, new BossClearAllSkillShowCdNotify());
     }
 
-    /// <summary>31129 records an actual resolved result; omit FormulaInfo until real calculation steps exist.</summary>
-    public async Task RecordDamageStatisticAsync(GameSession source, Romsg.DamageStatistics entry)
+    /// <summary>31129 records an actual resolved result (dealt, taken, or healed); omit FormulaInfo until real calculation steps exist.</summary>
+    public Task RecordDamageStatisticAsync(GameSession source, Romsg.DamageStatistics entry)
     {
-        if (source.Role == null || (entry.DamageSourceId != source.Role.Id
-            && !OwnsActiveSkillSource(source, entry.DamageSourceId)) || entry.SkillId == 0 && entry.BuffId == 0) return;
-        var notification = new DamageStatisticsNotify { Damages = { entry } };
+        if (source.Role is not { } role || source.SceneLoading || entry.SkillId == 0 && entry.BuffId == 0)
+            return Task.CompletedTask;
+        bool taken = entry.DamageType == DamageType.Damage && entry.DamageTargetId == role.Id;
+        if (!taken && entry.DamageSourceId != role.Id && !OwnsActiveSkillSource(source, entry.DamageSourceId))
+            return Task.CompletedTask;
         var viewers = _world.Viewers(source);
-        if (viewers.Count == 0)
-        {
-            if (ShowsDamageStatistics(source)) await source.SendGameAsync(DamageStatistics, notification);
-            return;
-        }
-        // Every hit and DoT tick reaches the whole AOI: serialized once, not once per viewer.
-        var prepared = new PreparedMessage(DamageStatistics, notification);
-        if (ShowsDamageStatistics(source)) await source.SendPreparedAsync(prepared);
-        foreach (var viewer in viewers)
-            if (!ReferenceEquals(viewer, source) && ShowsDamageStatistics(viewer)) await viewer.SendPreparedAsync(prepared);
+        if (PartyMembers?.Invoke(role.Id) is { Count: > 1 } members)
+            _sessions.AppendSceneMembers(viewers, members, role.Id, source.WorldScene);
+        return DamageStatisticsRules.PublishAsync(source, entry, viewers);
     }
-
-    private static bool ShowsDamageStatistics(GameSession viewer) =>
-        viewer.Role != null && !viewer.Combat.SkillProtocol.TrainingPaused;
 
     /// <summary>31133 toggles whether 31129 reaches this viewer; numeric 2 is Lua Resume/proto CancelPause.</summary>
     public async Task TrainingOperationAsync(GameSession session, BattleTrainingGroundOpReq request)
@@ -625,5 +617,42 @@ public sealed partial class SkillCastingService
         int error = session.Role == null || session.SceneLoading || op is not (1 or 2) ? ErrorCodes.Parameter : 0;
         if (error == 0) session.Combat.SkillProtocol.TrainingPaused = op == 1;
         await session.SendGameAsync(TrainingOperation, new BattleTrainingGroundOpResp { Result = error, OpType = request.OpType });
+    }
+}
+
+/// <summary>31129 DamageStatistics construction and AOI + same-scene party/raid recipient fan-out.</summary>
+internal static class DamageStatisticsRules
+{
+    public static Romsg.DamageStatistics TakenDamage(long sourceId, long targetId, long damage, long shieldDamage,
+        DamageHitResult result, int skillId) => new()
+        {
+            DamageSourceId = sourceId, DamageTargetId = targetId, DamageValue = damage, DamageBeShield = shieldDamage,
+            DamageType = DamageType.Damage, HitResult = result, SkillId = skillId,
+        };
+
+    public static Romsg.DamageStatistics BuffHeal(long sourceId, long targetId, long heal, DamageHitResult result,
+        int buffId) => new()
+        {
+            DamageSourceId = sourceId, DamageTargetId = targetId, DamageValue = heal,
+            DamageType = DamageType.Heal, HitResult = result, BuffId = buffId,
+        };
+
+    public static async Task PublishAsync(GameSession source, Romsg.DamageStatistics entry, List<GameSession> viewers)
+    {
+        long scene = source.WorldScene;
+        bool Shows(GameSession viewer) => viewer.Role != null && !viewer.SceneLoading && viewer.WorldScene == scene
+            && !viewer.Combat.SkillProtocol.TrainingPaused;
+        if (viewers.Count == 0 && !Shows(source)) return;
+        var notification = new DamageStatisticsNotify { Damages = { entry } };
+        if (viewers.Count == 0)
+        {
+            await source.SendGameAsync(SkillCastingService.DamageStatistics, notification);
+            return;
+        }
+        // The observer list is a private copy. Party members have already been merged without duplicates.
+        var prepared = new PreparedMessage(SkillCastingService.DamageStatistics, notification);
+        if (Shows(source)) await source.SendPreparedAsync(prepared);
+        foreach (var viewer in viewers)
+            if (!ReferenceEquals(viewer, source) && Shows(viewer)) await viewer.SendPreparedAsync(prepared);
     }
 }

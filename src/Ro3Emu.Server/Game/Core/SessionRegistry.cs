@@ -129,6 +129,22 @@ public sealed class SessionRegistry(ILogger<SessionRegistry> log, Ownership.Owne
             return _byRole.TryGetValue(roleId, out var s) && s.Role?.Id == roleId ? s : null;
     }
 
+    /// <summary>Extend a caller-owned observer list with online members from the same runtime scene.
+    /// Look up the entire roster under one registry lock, without sending anything under the lock.</summary>
+    internal void AppendSceneMembers(List<GameSession> viewers, IReadOnlyList<long> members, long self, long scene)
+    {
+        lock (_sync)
+        {
+            for (int i = 0; i < members.Count; i++)
+            {
+                long id = members[i];
+                if (id == self || !_byRole.TryGetValue(id, out var mate) || mate.Role?.Id != id
+                    || mate.WorldScene != scene || mate.SceneLoading || viewers.Contains(mate)) continue;
+                viewers.Add(mate);
+            }
+        }
+    }
+
     /// <summary>O(1) lookup of an online session by its signed-in account name.</summary>
     public GameSession? ByAccount(string? account)
     {
