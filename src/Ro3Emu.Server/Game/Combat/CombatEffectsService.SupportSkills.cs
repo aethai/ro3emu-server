@@ -47,7 +47,8 @@ public sealed partial class CombatEffectsService
     /// A listed row shows it only when <see cref="BuffHitEffect"/> finds a drawn entry in its own range. Sacred Lily is left out: its range
     /// 430400-430499 has no hit entry, so the SkillHit would play HitEffect's fallback, a struck unit's flinch.</summary>
     private static bool ShowsBuffHit(string script) =>
-        script is "Blessing" or "IncreaseAGI" or "Angelus" or "Magnificat" or "ImpositioManus" or "Suffragium" or "Assumptio"
+        script is "Blessing" or "IncreaseAGI" or "Angelus" or "Magnificat" or "Gloria" or "Aspersio" or "Kyrie_Eleison"
+            or "ImpositioManus" or "Suffragium" or "Assumptio" or "Basilica" or "Godheadstatus"
             or "CrazyUproar" or "AdrenalineRush" or "PowerThrust" or "PowerMaximize" or "CartBoost" or "ShatteringStrike"
             or "Guard" or "ShieldReflect" or "DefendingAura" or "Shrink" or "BattleChant";
 
