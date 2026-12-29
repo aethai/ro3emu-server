@@ -10,8 +10,8 @@ namespace Ro3Emu.Tests;
 public sealed class BuffHitEffectTests
 {
     // The scripts are the ones CombatService.ShowsBuffHit lists; every id and value below is invented.
-    private const int Drawn = 88101, Flash = 88401, NoEntry = 88201, Undrawn = 88301, Buff = 88001, Meter = 88;
-    private const int DrawnHit = 881002, FlashHit = 884003;
+    private const int Drawn = 88101, Flash = 88401, Gloria = 88501, NoEntry = 88201, Undrawn = 88301, Buff = 88001, Meter = 88;
+    private const int DrawnHit = 881002, FlashHit = 884003, GloriaHit = 885003;
     private static readonly int[][] BuffTuple = [[Buff, 10000, 5000]];
     private static readonly int[] Range = [600], HitEnergy = [Meter, 5];
 
@@ -44,16 +44,18 @@ public sealed class BuffHitEffectTests
         {
             [$"{Drawn}"] = Row(Drawn, "Blessing", 8810), [$"{NoEntry}"] = Row(NoEntry, "Angelus", 8820),
             [$"{Undrawn}"] = Row(Undrawn, "Suffragium", 8830), [$"{Flash}"] = Row(Flash, "Magnificat", 8840),
+            [$"{Gloria}"] = Row(Gloria, "Gloria", 8850),
         });
         Write("config/BuffConfig.json", new Dictionary<string, object> { [$"{Buff}"] = new { _iID = Buff, _iBuffID = 880, _iTime = 5000 } });
         Write("config/EnergyConfig.json", new Dictionary<string, object> { [$"{Meter}"] = new { _iID = Meter, _iLimitValue = 100 } });
-        foreach (int show in new[] { 8810, 8820, 8830, 8840 }) Write($"skills/skill_{show}.json", new Dictionary<string, object> { [$"{show}"] = Template() });
+        foreach (int show in new[] { 8810, 8820, 8830, 8840, 8850 }) Write($"skills/skill_{show}.json", new Dictionary<string, object> { [$"{show}"] = Template() });
         Write("skills/Lua_Config_EffectData.json", new Dictionary<string, object>
         {
             [$"{DrawnHit}"] = new { m_kDamage = new { m_kActionDamge = new { m_kGfxList = new[] { new { m_kGfxName = "fx_synthetic_glow.prefab" } } } } },
             ["882001"] = new { m_kPoint = new { m_kAni = "SyntheticCast" } }, // no hit entry in 882000-882099
             ["883004"] = new { m_kDamage = new { m_kActionDamge = new { m_bNotEnqueue = false } } }, // a hit entry that draws nothing
             [$"{FlashHit}"] = new { m_kDamage = new { m_kActionDamge = new { m_kFresnelEffectData = new { m_iFresnelEffectId = 7 } } } },
+            [$"{GloriaHit}"] = new { m_kDamage = new { m_kActionDamge = new { m_kGfxList = new[] { new { m_kGfxName = "fx_synthetic_gloria.prefab" } } } } },
         });
     }
 
@@ -99,6 +101,7 @@ public sealed class BuffHitEffectTests
     [Theory]
     [InlineData(Drawn, DrawnHit)] // a prefab in m_kGfxList
     [InlineData(Flash, FlashHit)] // a fresnel flash only
+    [InlineData(Gloria, GloriaHit)] // Priest buff added to ShowsBuffHit
     public async Task ADrawnHitEntryShowsOnEachBuffedUnitAsAZeroDamageShare(int skill, int showPoint) => await Run(skill, async c =>
     {
         var hit = await c.Bob.Inbox.WaitAsync(e => e.IsGame(CombatService.SkillHit) && SkillHitInfo.Parser.ParseFrom(e.Body).SessionId == c.SessionId,

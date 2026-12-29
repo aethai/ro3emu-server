@@ -9,15 +9,15 @@
     <!-- Unity bundles and their textures, for the panel's icons from the player's client (MIT both). -->
     <PackageVersion Include="AssetRipper.TextureDecoder" Version="2.7.0" />
     <PackageVersion Include="AssetsTools.NET" Version="3.0.6" />
-    <PackageVersion Include="Google.Protobuf" Version="3.37.0" />
+    <PackageVersion Include="Google.Protobuf" Version="3.37.1" />
     <PackageVersion Include="Grpc.Tools" Version="2.86.0" />
     <PackageVersion Include="KeraLua" Version="1.4.11" />
-    <PackageVersion Include="MessagePack" Version="3.1.12" />
+    <PackageVersion Include="MessagePack" Version="3.2.0" />
     <!-- Roslyn for the server's source generator: no newer than the compiler of the oldest SDK band in use. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.12.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.1" />
-    <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
     <PackageVersion Include="Mono.Cecil" Version="0.11.6" />
     <!-- The QR code of the panel's two-factor setup (MIT, no dependencies). -->
     <PackageVersion Include="Net.Codecrete.QrCodeGenerator" Version="3.2.1" />
