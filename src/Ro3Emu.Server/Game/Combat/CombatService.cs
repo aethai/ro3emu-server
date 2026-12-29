@@ -806,10 +806,7 @@ public sealed partial class CombatService : IShardTicker
         if (forceCrit || Rolls.Crit() < CritRate(a, b, skill) + bonusCrit)
         {
             dmg *= CritMultiplier(a, b);
-            // cri_double (254) selects the wire result. (inferred) Keep the normal CRIT DMG scaling:
-            // the tooltip names CRIT DMG but does not specify another damage multiplier.
-            double doubleCrit = (a.Attributes?.Invoke(DamageAttributes.DoubleCritChance) ?? 0) / 10000.0;
-            result = doubleCrit > 0 && Rolls.Crit() < doubleCrit ? DamageHitResult.DoubleCritical : DamageHitResult.Critical;
+            result = Rolls.CriticalResult(a.Attributes?.Invoke(DamageAttributes.DoubleCritChance) ?? 0);
         }
         return (Math.Max(1, (long)Math.Round(dmg)), result);
     }
