@@ -259,7 +259,13 @@ public static class GameDataExport
         if (options.Language == LocMapBuilder.TraditionalChinese) Tables("Exporting the Traditional Chinese texts", locDir, "Localization_zh_TW.luac");
 
         var mapResource = Path.Combine(staged, "config", "MapResource.json");
-        if (!File.Exists(mapResource)) throw new ExportException("The game tables could not be exported (no MapResource table). Is this a complete Ragnarok 3 PC client?");
+        if (!File.Exists(mapResource))
+        {
+            var reason = errors.FirstOrDefault(e => e.StartsWith("MapResource:", StringComparison.OrdinalIgnoreCase));
+            throw new ExportException(reason == null
+                ? "The game tables could not be exported (no MapResource table). Is this a complete Ragnarok 3 PC client?"
+                : "The game tables could not be exported. " + reason);
+        }
 
         options.Progress?.Invoke("Reading the message table", 0, 0);
         int messages = MsgTableExporter.Write(luac, Path.Combine(staged, "msgtable.tsv"));

@@ -41,15 +41,7 @@ public class DataExportTests
                 for _, row in ipairs(t.m_kValues[601]) do setmetatable(row, mt) end
                 return t
                 """;
-            using (var lua = new KeraLua.Lua())
-            {
-                lua.OpenLibs();
-                lua.PushString(source);
-                lua.SetGlobal("SOURCE");
-                lua.PushString(Path.Combine(dir.FullName, "Sample.luac"));
-                lua.SetGlobal("OUT");
-                Assert.False(lua.DoString("local f = assert(io.open(OUT, 'wb')); f:write(string.dump(assert(load(SOURCE)))); f:close()"));
-            }
+            DumpChunk(source, Path.Combine(dir.FullName, "Sample.luac"));
             using (var exporter = new LuaConfigExporter(dir.FullName))
                 Assert.Equal((1, 0), exporter.ExportDirs(Path.Combine(dir.FullName, "out"), ["Sample.luac"]));
             using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(dir.FullName, "out", "Sample.json")));
@@ -159,9 +151,65 @@ public class DataExportTests
     }
 
     [Fact]
+    public void ConfigExportReadsTheChunkAndItsDependenciesInAUnicodeFolder()
+    {
+        var dir = Directory.CreateTempSubdirectory("ro3emu-export-");
+        try
+        {
+            string root = dir.CreateSubdirectory("下载 Łódź").FullName;
+            string config = Directory.CreateDirectory(Path.Combine(root, "Config", "DataConfig")).FullName;
+            DumpChunk("return { id = 42 }", Path.Combine(root, "Helper.luac"));
+            string path = Path.Combine(config, "MapResource.luac");
+            DumpChunk("return { map = require('helper').id }", path);
+
+            using var exporter = new LuaConfigExporter(root);
+            Assert.True(exporter.TryExport(path, out var json, out var error), error);
+            Assert.Equal("""{"map":42}""", json);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public void AFailedReadOrSourceChunkDoesNotBreakTheNextBinaryExport()
+    {
+        var dir = Directory.CreateTempSubdirectory("ro3emu-binary-");
+        try
+        {
+            string path = Path.Combine(dir.FullName, "Main.luac");
+            string helper = Path.Combine(dir.FullName, "Helper.luac");
+            DumpChunk("return require('helper')", path);
+            File.WriteAllText(helper, "return { value = 1 }");
+            using var exporter = new LuaConfigExporter(dir.FullName);
+            Assert.False(exporter.TryExport(helper, out _, out _));
+            Assert.False(exporter.TryExport(path, out _, out _));
+
+            File.Delete(helper);
+            Assert.False(exporter.TryExport(path, out _, out var missing));
+            Assert.Contains("Helper.luac", missing);
+            DumpChunk("return { value = 2 }", helper);
+            Assert.True(exporter.TryExport(path, out var json, out var error), error);
+            Assert.Equal("""{"value":2}""", json);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public void MessageTableExportRejectsSourceText()
+    {
+        var dir = Directory.CreateTempSubdirectory("ro3emu-msgtext-");
+        try
+        {
+            var network = dir.CreateSubdirectory("Network");
+            File.WriteAllText(Path.Combine(network.FullName, MsgTableExporter.Modules[0] + ".luac"), "return {}");
+            Assert.Throws<InvalidDataException>(() => MsgTableExporter.Read(dir.FullName));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
     public void MessageTableExportStillReadsTheDefines()
     {
-        var dir = Directory.CreateTempSubdirectory("ro3emu-msgtable-");
+        var dir = Directory.CreateTempSubdirectory("ro3emu-msgtable-下载-");
         try
         {
             string network = Directory.CreateDirectory(Path.Combine(dir.FullName, "Network")).FullName;
@@ -183,9 +231,8 @@ public class DataExportTests
         lua.OpenLibs();
         lua.PushString(source);
         lua.SetGlobal("SOURCE");
-        lua.PushString(path);
-        lua.SetGlobal("OUT");
-        Assert.False(lua.DoString("local f = assert(io.open(OUT, 'wb')); f:write(string.dump(assert(load(SOURCE)))); f:close()"));
+        Assert.False(lua.DoString("return string.dump(assert(load(SOURCE)))"));
+        File.WriteAllBytes(path, lua.ToBuffer(-1));
     }
 
     [Fact]
