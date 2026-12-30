@@ -29,8 +29,11 @@ public static class MsgTableExporter
             var path = Path.Combine(luacRoot, "Network", module + ".luac");
             if (!File.Exists(path)) continue;
             lua.GetGlobal("run");
-            lua.PushString(path);
-            if (lua.PCall(1, 0, 0) != LuaStatus.OK)
+            // Lua's native file API cannot open every Windows path. Keep the environment and binary-only
+            // loading in the private driver, but let .NET read the file.
+            lua.PushBuffer(File.ReadAllBytes(path));
+            lua.PushString("@" + path);
+            if (lua.PCall(2, 0, 0) != LuaStatus.OK)
                 throw new InvalidDataException($"{module}: {lua.ToString(-1)}");
         }
 
@@ -83,7 +86,7 @@ public static class MsgTableExporter
     // msgtable.js; a later chunk's row for the same id wins. The chunks come from the client's files, so the VM keeps
     // no way out to the file system, processes or native code, as in LuaConfigExporter.
     private const string Driver = """
-        local rawLoadfile = loadfile
+        local rawLoad = load
         package.searchers = { package.searchers[1] }
         package.loadlib = nil
         package.searchpath = nil
@@ -117,8 +120,8 @@ public static class MsgTableExporter
           return v
         end })
 
-        function run(path)
-          local chunk = assert(rawLoadfile(path, "b", env))
+        function run(bytes, source)
+          local chunk = assert(rawLoad(bytes, source, "b", env))
           chunk()
         end
 
