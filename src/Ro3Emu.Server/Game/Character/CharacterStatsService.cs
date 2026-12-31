@@ -399,14 +399,17 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
     /// <param name="showChange">Base level up or committed stat points: the client floats the attribute changes.</param>
     internal async Task SendStatsAsync(GameSession session, bool showChange = false, bool keepBase = false)
     {
-        var oldIds = session.EntityProperties.Select(p => (int)p.Id).ToHashSet();
+        var previous = session.EntityProperties;
         var stats = RefreshSheet(session, keepBase);
+        // RefreshSheet already built the current property list. Include old ids to clear removed buffs on the client.
+        var sent = session.Profile.SentPropertyIds;
+        foreach (var property in previous) sent.Add((int)property.Id);
+        foreach (var property in session.EntityProperties) sent.Add((int)property.Id);
         var all = new AllProperty { EntityID = session.Role!.Id };
-        foreach (var id in PropertyIds(stats).Union(oldIds).Union(session.Profile.SentPropertyIds).Order())
+        foreach (var id in sent.Order())
         {
             long value = stats[id];
             all.Propertys.Add(new Property { PropertyId = id, Data = value, BaseData = stats.Base.GetValueOrDefault(id, value), Vd64 = value });
-            session.Profile.SentPropertyIds.Add(id);
         }
         var change = new Romsg.OnePropertyChange { Property = all };
         if (showChange) change.AttrModTypes.Add(AttrModTypeBase);

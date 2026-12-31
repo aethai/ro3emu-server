@@ -73,6 +73,32 @@ public sealed class StatsMemoTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task BuffRefreshSendsEachCurrentOrRemovedPropertyOnceInOrder()
+    {
+        var bot = await _server.InWorldAsync("Memo");
+        var s = _server.Session(bot);
+        const int removed = 91001, earlier = 91002;
+        var current = await _server.OnLoopAsync(async () =>
+        {
+            s.EntityProperties = [.. s.EntityProperties, (removed, 35, 35)];
+            s.Profile.SentPropertyIds.Clear();
+            s.Profile.SentPropertyIds.Add(earlier);
+            await Character.RefreshBuffStatsAsync(s);
+            return s.EntityProperties.Select(p => (int)p.Id).ToArray();
+        });
+        var change = await TestServer.NextAsync(bot, CharacterService.OnePropertyChange, OnePropertyChange.Parser,
+            m => m.Property.Propertys.Any(p => p.PropertyId == removed));
+        var properties = change.Property.Propertys;
+        Assert.Equal(current.Append(removed).Append(earlier).Order(), properties.Select(p => p.PropertyId));
+        Assert.All(properties.Where(p => p.PropertyId is removed or earlier), p =>
+        {
+            Assert.Equal(0, p.Data);
+            Assert.Equal(0, p.BaseData);
+            Assert.Equal(0, p.Vd64);
+        });
+    }
+
+    [Fact]
     public async Task AHotPathReusesTheSheetInLaterWorkItems()
     {
         var s = await PlayerAsync();

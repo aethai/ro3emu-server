@@ -1,4 +1,6 @@
 using System.Collections.Frozen;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Ro3Emu.Server.Data;
 
 namespace Ro3Emu.Server.Game;
@@ -87,11 +89,19 @@ public sealed class StatSheet
 /// </summary>
 public static class StatCalculator
 {
+    // AttributeConfig calculation types are numbered 1..6. Keep the sums in the dictionary entry instead
+    // of allocating a double[7] per root on every buff refresh.
+    [InlineArray(7)]
+    private struct Sums
+    {
+        private double _first;
+    }
+
     public static StatSheet Compute(IReadOnlyDictionary<int, double> raw, GameData data)
     {
         var metas = Metas(data);
         var (values, bases) = (new Dictionary<int, long>(raw.Count + StatSheet.Headroom), new Dictionary<int, long>(raw.Count + 8));
-        var groups = new Dictionary<int, double[]>();
+        var groups = new Dictionary<int, Sums>(Math.Min(raw.Count, metas.Count));
         foreach (var (id, value) in raw)
         {
             int root = metas.TryGetValue(id, out var meta) ? meta.Root : 0;
@@ -102,7 +112,7 @@ public static class StatCalculator
                 bases[id] = (long)Math.Floor(value);
                 continue;
             }
-            if (!groups.TryGetValue(root, out var b)) groups[root] = b = new double[7];
+            ref var b = ref CollectionsMarshal.GetValueRefOrAddDefault(groups, root, out _);
             b[meta.Calc] += Scale(meta.DataType, value);
             if (id != root)
             {

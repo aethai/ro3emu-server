@@ -17,6 +17,33 @@ public sealed class SkillBuildSwitchTests
     private const int FirstCareer = 1000, OtherCareer = 2000, Build = 70, OtherBuild = 71, RowlessBuild = 72;
 
     [Fact]
+    public async Task RebuildingTheWheelUsesTheSelectedPlanWithoutEditingSavedPlans() => await InWorld(async (host, alice, session) =>
+    {
+        var skills = host.Service<SkillService>();
+        await host.Service<GameLoop>().InvokeAsync(() =>
+        {
+            var saved = session.Combat.SkillPlans!;
+            saved.CurrentPlanIndex = 1;
+            session.Progress!.Skills[Strike] = 2;
+            var plan = saved.SkillAssignPlans[1];
+            plan.ManualLoadSkill.Clear();
+            plan.ManualLoadSkill.Add(new SkillData { SkillId = Strike, SkillLevel = 2 });
+            plan.SkillPoints[999] = 123;
+            var original = saved.Clone();
+
+            var state = skills.Build(session);
+            Assert.Equal(2, state.SkillAssignPlans[1].SkillAssigns[Strike].SkillLevel);
+            Assert.False(state.SkillAssignPlans[1].SkillPoints.ContainsKey(999));
+            Assert.Equal(98302, state.SkillWheel.WhellSkills[1].SkillConfigId);
+            Assert.Equal(state.SkillWheel, state.OriginSkillWheel);
+            state.SkillWheel.WhellSkills.Clear();
+            Assert.Equal(98302, state.OriginSkillWheel.WhellSkills[1].SkillConfigId);
+            Assert.Equal(original, saved);
+            return Task.CompletedTask;
+        });
+    });
+
+    [Fact]
     public async Task APlanHoldingAnEarlierCareersFreeSkillSwitchesInAndResets() => await InWorld(async (host, alice, session) =>
     {
         var skills = host.Service<SkillService>();

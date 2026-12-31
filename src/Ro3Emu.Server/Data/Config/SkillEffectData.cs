@@ -15,6 +15,19 @@ public readonly record struct SkillEffectData(JsonElement Row)
     public static SkillEffectData? Find(IReadOnlyDictionary<string, JsonElement> effects, long id) =>
         effects.TryGetValue(id.ToString(CultureInfo.InvariantCulture), out var row) ? new SkillEffectData(row) : null;
 
+    /// <summary>LC_DamageHelper.CalcDamageHitPoint uses the first reaction in the show's range, ahead of bullet damage.</summary>
+    internal static int HitPoint(IReadOnlyDictionary<string, JsonElement> effects, long scriptShow, int fallback)
+    {
+        int first = 0;
+        for (long id = scriptShow * 100; id < scriptShow * 100 + 100; id++)
+        {
+            if (Find(effects, id) is not { HasDamage: true } effect) continue;
+            if (effect.HasHitReaction) return (int)id;
+            if (first == 0) first = (int)id;
+        }
+        return first != 0 ? first : fallback;
+    }
+
     /// <summary>
     /// A heal's show point: the heal's own effect without the flinch. LC_DamageHelper.ShowHitDisplay flinches only on
     /// the point's m_kActionDamge.m_kAni (<see cref="Flinches"/>) and plays m_kGfxList / m_kAudioList whatever the
