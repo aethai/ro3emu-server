@@ -12,6 +12,9 @@ public sealed class SkillEffectDataTests
     private const string Flinch = """{"m_kDamage":{"m_kActionDamge":{"m_kAni":"Hurt"},"m_kDamageType":3}}""";
     private const string Bullet = """{"m_kDamage":{"m_kBulletData":{"m_kBulletName":"b"},"m_kDamageType":2}}""";
 
+    private static readonly int[] ChannelDamage = [10, 20];
+    private static readonly double[] ChannelAttackPoints = [0.1, 0.2];
+
     private static Dictionary<string, JsonElement> Effects(params (long Id, string Row)[] rows) =>
         rows.ToDictionary(r => r.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), r => JsonDocument.Parse(r.Row).RootElement.Clone());
 
@@ -19,9 +22,9 @@ public sealed class SkillEffectDataTests
     public void ChannelPatternFollowsTheEffectiveRowAndShowEvenForTheSameId()
     {
         var cache = new ChannelHitCache();
-        var row = JsonSerializer.SerializeToElement(new { _iID = 7, _kScriptLogic = "SoulExpansion", _kDamageParam1 = new[] { 10, 20 } });
+        var row = JsonSerializer.SerializeToElement(new { _iID = 7, _kScriptLogic = "SoulExpansion", _kDamageParam1 = ChannelDamage });
         var changed = new SkillConfig(row).WithDamage([30, 40], []);
-        var show = JsonSerializer.SerializeToElement(new { m_kAtkPoints = new[] { 0.1, 0.2 } });
+        var show = JsonSerializer.SerializeToElement(new { m_kAtkPoints = ChannelAttackPoints });
         var first = cache.Get(row, show);
         Assert.Equal(2, first.Length);
         Assert.True(first.Equals(cache.Get(row, show)));

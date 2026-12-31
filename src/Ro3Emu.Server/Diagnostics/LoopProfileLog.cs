@@ -174,7 +174,7 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
         foreach (var stage in stages.EnumerateObject())
         {
             var delta = Percentiles(Child(previous, stage.Name), stage.Value);
-            if (delta.Count > 0) text.Append($" {stage.Name}={delta.P99}");
+            if (delta.Count > 0) text.Append(CultureInfo.InvariantCulture, $" {stage.Name}={delta.P99}");
         }
     }
 
