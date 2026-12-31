@@ -17,6 +17,7 @@ public sealed partial class TerritoryEscortService
     private readonly ConcurrentDictionary<long, (MonsterUnit Unit, long Guild, long Owner)> _liveCarts = new();
     private readonly ConcurrentDictionary<long, CartState> _pendingDestroyed = new();
     private readonly ConcurrentDictionary<long, long> _cartRespawnAfter = new();
+    internal int DeferredCartCount => _cartRespawnAfter.Count;
     private readonly ConcurrentDictionary<long, CargoUnit> _liveCargo = new();
     private readonly ConcurrentDictionary<long, ConcurrentDictionary<long, long>> _pvpHits = new();
     private readonly ConcurrentDictionary<GameSession, byte> _leavingEscort = new();
@@ -360,7 +361,11 @@ public sealed partial class TerritoryEscortService
 
     private async Task CartKilledAsync(GameSession killer, MonsterUnit monster)
     {
-        _liveCarts.TryRemove(monster.Uid, out _);
+        // Killed is raised for every monster. Only a registered cart can have a reservation to restore.
+        if (!_liveCarts.TryGetValue(monster.Uid, out var live) || !ReferenceEquals(live.Unit, monster))
+            return;
+        // RefreshCartActorsAsync also claims dead carts. The side that removed this actor handles its death.
+        if (!_liveCarts.TryRemove(new(monster.Uid, live))) return;
         if (!_pendingDestroyed.TryRemove(monster.Uid, out var destroyed))
         {
             // The combat kill may follow a failed pre-commit damage callback. Keep the durable
@@ -378,9 +383,15 @@ public sealed partial class TerritoryEscortService
     private void DeferCartRespawn(MonsterUnit monster)
     {
         long delayMs = monster.Template.BodyRemainMs + 250;
-        _cartRespawnAfter[monster.Uid] = _loop.NowMs + delayMs;
+        long uid = monster.Uid, due = _loop.NowMs + delayMs;
+        _cartRespawnAfter[uid] = due;
         // The escort's actors are the world's: the refresh does not run on the loop of the map the cart died on.
-        _loop.ScheduleRuntimeOnWorld(TimeSpan.FromMilliseconds(delayMs), RefreshCartActorsAsync);
+        _loop.ScheduleRuntimeOnWorld(TimeSpan.FromMilliseconds(delayMs), () =>
+        {
+            // The reservation or its owner can be gone by now. Never clear a newer delay for the same cart.
+            _cartRespawnAfter.TryRemove(new(uid, due));
+            return RefreshCartActorsAsync();
+        });
     }
 
     private async Task BroadcastCartDestroyedAsync(CartState cart, long scene)

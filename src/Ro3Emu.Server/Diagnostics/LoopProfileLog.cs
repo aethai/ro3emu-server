@@ -252,7 +252,27 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
         text.Append(CultureInfo.InvariantCulture,
             $", CPU {Diff(a, b, "processCpuSeconds") / seconds:F2} cores, gen2 GC {Diff(a, b, "gen2"):F0}");
         text.Append(CultureInfo.InvariantCulture,
-            $" (pauses {Diff(a, b, "pauseMs") / 1000:F1} s), memory {Number(b, "workingSetBytes") / (1024 * 1024):F0} MB");
+            $" (all GC pauses {Diff(a, b, "pauseMs") / 1000:F1} s), memory {Number(b, "workingSetBytes") / (1024 * 1024):F0} MB");
+        AppendGc(text, Child(a, "gc"), Child(b, "gc"));
+    }
+
+    private static void AppendGc(StringBuilder text, JsonElement a, JsonElement b)
+    {
+        if (b.ValueKind != JsonValueKind.Object) return;
+        const double MiB = 1024 * 1024;
+        text.Append(CultureInfo.InvariantCulture,
+            $"\n  last GC (MiB): heap {Number(b, "heapSizeBytes") / MiB:F0}, fragmented {Number(b, "fragmentedBytes") / MiB:F0}, committed {Number(b, "totalCommittedBytes") / MiB:F0}");
+        text.Append(CultureInfo.InvariantCulture,
+            $", LOH {Number(b, "largeObjectHeapBytes") / MiB:F0}, load {Number(b, "memoryLoadBytes") / MiB:F0}/{Number(b, "highMemoryLoadThresholdBytes") / MiB:F0}");
+        var before = Child(a, "reasons");
+        var after = Child(b, "reasons");
+        if (after.ValueKind != JsonValueKind.Object) return;
+        text.Append(CultureInfo.InvariantCulture, $", gen2 starts (blocking {Diff(a, b, "blocking"):F0})");
+        foreach (var reason in after.EnumerateObject())
+        {
+            double count = Diff(before, after, reason.Name);
+            if (count > 0) text.Append(CultureInfo.InvariantCulture, $" {reason.Name}={count:F0}");
+        }
     }
 
     private static void AppendDatabase(StringBuilder text, JsonElement a, JsonElement b, JsonElement labelsA, JsonElement labelsB)

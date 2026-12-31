@@ -363,6 +363,9 @@ public sealed class LoopShardsTests
         await using var server = await TestServer.StartSyntheticAsync(o => o.Loops.MapLoops = 2, TestServer.CreateFakeClock());
         await using var alice = await server.InWorldAsync("Alice");
         await using var bob = await server.InWorldAsync("Bob");
+        // EnterWorldAsync sees SelfInfoEndFrame before the scene hooks finish. Wait for both
+        // connections to finish that request so their remaining work cannot race the metrics reset.
+        await Task.WhenAll(alice.HeartbeatAsync(), bob.HeartbeatAsync());
         Assert.NotNull(server.Session(alice).Shards);
 
         using var http = Operator.Client(server.Http);

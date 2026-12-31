@@ -9,7 +9,7 @@ public sealed class SkillReplyMetricsTests
 {
     private const uint Skill = CombatService.UseSkill;
     private static JsonElement Profile(ServerMetrics metrics) =>
-        JsonSerializer.SerializeToElement(metrics.Snapshot(), new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        JsonSerializer.SerializeToElement(metrics.Snapshot(), JsonSerializerOptions.Web)
             .GetProperty("loop").GetProperty("skillReplies");
 
     private static void Frame(ConnectionMetrics c, uint id)
@@ -55,6 +55,22 @@ public sealed class SkillReplyMetricsTests
         text.Clear();
         LoopProfileLog.AppendSkillStages(text, profile, profile);
         Assert.Empty(text.ToString());
+    }
+
+    [Fact]
+    public void StageDurationsSumToTotalEvenWithSubTimeSpanTickRemainders()
+    {
+        var metrics = new SkillReplyMetrics();
+        long start = Stopwatch.GetTimestamp() - Stopwatch.Frequency * 2;
+        long step = Math.Max(1L, Stopwatch.Frequency / 6_000_000);
+        var ends = Enumerable.Range(1, (int)SkillStep.Socket + 1).Select(i => start + i * step).ToArray();
+        ends[^1] = start + Stopwatch.Frequency;
+        metrics.Record(start, ends, 1);
+        var profile = JsonSerializer.SerializeToElement(metrics.Snapshot(1), JsonSerializerOptions.Web);
+        var sample = Assert.Single(profile.GetProperty("recent").EnumerateArray());
+        var times = sample.GetProperty("ms").EnumerateArray().Select(x => x.GetDouble()).ToArray();
+        Assert.Equal(1000, sample.GetProperty("totalMs").GetDouble(), 4);
+        Assert.Equal(1000, times.Sum(), 4);
     }
 
     [Fact]

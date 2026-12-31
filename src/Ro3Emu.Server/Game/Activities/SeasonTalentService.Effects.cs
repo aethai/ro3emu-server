@@ -63,9 +63,9 @@ public sealed partial class SeasonTalentService
     /// <summary>Observers of a changed set of talent skill modifiers in the world (CombatService republishes 31132).</summary>
     public AsyncHook<GameSession> EffectsChanged { get; } = new("SeasonTalentService.EffectsChanged");
 
-    private IEnumerable<(long Id, double Value)> SpecialAttributes(GameSession s, JsonElement effect)
+    private IEnumerable<(long Id, double Value)> SpecialAttributes(GameSession s, long[] specialEffects)
     {
-        foreach (long id in new SeasonTalentEffectConfig(effect).SpecialEffectList)
+        foreach (long id in specialEffects)
         {
             if (SpecialEffectConfig.Get(_data, id) is not { } special) continue;
             var once = new HashSet<(long Op, long Attr, long Value, long Group)>();

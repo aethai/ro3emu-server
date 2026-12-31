@@ -35,9 +35,14 @@ internal sealed class HighResolutionWaiter : IDisposable
         {
             // No global timeBeginPeriod side effect. On legacy Windows this fallback is less precise and is visible
             // in cadenceMs; the supported Windows load-test host uses the high-resolution handle above.
-            _work.WaitOne(remaining);
+            _work.WaitOne(FallbackMilliseconds(remaining));
         }
     }
+
+    // WaitOne(TimeSpan) truncates to whole milliseconds. Polling with zero until the next tick
+    // burns CPU on every idle lane. Work still wakes the lane immediately via the same event.
+    internal static int FallbackMilliseconds(TimeSpan remaining) => (int)Math.Ceiling(remaining.TotalMilliseconds);
+
     public void Dispose() => _timer?.Dispose();
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeWaitHandle CreateWaitableTimerExW(nint attributes, string? name, uint flags, uint access);

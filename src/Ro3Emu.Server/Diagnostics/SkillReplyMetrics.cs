@@ -36,7 +36,7 @@ internal sealed class SkillReplyTrace(long receivedAt, SkillReplyMetrics profile
 internal sealed class SkillReplyMetrics
 {
     private static readonly string[] Names = Enum.GetNames<SkillStep>();
-    private readonly FixedHistogram[] _stages = Names.Select(_ => new FixedHistogram()).ToArray();
+    private readonly FixedHistogram[] _stages = [.. Names.Select(_ => new FixedHistogram())];
     private readonly Sample?[] _recent = new Sample?[128];
     private long _slow, _count;
     private sealed record Sample(long Sequence, DateTimeOffset EndUtc, double TotalMs, string Longest, double[] Ms);
@@ -46,13 +46,18 @@ internal sealed class SkillReplyMetrics
         double total = Stopwatch.GetElapsedTime(received, ends[^1]).TotalMilliseconds;
         double[]? durations = total >= thresholdMs ? new double[Names.Length] : null;
         long previous = received;
+        var elapsed = TimeSpan.Zero;
         int longest = 0;
         for (int i = 0; i < ends.Length; i++)
         {
             long at = ends[i];
             if (at == 0) continue; // e.g. a refusal before Cast. Attribute elapsed time to the next observed boundary.
             at = Math.Clamp(at, previous, ends[^1]);
-            double ms = Stopwatch.GetElapsedTime(previous, at).TotalMilliseconds;
+            // Convert each boundary from the same origin. Rounding each interval separately
+            // loses a fraction of a TimeSpan tick per step on high-frequency clocks.
+            var next = Stopwatch.GetElapsedTime(received, at);
+            double ms = (next - elapsed).TotalMilliseconds;
+            elapsed = next;
             _stages[i].Record(ms);
             if (durations != null)
             {

@@ -11,6 +11,34 @@ public sealed class LoopProfileLogTests
     private static Task ProfiledWork() => Task.CompletedTask;
 
     [Fact]
+    public void Gen2TriggersReportOnlyTheCurrentIntervalAndResetWithTheirEpoch()
+    {
+        using var metrics = new ServerMetrics(observeRuntime: false);
+        var options = Options.Create(new ServerOptions { GameDataDir = SyntheticData.Dir });
+        var census = new SessionCensus(new SessionRegistry(NullLogger<SessionRegistry>.Instance));
+        var profile = new LoopProfileLog(metrics, census, new MsgCatalog(options, NullLogger<MsgCatalog>.Instance), options,
+            NullLogger<LoopProfileLog>.Instance);
+        var starts = metrics.Current.Collections;
+        starts.Record(4, 1);
+        starts.Record(9, 0);
+        var before = profile.Capture();
+        starts.Record(0, 1);
+        starts.Record(9, 0);
+        starts.Record(uint.MaxValue, 0);
+        var after = profile.Capture();
+        string? text = profile.Report(before, after);
+        Assert.NotNull(text);
+        Assert.Contains("gen2 starts (blocking 2) allocSmall=1 inducedLowMemory=1 other=1", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("allocLarge=", text, StringComparison.Ordinal);
+        metrics.Reset();
+        starts.Record(9, 0);
+        var gc = profile.Capture().GetProperty("metrics").GetProperty("runtime").GetProperty("gc");
+        Assert.Empty(gc.GetProperty("reasons").EnumerateObject());
+        Assert.Equal(0, gc.GetProperty("blocking").GetInt64());
+        Assert.True(gc.GetProperty("totalCommittedBytes").GetInt64() >= 0);
+    }
+
+    [Fact]
     public void MapCostsUseIntervalDeltasAndResetWithTheirEpoch()
     {
         using var metrics = new ServerMetrics(observeRuntime: false);

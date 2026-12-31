@@ -94,6 +94,17 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   so it keeps one GC heap per core: fewer and shorter pauses than DATAS's adaptive heaps in 12 h soaks (total pause
   624 s to 109 s), for about 0.1 GB more working set. On a host with many cores `DOTNET_GCHeapCount=<n>` caps the heaps
   and their memory. Per-loop numbers are on `/ro3emu/metrics/shards`.
+- **Diagnosing Gen2 pauses.** The loop profile lists Gen2 starts by trigger, including `allocSmall` and
+  `allocLarge` for allocation pressure and `inducedLowMemory` for a low-memory notification. `blocking` counts
+  blocking starts. A background collection can also pause the process. The pause total covers all generations.
+  The counters in `runtime.gc.reasons` come from [CLR GCStart events](https://learn.microsoft.com/en-us/dotnet/fundamentals/diagnostics/runtime-garbage-collection-events).
+  They can arrive late or be missed, so compare them with `runtime.gen2` over several intervals.
+  The memory line describes the last completed GC of any generation. The heap includes fragments and the
+  large object heap (LOH). Load and its high threshold refer to the host. Check available memory, commit
+  headroom and competing processes before tuning. For a memory-constrained host, try `DOTNET_GCHeapCount=4`
+  in the server process environment before launch, leaving map loops unchanged. Compare working set, pauses,
+  tick p99 and timeouts at similar load. Fewer heaps can increase collection frequency. Unset the variable
+  and restart to restore automatic sizing.
 - **Collection after preload (opt-in).** With `Ro3Emu__PreloadGameData=true`, setting
   `Ro3Emu__CollectAfterPreload=true` requests one compacting collection through generation 1 before the loop
   and gates start. This can move part of the first collection into startup, but can also change the timing

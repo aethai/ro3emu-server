@@ -41,6 +41,23 @@ public sealed class ConfigViewTests
     private static GameData Load(string root) =>
         new(Options.Create(new ServerOptions { GameDataDir = root }), NullLogger<GameData>.Instance);
 
+    [Fact]
+    public void PreSizedTablesKeepLastDuplicateAndOneBasedArrayFallback()
+    {
+        using var dir = new DataDir(false);
+        File.WriteAllText(Path.Combine(dir.Root, "config", "Named.json"), """{"x":1,"x":2}""");
+        File.WriteAllText(Path.Combine(dir.Root, "config", "Rows.json"), """[{"_iID":7},9,{},{"_iID":7,"last":true}]""");
+        var data = dir.Data;
+        var named = data.Table("Named");
+        Assert.Single(named);
+        Assert.Equal(2, named["x"].GetInt32());
+        var rows = data.Table("Rows");
+        Assert.Equal(3, rows.Count);
+        Assert.True(rows["7"].GetProperty("last").GetBoolean());
+        Assert.Equal(9, rows["2"].GetInt32());
+        Assert.Equal(JsonValueKind.Object, rows["3"].ValueKind);
+    }
+
     private static IReadOnlyList<string> Errors(DataDir dir, bool strict) =>
         ConfigValidator.Validate(dir.Data, [Probe], strict);
 

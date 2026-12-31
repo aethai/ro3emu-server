@@ -135,6 +135,27 @@ public sealed class TerritoryEscortTests : IAsyncLifetime
     }
 
     [ClientDataFact]
+    public async Task OrdinaryMonsterKillsNeverScheduleCartRespawns()
+    {
+        await using var player = await InWorld("EscortHunter");
+        var escort = Service<TerritoryEscortService>();
+        var killed = Service<CombatService>().Killed.Handlers.Single(handler => ReferenceEquals(handler.Target, escort));
+        var template = Service<MonsterService>().Template(5000036) ?? throw new InvalidOperationException("Missing monster template");
+        var point = new SpawnPoint(-1, 0, 0, 0, 0, template.NpcId);
+        var group = new SpawnGroup(-1, false, 1, 0, [], [point]);
+        await OnLoop(async () =>
+        {
+            var session = Session(player);
+            for (int i = 1; i <= 128; i++)
+                await killed(session, new MonsterUnit
+                {
+                    Uid = i, SceneEntry = session.SceneEntry, Template = template, Group = group, Home = point, Hp = 0
+                });
+            Assert.Equal(0, escort.DeferredCartCount);
+        });
+    }
+
+    [ClientDataFact]
     public async Task TwoGuildsTradeThenEscortWithConservedGoodsAndReplayRefusals()
     {
         await using var seller = await InWorld("EscortSeller");

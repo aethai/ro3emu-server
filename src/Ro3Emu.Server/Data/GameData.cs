@@ -55,23 +55,33 @@ public sealed partial class GameData(IOptions<ServerOptions> options, ILogger<Ga
     // ordinary GC memory then). Cloning every row made one document per row: ~2x the heap for the same data.
     private static Dictionary<string, JsonElement> LoadConfig(string path)
     {
-        var table = new Dictionary<string, JsonElement>();
         var doc = JsonDocument.Parse(File.ReadAllBytes(path));
         JsonFields.Register(doc);
-        if (doc.RootElement.ValueKind == JsonValueKind.Object)
-            foreach (var p in doc.RootElement.EnumerateObject()) table[p.Name] = p.Value;
-        else if (doc.RootElement.ValueKind == JsonValueKind.Array)
-            foreach (var (row, i) in doc.RootElement.EnumerateArray().Select((r, i) => (r, i)))
-                table[row.ValueKind == JsonValueKind.Object && row.TryGetProperty("_iID", out var rid) ? rid.ToString() : (i + 1).ToString()] = row;
+        var root = doc.RootElement;
+        if (root.ValueKind == JsonValueKind.Object) return ObjectRows(root);
+        if (root.ValueKind != JsonValueKind.Array) return [];
+        var table = new Dictionary<string, JsonElement>(root.GetArrayLength());
+        int index = 0;
+        foreach (var row in root.EnumerateArray())
+        {
+            index++;
+            table[row.ValueKind == JsonValueKind.Object && row.TryGetProperty("_iID", out var rid) ? rid.ToString() : index.ToString()] = row;
+        }
         return table;
     }
 
     private static Dictionary<string, JsonElement> LoadObject(string path)
     {
-        var table = new Dictionary<string, JsonElement>();
         var doc = JsonDocument.Parse(File.ReadAllBytes(path));
         JsonFields.Register(doc);
-        foreach (var p in doc.RootElement.EnumerateObject()) table[p.Name] = p.Value;
+        return ObjectRows(doc.RootElement);
+    }
+
+    // Avoid growing and discarding large entry arrays during the parallel preload. Last duplicate still wins.
+    private static Dictionary<string, JsonElement> ObjectRows(JsonElement root)
+    {
+        var table = new Dictionary<string, JsonElement>(root.GetPropertyCount());
+        foreach (var p in root.EnumerateObject()) table[p.Name] = p.Value;
         return table;
     }
 

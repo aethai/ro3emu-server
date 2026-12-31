@@ -309,6 +309,7 @@ public sealed class ServerMetrics : IDisposable
             runtime = new
             {
                 gen0 = GC.CollectionCount(0) - e.Gen0, gen1 = GC.CollectionCount(1) - e.Gen1, gen2 = GC.CollectionCount(2) - e.Gen2,
+                gc = e.Collections.Snapshot(),
                 pauseMs = (GC.GetTotalPauseDuration() - e.Pause).TotalMilliseconds, pauseDurationMs = e.PauseDurationMs.Snapshot(),
                 allocatedBytes = GC.GetTotalAllocatedBytes() - e.Allocated,
                 allocationBytesPerSecond = (GC.GetTotalAllocatedBytes() - e.Allocated) / Math.Max(elapsed, .001),
@@ -349,6 +350,7 @@ public sealed class ServerMetrics : IDisposable
         public readonly long StartedAt = Stopwatch.GetTimestamp(), Allocated = GC.GetTotalAllocatedBytes();
         public readonly int Gen0 = GC.CollectionCount(0), Gen1 = GC.CollectionCount(1), Gen2 = GC.CollectionCount(2);
         public readonly TimeSpan Pause = GC.GetTotalPauseDuration(), Cpu = ReadCpu();
+        public readonly Gen2Metrics Collections = new();
         private static TimeSpan ReadCpu() { using var p = Process.GetCurrentProcess(); return p.TotalProcessorTime; }
         public readonly FixedHistogram TickStartDelayMs = new();
         public long SkippedTicks;
@@ -446,6 +448,14 @@ public sealed class ServerMetrics : IDisposable
         }
         protected override void OnEventWritten(EventWrittenEventArgs data)
         {
+            // GCStart_V2: Count, Depth, Reason, Type. Never walk the heap in the event callback.
+            if (data.EventId == 1 && data.EventName == "GCStart_V2" && data.Payload is { Count: >= 4 } p
+                && p[1] is 2u && p[2] is uint reason && p[3] is uint type)
+            {
+                foreach (var owner in _owners)
+                    owner.Value.Current.Collections.Record(reason, type);
+                return;
+            }
             if (data.EventName is "GCSuspendEEBegin_V1" or "GCSuspendEEBegin") Interlocked.Exchange(ref _suspended, data.TimeStamp.Ticks);
             else if (data.EventName is "GCRestartEEEnd_V1" or "GCRestartEEEnd")
             {
