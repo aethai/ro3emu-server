@@ -753,9 +753,7 @@ public sealed partial class MvpService : IShardTicker
         var taskPlans = online.ToDictionary(pair => pair.Key,
             pair => _tasks.StageMvpParticipant(pair.Value, parentSource, st.Def.NpcId, st.Stats.TryGetValue(pair.Key, out var me)
                 && me.TeamId != 0 && st.Stats.Any(other => other.Key != pair.Key && other.Value.TeamId == me.TeamId)));
-        var counters = new Dictionary<long, MVPPlayerInfo>();
-        foreach (long player in online.Keys)
-            counters[player] = (await LoadCountersAsync(player)).Info;
+        var counters = await ParticipantCountersAsync(online.Keys);
         // Counts before this kill decide the decay; offline participants have no loaded counters (inferred: not capped).
         // Testing UnlimitedRewards (TEST AID, not original): no count is checked or spent, so nobody is capped.
         bool unlimited = _testing.UnlimitedRewards;
@@ -1130,11 +1128,29 @@ public sealed partial class MvpService : IShardTicker
         st.StateTimeMs = time;
     }
 
-    /// <summary>The player's shared daily counters (and banks), projected at 05:00; a mutation persists the reset.</summary>
+    private async Task<Dictionary<long, MVPPlayerInfo>> ParticipantCountersAsync(Dictionary<long, GameSession>.KeyCollection players)
+    {
+        var counters = new Dictionary<long, MVPPlayerInfo>(players.Count);
+        if (players.Count <= 1)
+        {
+            foreach (long player in players) counters.Add(player, (await LoadCountersAsync(player)).Info);
+            return counters;
+        }
+        var rows = await _accounts.ReadAsync<Dictionary<long, MvpCounterRead?>>(new MvpCountersReadPlan(players));
+        foreach (long player in players) counters.Add(player, ProjectCounters(player, rows[player]).Info);
+        return counters;
+    }
+
     private async Task<(MVPPlayerInfo Info, bool Reset)> LoadCountersAsync(long player)
     {
-        var info = new MVPPlayerInfo { PlayerId = player };
         var read = await _accounts.ReadAsync<MvpCounterRead?>(new MvpReadPlan(MvpReadKind.Counters, player));
+        return ProjectCounters(player, read);
+    }
+
+    /// <summary>The player's shared daily counters (and banks), projected at 05:00; a mutation persists the reset.</summary>
+    private (MVPPlayerInfo Info, bool Reset) ProjectCounters(long player, MvpCounterRead? read)
+    {
+        var info = new MVPPlayerInfo { PlayerId = player };
         if (read?.Counters is { } row)
         {
             info.FirstNum = row.First;
