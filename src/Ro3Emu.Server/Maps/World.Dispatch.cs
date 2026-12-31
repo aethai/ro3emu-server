@@ -21,6 +21,35 @@ internal sealed class SceneAoi(long worldScene)
     public readonly List<(GameSession Viewer, GameSession Subject, World.Change Kind)> MoveWork = [];
     public readonly List<GameSession> MoveEdges = [], MoveMovers = [];
 
+    // Both Join and Move hold this scene's Gate until the grouped unit notification completes.
+    // Only the private work buffers can be reused. The sink and enter callbacks own their lists.
+    private readonly HashSet<WorldUnit> _seen = [];
+    public readonly List<(WorldUnit Unit, int Order)> Candidates = [];
+
+    public void CollectCandidates(MapInstance map, GameSession player, float radius)
+    {
+        foreach (var unit in map.Near(player.Position.X, player.Position.Z, radius)) Include(unit);
+        foreach (var unit in player.VisibleUnits) Include(unit);
+        foreach (var unit in map.Far) Include(unit);
+        // Preserve the stable OrderBy(Uid) gate order even for two different objects with the same uid.
+        Candidates.Sort(static (a, b) =>
+        {
+            int byUid = a.Unit.Uid.CompareTo(b.Unit.Uid);
+            return byUid != 0 ? byUid : a.Order.CompareTo(b.Order);
+        });
+    }
+
+    private void Include(WorldUnit unit)
+    {
+        if (_seen.Add(unit)) Candidates.Add((unit, Candidates.Count));
+    }
+
+    public void ForgetCandidates()
+    {
+        _seen.Clear();
+        Candidates.Clear();
+    }
+
     /// <summary>After a walk: the lists keep their capacity but no session (a quiet map would hold its last walkers).</summary>
     public void ForgetMoveWork()
     {

@@ -70,7 +70,7 @@ public sealed partial class CombatEffectsService
                 };
                 var hitViewers = _world.Viewers(p).Append(p).Distinct().ToArray();
                 await SendHitBulletsAsync(hitViewers, row, hit, caster.Uid);
-                foreach (var viewer in hitViewers) await viewer.SendGameAsync(SkillHit, hit);
+                await GameSession.BroadcastGameAsync(hitViewers, SkillHit, hit);
                 await _character.SetHpSpAsync(p, null, null);
                 if (Current())
                     await RecordDamageStatisticAsync(p,

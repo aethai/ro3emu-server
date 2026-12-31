@@ -174,6 +174,86 @@ public class WorldTests
     }
 
     [Fact]
+    public async Task PairMembershipTracksTheJoinedSceneUntilLeave()
+    {
+        var a = Player("A", 100, 100);
+        var b = Player("B", 300, 100);
+        long scene = a.WorldScene;
+        await _world.JoinAsync(a);
+        Assert.False(_world.BothOnMap(scene, a, b));
+        await _world.JoinAsync(b);
+        Assert.True(_world.BothOnMap(scene, a, b)); // outside AOI but on the same map
+        Assert.False(_world.BothOnMap(scene + 1, a, b));
+        await _world.LeaveAsync(a);
+        Assert.False(_world.BothOnMap(scene, a, b));
+        Assert.False(_world.BothOnMap(scene, b, a));
+    }
+
+    private static readonly string[] MovedAcrossViewers = ["C units +[7] -[]", "A units +[] -[7]", "B units +[] -[7]"];
+    private static readonly string[] RefreshAfterFailure = ["A units +[] -[7,8]", "A units +[7] -[]"];
+
+    [Fact]
+    public async Task UnitMoveNotifiesEachViewerOnceIncludingDistantLeavers()
+    {
+        var a = Player("A", 100, 100);
+        var b = Player("B", 110, 100);
+        var c = Player("C", 410, 100);
+        await _world.JoinAsync(a);
+        await _world.JoinAsync(b);
+        await _world.JoinAsync(c);
+        var unit = Unit(7, 100, 100);
+        await _world.AddUnitAsync(unit);
+        _sink.Events.Clear();
+        await _world.MoveUnitAsync(unit, new MovementChangeNtf { Uid = 7 }, except: a);
+        Assert.Equal("B unit~7", Assert.Single(_sink.Events));
+        _sink.Events.Clear();
+        unit.X = 400;
+        await _world.MoveUnitAsync(unit, new MovementChangeNtf { Uid = 7 });
+        Assert.Equal(MovedAcrossViewers, _sink.Events);
+        Assert.Same(c, Assert.Single(unit.Viewers));
+    }
+
+    [Fact]
+    public async Task RefreshOrdersEqualUidsByDiscoveryAndKeepsBothObjects()
+    {
+        var first = Unit(7, 100, 100);
+        var second = Unit(7, 100, 100);
+        await _world.AddUnitAsync(first);
+        await _world.AddUnitAsync(second);
+        IReadOnlyList<WorldUnit>? seen = null;
+        _sink.BeforeUnitReply = (_, units) => { seen = units; return Task.CompletedTask; };
+        var a = Player("A", 100, 100);
+        await _world.JoinAsync(a);
+        Assert.Equal([first, second], seen);
+        await _world.MoveAsync(a, To(a, 101, 100)).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("A units +[7,7] -[]", Assert.Single(_sink.Events));
+    }
+
+    [Fact]
+    public async Task FailedUnitRefreshReleasesGatesAndClearsTheSceneBuffer()
+    {
+        var a = Player("A", 300, 100);
+        await _world.JoinAsync(a);
+        var first = Unit(8, 100, 100);
+        var second = Unit(7, 100, 100);
+        await _world.AddUnitAsync(first);
+        await _world.AddUnitAsync(second);
+        IReadOnlyList<WorldUnit>? earlier = null;
+        _sink.BeforeUnitReply = (_, units) =>
+        {
+            earlier = units;
+            throw new InvalidOperationException("test send");
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _world.MoveAsync(a, To(a, 100, 100)));
+        _sink.BeforeUnitReply = null;
+        await _world.MoveAsync(a, To(a, 300, 100)).WaitAsync(TimeSpan.FromSeconds(5));
+        await _world.RemoveUnitAsync(first).WaitAsync(TimeSpan.FromSeconds(5));
+        await _world.MoveAsync(a, To(a, 100, 100)).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal([second, first], earlier);
+        Assert.Equal(RefreshAfterFailure, _sink.Events);
+    }
+
+    [Fact]
     public async Task UnitsAppearForPlayersInRangeAndFollowThem()
     {
         var a = Player("A", 100, 100);

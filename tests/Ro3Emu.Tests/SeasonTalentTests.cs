@@ -215,6 +215,7 @@ public sealed class SeasonTalentTests
         Assert.Equal(232, first.UnlockedNode.Count);
         Assert.Equal(11, first.UnlockedTrees.Count);
         Assert.False(first.UnlockedTrees[10101].All);
+        Assert.True(fixture.Session.Season.UnspentSnapshot);
         Assert.Equal(ErrorCodes.FeatureUnavailable, await Upgrade(alice, Root));
 
         await fixture.Gm("alice", "!job 1100");

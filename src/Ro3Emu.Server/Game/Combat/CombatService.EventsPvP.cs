@@ -100,7 +100,7 @@ public sealed partial class CombatService
                     ? _world.Viewers(source).Append(source) : [];
                 var hitViewers = sourceViewers.Concat(_world.Viewers(target)).Append(target).Distinct().ToArray();
                 await SendHitBulletsAsync(hitViewers, row, hit, attackerRole.Id);
-                foreach (var viewer in hitViewers) await viewer.SendGameAsync(SkillHit, hit);
+                await GameSession.BroadcastGameAsync(hitViewers, SkillHit, hit);
                 if (!ReferenceEquals(target.Role, targetRole)) continue;
                 await _character.SetHpSpAsync(target, null, null); // publish current HP after the serialized reservation
                 if (!ReferenceEquals(target.Role, targetRole)) continue;

@@ -9,10 +9,7 @@ public sealed partial class CharacterInventoryService
     /// and freeze packet deltas before releasing participants; transport cannot change owner state.</summary>
     internal Func<Task> CaptureEconomicItemsNotice(GameSession session, bool publishStateChanged = true)
     {
-        var items = BuildItems(session);
-        if (ResendItemsWholeIfNeeded(session, items)) items = BuildItems(session);
-        character.KillBags?.Sent(session); // this 5009 carries a held kill sync
-        var notices = new List<Func<Task>> { CaptureEconomicSync(session, ItemsSync, items) };
+        var notices = new List<Func<Task>> { CaptureIncrement(session, ItemsSync, character.AdvanceItems(session)) };
         if (PruneEquipmentPlans(session))
         {
             roles.SaveEquipPlans(session.Role!.Id, session.Profile.EquipmentPlans.ToByteArray());
@@ -24,10 +21,15 @@ public sealed partial class CharacterInventoryService
 
     internal static Func<Task> CaptureEconomicSync(GameSession session, uint id, IMessage snapshot)
     {
-        var role = session.Role;
-        var lease = session.Attachment;
         session.PlanPowers?.Invoke(id, snapshot);
         var increment = session.Synced.Advance(id, snapshot, NextVersion(session, id));
+        return CaptureIncrement(session, id, increment);
+    }
+
+    private static Func<Task> CaptureIncrement(GameSession session, uint id, IMessage? increment)
+    {
+        var role = session.Role;
+        var lease = session.Attachment;
         return () => increment == null || !ReferenceEquals(session.Role, role) ||
             !ReferenceEquals(session.Attachment, lease) || lease?.Cancelled == true
                 ? Task.CompletedTask : session.SendGameAsync(id, increment);

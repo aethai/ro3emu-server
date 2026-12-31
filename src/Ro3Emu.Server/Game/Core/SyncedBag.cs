@@ -1,16 +1,13 @@
 using Google.Protobuf;
 using Romsg;
+using Ro3Emu.Server.Accounts;
 
 namespace Ro3Emu.Server.Game;
 
 /// <summary>
-/// The bag (5009) the client was last sent, kept per item: for each pack every item's ItemBaseInfo (the object
-/// ItemInfoCache hands out while the item is unchanged) and sort index, and the rest of DBItemsInfo serialized with
-/// its packs emptied. A sync compares the new bag with it item by item and diffs only what changed, so it neither parses
-/// a whole copy of the old bag nor walks two whole bags (17.12: with 300 farming players of 500 items, parsing the
-/// serialized last bag for every sync was the largest single source of allocation). The map is changed in place, so a
-/// sync leaves no new graph behind either. The increment equals what AutoSync.Changes gives for the two whole bags
-/// (SyncedBagTests).
+/// The bag (5009) the client was last sent. Keep each item's snapshot separately so that changing
+/// one slot does not decode a whole bag. Ordinary snapshots can omit sort entries. A server
+/// projection always has the complete sort map and only builds items whose source changed.
 /// </summary>
 internal sealed class SyncedBag
 {
@@ -19,7 +16,7 @@ internal sealed class SyncedBag
 
     private sealed class SentPack
     {
-        internal readonly Dictionary<long, ItemBaseInfo> Items = [];
+        internal readonly Dictionary<long, ItemInfoCache.Entry> Items = [];
         internal readonly Dictionary<long, long> Sort = [];
     }
 
@@ -29,10 +26,14 @@ internal sealed class SyncedBag
     /// <summary>Whether the client was sent a storagePack (socketed cards).</summary>
     internal bool HasStoragePack { get; private set; }
 
-    internal static SyncedBag Of(DBItemsInfo sent)
+    internal bool Matches(InvItem item, int season) =>
+        _packs.TryGetValue(item.Pack, out var pack) && pack.Items.TryGetValue(item.Guid, out var previous)
+        && pack.Sort.TryGetValue(item.Guid, out long sort) && sort == item.Sort && previous.Matches(item, season);
+
+    internal static SyncedBag Of(DBItemsInfo sent, ItemInfoCache? projection = null)
     {
         var bag = new SyncedBag();
-        foreach (var (id, pack) in sent.PackInfo) bag._packs[id] = Copy(pack);
+        foreach (var (id, pack) in sent.PackInfo) bag.Apply(id, pack, projection);
         bag.StoreRest(sent, Rest(sent));
         return bag;
     }
@@ -44,7 +45,7 @@ internal sealed class SyncedBag
         foreach (var (id, sent) in _packs)
         {
             var pack = info.PackInfo[id];
-            foreach (var (guid, item) in sent.Items) pack.Items[guid] = item;
+            foreach (var (guid, item) in sent.Items) pack.Items[guid] = item.Read(guid);
             foreach (var (guid, sort) in sent.Sort) pack.SortedIndex[guid] = sort;
         }
         return info;
@@ -52,19 +53,19 @@ internal sealed class SyncedBag
 
     /// <summary>The increment from the bag the client has to <paramref name="now"/> (null when nothing changed), which
     /// becomes the bag the client has. <paramref name="now"/> is left as it was.</summary>
-    internal IMessage? Advance(DBItemsInfo now, long version)
+    internal IMessage? Advance(DBItemsInfo now, long version, ItemInfoCache? projection = null)
     {
         var before = DBItemsInfo.Parser.ParseFrom(_rest);
         var whole = new List<KeyValuePair<int, DBPackInfo>>(now.PackInfo);
         now.PackInfo.Clear();
         try
         {
-            foreach (var (id, pack) in whole) now.PackInfo[id] = Changed(id, pack, before);
+            foreach (var (id, pack) in whole) now.PackInfo[id] = Changed(id, pack, before, projection != null);
             var increment = AutoSync.Changes(before, now, version);
             now.PackInfo.Clear();
             foreach (var (id, pack) in whole) now.PackInfo[id] = pack;
             byte[] rest = Rest(now); // before the packs change, so a failure leaves the bag the client has as it was
-            foreach (var (id, pack) in whole) Apply(id, pack);
+            foreach (var (id, pack) in whole) Apply(id, pack, projection);
             if (_packs.Count != whole.Count) RemoveGone(whole); // every pack of now is kept: more means some are gone
             StoreRest(now, rest);
             return increment;
@@ -84,13 +85,14 @@ internal sealed class SyncedBag
     /// <summary>The pack as the diff should see it: a pack the client lacks whole; else its scalars and the items and
     /// sort entries that differ from what the client has, with the client's values of those (and of the removed ones)
     /// put into <paramref name="before"/>'s copy of the pack.</summary>
-    private DBPackInfo Changed(int id, DBPackInfo pack, DBItemsInfo before)
+    private DBPackInfo Changed(int id, DBPackInfo pack, DBItemsInfo before, bool projected)
     {
         if (!_packs.TryGetValue(id, out var sent) || !before.PackInfo.TryGetValue(id, out var old)) return pack;
         var changed = new DBPackInfo { PackCapacity = pack.PackCapacity };
         foreach (var (guid, item) in pack.Items)
         {
-            if (sent.Items.TryGetValue(guid, out var had) && had.Equals(item)) continue;
+            var had = sent.Items.TryGetValue(guid, out var entry) ? entry.Read(guid) : null;
+            if (item.Equals(had)) continue;
             changed.Items[guid] = item;
             if (had != null) old.Items[guid] = had;
         }
@@ -101,38 +103,30 @@ internal sealed class SyncedBag
             if (sent.Sort.ContainsKey(guid)) old.SortedIndex[guid] = had;
         }
         foreach (var (guid, had) in sent.Items)
-            if (!pack.Items.ContainsKey(guid)) old.Items[guid] = had;
+            if (!Present(pack, guid, projected)) old.Items[guid] = had.Read(guid);
         foreach (var (guid, had) in sent.Sort)
             if (!pack.SortedIndex.ContainsKey(guid)) old.SortedIndex[guid] = had;
         return changed;
     }
 
-    private void Apply(int id, DBPackInfo pack)
+    private static bool Present(DBPackInfo pack, long guid, bool projected) =>
+        projected ? pack.SortedIndex.ContainsKey(guid) : pack.Items.ContainsKey(guid);
+
+    private void Apply(int id, DBPackInfo pack, ItemInfoCache? projection)
     {
         if (!_packs.TryGetValue(id, out var sent))
         {
-            _packs[id] = Copy(pack);
-            return;
+            _packs[id] = sent = new SentPack();
+            sent.Items.EnsureCapacity(pack.Items.Count);
+            sent.Sort.EnsureCapacity(pack.SortedIndex.Count);
         }
-        Mirror(sent.Items, pack.Items);
-        Mirror(sent.Sort, pack.SortedIndex);
-    }
-
-    /// <summary>Makes <paramref name="sent"/> hold <paramref name="now"/>'s entries. An equal item is taken too: the item
-    /// cache hands out the new object from then on, and the next diff finds it by reference instead of comparing it.</summary>
-    private static void Mirror<TValue>(Dictionary<long, TValue> sent, IDictionary<long, TValue> now)
-    {
-        foreach (var (guid, value) in now) sent[guid] = value;
-        if (sent.Count != now.Count) // sent holds every entry of now: more means some are gone
-            foreach (long gone in sent.Keys.Where(guid => !now.ContainsKey(guid)).ToArray()) sent.Remove(gone);
-    }
-
-    private static SentPack Copy(DBPackInfo pack)
-    {
-        var sent = new SentPack();
-        foreach (var (guid, item) in pack.Items) sent.Items[guid] = item;
+        foreach (var (guid, item) in pack.Items)
+            sent.Items[guid] = projection?.Freeze(id, guid, item) ?? new ItemInfoCache.Entry(item.ToByteArray(), null, 0);
+        if (sent.Items.Count != (projection == null ? pack.Items.Count : pack.SortedIndex.Count))
+            foreach (long gone in sent.Items.Keys.Where(g => !Present(pack, g, projection != null)).ToArray()) sent.Items.Remove(gone);
         foreach (var (guid, sort) in pack.SortedIndex) sent.Sort[guid] = sort;
-        return sent;
+        if (sent.Sort.Count != pack.SortedIndex.Count)
+            foreach (long gone in sent.Sort.Keys.Where(g => !pack.SortedIndex.ContainsKey(g)).ToArray()) sent.Sort.Remove(gone);
     }
 
     /// <summary>Everything but the packs' items and sort entries, serialized: a later change of an object the bag was

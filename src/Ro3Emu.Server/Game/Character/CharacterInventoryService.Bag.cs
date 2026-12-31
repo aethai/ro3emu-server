@@ -324,14 +324,16 @@ public sealed partial class CharacterInventoryService
         await SyncItemsAsync(session);
     }
 
-    internal DBPackInfo FullPack(IEnumerable<InvItem> items, GameSession? session = null)
+    internal ItemInfoCache ProjectBag(GameSession session) =>
+        new(session.Synced.Bag, seasons.SeasonId, ProjectItem, session.Synced.Bag == null ? session.Items.Count : 0);
+
+    internal DBPackInfo ProjectPack(IEnumerable<InvItem> items, ItemInfoCache projection)
     {
         var pack = new DBPackInfo();
-        var cache = session == null ? null : ItemInfoCache.Of(session, seasons.SeasonId);
         InvItem? last = null;
         foreach (var item in items)
         {
-            pack.Items[item.Guid] = cache == null ? ItemInfo(item) : cache.Get(item, ItemInfo);
+            if (projection.NeedsInfo(item)) pack.Items[item.Guid] = ItemInfo(item);
             pack.SortedIndex[item.Guid] = item.Sort;
             last = item;
         }
@@ -361,10 +363,16 @@ public sealed partial class CharacterInventoryService
     /// the client dropped the whole bag.</summary>
     internal static int ConfigPack(GameData data, JsonElement row)
     {
-        long type = GameData.Int(row, "_iType");
-        for (int pack = PackItem; pack <= LastBagPack; pack++)
-            if (BackpackConfig.Get(data, pack) is { } tab && Array.IndexOf(tab.TabContent, type) >= 0) return pack;
-        return PackItem;
+        // The first matching tab wins. TabContent decodes an array, so index it once per host.
+        var tabs = data.Derived("CharacterInventory.PackByType", static source =>
+        {
+            var packs = new Dictionary<long, int>();
+            for (int pack = PackItem; pack <= LastBagPack; pack++)
+                if (BackpackConfig.Get(source, pack) is { } tab)
+                    foreach (long type in tab.TabContent) packs.TryAdd(type, pack);
+            return packs;
+        });
+        return tabs.GetValueOrDefault(GameData.Int(row, "_iType"), PackItem);
     }
 
     /// <summary>Moves saved bag items into the pack <see cref="ConfigPack"/> gives them: rows granted by _iBagTab alone
@@ -453,16 +461,18 @@ public sealed partial class CharacterInventoryService
     internal static long NextSort(GameSession session, int pack) =>
         session.Items.Where(i => i.Grid == 0 && i.Pack == pack).Select(i => i.Sort).DefaultIfEmpty(0).Max() + 1;
 
-    /// <summary>
-    /// A granted equipment piece as the bag shows it (instance id, appraisal, score), or null for anything else: a loot
-    /// notice must carry them for the client's quick-equip offer (RewardService.KilledAsync).
-    /// </summary>
+    /// <summary>Returns bag details for equipment or null for other loot. Quick equip needs the instance ID,
+    /// appraisal and score in the loot notice from RewardService.KilledAsync.</summary>
     internal ItemBaseInfo? EquipmentInfo(InvItem item) => IsEquipment(item.Entry) ? ItemInfo(item) : null;
 
     internal ItemBaseInfo NoticeItem(int entry, int count) => SeasonItems.Stamp(Data.Config.ItemConfig.Get(data, entry), seasons.SeasonId, new() { ItemEntry = entry, Stack = count });
 
     /// <summary>ItemBaseInfo as the client parses it: itemInfos must not be empty; equipment must be appraised to be worn.</summary>
-    internal ItemBaseInfo ItemInfo(InvItem item)
+    internal ItemBaseInfo ItemInfo(InvItem item) => ProjectItem(item, seasons.SeasonId);
+
+    // Also used for the previous value in a bag increment. Only read the frozen tables and the
+    // supplied item and season here, never the session or the current season.
+    private ItemBaseInfo ProjectItem(InvItem item, int season)
     {
         // itemBindInfo present (even empty): the bag's sort compares itemBindType of both items, nil < nil throws.
         var info = new ItemBaseInfo
@@ -471,18 +481,20 @@ public sealed partial class CharacterInventoryService
             ItemBindInfo = new ItemBindInfo { ItemBindType = (ItemBindType)item.BindType, ExpireTimeStamp = item.BindExpire },
         };
         var config = Data.Config.ItemConfig.Get(data, item.Entry);
-        SeasonItems.Stamp(config, seasons.SeasonId, info);
+        SeasonItems.Stamp(config, season, info);
+        bool equipment = config is { Type: ItemTypeEquip };
         if (config is { TimeBoundEnum: AcquireTimeBound }) info.ExpireTm = item.BindExpire; // AcquireExpiry
         info.ItemInfos[AttrSetUpSource] = new ItemAttrValue { LongVal = 0 };
-        if (IsEquipment(item.Entry)) info.ItemInfos[AttrAppraise] = new ItemAttrValue { LongVal = IsAppraised(item) ? 1 : 0 };
+        if (equipment) info.ItemInfos[AttrAppraise] = new ItemAttrValue { LongVal = IsAppraised(item) ? 1 : 0 };
         if (item.Attrs != null)
             foreach (var (key, value) in item.Attrs) info.ItemInfos[key] = new ItemAttrValue { LongVal = value };
         if (item.StringAttrs != null)
             foreach (var (key, value) in item.StringAttrs) info.ItemInfos[key] = new ItemAttrValue { StrVal = value };
-        if (IsEquipment(item.Entry)) info.ItemInfos[EquipmentRating.ScoreKey] = new ItemAttrValue { LongVal = EquipmentRating.Calculate(item, data) };
-        if (IsCard(item.Entry))
+        if (equipment) info.ItemInfos[EquipmentRating.ScoreKey] = new ItemAttrValue { LongVal = EquipmentRating.Calculate(item, data) };
+        if (config is { Type: 4, SubType: 400 })
             foreach (var key in new[] { AttrCardLevel, AttrCardStar, AttrCardType })
                 if (!info.ItemInfos.ContainsKey(key)) info.ItemInfos[key] = new ItemAttrValue { LongVal = 0 };
+        if (item.EnchantmentCount == 0) return info;
         foreach (var (id, enchant) in item.Enchantments)
         {
             var value = new EnchantAttr { GetTime = enchant.GetTime };

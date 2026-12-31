@@ -61,7 +61,7 @@ public static class JsonFields
         if (Enabled && obj.ValueKind == JsonValueKind.Object && Parent(ref obj) is { } document
             && Indexed.TryGetValue(document, out var rows) && rows.Of(obj, Index(ref obj)) is { } slots)
         {
-            if (slots.TryGet(propertyName, out value)) return true;
+            if (slots.TryGet(document, propertyName, out value)) return true;
             // Every name of an indexed row decoded, so TryGetProperty would miss too, unless the asked name holds a
             // surrogate: an unpaired one throws there, and that is left to it.
             if (!propertyName.AsSpan().ContainsAnyInRange((char)0xD800, (char)0xDFFF)) return false;
@@ -102,6 +102,13 @@ public static class JsonFields
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_idx")]
     private static extern ref int Index(ref JsonElement element);
 
+    // All values in a row belong to the caller's document. Store only token offsets so the GC
+    // doesn't have to trace the same document reference once per field. Probe exercises this too.
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    private static extern JsonElement ElementAt(JsonDocument document, int index);
+
+    private static int Offset(JsonElement value) => Index(ref value);
+
     private static bool Probe()
     {
         try
@@ -126,8 +133,8 @@ public static class JsonFields
             || Index(ref a) != Index(ref again) || Index(ref a) == Index(ref b) || Index(ref root) == Index(ref a))
             return false;
         var rows = new Rows(1);
-        return rows.Of(a, Index(ref a)) is { } sa && sa.TryGet("f1", out var va) && va.GetInt32() == 1
-            && rows.Of(b, Index(ref b)) is { } sb && sb.TryGet("f1", out var vb) && vb.GetInt32() == -1;
+        return rows.Of(a, Index(ref a)) is { } sa && sa.TryGet(document, "f1", out var va) && va.GetInt32() == 1
+            && rows.Of(b, Index(ref b)) is { } sb && sb.TryGet(document, "f1", out var vb) && vb.GetInt32() == -1;
     }
 
     private sealed class Rows(int readsBeforeIndex)
@@ -151,7 +158,7 @@ public static class JsonFields
         {
             int count = obj.GetPropertyCount();
             if (count < MinProperties) return null;
-            var values = new JsonElement[count];
+            var offsets = new int[count];
             try
             {
                 // Most rows repeat the first shape. Compare the encoded keys without allocating a
@@ -164,20 +171,20 @@ public static class JsonFields
                     foreach (var property in obj.EnumerateObject())
                     {
                         if (!property.NameEquals(shape.Names[at])) break;
-                        values[at++] = property.Value;
+                        offsets[at++] = Offset(property.Value);
                     }
-                    if (at == count) return new Slots(shape, values);
+                    if (at == count) return new Slots(shape, offsets);
                 }
                 var names = new string[count];
                 int index = 0;
                 foreach (var property in obj.EnumerateObject())
                 {
                     names[index] = property.Name;
-                    values[index++] = property.Value;
+                    offsets[index++] = Offset(property.Value);
                 }
                 var made = new Shape(names);
                 if (kept.Length < ShapesKept) Volatile.Write(ref _shapes, [.. kept, made]); // a racing writer may drop one
-                return new Slots(made, values);
+                return new Slots(made, offsets);
             }
             catch (Exception e) when (e is InvalidOperationException or ArgumentException)
             {
@@ -207,13 +214,13 @@ public static class JsonFields
         internal FrozenDictionary<string, int> Positions { get; }
     }
 
-    private sealed class Slots(Shape shape, JsonElement[] values)
+    private sealed class Slots(Shape shape, int[] offsets)
     {
-        internal bool TryGet(string name, out JsonElement value)
+        internal bool TryGet(JsonDocument document, string name, out JsonElement value)
         {
             if (shape.Positions.TryGetValue(name, out int at))
             {
-                value = values[at];
+                value = ElementAt(document, offsets[at]);
                 return true;
             }
             value = default;

@@ -33,11 +33,12 @@ public sealed partial class CharacterService
     }
 
     /// <summary>Sends the dataset's change since the last send (the full object, with syncAllMark, the first time).</summary>
-    internal static async Task SyncAsync(GameSession session, uint msgId, IMessage now, Action<IMessage>? prepare = null)
+    internal static async Task SyncAsync(GameSession session, uint msgId, IMessage now, Action<IMessage>? prepare = null,
+        IMessage? previousHint = null)
     {
         session.Shards?.Touch(session, "sync"); // the sent views and versions are the session's loop's
         session.PlanPowers?.Invoke(msgId, now);
-        var inc = session.Synced.Advance(msgId, now, NextVersion(session, msgId)); // kept before the send awaits
+        var inc = session.Synced.Advance(msgId, now, NextVersion(session, msgId), previousHint); // kept before the send awaits
         if (inc != null)
         {
             // Optional wire-only initialization for Lua datasets whose full handlers require empty maps.
@@ -53,18 +54,35 @@ public sealed partial class CharacterService
     /// </summary>
     internal async Task SyncItemsAsync(GameSession session, Func<bool>? stillOwner = null)
     {
-        var now = BuildItems(session);
-        // Rebuild after dropping the old snapshot: retained empty packs have no sortedIndex in a full
-        // protobuf decode, but LC_DAL_Knapsack.InitPackData iterates that map for every supplied pack.
-        if (ResendItemsWholeIfNeeded(session, now)) now = BuildItems(session);
-        KillBags?.Sent(session); // a held kill sync is in this one
-        await SyncAsync(session, ItemsSync, now);
+        await SendItemsAsync(session);
         if (stillOwner?.Invoke() == false) return;
         if (PruneEquipmentPlans(session))
         {
             roles.SaveEquipPlans(session.Role!.Id, session.Profile.EquipmentPlans.ToByteArray());
             await SyncEquipmentAsync(session);
         }
+    }
+
+    private async Task SendItemsAsync(GameSession session, bool login = false)
+    {
+        session.Shards?.Touch(session, "sync");
+        if (AdvanceItems(session, login) is { } increment) await session.SendGameAsync(ItemsSync, increment);
+    }
+
+    // Both ordinary sends and economic notices advance the client's bag on the owner loop.
+    // No partially built pack escapes this method. A full resend needs all items and no empty packs.
+    internal IMessage? AdvanceItems(GameSession session, bool login = false)
+    {
+        var projection = _inventory.ProjectBag(session);
+        var now = BuildItems(session, projection);
+        if (ResendItemsWholeIfNeeded(session, now))
+        {
+            projection = _inventory.ProjectBag(session);
+            now = BuildItems(session, projection);
+        }
+        if (login && now.PackInfo.Count == 0) log.LogWarning("{Name} has an empty bag; the client may not build it", session.Role!.Name);
+        KillBags?.Sent(session);
+        return session.Synced.AdvanceItems(now, projection, NextVersion(session, ItemsSync));
     }
 
     /// <summary>
@@ -114,7 +132,7 @@ public sealed partial class CharacterService
     /// 5009: bag packs and currencies. A pack the client has stays present (empty) when its last item goes: a full
     /// pack without items decodes to nil and the bag code crashes on it.
     /// </summary>
-    internal DBItemsInfo BuildItems(GameSession session)
+    private DBItemsInfo BuildItems(GameSession session, ItemInfoCache projection)
     {
         var p = session.Progress!;
         var info = new DBItemsInfo { AutoDecomposeSetting = session.Profile.AutoDecompose.Clone() };
@@ -131,7 +149,7 @@ public sealed partial class CharacterService
         if (session.Synced.Bag is { } sent) packs.UnionWith(sent.Packs);
         foreach (var pack in packs.Order())
         {
-            var packInfo = FullPack(bag.Where(i => i.Pack == pack), session);
+            var packInfo = _inventory.ProjectPack(bag.Where(i => i.Pack == pack), projection);
             packInfo.PackCapacity = pack == 100 ? CareerPackCapacity(session) : PackCapacity(pack);
             info.PackInfo[pack] = packInfo;
         }
@@ -151,7 +169,6 @@ public sealed partial class CharacterService
                 slots.CardSlotInfo[socket] = ItemInfo(card);
             }
         }
-        ItemInfoCache.Prune(session, bag);
         session.Profile.NewItems.IntersectWith(bag.Select(i => i.Guid));
         foreach (var guid in session.Profile.NewItems) info.GuidToNew[guid] = true;
         return info;

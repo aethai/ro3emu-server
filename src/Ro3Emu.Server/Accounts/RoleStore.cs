@@ -61,8 +61,7 @@ public sealed class RoleStore(AccountStore accounts)
     public const long RoleIdFloor = 1_000_000_000;
 
     private readonly AccountStore _accounts = accounts;
-    private string? _rewardRealm;
-    internal string RewardRealmId => _rewardRealm ??= _accounts.ReadSync<string>(new RewardSourceReadPlan());
+    internal string RewardRealmId => _accounts.RewardRealmId;
     /// <summary>How long <see cref="RewardSourceCommittedAsync"/> waits for room in a full reader queue.</summary>
     internal TimeSpan RewardSourcePatience { get; set; } = TimeSpan.FromSeconds(30);
     /// <summary>Whether the source committed. A full reader queue delays the answer; if it stays full the refusal is

@@ -6,6 +6,7 @@ using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Accounts.Persistence;
 using Ro3Emu.Server.Game;
 using Ro3Emu.Server.Game.Ownership;
+using Romsg;
 
 namespace Ro3Emu.Tests;
 
@@ -178,6 +179,61 @@ public sealed class QueueFullRecoveryTests
     {
         accounts.Dispose();
         try { Directory.Delete(directory, true); } catch (IOException) { }
+    }
+
+    [Fact]
+    public async Task SelfAuctionSharesAnOutstandingReadButNeverReusesItAfterAWrite()
+    {
+        var (accounts, _, directory) = Store();
+        var auctions = new AuctionStore(accounts);
+        using var release = new ManualResetEventSlim();
+        using var entered = new CountdownEvent(DbReadPool.WorkerCount);
+        var readers = Enumerable.Range(0, DbReadPool.WorkerCount)
+            .Select(_ => accounts.ReadAsync<int>(new HoldRead(release, entered))).ToArray();
+        try
+        {
+            Assert.True(entered.Wait(Wait));
+            var first = auctions.ItemsOfTypeAsync(AuctionType.Dungeon);
+            Assert.False(first.IsCompleted);
+            Assert.Same(first, auctions.ItemsOfTypeAsync(AuctionType.Dungeon));
+            accounts.Caches.Bump(WrittenCache.Auction);
+            var second = auctions.ItemsOfTypeAsync(AuctionType.Dungeon);
+            Assert.NotSame(first, second);
+            release.Set();
+            Assert.False(auctions.IsCurrent(await first.WaitAsync(Wait)));
+            Assert.True(auctions.IsCurrent(await second.WaitAsync(Wait)));
+            Assert.Same(second, auctions.ItemsOfTypeAsync(AuctionType.Dungeon));
+        }
+        finally
+        {
+            release.Set();
+            await Task.WhenAll(readers);
+            Clean(accounts, directory);
+        }
+    }
+
+    [Fact]
+    public async Task RefusedAuctionReadCanRetryAndTheRealmNeedsNoReader()
+    {
+        var (accounts, roles, directory) = Store();
+        var auctions = new AuctionStore(accounts);
+        using var release = new ManualResetEventSlim();
+        Task[] readers = [];
+        try
+        {
+            readers = FillReaders(accounts, release);
+            Assert.False(string.IsNullOrEmpty(roles.RewardRealmId));
+            await Assert.ThrowsAsync<DbQueueFullException>(() => auctions.ItemsOfTypeAsync(AuctionType.World));
+            release.Set();
+            await Task.WhenAll(readers);
+            Assert.Empty((await auctions.ItemsOfTypeAsync(AuctionType.World)).Items);
+        }
+        finally
+        {
+            release.Set();
+            await Task.WhenAll(readers);
+            Clean(accounts, directory);
+        }
     }
 
     /// <summary>A kill or a gather asks whether its source committed; a full reader queue only delays the answer.</summary>

@@ -70,9 +70,12 @@ public sealed class RoleSnapshots
 
     private sealed class Entry(RoleSnapshot snapshot)
     {
-        public readonly RoleSnapshot Snapshot = snapshot;
+        // The column cache lives until logout. Release the single-use parts on handoff or
+        // invalidation so a replaced inventory cannot stay rooted for the entire session.
         public readonly Dictionary<string, byte[]?> Blobs = new(snapshot.Blobs, StringComparer.Ordinal);
-        public bool Progress = snapshot.Progress != null, Items = snapshot.Items != null, Identity = snapshot.Identity != null;
+        public RoleProgress? Progress = snapshot.Progress;
+        public List<InvItem>? Items = snapshot.Items;
+        public Role? Identity = snapshot.Identity;
     }
 
     private readonly object _gate = new();
@@ -200,11 +203,11 @@ public sealed class RoleSnapshots
 
     private static void Drop(Entry entry, string part)
     {
-        entry.Identity = false;
-        if (part == RevisionStore.Inventory) { entry.Items = false; return; }
+        entry.Identity = null;
+        if (part == RevisionStore.Inventory) { entry.Items = null; return; }
         if (part == RevisionStore.Progress || ProgressColumns.Contains(part))
         {
-            entry.Progress = false;
+            entry.Progress = null;
             foreach (var column in ProgressColumns) entry.Blobs.Remove(column);
         }
         entry.Blobs.Remove(part);
@@ -255,9 +258,9 @@ public sealed class RoleSnapshots
         lock (_gate)
         {
             progress = null;
-            if (!_installed.TryGetValue(role, out var entry) || !entry.Progress) return false;
-            progress = entry.Snapshot.Progress;
-            entry.Progress = false;
+            if (!_installed.TryGetValue(role, out var entry) || entry.Progress == null) return false;
+            progress = entry.Progress;
+            entry.Progress = null;
         }
         Interlocked.Increment(ref _served);
         return true;
@@ -268,9 +271,9 @@ public sealed class RoleSnapshots
         lock (_gate)
         {
             items = null;
-            if (!_installed.TryGetValue(role, out var entry) || !entry.Items) return false;
-            items = entry.Snapshot.Items;
-            entry.Items = false;
+            if (!_installed.TryGetValue(role, out var entry) || entry.Items == null) return false;
+            items = entry.Items;
+            entry.Items = null;
         }
         Interlocked.Increment(ref _served);
         return true;
@@ -281,9 +284,9 @@ public sealed class RoleSnapshots
         lock (_gate)
         {
             identity = null;
-            if (!_installed.TryGetValue(role, out var entry) || !entry.Identity) return false;
-            identity = entry.Snapshot.Identity;
-            entry.Identity = false;
+            if (!_installed.TryGetValue(role, out var entry) || entry.Identity == null) return false;
+            identity = entry.Identity;
+            entry.Identity = null;
         }
         Interlocked.Increment(ref _served);
         return true;

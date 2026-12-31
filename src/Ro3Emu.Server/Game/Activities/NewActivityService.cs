@@ -184,8 +184,16 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
 
     private IEnumerable<JsonElement> Definitions => _data.Table("NewActivityConfig").Values;
     internal int Playbook(GameSession session) => (int)(session.SeasonState?.PlayBookId ?? _seasons.PlayBook);
-    private static bool InBook(JsonElement row, int book) => row.TryGetField("_kMultiverseArray", out var ids)
-        && ids.ValueKind == JsonValueKind.Array && ids.EnumerateArray().Any(i => GameData.Number(i) is 0 || GameData.Number(i) == book);
+    private static bool InBook(JsonElement row, int book)
+    {
+        if (!row.TryGetField("_kMultiverseArray", out var ids) || ids.ValueKind != JsonValueKind.Array) return false;
+        foreach (var item in ids.EnumerateArray())
+        {
+            var id = GameData.Number(item);
+            if (id is 0 || id == book) return true;
+        }
+        return false;
+    }
 
     private bool Applies(GameSession session, JsonElement row)
     {
@@ -582,32 +590,23 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         await SaveCalendarAsync(session, next, before);
     }
 
-    internal async Task SyncAsync(GameSession session)
+    internal Task SyncAsync(GameSession session) => SyncAfterPassAsync(session, null);
+
+    internal async Task SyncAfterPassAsync(GameSession session, DBNewActivityInfo? previous)
     {
-        if (session.Activities.NewActivities == null) return;
+        if (session.Activities.NewActivities is not { } live) return;
         var lease = _deadlines.Capture(session);
         if (!_deadlines.IsCurrent(session, lease)) return;
-        var state = session.Activities.NewActivities.Clone();
-        if (state.ActivityInfo.TryGetValue(118, out var info)) info.ActivityParam.PronteraDefense = _defense.BuildPlayerState(session);
-        foreach (var id in state.ActivityInfo.Keys.ToArray())
-        {
-            if (_data.Row("NewActivityConfig", id) is not { } row || !Applies(session, row))
-                state.ActivityInfo.Remove(id);
-            else if (TerritoryWarState is { } territory && GameData.Int(row, "_iActivityType") == 22)
-            {
-                var activity = state.ActivityInfo[id];
-                activity.ActivityParam ??= new();
-                activity.ActivityParam.TerritoryWar = territory(session);
-            }
-        }
-        // The initial nested maps are handled in the projection partial; persistent state never contains wire markers.
-        await SyncProjectionAsync(session, state, lease);
+        var state = ProjectCalendar(session, live);
+        // The ordinary increment is packed and serialized before yielding. Freeze the two
+        // secondary views now as they can be sent after an asynchronous write.
+        var exploration = state.ActivityInfo.Values.Select(i => i.ActivityParam?.WorldExploration).FirstOrDefault(i => i != null)?.Clone();
+        var month = state.ActivityInfo.Values.Select(i => i.ActivityParam?.MonthCard).FirstOrDefault(i => i != null)?.Clone();
+        await SyncProjectionAsync(session, state, lease, previous);
         if (!_deadlines.IsCurrent(session, lease)) return;
-        var exploration = state.ActivityInfo.Values.Select(i => i.ActivityParam?.WorldExploration).FirstOrDefault(i => i != null);
-        if (exploration != null) await CharacterService.SyncAsync(session, WorldExplorationSync, exploration.Clone());
+        if (exploration != null) await CharacterService.SyncAsync(session, WorldExplorationSync, exploration);
         if (!_deadlines.IsCurrent(session, lease)) return;
-        var month = state.ActivityInfo.Values.Select(i => i.ActivityParam?.MonthCard).FirstOrDefault(i => i != null);
-        if (month != null) await CharacterService.SyncAsync(session, MonthCardSync, month.Clone());
+        if (month != null) await CharacterService.SyncAsync(session, MonthCardSync, month);
         if (!_deadlines.IsCurrent(session, lease)) return;
         await SyncTreasureAsync(session, lease);
         if (!_deadlines.IsCurrent(session, lease)) return;

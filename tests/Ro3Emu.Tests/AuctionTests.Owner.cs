@@ -12,6 +12,37 @@ public sealed partial class AuctionTests
     private static TaskCompletionSource AuctionSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     [Fact]
+    public async Task SelfQueryRestagesAfterAnAuctionWriteWhileWaitingForAdmission()
+    {
+        await using var alice = await InWorld("ListAlice");
+        var lot = Seed(AuctionType.Dungeon, alice);
+        var owners = Service<OwnerRegistry>();
+        var entered = AuctionSignal();
+        var release = AuctionSignal();
+        var deferred = AuctionSignal();
+        owners.DeferredForTest = origin => { if (origin == "auction/self-read") deferred.TrySetResult(); };
+        var hold = Service<GameLoop>().InvokeAsync(() => owners.RunAsync("test/hold-lot",
+            [ReservationKey.Entity("auction_item", lot.SourceKey)], async () =>
+            {
+                entered.TrySetResult();
+                await release.Task;
+            }));
+        AuctionStore.Item added;
+        try
+        {
+            await entered.Task.WaitAsync(Wait);
+            await alice.SendGameAsync(AuctionService.Self, new QuerySelfAuctionReq { AuctionType = AuctionType.Dungeon });
+            await deferred.Task.WaitAsync(Wait);
+            added = Seed(AuctionType.Dungeon, alice);
+        }
+        finally { owners.DeferredForTest = null; release.TrySetResult(); }
+        await hold.WaitAsync(Wait);
+        var response = await Next(alice, AuctionService.Self, QuerySelfAuctionRes.Parser);
+        Assert.Contains(response.SelfAuctions, item => item.AuctionId == lot.Id);
+        Assert.Contains(response.SelfAuctions, item => item.AuctionId == added.Id);
+    }
+
+    [Fact]
     public async Task DungeonRewardRestagesWhenParticipantProgressChangesDuringAdmission()
     {
         await using var alice = await InWorld("RollAlice");

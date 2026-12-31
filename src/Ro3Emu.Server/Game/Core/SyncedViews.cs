@@ -16,10 +16,11 @@ namespace Ro3Emu.Server.Game;
 /// </summary>
 public sealed class SyncedViews
 {
-    /// <summary>Datasets kept serialized: the talents (5 plans x ~280 nodes), the skill wheel (5025, after every buff
-    /// that shows or hides a follow-up), Bonus Time (5035) and Paragon (5015, after every kill reward).</summary>
+    /// <summary>Keep last-sent trees as bytes. In particular 5013 and 5027 otherwise keep a second copy
+    /// of the role's activity and quest maps across collections after login.</summary>
     internal static readonly FrozenSet<uint> Packed = FrozenSet.ToFrozenSet([SeasonTalentService.TalentSync,
-        SkillService.SkillDataSync, WildAfkService.Sync, ParagonService.Sync]);
+        SkillService.SkillDataSync, WildAfkService.Sync, ParagonService.Sync, NewActivityService.ActivitySync,
+        TaskService.TaskInfoSync, DailyActivityService.ActivitySync, LotteryService.LotterySync, SeasonRefineService.SeasonRefineSync]);
 
     private const uint BagId = CharacterService.ItemsSync;
 
@@ -32,6 +33,16 @@ public sealed class SyncedViews
     // Keep EXP separately so farming does not unpack and rebuild every rune per kill.
     private sealed record ParagonView(ByteString Source, int Level, int ServerDay, long Exp);
     private ParagonView? _paragon;
+
+    internal IMessage? AdvanceItems(DBItemsInfo items, ItemInfoCache projection, long version)
+    {
+        if (!ReferenceEquals(projection.Basis, _bag)) throw new InvalidOperationException("Stale bag projection");
+        if (_parsedId == BagId) _parsed = null;
+        if (_bag != null) return _bag.Advance(items, version, projection);
+        var full = AutoSync.Full(items, version);
+        _bag = SyncedBag.Of(items, projection);
+        return full;
+    }
 
     /// <summary>The bag (5009) the client has, or null before its first sync.</summary>
     internal SyncedBag? Bag => _bag;
@@ -86,12 +97,32 @@ public sealed class SyncedViews
     /// The increment from what the client has of dataset <paramref name="id"/> to <paramref name="now"/> (the whole
     /// dataset with syncAllMark when it has none; null when nothing changed), which becomes what the client has.
     /// </summary>
-    internal IMessage? Advance(uint id, IMessage now, long version)
+    internal IMessage? Advance(uint id, IMessage now, long version, IMessage? previousHint = null)
     {
         if (id == BagId && _bag != null && now is DBItemsInfo bag)
         {
             if (_parsedId == id) _parsed = null;
             return _bag.Advance(bag, version);
+        }
+        // A refresh often projects the same activity or quest data. Serialize once and avoid reconstructing
+        // the entire previous tree on a byte match. Map ordering can differ, so a mismatch still uses AutoSync.
+        if (id != ParagonService.Sync && _packed.TryGetValue(id, out var previous))
+        {
+            var bytes = now.ToByteArray();
+            if (bytes.AsSpan().SequenceEqual(previous.Bytes))
+            {
+                if (_parsedId == id) _parsed = null;
+                return null;
+            }
+            // A hint only saves a parse. The bytes last sent are still authoritative.
+            var old = _parsedId == id && _parsed != null ? _parsed
+                : previousHint != null && previousHint.Descriptor == now.Descriptor &&
+                    previousHint.ToByteArray().AsSpan().SequenceEqual(previous.Bytes) ? previousHint
+                : previous.Parser.ParseFrom(previous.Bytes);
+            var delta = AutoSync.Changes(old, now, version);
+            _packed[id] = (bytes, now.Descriptor.Parser);
+            if (_parsedId == id) _parsed = null;
+            return delta;
         }
         var increment = GetValueOrDefault(id) is { } before ? AutoSync.Changes(before, now, version) : AutoSync.Full(now, version);
         this[id] = now;
@@ -116,6 +147,9 @@ public sealed class SyncedViews
         _paragon = new(source, level, day, exp);
         return increment;
     }
+
+    internal bool SamePacked(uint id, ByteString snapshot) =>
+        _packed.TryGetValue(id, out var packed) && snapshot.Span.SequenceEqual(packed.Bytes);
 
     /// <summary>Whether <paramref name="live"/> equals what the client was last sent.</summary>
     internal bool Same(uint id, IMessage live) =>

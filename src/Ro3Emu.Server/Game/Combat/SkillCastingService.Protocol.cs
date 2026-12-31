@@ -361,11 +361,10 @@ public sealed partial class SkillCastingService
     /// Lv. 5 drops five. (inferred) one notify per target per hit, timed at the hit; fixedTime (unread by the client)
     /// carries the bullet's configured life time.
     /// </summary>
-    internal async Task SendHitBulletsAsync(IEnumerable<GameSession> viewers, JsonElement row, SkillHitInfo hit, long masterId)
+    internal async Task SendHitBulletsAsync(GameSession[] viewers, JsonElement row, SkillHitInfo hit, long masterId)
     {
         int effect = BulletEffect(GameData.Int(row, "_iScriptShow"));
-        if (effect == 0 || hit.Dsts.Count == 0) return;
-        var recipients = viewers.ToArray();
+        if (effect == 0 || hit.Dsts.Count == 0 || viewers.Length == 0) return;
         long now = Now;
         foreach (var dst in hit.Dsts)
         {
@@ -375,7 +374,7 @@ public sealed partial class SkillCastingService
                 SourceId = hit.SrcID, TargetId = dst.DstID, EffectId = effect, FixedTime = BulletLifeTime(effect),
                 Split = Math.Max(1, hit.Split), SkillConfigId = hit.SkillId, MasterId = masterId, StartTimestampMs = now,
             };
-            foreach (var viewer in recipients) await viewer.SendGameAsync(SkillBullet, bullet);
+            await GameSession.BroadcastGameAsync(viewers, SkillBullet, bullet);
         }
     }
 

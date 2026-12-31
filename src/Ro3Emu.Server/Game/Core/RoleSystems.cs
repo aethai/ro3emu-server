@@ -52,6 +52,8 @@ public sealed partial class RoleSystems
             await step.Work(session);
             if (step.CheckpointAfter) checkpoint();
         }
+        session.Season.CompactUnusedTalents(session.Synced);
+        if (session.Season.Locked != null) session.DropStatsMemo();
     }
 
     /// <summary>The keys the login steps write besides the role, its account and lifecycle.</summary>
