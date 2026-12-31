@@ -309,6 +309,7 @@ public sealed class PhonestChannel : IGameChannel
                 // (its own deflate sync flush and RC4 advance, in queue order), so the byte stream is exactly the
                 // one per-frame sends produced; only the number of send calls drops.
                 batch.SetLength(0);
+                long batchStart = Metrics?.ProfileSkills == true ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 int frames = 0;
                 while (batch.Length < MaxSendBatch && (!delayed || IsDue(reader)) && reader.TryRead(out var item))
                 {
@@ -318,6 +319,7 @@ public sealed class PhonestChannel : IGameChannel
                     frames++;
                 }
                 var bytes = batch.GetBuffer().AsMemory(0, (int)batch.Length);
+                long sendStart = batchStart != 0 ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 int calls = 0, partial = 0;
                 for (int sent = 0; sent < bytes.Length;)
                 {
@@ -327,7 +329,7 @@ public sealed class PhonestChannel : IGameChannel
                     if (n < bytes.Length - sent) partial++;
                     sent += n; // partial sends continue with the converted bytes, never converting again
                 }
-                Metrics?.SentBatch(frames, bytes.Length, calls, partial);
+                Metrics?.SentBatch(frames, bytes.Length, calls, partial, batchStart, sendStart);
                 // Reclaim oversized high-water buffers after a large burst (e.g. login sync) so idle connections stay small.
                 if (batch.Capacity > 32 * 1024) batch = new MemoryStream();
             }

@@ -84,6 +84,7 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
         AppendRuntime(text, before.GetProperty("runtime"), after.GetProperty("runtime"), seconds);
         AppendDeadlines(text, loopA, loopB, seconds);
         AppendReplies(text, before, after, CombatService.UseSkill);
+        AppendSkillStages(text, Child(loopA, "skillReplies"), Child(loopB, "skillReplies"));
         AppendReplies(text, before, after, AuctionService.Self);
         AppendTop(text, "tickers (loop time)", SumDiffs(loopA.GetProperty("tickers"), loopB.GetProperty("tickers"), x => x));
         var mapsA = Child(loopA, "mapWork");
@@ -161,6 +162,20 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
         if (replies.Count <= 0) return;
         text.Append(CultureInfo.InvariantCulture,
             $"\n  wire reply (receive to send) {Message(id)}: n={replies.Count:F0}, p99 <={replies.P99} ms, {replies.Above50:F0} over 50 ms");
+    }
+
+    internal static void AppendSkillStages(StringBuilder text, JsonElement before, JsonElement after)
+    {
+        var stages = Child(after, "stages");
+        if (stages.ValueKind != JsonValueKind.Object || Diff(before, after, "count") <= 0) return;
+        var previous = Child(before, "stages");
+        text.Append(CultureInfo.InvariantCulture,
+            $"\n  skill replies {CombatService.UseSkill}: {Diff(before, after, "slow"):F0} >= {Number(after, "thresholdMs"):F0} ms, stage p99 upper bounds (ms):");
+        foreach (var stage in stages.EnumerateObject())
+        {
+            var delta = Percentiles(Child(previous, stage.Name), stage.Value);
+            if (delta.Count > 0) text.Append($" {stage.Name}={delta.P99}");
+        }
     }
 
     private static double Diff(JsonElement a, JsonElement b, string name) => Number(b, name) - Number(a, name);

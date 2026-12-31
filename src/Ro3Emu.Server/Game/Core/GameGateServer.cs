@@ -78,7 +78,8 @@ public sealed class GameGateServer(
             case EntityMessageIn:
                 long receivedAt = System.Diagnostics.Stopwatch.GetTimestamp();
                 var entityMessage = EntityMessage.Parser.ParseFrom(body.Span);
-                await loop.InvokeSharedAsync(() => OnEntityMessageAsync(session, entityMessage, receivedAt));
+                long queuedAt = Metrics!.SkillReplyThresholdMs > 0 ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                await loop.InvokeSharedAsync(() => OnEntityMessageAsync(session, entityMessage, receivedAt, queuedAt));
                 break;
 
             case ChannelMessageIn:
@@ -154,13 +155,14 @@ public sealed class GameGateServer(
     /// with an avatar they are raw (no methodName, parameters = uint32 LE msgId ‖ body). Other named RPCs are Phonest
     /// housekeeping (OnClientReadyInternal, ...).
     /// </summary>
-    private async Task OnEntityMessageAsync(GameSession session, EntityMessage message, long receivedAt)
+    private async Task OnEntityMessageAsync(GameSession session, EntityMessage message, long receivedAt, long queuedAt)
     {
+        long worldAt = queuedAt != 0 ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         if (!message.HasMethodName)
         {
             if (message.Parameters.Length < 4) return;
             uint msgId = BitConverter.ToUInt32(message.Parameters.Span);
-            await Dispatch(session, msgId, message.Parameters.Memory[4..], receivedAt);
+            await Dispatch(session, msgId, message.Parameters.Memory[4..], receivedAt, queuedAt, worldAt);
             return;
         }
 
@@ -171,7 +173,7 @@ public sealed class GameGateServer(
             uint msgId = reader.ReadUInt32();
             var bytes = reader.ReadBytes();
             byte[] body = bytes.HasValue ? System.Buffers.BuffersExtensions.ToArray(bytes.Value) : [];
-            await Dispatch(session, msgId, body, receivedAt);
+            await Dispatch(session, msgId, body, receivedAt, queuedAt, worldAt);
             return;
         }
 
@@ -217,10 +219,13 @@ public sealed class GameGateServer(
         }
     }
 
-    private async Task Dispatch(GameSession session, uint msgId, ReadOnlyMemory<byte> body, long receivedAt)
+    private async Task Dispatch(GameSession session, uint msgId, ReadOnlyMemory<byte> body, long receivedAt, long queuedAt, long worldAt)
     {
         using var measurement = Metrics!.BeginRequest(session.Channel.Metrics, msgId, receivedAt);
+        measurement.Skill?.Mark(Diagnostics.SkillStep.Decode, queuedAt);
+        measurement.Skill?.Mark(Diagnostics.SkillStep.WorldQueue, worldAt);
         traffic.ClientToServer(session.Account, msgId, body);
+        measurement.Skill?.Mark(Diagnostics.SkillStep.Dispatch);
         await messages.HandleAsync(session, msgId, body);
         measurement.Complete();
     }

@@ -79,14 +79,19 @@ public sealed partial class SkillCastingService
         // One instant for both: whether the running cast's shown hit lands and whether it yields. Read apart, a press at
         // the edge of the slack found the hit still ahead, then the cast yielding a millisecond later, and lost the hit.
         long arrivedMs = Now;
+        var trace = lineup ? null : Diagnostics.SkillReplyTrace.Current;
         await LandShownHitBeforeAdmissionAsync(s, arrivedMs);
+        trace?.Mark(Diagnostics.SkillStep.PriorHit);
         if (s.Owners is { } owners && s.Role is { } role)
             admission = await owners.EnterWithGateAsync("combat/cast", s.SkillCastGate, [ReservationKey.Role(role.Id)]);
         else await s.SkillCastGate.WaitAsync();
         try
         {
+            trace?.Mark(Diagnostics.SkillStep.CastGate);
             await LandShownHitAsync(s, arrivedMs); // under a wider admission (GM !skill under Realm) it lands here
+            trace?.Mark(Diagnostics.SkillStep.ShownHit);
             using var state = await CharacterService.LockAsync(s, flush: false); // runtime combat state; an item cost writes the field journal first (exchange)
+            trace?.Mark(Diagnostics.SkillStep.StateLock);
             // Complete the runtime admission before any socket send can suspend. Frozen packets
             // retain the original order; an obsolete attachment cannot start a committed cast.
             if (s.Owners?.Current is { Notices: null } context) notices = new OwnerNotices(context);
@@ -94,6 +99,7 @@ public sealed partial class SkillCastingService
             else await CastCoreAsync(s, request, arrivedMs, lineup);
         }
         finally { notices?.Dispose(); s.SkillCastGate.Release(); admission?.Dispose(); }
+        trace?.Mark(Diagnostics.SkillStep.Cast);
         if (notices != null) await notices.FlushAsync();
     }
 

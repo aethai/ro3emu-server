@@ -36,7 +36,7 @@ internal static partial class CoreComposition
 
         // First hosted service: everything after it (loop, gates, HTTP) starts with the game data already parsed.
         if (options.PreloadGameData) services.AddHostedService<GameDataPreload>();
-        services.AddSingleton<Diagnostics.ServerMetrics>();
+        services.AddSingleton(_ => new Diagnostics.ServerMetrics { SkillReplyThresholdMs = options.TickRecorderMs });
         services.AddSingleton<Diagnostics.SessionCensus>();
         services.AddSingleton<ILoggerProvider, Diagnostics.MetricsLoggerProvider>();
         // Recent log lines for bug reports (FeedbackService); kept out of the pipeline when reports keep no context.

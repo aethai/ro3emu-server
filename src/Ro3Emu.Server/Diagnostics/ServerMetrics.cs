@@ -12,6 +12,7 @@ public sealed class ServerMetrics : IDisposable
 {
     internal Accounts.Persistence.DbAccessMetrics? DbAccess;
     internal Game.Ownership.OwnerRegistry? Owners;
+    internal int SkillReplyThresholdMs { get; init; }
     [ThreadStatic] internal static ServerMetrics? LoopOwner;
     internal static readonly AsyncLocal<RequestMeasurement?> Request = new();
     internal Epoch Current => Volatile.Read(ref _epoch);
@@ -247,6 +248,7 @@ public sealed class ServerMetrics : IDisposable
                 slowItems = e.SlowItems.ToDictionary(x => x.Key, x => x.Value.Snapshot()),
                 itemWork = ItemWorkSnapshot(e),
                 mapWork = e.MapWork.Snapshot(),
+                skillReplies = e.SkillReplies?.Snapshot(SkillReplyThresholdMs),
                 parks = e.Parks.ToDictionary(x => x.Key, x => x.Value.Snapshot()),
                 dbCallSites = e.DbCallSites.ToDictionary(x => x.Key, x => x.Value),
             },
@@ -357,6 +359,7 @@ public sealed class ServerMetrics : IDisposable
         public readonly ConcurrentDictionary<uint, OutboundMetrics> Outbound = new();
         public readonly ConcurrentDictionary<string, DatabaseMetrics> Database = new();
         public readonly MapWorkMetrics MapWork = new();
+        internal SkillReplyMetrics? SkillReplies;
         public readonly ConcurrentDictionary<string, FixedHistogram> Tickers = new();
         public readonly ConcurrentDictionary<string, FixedHistogram> SlowItems = new();
         public readonly ConcurrentDictionary<string, FixedHistogram> ItemWork = new();
@@ -469,13 +472,18 @@ public sealed class RequestMeasurement : IDisposable
     internal readonly ConnectionMetrics? Connection;
     internal readonly uint Id;
     internal readonly long ReceivedAt;
+    internal readonly SkillReplyTrace? Skill;
     internal int ReplyStamped;
     internal bool Active = true;
     private bool _completed;
     internal RequestMeasurement(ServerMetrics owner, ConnectionMetrics? connection, uint id, long receivedAt)
     {
         Connection = connection; Id = id; ReceivedAt = receivedAt;
-        _counter = owner.Current.Message(id);
+        var epoch = owner.Current;
+        _counter = epoch.Message(id);
+        if (id == CombatService.UseSkill && owner.SkillReplyThresholdMs > 0 && receivedAt > 0 && connection != null)
+            Skill = new(receivedAt, LazyInitializer.EnsureInitialized(ref epoch.SkillReplies, static () => new SkillReplyMetrics()),
+                owner.SkillReplyThresholdMs);
         Interlocked.Increment(ref _counter.Count);
         _previous = ServerMetrics.Request.Value;
         ServerMetrics.Request.Value = this;

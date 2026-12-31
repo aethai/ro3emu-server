@@ -146,6 +146,19 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   monitor on this lane. Phase snapshot reads do not take that lock. `ParkMs` measures barrier waits. `ProcessGcMs` is the change in the
   process-wide GC pause counter. Counters can overlap and GC updates can arrive late. Avoid adding these times
   or treating the remainder as CPU starvation. Compare the same UTC window across lanes.
+
+  The same threshold enables skill reply timing (31102). The loop profile logs each stage's p99 upper
+  bound. The metrics snapshot under `loop.skillReplies` also keeps the last 128 slow replies in memory.
+  Match each sample's `ms` array to `order` and compare `endUtc` with the tick files.
+  The values in one row sum to the time from gate receipt
+  to the socket accepting the reply, excluding the trip to the client. Percentiles from separate stages
+  need not describe the same request. The samples contain timings and stage labels without player identifiers.
+
+  `WorldQueue` and `MapHop` measure entry onto the world and session loops. `RoleWait`, `CastGate`
+  and `StateLock` include admission, scheduling and resumption. `PriorHit` and `ShownHit` cover pending
+  hits. `WriterQueue` ends when the writer starts the batch, `Batch` includes conversion and `Socket`
+  covers the send calls until completion. A reply that skips stages (such as an early refusal) charges
+  the elapsed time to the next recorded boundary.
 - **Loop profile in the log:** every 10 minutes (`Ro3Emu__LoopProfileLogMinutes`, `0` off) the server logs where the game
   loop spent that interval: busy share, tick p50/p99, overruns, CPU, gen2 GC and memory, then the tickers, messages and
   work items (await continuations and posted work, by the method they run) that took the most loop time, and the loop's
