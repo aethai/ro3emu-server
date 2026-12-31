@@ -132,5 +132,7 @@ jobs:
         run: |
           $notes = if ($env:NOTES) { $env:NOTES } else { 'Download RO3Emu-win-x64.zip, extract it and double-click RO3Emu.exe. Server hosts on Linux: RO3Emu-server-linux-x64.tar.gz.' }
           Set-Content -Path release-notes.md -Value $notes -Encoding utf8
-          $draft = if ($env:PUBLISH -eq 'true') { @() } else { @('--draft') }
+          # Returning a single flag from an if expression unwraps the array. Splatting that string passes one argument per character.
+          $draft = @()
+          if ($env:PUBLISH -ne 'true') { $draft = @('--draft') }
           gh release create "$env:TAG" dist/RO3Emu-win-x64.zip dist/RO3Emu-server-linux-x64.tar.gz dist/SHA256SUMS @draft --target "$env:GITHUB_SHA" --title "RO3Emu $env:TAG" --notes-file release-notes.md
