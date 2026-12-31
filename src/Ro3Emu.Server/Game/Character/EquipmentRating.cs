@@ -25,16 +25,16 @@ public static class EquipmentRating
     /// </summary>
     public static long Calculate(InvItem item, GameData data)
     {
-        if (item.Attrs is not { } attrs || attrs.GetValueOrDefault(AppraiseKey) != 1
+        if (item.AttributeOrZero(AppraiseKey) != 1
             || data.Row("ItemConfig", item.Entry) is not { } config || GameData.Int(config, "_iType") != 5)
             return 0;
 
         var weights = data.Derived("EquipmentRating.Weights", ReadWeights);
-        decimal score = AttributePairs(attrs, weights, 30, 60);
-        score += AttributePairs(attrs, weights, 100, 140);
+        decimal score = AttributePairs(item, weights, 30, 60);
+        score += AttributePairs(item, weights, 100, 140);
 
         // The client parses the special slots as IDs, not attribute/value pairs (LC_ItemProtoParse.lua:430-450).
-        for (int slot = 0; slot < 10 && attrs.TryGetValue(80 + slot, out long id); slot++)
+        for (int slot = 0; slot < 10 && item.TryAttribute(80 + slot, out long id); slot++)
             if (data.Row("SpecialEffectConfig", id) is { } special)
                 score += GameData.Int(special, "_iPower");
 
@@ -54,13 +54,13 @@ public static class EquipmentRating
         return weights;
     }
 
-    private static decimal AttributePairs(Dictionary<int, long> attrs, Dictionary<long, decimal> weights, int keyStart, int valueStart)
+    private static decimal AttributePairs(InvItem item, Dictionary<long, decimal> weights, int keyStart, int valueStart)
     {
         decimal score = 0;
         for (int slot = 0; slot < 20; slot++)
         {
-            if (!attrs.TryGetValue(keyStart + slot, out long id)
-                || !attrs.TryGetValue(valueStart + slot, out long value)) break;
+            if (!item.TryAttribute(keyStart + slot, out long id)
+                || !item.TryAttribute(valueStart + slot, out long value)) break;
             if (weights.TryGetValue(id, out decimal weight)) score += value * weight;
         }
         return score;

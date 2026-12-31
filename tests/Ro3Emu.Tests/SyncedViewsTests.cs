@@ -151,11 +151,11 @@ public sealed class SyncedViewsTests
     public void AnOrdinaryDatasetIsKeptAsTheObjectSent()
     {
         var views = new SyncedViews();
-        var info = new FunctionOpenInfo();
-        views[FunctionService.FunctionOpenSync] = info;
-        Assert.Same(info, views[FunctionService.FunctionOpenSync]);
-        Assert.True(views.TryGetValue(FunctionService.FunctionOpenSync, out var read) && read == info);
+        var info = new BaseAttrInfo();
+        views[CharacterService.BaseAttrSync] = info;
+        Assert.Same(info, views[CharacterService.BaseAttrSync]);
+        Assert.True(views.TryGetValue(CharacterService.BaseAttrSync, out var read) && read == info);
         views.Clear();
-        Assert.False(views.ContainsKey(FunctionService.FunctionOpenSync));
+        Assert.False(views.ContainsKey(CharacterService.BaseAttrSync));
     }
 }

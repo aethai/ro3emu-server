@@ -487,8 +487,10 @@ public sealed partial class CharacterInventoryService
         if (config is { TimeBoundEnum: AcquireTimeBound }) info.ExpireTm = item.BindExpire; // AcquireExpiry
         info.ItemInfos[AttrSetUpSource] = new ItemAttrValue { LongVal = 0 };
         if (equipment) info.ItemInfos[AttrAppraise] = new ItemAttrValue { LongVal = IsAppraised(item) ? 1 : 0 };
-        if (item.Attrs != null)
-            foreach (var (key, value) in item.Attrs) info.ItemInfos[key] = new ItemAttrValue { LongVal = value };
+        if (item.StoredAttributes is { IsDefault: false } stored)
+            foreach (var (key, value) in stored) info.ItemInfos[key] = new ItemAttrValue { LongVal = value };
+        else if (item.Attrs is { } attributes)
+            foreach (var (key, value) in attributes) info.ItemInfos[key] = new ItemAttrValue { LongVal = value };
         if (item.StringAttrs != null)
             foreach (var (key, value) in item.StringAttrs) info.ItemInfos[key] = new ItemAttrValue { StrVal = value };
         if (equipment) info.ItemInfos[EquipmentRating.ScoreKey] = new ItemAttrValue { LongVal = EquipmentRating.Calculate(item, data) };

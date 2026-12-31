@@ -155,7 +155,7 @@ public sealed partial class CharacterInventoryService
     internal bool IsEquipment(int entry) => data.Row("ItemConfig", entry) is { } row && GameData.Int(row, "_iType") == ItemTypeEquip;
 
     /// <summary>LC_ItemProtoParse.ParseEquipInfo: only itemInfos[3] == 1 is appraised.</summary>
-    internal static bool IsAppraised(InvItem item) => item.Attrs?.GetValueOrDefault(AttrAppraise) == 1;
+    internal static bool IsAppraised(InvItem item) => item.AttributeOrZero(AttrAppraise) == 1;
 
     // ---- equipment ----
 

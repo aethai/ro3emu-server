@@ -41,7 +41,7 @@ public sealed partial class TotemService
     private static long[][] Rows(JsonElement? v) => v is { ValueKind: JsonValueKind.Array } arr
         ? [.. arr.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Array)
             .Select(x => x.EnumerateArray().Select(y => (long)(GameData.Number(y) ?? 0)).ToArray())] : [];
-    private static long Value(InvItem item, int key) => item.Attrs?.GetValueOrDefault(key) ?? 0;
+    private static long Value(InvItem item, int key) => item.AttributeOrZero(key);
     public static bool IsTotem(GameData data, int entry) => ItemConfig.Get(data, entry) is { Type: 7 };
 
     /// <summary>A committed combine: the session and the made totem's entry (quest target 315004).</summary>

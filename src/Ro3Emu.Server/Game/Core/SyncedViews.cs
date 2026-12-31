@@ -21,7 +21,9 @@ public sealed class SyncedViews
     /// of the role's activity and quest maps across collections after login.</summary>
     internal static readonly FrozenSet<uint> Packed = FrozenSet.ToFrozenSet([SeasonTalentService.TalentSync,
         SkillService.SkillDataSync, WildAfkService.Sync, ParagonService.Sync, NewActivityService.ActivitySync,
-        TaskService.TaskInfoSync, DailyActivityService.ActivitySync, LotteryService.LotterySync, SeasonRefineService.SeasonRefineSync]);
+        TaskService.TaskInfoSync, DailyActivityService.ActivitySync, LotteryService.LotterySync, SeasonRefineService.SeasonRefineSync,
+        FunctionService.FunctionOpenSync, GenreService.GenreSync, SocialOutfitService.Sync, CharacterService.EquipSync,
+        WardrobeService.WardrobeSync, CardService.StorageHoleSync]);
 
     private const uint BagId = CharacterService.ItemsSync;
 
@@ -37,6 +39,24 @@ public sealed class SyncedViews
     private uint _parsedId;
     private IMessage? _parsed;
     private SyncedBag? _bag;
+
+    // Quest flushes check 5056 after every kill. Keep its ordered, all-true keys so this check
+    // needs neither a protobuf map per session nor a parse per kill. Other shapes use the normal diff.
+    private long[]? _openFunctions;
+    internal bool TryOpenFunctions(out ReadOnlySpan<long> ids)
+    {
+        ids = _openFunctions;
+        return _openFunctions != null;
+    }
+
+    private void StorePacked(uint id, PackedView view, IMessage message)
+    {
+        _packed[id] = view;
+        if (id == FunctionService.FunctionOpenSync)
+            _openFunctions = message is FunctionOpenInfo info && info.FunctionOpenInfos.Values.All(static open => open)
+                ? [.. info.FunctionOpenInfos.Keys] : null;
+    }
+
     // The packed 5015 tree stays unchanged between rune edits and level changes.
     // Keep EXP separately so farming does not unpack and rebuild every rune per kill.
     private sealed record ParagonView(ByteString Source, int Level, int ServerDay, long Exp);
@@ -66,7 +86,7 @@ public sealed class SyncedViews
             else if (Packed.Contains(id))
             {
                 var bytes = value.ToByteArray();
-                _packed[id] = new(bytes, bytes.Length, value.Descriptor.Parser);
+                StorePacked(id, new(bytes, bytes.Length, value.Descriptor.Parser), value);
             }
             else _objects[id] = value;
         }
@@ -91,6 +111,7 @@ public sealed class SyncedViews
     {
         if (_parsedId == id) _parsed = null;
         if (id == ParagonService.Sync) _paragon = null;
+        if (id == FunctionService.FunctionOpenSync) _openFunctions = null;
         bool bag = id == BagId && _bag != null;
         if (bag) _bag = null;
         return _objects.Remove(id) | _packed.Remove(id) | bag;
@@ -100,6 +121,7 @@ public sealed class SyncedViews
     {
         _objects.Clear();
         _packed.Clear();
+        _openFunctions = null;
         _parsed = null;
         _bag = null;
         _paragon = null;
@@ -144,7 +166,7 @@ public sealed class SyncedViews
             if (length > storage.Length || storage.Length > 4096 && length < storage.Length / 2)
                 storage = new byte[length];
             bytes.CopyTo(storage);
-            _packed[id] = new(storage, length, now.Descriptor.Parser);
+            StorePacked(id, new(storage, length, now.Descriptor.Parser), now);
             if (_parsedId == id) _parsed = null;
             return delta;
         }
