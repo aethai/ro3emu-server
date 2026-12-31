@@ -122,30 +122,42 @@ public sealed partial class GameLoop
     /// state is one thread's). The work keeps the caller's execution context (its logical loop, owner scope, followed
     /// session) and its awaits come back to that lane; the caller's own await comes back to the caller's lane.
     /// </summary>
-    internal Task<T> HopAsync<T>(int shard, Func<Task<T>> work)
+    internal Task<T> HopAsync<T>(LoopShards shards, int shard, Func<Task<T>> work)
     {
         var lane = LaneOf(shard);
         var context = ExecutionContext.Capture();
-        var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        WorkPermit permit;
-        void Start()
-        {
-            _currentPermit.Value = permit; // the captured context carries the caller's
-            _ = Complete(work, done, permit);
-        }
         using (EnterLifecycle())
         {
-            if (!TryAdmitLocked("hop", cleanup: false, out permit)) return Task.FromCanceled<T>(new CancellationToken(true));
+            if (!TryAdmitLocked("hop", cleanup: false, out var permit)) return Task.FromCanceled<T>(new CancellationToken(true));
             permit.Ownership = CurrentWork?.Ownership; // awaited nested work borrows the scope, as TrackAsync's does
             permit.Hop = true;
             permit.Work = work;
-            EnqueueAdmittedLocked(_ =>
-            {
-                if (context == null) Start();
-                else ExecutionContext.Run(context, static state => ((Action)state!)(), (Action)Start);
-            }, null, permit, lane);
+            var hop = new LaneHop<T>(context, permit, shards, shard, work);
+            EnqueueAdmittedLocked(static state => ((LaneHop<T>)state!).Run(), hop, permit, lane);
+            return hop.Done.Task;
         }
-        return done.Task;
+    }
+
+    // Both callbacks are static. Only this message carries per-hop state, including the
+    // captured caller context and the child permit that must replace the caller's permit.
+    private sealed class LaneHop<T>(ExecutionContext? context, WorkPermit permit, LoopShards shards,
+        int shard, Func<Task<T>> work)
+    {
+        internal readonly TaskCompletionSource<T> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal void Run()
+        {
+            if (context == null) Start();
+            else ExecutionContext.Run(context, static state => ((LaneHop<T>)state!).Start(), this);
+        }
+
+        private void Start()
+        {
+            var loop = permit.Owner;
+            if (loop._currentPermit.Value != permit) loop._currentPermit.Value = permit;
+            using var scope = shards.Enter(shard);
+            _ = loop.Complete(work, Done, permit);
+        }
     }
 
     // Parking (stage E2.3d, E2.3-threads.md §3 "Realm v1"): while exclusive work runs on the world's lane, the map lanes

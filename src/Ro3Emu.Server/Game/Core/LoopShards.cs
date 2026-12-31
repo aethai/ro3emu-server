@@ -111,12 +111,12 @@ public sealed class LoopShards
         // back to its lane through its context.
         if (_loop.OnOtherLane(shard))
         {
-            await _loop.HopAsync(shard, async () => { _current.Value = shard; await work(); return true; });
+            await HopAsync(shard, work);
             return;
         }
         bool hop = YieldHops && shard != Current && _loop.IsOnLoop;
         if (hop) await Task.Yield(); // the hop is a message: other work runs before it lands
-        _current.Value = shard;
+        if (Current != shard) _current.Value = shard;
         await work();
         if (hop) await Task.Yield(); // and so is the reply
     }
@@ -124,14 +124,18 @@ public sealed class LoopShards
     /// <summary>Runs <paramref name="work"/> (and everything it awaits) on <paramref name="shard"/>.</summary>
     public async Task<T> RunAsync<T>(int shard, Func<Task<T>> work)
     {
-        if (_loop.OnOtherLane(shard)) return await _loop.HopAsync(shard, () => { _current.Value = shard; return work(); });
+        if (_loop.OnOtherLane(shard)) return await _loop.HopAsync(this, shard, work);
         bool hop = YieldHops && shard != Current && _loop.IsOnLoop;
         if (hop) await Task.Yield();
-        _current.Value = shard;
+        if (Current != shard) _current.Value = shard;
         var result = await work();
         if (hop) await Task.Yield();
         return result;
     }
+
+    // Keep the result adapter off the same-lane path. Those calls need no closure.
+    private Task HopAsync(int shard, Func<Task> work) =>
+        _loop.HopAsync(this, shard, async () => { await work(); return true; });
 
     /// <summary>Hops a session's work may be forwarded before it runs where it landed (a session that keeps moving).</summary>
     internal const int MaxForwards = 3;
@@ -160,6 +164,7 @@ public sealed class LoopShards
     internal Scope Enter(int shard)
     {
         var previous = _current.Value;
+        if ((previous ?? World) == shard) return default;
         _current.Value = shard;
         return new Scope(this, previous);
     }
@@ -252,8 +257,8 @@ public sealed class LoopShards
     {
         Interlocked.Increment(ref _worldCommits);
         _commitFrom.Value = Current;
-        if (_loop.OnOtherLane(World)) return await _loop.HopAsync(World, () => { _current.Value = World; return work(); });
-        _current.Value = World;
+        if (_loop.OnOtherLane(World)) return await _loop.HopAsync(this, World, work);
+        if (Current != World) _current.Value = World;
         return await work();
     }
 

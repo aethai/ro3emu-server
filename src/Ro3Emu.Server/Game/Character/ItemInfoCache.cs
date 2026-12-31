@@ -4,11 +4,21 @@ using Ro3Emu.Server.Accounts;
 
 namespace Ro3Emu.Server.Game;
 
-/// <summary>One projection of 5009. SortedIndex lists all live items, even if the body is unchanged.</summary>
+/// <summary>One synchronous projection of 5009. Only packs verified against the sent bag can omit SortedIndex.</summary>
 internal sealed class ItemInfoCache(SyncedBag? basis, int season, Func<InvItem, int, ItemBaseInfo>? project = null, int capacity = 0)
 {
     internal SyncedBag? Basis => basis;
     private readonly Dictionary<(int Pack, long Guid), InvItem> _changed = new(capacity);
+    private HashSet<int>? _sameLayout;
+
+    internal bool ReusesLayout(int id) => _sameLayout?.Contains(id) == true;
+
+    internal bool CheckLayout(int id, IEnumerable<InvItem> items)
+    {
+        if (basis?.SameLayout(id, items) != true) return false;
+        (_sameLayout ??= []).Add(id);
+        return true;
+    }
 
     internal bool NeedsInfo(InvItem item)
     {

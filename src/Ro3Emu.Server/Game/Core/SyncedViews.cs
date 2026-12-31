@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using Google.Protobuf;
@@ -117,7 +118,7 @@ public sealed class SyncedViews
             // A hint only saves a parse. The bytes last sent are still authoritative.
             var old = _parsedId == id && _parsed != null ? _parsed
                 : previousHint != null && previousHint.Descriptor == now.Descriptor &&
-                    previousHint.ToByteArray().AsSpan().SequenceEqual(previous.Bytes) ? previousHint
+                    MatchesPrevious(previousHint, previous.Bytes) ? previousHint
                 : previous.Parser.ParseFrom(previous.Bytes);
             var delta = AutoSync.Changes(old, now, version);
             _packed[id] = (bytes, now.Descriptor.Parser);
@@ -127,6 +128,20 @@ public sealed class SyncedViews
         var increment = GetValueOrDefault(id) is { } before ? AutoSync.Changes(before, now, version) : AutoSync.Full(now, version);
         this[id] = now;
         return increment;
+    }
+
+    // The hint is never retained. Only the exact bytes stored for the client can validate it.
+    private static bool MatchesPrevious(IMessage hint, byte[] previous)
+    {
+        if (hint.CalculateSize() != previous.Length) return false;
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(previous.Length);
+        try
+        {
+            var bytes = buffer.AsSpan(0, previous.Length);
+            hint.WriteTo(bytes);
+            return bytes.SequenceEqual(previous);
+        }
+        finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
     }
 
     /// <summary>5015 depends on the persisted nodes, level, EXP and server day (the catch-up bonus).

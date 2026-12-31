@@ -423,9 +423,12 @@ public sealed partial class WorldCoreService : IGameTicker
     /// session can log out or start a scene change before its loop takes the hop, so it is checked again there.</summary>
     internal Task SyncFightIfReadyAsync(GameSession s) => Ready(s) ? SyncFightAsync(s) : Task.CompletedTask;
 
+    private static EFightStatus CurrentFightStatus(GameSession s) =>
+        s.Dead ? EFightStatus.Dead : (s.StatusBits & (1L << 15)) != 0 ? EFightStatus.Fight : EFightStatus.Idle;
+
     private async Task SyncFightAsync(GameSession s, bool initial = false)
     {
-        var status = s.Dead ? EFightStatus.Dead : (s.StatusBits & (1L << 15)) != 0 ? EFightStatus.Fight : EFightStatus.Idle;
+        var status = CurrentFightStatus(s);
         if (!initial && s.WorldState.FightStatus == status) return;
         var previous = s.WorldState.FightStatus;
         await ToSelfAndViewersAsync(s, FightStatus, new PlayerFightStatusNotify { PlayerId = s.Role!.Id, Status = status });
@@ -507,10 +510,51 @@ public sealed partial class WorldCoreService : IGameTicker
 
     private Func<GameSession, Task>? _syncFight;
 
+    // Tick is single-flight. Inspect each lane in one message, in turn, so only that
+    // lane reads its combat state. A moved session always goes through normal forwarding.
+    private List<GameSession>[]? _fightByLane;
+    private readonly HashSet<GameSession> _fightChanges = [];
+
+    private Task FindFightChanges(LoopShards shards, List<GameSession> candidates)
+    {
+        int lane = shards.Current;
+        foreach (var s in candidates)
+            if (shards.ShardOf(s) != lane || Ready(s) && s.WorldState.FightStatus != CurrentFightStatus(s))
+                _fightChanges.Add(s);
+        return Task.CompletedTask;
+    }
+
+    private async Task SyncFightChangesAsync(LoopShards shards, Func<GameSession, Task> sync)
+    {
+        var sessions = _sessions.All();
+        var groups = _fightByLane ??= [.. Enumerable.Range(0, shards.MapLoops + 1).Select(_ => new List<GameSession>())];
+        try
+        {
+            foreach (var s in sessions)
+                if (Ready(s)) groups[shards.ShardOf(s)].Add(s);
+            for (int lane = 0; lane < groups.Length; lane++)
+            {
+                var candidates = groups[lane];
+                if (candidates.Count != 0) await shards.RunAsync(lane, () => FindFightChanges(shards, candidates));
+            }
+            // Preserve session order and recheck readiness, ownership and status on the
+            // owning lane at delivery. No candidate state is used to construct a packet.
+            if (_fightChanges.Count != 0)
+                foreach (var s in sessions)
+                    if (_fightChanges.Contains(s)) await _loop.OnSessionAsync(s, sync);
+        }
+        finally
+        {
+            foreach (var group in groups) group.Clear();
+            _fightChanges.Clear();
+        }
+    }
+
     private async Task TickAsync()
     {
         _syncFight ??= SyncFightIfReadyAsync;
-        foreach (var s in _sessions.All().Where(Ready)) await _loop.OnSessionAsync(s, _syncFight);
+        if (_loop.Threaded && _loop.Shards is { } shards) await SyncFightChangesAsync(shards, _syncFight);
+        else foreach (var s in _sessions.All().Where(Ready)) await _loop.OnSessionAsync(s, _syncFight);
         if (Now < _nextSnapshotMs) return;
         _nextSnapshotMs = Now + 1000;
         foreach (var s in _sessions.All()) _scene.ExpireLineLoad(s);

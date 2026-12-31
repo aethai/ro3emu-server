@@ -39,7 +39,8 @@ public static partial class EconomySnapshotReader
                     if (identity.ExecuteScalar() is not long deleted || deleted != 0)
                         throw new InvalidDataException("Missing/deleted event beneficiary " + role);
                 }
-                Holdings.AddRange(EconomyRoleAssetRead.Read(db, tx, role).Values);
+                using (var assets = EconomyRoleAssetRead.Rent())
+                    Holdings.AddRange(assets.Read(db, tx, role).Values);
                 foreach (string column in group.Select(p => p.Part).Distinct().Where(p => p is "mailbox" or "territory_wars"))
                 {
                     using var read = Command($"SELECT {column} FROM role WHERE id=$role");

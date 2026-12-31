@@ -192,7 +192,8 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
     private bool PlainRows(IReadOnlyList<InvItem> beforeItems, IReadOnlyList<InvItem> stagedItems, out int created)
     {
         created = 0;
-        var before = beforeItems.ToDictionary(item => item.Guid);
+        using var index = StagedBag.ByGuid(data, beforeItems);
+        var before = index.Rows;
         int kept = 0;
         foreach (var item in stagedItems)
         {

@@ -21,11 +21,17 @@ public sealed class WorldCoreTests : IAsyncLifetime
     private GameSession Player(string account) => Service<SessionRegistry>().All().Single(s => s.Account == account);
 
     private int _mapLoops;
+    private bool _threads;
 
     public async Task InitializeAsync()
     {
         var (hp, mp, gp) = TestPorts.FreePorts();
-        _app = ServerHost.Create([], o => { o.DataDir = _directory; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data"); o.HttpPort = hp; o.MicroGatePort = mp; o.GameGatePort = gp; o.Loops.MapLoops = _mapLoops; });
+        _app = ServerHost.Create([], o =>
+        {
+            o.DataDir = _directory; o.GameDataDir = Path.Combine(ClientData.RepoRoot, "data");
+            o.HttpPort = hp; o.MicroGatePort = mp; o.GameGatePort = gp;
+            o.Loops.MapLoops = _mapLoops; o.Loops.Threads = _threads;
+        });
         await _app.StartAsync(); _http = $"http://127.0.0.1:{hp}";
     }
     public async Task DisposeAsync()
@@ -386,6 +392,39 @@ public sealed class WorldCoreTests : IAsyncLifetime
         Assert.False(b.Dead); Assert.True(Service<CharacterService>().Stats(b)[2000] > 0);
         await bob.SendGameAsync(WorldCoreService.ReliveAccept, new EntityReliveInviteAcceptReq { SourceEntityID = a.Role.Id, IsAccept = true });
         Assert.Equal(ErrorCodes.TargetAlive, (await Next(bob, WorldCoreService.ReliveAccept, EntityReliveInviteAcceptResp.Parser)).Result);
+    }
+
+    [ClientDataFact]
+    public async Task ThreadedFightChecksSendTransitionsAfterAPlayerMovesToAnotherMap()
+    {
+        _mapLoops = 2;
+        _threads = true;
+        await _app.StopAsync(); await _app.DisposeAsync(); await InitializeAsync();
+        await using var alice = await InWorld("Alice");
+        await using var bob = await InWorld("Bob");
+        var a = Player("alice");
+        var b = Player("bob");
+        var loop = Service<GameLoop>();
+        Assert.True(loop.Threaded);
+        await ChangeScene(bob, b, 10100);
+        long one = a.Role!.Id, two = b.Role!.Id;
+        await loop.InvokeAsync(() => { a.Dead = b.Dead = true; return Task.CompletedTask; });
+        await Next(alice, WorldCoreService.FightStatus, PlayerFightStatusNotify.Parser,
+            p => p.PlayerId == one && p.Status == EFightStatus.Dead);
+        await Next(bob, WorldCoreService.FightStatus, PlayerFightStatusNotify.Parser,
+            p => p.PlayerId == two && p.Status == EFightStatus.Dead);
+        await Next(alice, WorldCoreService.LifeStatus, PlayerLifeStatusNotify.Parser,
+            p => p.EntityId == one && p.PlayerLifeStatus == EPlayerLifeStatus.Dead);
+        await Next(bob, WorldCoreService.LifeStatus, PlayerLifeStatusNotify.Parser,
+            p => p.EntityId == two && p.PlayerLifeStatus == EPlayerLifeStatus.Dead);
+        var oldAlice = alice.Inbox.Snapshot();
+        var oldBob = bob.Inbox.Snapshot();
+        await loop.InvokeAsync(() => { a.Dead = b.Dead = false; return Task.CompletedTask; });
+        static bool NewLife(BotEvent e, long id, IReadOnlyList<BotEvent> old) =>
+            e.IsGame(WorldCoreService.LifeStatus) && !old.Any(prior => ReferenceEquals(prior, e)) &&
+            PlayerLifeStatusNotify.Parser.ParseFrom(e.Body) is { PlayerLifeStatus: EPlayerLifeStatus.Alive } notice && notice.EntityId == id;
+        await alice.Inbox.WaitAsync(e => NewLife(e, one, oldAlice), Wait);
+        await bob.Inbox.WaitAsync(e => NewLife(e, two, oldBob), Wait);
     }
 
     [ClientDataFact]

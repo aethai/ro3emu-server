@@ -7,7 +7,7 @@ namespace Ro3Emu.Server.Game;
 /// <summary>
 /// The bag (5009) the client was last sent. Keep each item's snapshot separately so that changing
 /// one slot does not decode a whole bag. Ordinary snapshots can omit sort entries. A server
-/// projection always has the complete sort map and only builds items whose source changed.
+/// projection supplies the complete sort map or proves the existing one still matches exactly.
 /// </summary>
 internal sealed class SyncedBag
 {
@@ -29,6 +29,18 @@ internal sealed class SyncedBag
     internal bool Matches(InvItem item, int season) =>
         _packs.TryGetValue(item.Pack, out var pack) && pack.Items.TryGetValue(item.Guid, out var previous)
         && pack.Sort.TryGetValue(item.Guid, out long sort) && sort == item.Sort && previous.Matches(item, season);
+
+    // Compare the full sequence. Counts alone miss a replacement or a duplicate. Different
+    // enumeration order is safe too: it simply takes the ordinary complete-index path.
+    internal bool SameLayout(int id, IEnumerable<InvItem> items)
+    {
+        if (!_packs.TryGetValue(id, out var pack) || pack.Sort.Count != pack.Items.Count) return false;
+        using var sorted = pack.Sort.GetEnumerator();
+        foreach (var item in items)
+            if (item.Pack != id || !sorted.MoveNext() || sorted.Current.Key != item.Guid ||
+                sorted.Current.Value != item.Sort || !pack.Items.ContainsKey(item.Guid)) return false;
+        return !sorted.MoveNext();
+    }
 
     internal static SyncedBag Of(DBItemsInfo sent, ItemInfoCache? projection = null)
     {
@@ -60,7 +72,7 @@ internal sealed class SyncedBag
         now.PackInfo.Clear();
         try
         {
-            foreach (var (id, pack) in whole) now.PackInfo[id] = Changed(id, pack, before, projection != null);
+            foreach (var (id, pack) in whole) now.PackInfo[id] = Changed(id, pack, before, projection);
             var increment = AutoSync.Changes(before, now, version);
             now.PackInfo.Clear();
             foreach (var (id, pack) in whole) now.PackInfo[id] = pack;
@@ -85,7 +97,7 @@ internal sealed class SyncedBag
     /// <summary>The pack as the diff should see it: a pack the client lacks whole; else its scalars and the items and
     /// sort entries that differ from what the client has, with the client's values of those (and of the removed ones)
     /// put into <paramref name="before"/>'s copy of the pack.</summary>
-    private DBPackInfo Changed(int id, DBPackInfo pack, DBItemsInfo before, bool projected)
+    private DBPackInfo Changed(int id, DBPackInfo pack, DBItemsInfo before, ItemInfoCache? projection)
     {
         if (!_packs.TryGetValue(id, out var sent) || !before.PackInfo.TryGetValue(id, out var old)) return pack;
         var changed = new DBPackInfo { PackCapacity = pack.PackCapacity };
@@ -96,6 +108,7 @@ internal sealed class SyncedBag
             changed.Items[guid] = item;
             if (had != null) old.Items[guid] = had;
         }
+        if (projection?.ReusesLayout(id) == true) return changed;
         foreach (var (guid, sort) in pack.SortedIndex)
         {
             if (sent.Sort.TryGetValue(guid, out long had) && had == sort) continue;
@@ -103,7 +116,7 @@ internal sealed class SyncedBag
             if (sent.Sort.ContainsKey(guid)) old.SortedIndex[guid] = had;
         }
         foreach (var (guid, had) in sent.Items)
-            if (!Present(pack, guid, projected)) old.Items[guid] = had.Read(guid);
+            if (!Present(pack, guid, projection != null)) old.Items[guid] = had.Read(guid);
         foreach (var (guid, had) in sent.Sort)
             if (!pack.SortedIndex.ContainsKey(guid)) old.SortedIndex[guid] = had;
         return changed;
@@ -122,6 +135,7 @@ internal sealed class SyncedBag
         }
         foreach (var (guid, item) in pack.Items)
             sent.Items[guid] = projection?.Freeze(id, guid, item) ?? new ItemInfoCache.Entry(item.ToByteArray(), null, 0);
+        if (projection?.ReusesLayout(id) == true) return;
         if (sent.Items.Count != (projection == null ? pack.Items.Count : pack.SortedIndex.Count))
             foreach (long gone in sent.Items.Keys.Where(g => !Present(pack, g, projection != null)).ToArray()) sent.Items.Remove(gone);
         foreach (var (guid, sort) in pack.SortedIndex) sent.Sort[guid] = sort;

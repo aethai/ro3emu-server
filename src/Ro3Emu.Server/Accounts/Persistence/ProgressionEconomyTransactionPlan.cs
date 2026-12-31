@@ -105,10 +105,11 @@ internal sealed class ProgressionEconomyTransactionPlan(RoleItemPlan child, Econ
             if (owner.ExecuteScalar() is not string account || account != mutation.ActorAccount)
                 throw new EconomyOperationConflictException("Authenticated account does not own the family role.");
         }
-        var before = ReadHoldings(db, tx);
+        using var assets = EconomyRoleAssetRead.Rent();
+        var before = ReadHoldings(db, tx, assets);
         var receipts = (object?[])child.Execute(db, tx);
         ValidateResults(receipts);
-        var after = ReadHoldings(db, tx);
+        var after = ReadHoldings(db, tx, assets);
         var legs = BuildLegs(before, after);
         var expected = ExpectedRevisions?[mutation.ActorRoleId] ?? throw new InvalidOperationException("Missing role vector.");
         var beforeParts = RoleWrites.Select(x => x.Part).Distinct().Order(StringComparer.Ordinal)
@@ -152,11 +153,11 @@ internal sealed class ProgressionEconomyTransactionPlan(RoleItemPlan child, Econ
     }
 
     private Dictionary<(EconomyAsset Asset, EconomyLocation Location), EconomyHolding> ReadHoldings(
-        SqliteConnection db, SqliteTransaction tx) => mutation.CommandKind == "cd13c/season-reissue"
+        SqliteConnection db, SqliteTransaction tx, EconomyRoleAssetRead assets) => mutation.CommandKind == "cd13c/season-reissue"
         ? EconomySnapshotReader.ReadEventHoldings(db, tx,
             mutation.ProgressionCatalog ?? throw new InvalidOperationException("Reissue requires a frozen catalogue."),
             RoleWrites, [])
-        : EconomyRoleAssetRead.Read(db, tx, mutation.ActorRoleId);
+        : assets.Read(db, tx, mutation.ActorRoleId);
 
     internal void ValidateResults(object?[] values)
     {

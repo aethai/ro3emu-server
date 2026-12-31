@@ -327,14 +327,15 @@ public sealed partial class CharacterInventoryService
     internal ItemInfoCache ProjectBag(GameSession session) =>
         new(session.Synced.Bag, seasons.SeasonId, ProjectItem, session.Synced.Bag == null ? session.Items.Count : 0);
 
-    internal DBPackInfo ProjectPack(IEnumerable<InvItem> items, ItemInfoCache projection)
+    internal DBPackInfo ProjectPack(int id, IEnumerable<InvItem> items, ItemInfoCache projection)
     {
         var pack = new DBPackInfo();
+        bool reuse = projection.CheckLayout(id, items);
         InvItem? last = null;
         foreach (var item in items)
         {
             if (projection.NeedsInfo(item)) pack.Items[item.Guid] = ItemInfo(item);
-            pack.SortedIndex[item.Guid] = item.Sort;
+            if (!reuse) pack.SortedIndex[item.Guid] = item.Sort;
             last = item;
         }
         if (last != null) pack.PackCapacity = PackCapacity(last.Pack);

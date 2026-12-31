@@ -1,4 +1,7 @@
+using Microsoft.Extensions.ObjectPool;
+using Romsg;
 using Ro3Emu.Server.Accounts;
+using Ro3Emu.Server.Data;
 
 namespace Ro3Emu.Server.Game;
 
@@ -12,18 +15,76 @@ namespace Ro3Emu.Server.Game;
 /// </summary>
 internal static class StagedBag
 {
+    // Only the few GUIDs referenced by plans can go missing. One GUID can occupy two
+    // grids or appear in several plans, so remove all its references when it is absent.
+    internal static bool PruneEquipmentPlans(DBEquipInfo plans, IReadOnlyList<InvItem> items)
+    {
+        var missing = new HashSet<long>();
+        foreach (var plan in plans.EquipPlans.Values)
+            foreach (var guid in plan.ItemsEquipGrid.Values) missing.Add(guid);
+        if (missing.Count == 0) return false;
+        foreach (var item in items)
+            if (missing.Remove(item.Guid) && missing.Count == 0) return false;
+        bool changed = false;
+        foreach (var plan in plans.EquipPlans.Values)
+            foreach (var grid in plan.ItemsEquipGrid.Where(p => missing.Contains(p.Value)).Select(p => p.Key).ToArray())
+                changed |= plan.ItemsEquipGrid.Remove(grid);
+        return changed;
+    }
+
+    // These indexes are only used by synchronous staging steps. A nested exchange gets
+    // its own index, and neither a failed fill nor a failed publish can retain live items.
+    private sealed class IndexPolicy<T> : PooledObjectPolicy<Dictionary<long, T>>
+    {
+        public override Dictionary<long, T> Create() => [];
+        public override bool Return(Dictionary<long, T> obj)
+        {
+            if (obj.EnsureCapacity(0) > 2048) return false;
+            obj.Clear();
+            return true;
+        }
+    }
+
+    internal readonly ref struct Index<T>
+    {
+        private readonly ObjectPool<Dictionary<long, T>> _pool;
+        internal readonly Dictionary<long, T> Rows;
+
+        internal Index(ObjectPool<Dictionary<long, T>> pool, IReadOnlyList<InvItem> items, Func<InvItem, T> select)
+        {
+            _pool = pool;
+            Rows = pool.Get();
+            try
+            {
+                Rows.EnsureCapacity(items.Count);
+                foreach (var item in items) Rows.Add(item.Guid, select(item));
+            }
+            catch { pool.Return(Rows); throw; }
+        }
+
+        public void Dispose() => _pool.Return(Rows);
+    }
+
+    internal static Index<InvItem> ByGuid(GameData data, IReadOnlyList<InvItem> items) =>
+        new(data.Derived("StagedBag.Items", static _ =>
+            new DefaultObjectPool<Dictionary<long, InvItem>>(new IndexPolicy<InvItem>(), 16)), items, static item => item);
+
+    internal static Index<int> Stacks(GameData data, IReadOnlyList<InvItem> items) =>
+        new(data.Derived("StagedBag.Stacks", static _ =>
+            new DefaultObjectPool<Dictionary<long, int>>(new IndexPolicy<int>(), 16)), items, static item => item.Stack);
+
     /// <summary>Publish in staging order, keeping surviving objects and the undo records for recovery.
     /// Only grants need a staged-to-live lookup (including grants merged into an existing stack).</summary>
     internal static void Publish(List<InvItem> items, List<InvItem> staged, List<InvItem> granted,
-        List<(InvItem Live, InvItem Previous)> changes)
+        List<(InvItem Live, InvItem Previous)> changes, GameData data)
     {
-        var surviving = items.ToDictionary(item => item.Guid);
+        using var surviving = ByGuid(data, items);
         var mapped = new Dictionary<InvItem, InvItem?>(granted.Count, ReferenceEqualityComparer.Instance);
         foreach (var grant in granted) mapped[grant] = null;
         items.Clear();
         foreach (var item in staged)
         {
-            var live = surviving.GetValueOrDefault(item.Guid) ?? item;
+            var live = surviving.Rows.GetValueOrDefault(item.Guid) ?? item;
             if (!InvItem.SamePersistedValue(live, item))
             {
                 changes.Add((live, live.Clone()));

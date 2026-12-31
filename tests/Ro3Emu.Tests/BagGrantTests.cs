@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Time.Testing;
 using Ro3Emu.Server.Accounts;
+using Ro3Emu.Server.Data;
 using Ro3Emu.Server.Economy;
 using Ro3Emu.Server.Game;
 
@@ -18,6 +19,39 @@ public sealed class BagGrantTests : IAsyncLifetime
     public Task DisposeAsync() => _server.DisposeAsync().AsTask();
 
     [Fact]
+    public void MissingGearIsPrunedFromBothHandsAndEveryPlanWithoutChangingTheOriginal()
+    {
+        var original = new Romsg.DBEquipInfo();
+        original.EquipPlans[0] = new() { ItemsEquipGrid = { [1] = 9, [2] = 9, [3] = 8 } };
+        original.EquipPlans[1] = new() { ItemsEquipGrid = { [1] = 9, [3] = 8 } };
+        var staged = original.Clone();
+        InvItem[] items = [new() { Guid = 8 }];
+        Assert.True(StagedBag.PruneEquipmentPlans(staged, items));
+        Assert.False(StagedBag.PruneEquipmentPlans(staged, items));
+        Assert.All(staged.EquipPlans.Values, plan => Assert.Equal(8, Assert.Single(plan.ItemsEquipGrid).Value));
+        Assert.Equal(9, original.EquipPlans[0].ItemsEquipGrid[2]);
+        Assert.Equal(9, original.EquipPlans[1].ItemsEquipGrid[1]);
+    }
+
+    [Fact]
+    public void NestedBagIndexesDoNotShareEntriesAndDuplicateIdsStillFail()
+    {
+        var data = _server.Service<GameData>();
+        var item = new InvItem { Guid = 9, Stack = 4 };
+        using var outer = StagedBag.ByGuid(data, [item]);
+        Assert.Throws<ArgumentException>(() =>
+        {
+            using var duplicate = StagedBag.ByGuid(data, [item, item]);
+        });
+        using var inner = StagedBag.ByGuid(data, []);
+        Assert.Empty(inner.Rows);
+        Assert.Same(item, outer.Rows[9]);
+        using var stacks = StagedBag.Stacks(data, [item]);
+        item.Stack++;
+        Assert.Equal(4, stacks.Rows[9]);
+    }
+
+    [Fact]
     public void PublishingMapsRepeatedGrantsToTheSurvivingStackAndKeepsTheUndoValue()
     {
         var original = new InvItem { Guid = 1, Stack = 4 };
@@ -27,7 +61,7 @@ public sealed class BagGrantTests : IAsyncLifetime
         List<InvItem> items = [original, new() { Guid = 2 }];
         List<InvItem> grants = [merged, fresh, merged];
         List<(InvItem Live, InvItem Previous)> changes = [];
-        StagedBag.Publish(items, [fresh, merged], grants, changes);
+        StagedBag.Publish(items, [fresh, merged], grants, changes, _server.Service<GameData>());
         Assert.Equal([fresh, original], items);
         Assert.Equal([original, fresh, original], grants);
         Assert.Equal(9, original.Stack);
@@ -40,7 +74,7 @@ public sealed class BagGrantTests : IAsyncLifetime
     public void PublishingRejectsAnUnstagedReferenceEvenWhenTheGuidIsPresent()
     {
         var item = new InvItem { Guid = 1, Stack = 4 };
-        Assert.Throws<KeyNotFoundException>(() => StagedBag.Publish([item], [item], [item.Clone()], []));
+        Assert.Throws<KeyNotFoundException>(() => StagedBag.Publish([item], [item], [item.Clone()], [], _server.Service<GameData>()));
     }
 
     [Fact]
