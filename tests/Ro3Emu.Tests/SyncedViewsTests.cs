@@ -1,3 +1,4 @@
+using Google.Protobuf;
 using Romsg;
 using Ro3Emu.Server.Game;
 
@@ -6,6 +7,52 @@ namespace Ro3Emu.Tests;
 /// <summary>The last-sent AUTO_SYNC datasets: the large ones kept serialized, the rest as objects.</summary>
 public sealed class SyncedViewsTests
 {
+    [Fact]
+    public void ParagonExpOnlyMatchesFullTreeDiffAndRebuildsAfterEditsOrInvalidation()
+    {
+        const uint id = ParagonService.Sync;
+        var fast = new SyncedViews();
+        var reference = new SyncedViews();
+        var stored = new DBParagonLevel();
+        stored.Runegroup[1] = new ParagonLevelRune { Points = 1 };
+        int builds = 0;
+        long version = 0;
+        void Check(int level, long exp, int expectedBuilds, int day = 1)
+        {
+            var view = stored.Clone();
+            view.Lv = level;
+            view.Exp = exp;
+            view.ExtraAdd = day == 1 ? 0 : 2000;
+            view.ActiveGroup[1] = 1;
+            view.Runegroup[2] = new ParagonLevelRune { Rune = new ItemBaseInfo() };
+            var expected = reference.Advance(id, view, ++version);
+            var actual = fast.AdvanceParagon(stored, level, day, exp, version, () => { builds++; return view.Clone(); });
+            Assert.Equal(expectedBuilds, builds);
+            Assert.Equal(expected?.ToByteArray(), actual?.ToByteArray());
+            Assert.True(fast.Same(id, view));
+            Assert.Equal(view, fast[id]);
+        }
+        Check(1, 0, 1);
+        Check(1, 50, 1);
+        Check(1, 50, 1);
+        Check(1, 0, 1);
+        Check(1, 10, 1);
+        Check(2, 0, 2);
+        stored.Runegroup[1].Points = 2; // an in-place edit must not reuse the old view
+        Check(2, 30, 3);
+        Check(2, 40, 3);
+        fast.Remove(id);
+        reference.Remove(id);
+        Check(2, 40, 4);
+        fast.Clear();
+        reference.Clear();
+        Check(2, 50, 5);
+        fast[id] = reference[id] = new DBParagonLevel();
+        Check(2, 50, 6);
+        Check(2, 50, 7, day: 2);
+        Check(2, 60, 7, day: 2);
+    }
+
     [Fact]
     public void APackedDatasetIsKeptAsBytesAndReadBackEqual()
     {
