@@ -656,7 +656,6 @@ public sealed partial class GameLoop : IHostedService, IDisposable
             using var waiter = new HighResolutionWaiter(lane.WorkAvailable);
             using var history = _recorder == null ? null : new TickHistory(_recorder, lane.Index);
             lane.History = history;
-            lane.NextTick = TickInterval;
             long queuedTicks = 0;
             long itemTicks = 0;
             int items = 0;

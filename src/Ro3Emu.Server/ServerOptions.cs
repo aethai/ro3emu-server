@@ -504,6 +504,10 @@ public sealed class LoopOptions
     /// The released server runs with it on (ShippedDefaults); <c>Ro3Emu__Loops__Threads=false</c> goes back to one thread.
     /// </summary>
     public bool Threads { get; set; }
+
+    /// <summary>Spread the map threads' tick deadlines over the world's 50 ms interval.
+    /// Opt in only with threaded lanes. Does not change the rate or run missed ticks.</summary>
+    public bool StaggerTicks { get; set; }
 }
 
 /// <summary>

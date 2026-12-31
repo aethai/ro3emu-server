@@ -62,12 +62,18 @@ public sealed partial class GameLoop
     /// Loops:Threads (stage E2.3): a lane per map loop besides the world's, from <see cref="LoopShards"/> before the loop
     /// starts.
     /// </summary>
-    internal void UseLanes(int mapLoops)
+    internal void UseLanes(int mapLoops, bool staggerTicks)
     {
         using (EnterLifecycle())
         {
             if (_started) throw new InvalidOperationException("Lanes are set before the game loop starts.");
             _lanes = [W, .. Enumerable.Range(1, mapLoops).Select(NewLane)];
+            // All lanes use the same monotonic start. Stagger the first map deadlines only.
+            // Run adds whole intervals, preserving these offsets even after a missed tick.
+            if (staggerTicks)
+                for (int i = 1; i < _lanes.Length; i++)
+                    _lanes[i].NextTick = TimeSpan.FromTicks(TickInterval.Ticks * i / _lanes.Length);
+
             // Tickers registered before the split was known move to their lanes.
             foreach (var ticker in W.Tickers.ToArray())
             {

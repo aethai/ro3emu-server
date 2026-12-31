@@ -49,7 +49,7 @@ public sealed class LoopShards
         YieldHops = Enabled && options.Value.Loops.YieldHops;
         _mapsPerShard = new int[MapLoops + 1];
         if (Enabled) loop.Shards = this;
-        if (Enabled && options.Value.Loops.Threads) loop.UseLanes(MapLoops);
+        if (Enabled && options.Value.Loops.Threads) loop.UseLanes(MapLoops, options.Value.Loops.StaggerTicks);
     }
 
     public int MapLoops { get; }
