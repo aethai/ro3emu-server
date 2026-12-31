@@ -142,6 +142,44 @@ public sealed partial class MapTests
     }
 
     [ClientDataFact]
+    public async Task MvpSettlementAndDeliveryReadRevisionsOffTheMapLoop()
+    {
+        await _app.StopAsync(); await _app.DisposeAsync();
+        _mapLoops = 2;
+        await InitializeAsync();
+        var (alice, uid) = await ReadySoloMvpAsync();
+        await using (alice)
+        {
+            await using var bob = await InWorld("Bob");
+            await Gm("bob", "!lvl 99");
+            await Gm("bob", "!mvp goto 1");
+            await FollowSceneChange(bob);
+            var loop = _app.Services.GetRequiredService<GameLoop>();
+            var sessions = _app.Services.GetRequiredService<SessionRegistry>();
+            var a = sessions.All().Single(s => s.Account == alice.Account && s.Role != null);
+            var b = sessions.All().Single(s => s.Account == bob.Account && s.Role != null);
+            await loop.InvokeAsync(async () =>
+            {
+                var boss = MergedBoss(uid);
+                Assert.Equal(boss.WorldScene, b.WorldScene);
+                await _app.Services.GetRequiredService<CombatService>().EventDamageRecorded.InvokeAsync(b, boss, 100);
+            });
+            await SwingWait.UntilDoneAsync(loop, a, uid);
+            var access = _app.Services.GetRequiredService<AccountStore>().AccessMetrics;
+            const string label = "R owner/read-revision";
+            long before = access.LoopWaitCounts().GetValueOrDefault(label);
+            await alice.SendGameAsync(CombatService.UseSkill, new CastSkillReq { SkillId = 1000001, TargetId = uid });
+            Assert.Equal(0, (await Next(alice, CombatService.UseSkill, CastSkillRsp.Parser)).Result);
+            var first = await Next(alice, MvpService.ResultNtf, MVPResultNtf.Parser);
+            var second = await Next(bob, MvpService.ResultNtf, MVPResultNtf.Parser);
+            Assert.Equal((long)alice.Self!.Uuid, first.PlayerInfo.PlayerId);
+            Assert.Equal((long)bob.Self!.Uuid, second.PlayerInfo.PlayerId);
+            Assert.Equal(1, MergedMvpSourceCount());
+            Assert.Equal(0, access.LoopWaitCounts().GetValueOrDefault(label) - before);
+        }
+    }
+
+    [ClientDataFact]
     public async Task MergedMvpDeathCommitsEventAndOrdinaryRewardOnce()
     {
         var (alice, uid) = await ReadySoloMvpAsync();

@@ -63,6 +63,34 @@ internal sealed class OwnerRevisionReadPlan(OwnerRevisionKey key) : DbReadPlan
     }
 }
 
+/// <summary>Read the expected revisions for one reserved batch in one reader snapshot. A missing row
+/// differs from a row at revision zero. The writer still checks every key before applying the batch.</summary>
+internal sealed class OwnerRevisionsReadPlan(OwnerRevisionKey[] keys) : DbReadPlan
+{
+    internal override int Bytes => 128 + keys.Length * 128;
+    internal override string Label => "owner/read-revisions";
+    internal override object Execute(SqliteConnection db, SqliteTransaction tx)
+    {
+        using var cmd = DbSql.Command(db, tx, """
+            SELECT k.key, r.revision FROM json_each($keys) AS k
+            LEFT JOIN owner_revision AS r
+              ON r.kind=json_extract(k.value,'$.Kind')
+             AND r.id=json_extract(k.value,'$.Id')
+             AND r.part=json_extract(k.value,'$.Part')
+            """);
+        cmd.Parameters.AddWithValue("$keys", System.Text.Json.JsonSerializer.Serialize(keys));
+        using var rows = cmd.ExecuteReader();
+        var result = new OwnerRevisionValue[keys.Length];
+        while (rows.Read())
+        {
+            int i = rows.GetInt32(0);
+            bool exists = !rows.IsDBNull(1);
+            result[i] = new OwnerRevisionValue(keys[i], exists ? rows.GetInt64(1) : 0, exists);
+        }
+        return result;
+    }
+}
+
 internal static class RevisionStore
 {
     internal const string Kind = "role";
