@@ -57,6 +57,14 @@ public sealed partial class SeasonTalentService
     /// <summary>Called after 5027 and before 5056, also when quests or progress change.</summary>
     public async Task SyncAsync(GameSession session)
     {
+        // A friend-count refresh can settle quests just after login. While the tree is still locked
+        // this would recreate all six node maps only to find that the client already has them.
+        if (session.Season.TalentIdentity is ByteString snapshot && !session.Season.TalentEffectsEnabled
+            && session.Synced.SamePacked(TalentSync, snapshot) && !Available(session))
+        {
+            CharacterService.NextVersion(session, TalentSync);
+            return;
+        }
         if (session.Season.SeasonTalent == null) return;
         // The DAL expects configured tree and node keys in 5050. An empty map can crash its overlay.
         if (!HasTalentGraph()) return;

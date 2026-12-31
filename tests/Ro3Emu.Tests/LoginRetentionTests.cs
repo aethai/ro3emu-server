@@ -1,0 +1,136 @@
+using Google.Protobuf;
+using Romsg;
+using Ro3Emu.Server.Game;
+
+namespace Ro3Emu.Tests;
+
+public sealed class LoginRetentionTests
+{
+    private static DBSeasonTalent Plans()
+    {
+        var state = new DBSeasonTalent { CurPlanId = 2 };
+        state.UnlockedTrees[17] = false;
+        state.UnlockedNode[42] = false;
+        state.TalentNodes[42] = new DBSeasonTalentNode { TalentId = 42 };
+        for (int i = 0; i < 5; i++)
+        {
+            var plan = new SeasonTalentPlan { PlanName = $"Preset {i}" };
+            plan.TalentNodes[42] = new DBSeasonTalentNode { TalentId = 42 };
+            state.Plan[i] = plan;
+        }
+        return state;
+    }
+
+    [Fact]
+    public void DormantTalentsKeepEveryPlanAndExpandOnceWithoutAliasingOtherRoles()
+    {
+        var saved = Plans();
+        var a = new SessionSeasonState { SeasonTalent = saved };
+        var b = new SessionSeasonState { SeasonTalent = saved.Clone() };
+        var expected = saved.ToByteArray();
+        a.CompactUnusedTalents();
+        b.CompactUnusedTalents();
+        Assert.True(a.UnspentSnapshot);
+        Assert.NotSame(saved, a.TalentIdentity);
+        saved.Plan[2].TalentNodes[42].CurrentLevel = 9;
+        var active = Assert.IsType<DBSeasonTalent>(a.SeasonTalent);
+        Assert.Equal(expected, active.ToByteArray());
+        Assert.False(a.UnspentSnapshot);
+        active.Plan[2].TalentNodes[42].CurrentLevel = 1;
+        Assert.Same(active, a.SeasonTalent);
+        Assert.Equal(0, Assert.IsType<DBSeasonTalent>(b.SeasonTalent).Plan[2].TalentNodes[42].CurrentLevel);
+    }
+
+    [Fact]
+    public void RoleSwitchAndReplacementDiscardEvenAnUnreadSnapshot()
+    {
+        var season = new SessionSeasonState { SeasonTalent = Plans() };
+        season.CompactUnusedTalents();
+        Assert.True(season.UnspentSnapshot);
+        season.SeasonTalent = null;
+        Assert.Null(season.SeasonTalent);
+        Assert.Null(season.TalentIdentity);
+        season.SeasonTalent = Plans();
+        season.CompactUnusedTalents();
+        var replacement = new DBSeasonTalent { BattleOathLevel = 5 };
+        season.SeasonTalent = replacement;
+        Assert.Same(replacement, season.SeasonTalent);
+    }
+
+    [Fact]
+    public void ActiveOrPurchasedTalentsStayLiveEvenWhenThePurchaseIsOnAnotherPlan()
+    {
+        var season = new SessionSeasonState();
+        var saved = Plans();
+        season.SeasonTalent = saved;
+        void Check()
+        {
+            season.CompactUnusedTalents();
+            Assert.Same(saved, season.TalentIdentity);
+        }
+        season.TalentEffectsEnabled = true;
+        Check();
+        season.TalentEffectsEnabled = false;
+        saved.BattleOathLevel = 1;
+        Check();
+        saved.BattleOathLevel = 0;
+        saved.Plan[4].TalentNodes[42].CurrentLevel = 2;
+        Check();
+        saved.Plan[4].TalentNodes[42].CurrentLevel = 0;
+        saved.TalentNodes[42].CurrentLevel = 1;
+        Check();
+    }
+
+    // Compare each increment with a full object snapshot, including edits in place and deletion markers.
+    private static void Compare<T>(uint id, T state, params Action<T>[] edits) where T : class, IMessage<T>
+    {
+        Assert.Contains(id, SyncedViews.Packed.AsEnumerable());
+        var views = new SyncedViews();
+        long version = 1;
+        Assert.Equal(AutoSync.Full(state, version).ToByteArray(), views.Advance(id, state, version)?.ToByteArray());
+        foreach (var edit in edits)
+        {
+            var before = state.Clone();
+            edit(state);
+            var expected = AutoSync.Changes(before, state, ++version);
+            Assert.Equal(expected?.ToByteArray(), views.Advance(id, state, version)?.ToByteArray());
+            Assert.Equal(state, views[id]);
+            Assert.NotSame(state, views[id]);
+            Assert.Null(views.Advance(id, state, ++version));
+        }
+        Assert.True(views.Remove(id));
+        Assert.False(views.ContainsKey(id));
+        Assert.Equal(AutoSync.Full(state, ++version).ToByteArray(), views.Advance(id, state, version)?.ToByteArray());
+    }
+
+    [Fact]
+    public void ActivityAndQuestSnapshotsPreserveNestedChangesAndResets()
+    {
+        var calendar = new DBNewActivityInfo();
+        calendar.ActivityInfo[7] = new PlayerActivityInfo { ActivityKey = "sample", ActivityParam = new() };
+        calendar.ActivityTypeState[3] = new PlayerActivityTypeState();
+        calendar.ActivityTypeState[3].ActivityState[7] = new PlayerActivityState { EnterTime = 31 };
+        Compare(NewActivityService.ActivitySync, calendar,
+            a => a.ActivityInfo[7].StateTimeStamps["entry"] = 20,
+            a => a.ActivityTypeState[3].ActivityState[7].EnterTime = 0,
+            a => a.ActivityInfo.Remove(7));
+        var tasks = new DBTaskInfo();
+        tasks.Infos[1] = new TaskInfo { TaskId = 1, CompleteNum = { 10 } };
+        Compare(TaskService.TaskInfoSync, tasks,
+            t => t.Infos[1].CompleteNum[0] = 4,
+            t => t.CompleteTaskNum[1] = 1,
+            t => t.Infos.Clear());
+    }
+
+    [Fact]
+    public void OtherLoginSnapshotsPreserveIncrementsAndDeletion()
+    {
+        Compare(DailyActivityService.ActivitySync, new DBDailyActivityInfo { WeekActivity = 8 },
+            d => d.WeekActivity = 0, d => d.ActivityData[3] = new(), d => d.ActivityData.Clear());
+        Compare(LotteryService.LotterySync, new DBLotteryData(),
+            d => d.LotteryPool[3] = new LotteryPoolData { FreeCount = 1 },
+            d => d.LotteryPool[3].FreeCount = 0, d => d.LotteryPool.Clear());
+        Compare(SeasonRefineService.SeasonRefineSync, new DBSeasonRefine(),
+            d => d.EquipParts[3] = new(), d => d.EquipParts[3].RefineSlots[1] = new(), d => d.EquipParts.Clear());
+    }
+}

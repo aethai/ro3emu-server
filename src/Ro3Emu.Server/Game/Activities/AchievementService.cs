@@ -363,9 +363,11 @@ public sealed partial class AchievementService : IShardTicker
             case CCardStars: // [1, stars]: one card raised to >= p2 stars
                 return s.Items.Any(i => IsCard(i.Entry) && (i.Attrs?.GetValueOrDefault((int)StarAttr) ?? 0) >= t[2]) ? r : 0;
             case CTalentLevel: // total level of the active talent plan, battle oath excluded
+                if (s.Season.UnspentSnapshot) return 0;
                 if (s.Season.SeasonTalent is not { } talent || !talent.Plan.TryGetValue(talent.CurPlanId, out var plan)) return null;
                 return plan.TalentNodes.Where(kv => kv.Key != TalentOathNode).Sum(kv => Math.Max(0, kv.Value.CurrentLevel));
             case CJobTalent: // a profession branch chosen in any talent plan
+                if (s.Season.UnspentSnapshot) return 0;
                 if (s.Season.SeasonTalent is not { } chosen) return null;
                 return chosen.Plan.Values.Any(p => p.TalentNodes.Any(kv => kv.Value.CurrentLevel > 0
                     && Data.Config.SeasonTalentConfig.Get(_data, kv.Key) is { Type: ProfessionBranchType })) ? r : 0;

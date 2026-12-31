@@ -103,10 +103,8 @@ public sealed class SessionProfileState
 }
 
 /// <summary>Season talent/page/refine and life-profession state for one selected session.</summary>
-public sealed class SessionSeasonState
+public sealed partial class SessionSeasonState
 {
-    /// <summary>Durable talent plans and oath (AUTO_SYNC 5050), loaded for the selected role.</summary>
-    public Romsg.DBSeasonTalent? SeasonTalent { get; set; }
     /// <summary>Season page claims/honor (5022) and grid refinement (5023), selected-role state.</summary>
     public Romsg.DBSeasonPage? SeasonPage { get; set; }
     public Romsg.DBSeasonRefine? SeasonRefine { get; set; }

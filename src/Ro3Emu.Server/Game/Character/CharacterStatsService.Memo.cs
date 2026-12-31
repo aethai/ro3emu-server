@@ -47,7 +47,7 @@ public sealed partial class CharacterStatsService
     private static object?[] Inputs(GameSession s) =>
     [
         s.Items, s.Profile.EquipLevels, s.Profile.Emblems, s.Profile.Totems, s.Profile.Paragon, s.Profile.CareerSpecial,
-        s.Profile.MountState, s.Pets, s.Mounts, s.Season.SeasonTalent, s.Season.SeasonRefine, s.Season.LifeJob,
+        s.Profile.MountState, s.Pets, s.Mounts, s.Season.TalentIdentity, s.Season.SeasonRefine, s.Season.LifeJob,
         s.Season.LifeRuntime, s.SeasonState, s.TalentProcBuffs, s.GmAttributes, s.Tasks, s.Guild, s.Instances.Tower,
         s.Instances.TimedBattle, s.Activities.NewActivities,
     ];
@@ -59,7 +59,7 @@ public sealed partial class CharacterStatsService
         && ReferenceEquals(inputs[2], s.Profile.Emblems) && ReferenceEquals(inputs[3], s.Profile.Totems)
         && ReferenceEquals(inputs[4], s.Profile.Paragon) && ReferenceEquals(inputs[5], s.Profile.CareerSpecial)
         && ReferenceEquals(inputs[6], s.Profile.MountState) && ReferenceEquals(inputs[7], s.Pets)
-        && ReferenceEquals(inputs[8], s.Mounts) && ReferenceEquals(inputs[9], s.Season.SeasonTalent)
+        && ReferenceEquals(inputs[8], s.Mounts) && ReferenceEquals(inputs[9], s.Season.TalentIdentity)
         && ReferenceEquals(inputs[10], s.Season.SeasonRefine) && ReferenceEquals(inputs[11], s.Season.LifeJob)
         && ReferenceEquals(inputs[12], s.Season.LifeRuntime) && ReferenceEquals(inputs[13], s.SeasonState)
         && ReferenceEquals(inputs[14], s.TalentProcBuffs) && ReferenceEquals(inputs[15], s.GmAttributes)

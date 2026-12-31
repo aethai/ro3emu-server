@@ -342,7 +342,7 @@ public sealed partial class TaskService
             TSlotRefine => t[1] == 0 ? Enumerable.Range(1, 7).Min(g => (long)s.Profile.EquipLevels.Refine.GetValueOrDefault(g))
                 : s.Profile.EquipLevels.Refine.GetValueOrDefault((int)t[1]),
             // The active plan's purchased talent levels (the Battle Oath is its own track).
-            TTalentLevels => s.Season.SeasonTalent is { } talent && talent.Plan.TryGetValue(talent.CurPlanId, out var plan)
+            TTalentLevels => !s.Season.UnspentSnapshot && s.Season.SeasonTalent is { } talent && talent.Plan.TryGetValue(talent.CurPlanId, out var plan)
                 ? plan.TalentNodes.Values.Sum(n => n.CurrentLevel) : 0,
             TPetsDeployed => s.Pets?.SetupPlans.GetValueOrDefault(s.Pets.CurrentPlan)?.SetUpPets.Values.LongCount(id => id != 0) ?? 0,
             TTowerFloor or TTowerFloorReached => s.Instances.Tower is { LayerConfID: > 0 } tower && _data.Table("PetFloorConfig").Values
