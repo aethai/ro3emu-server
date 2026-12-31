@@ -58,7 +58,7 @@ public sealed partial class FieldCheckpointWriter(RoleStore roles, GameData data
     }
 
     private bool IsPlainRow(InvItem item) => IsPlainGood(item.Entry) && item.Grid == 0 && !item.IsLocked &&
-        item.Attrs is not { Count: > 0 } && item.StringAttrs is not { Count: > 0 } && item.Enchantments.Count == 0 &&
+        item.Attrs is not { Count: > 0 } && item.StringAttrs is not { Count: > 0 } && item.EnchantmentCount == 0 &&
         item.BindType == 0 && item.BindExpire == 0;
 
     /// <summary>The same row with a larger (or equal) stack and nothing else changed.</summary>

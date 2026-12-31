@@ -100,21 +100,53 @@ public static class StatCalculator
 
     public static StatSheet Compute(IReadOnlyDictionary<int, double> raw, GameData data)
     {
+        var values = new Dictionary<int, long>(raw.Count + StatSheet.Headroom);
+        var bases = new Dictionary<int, long>(raw.Count + 8);
+        Fill(raw, data, values, bases);
+        return new StatSheet(values, bases);
+    }
+
+    // Conversions read the preceding stage in full before updating the sheet. Until Finish, neither
+    // dictionary escapes this calculation. A published sheet (including its shared Base) is never reused.
+    internal sealed class Calculation(IReadOnlyDictionary<int, double> raw, GameData data)
+    {
+        private readonly Dictionary<int, long> _values = new(raw.Count + StatSheet.Headroom);
+        private readonly Dictionary<int, long> _bases = new(raw.Count + 8);
+        private bool _finished;
+
+        internal long this[int id] => _values.GetValueOrDefault(id);
+
+        internal void Refresh()
+        {
+            if (_finished) throw new InvalidOperationException("The stat sheet has already been published.");
+            _values.Clear();
+            _bases.Clear();
+            Fill(raw, data, _values, _bases);
+        }
+
+        internal StatSheet Finish()
+        {
+            _finished = true;
+            return new StatSheet(_values, _bases);
+        }
+    }
+
+    private static void Fill(IReadOnlyDictionary<int, double> raw, GameData data,
+        Dictionary<int, long> values, Dictionary<int, long> bases)
+    {
         var metas = Metas(data);
-        // Only the intermediate sums are leased. The two dictionaries in a published
-        // sheet always belong to it, even when another map computes stats concurrently.
         var pool = data.Derived("StatCalculator.Groups", static _ =>
-            new DefaultObjectPool<Dictionary<int, Sums>>(new GroupPolicy(), maximumRetained: 16));
+            new DefaultObjectPool<Dictionary<int, Sums>>(new ScratchPolicy<Sums>(), maximumRetained: 16));
         var groups = pool.Get();
-        try { return Compute(raw, metas, groups); }
+        try { Fill(raw, metas, groups, values, bases); }
         finally { pool.Return(groups); }
     }
 
-    private sealed class GroupPolicy : PooledObjectPolicy<Dictionary<int, Sums>>
+    internal sealed class ScratchPolicy<T> : PooledObjectPolicy<Dictionary<int, T>>
     {
-        public override Dictionary<int, Sums> Create() => [];
+        public override Dictionary<int, T> Create() => [];
 
-        public override bool Return(Dictionary<int, Sums> obj)
+        public override bool Return(Dictionary<int, T> obj)
         {
             if (obj.EnsureCapacity(0) > 1024) return false;
             obj.Clear();
@@ -122,10 +154,9 @@ public static class StatCalculator
         }
     }
 
-    private static StatSheet Compute(IReadOnlyDictionary<int, double> raw, FrozenDictionary<int, Meta> metas,
-        Dictionary<int, Sums> groups)
+    private static void Fill(IReadOnlyDictionary<int, double> raw, FrozenDictionary<int, Meta> metas,
+        Dictionary<int, Sums> groups, Dictionary<int, long> values, Dictionary<int, long> bases)
     {
-        var (values, bases) = (new Dictionary<int, long>(raw.Count + StatSheet.Headroom), new Dictionary<int, long>(raw.Count + 8));
         foreach (var (id, value) in raw)
         {
             int root = metas.TryGetValue(id, out var meta) ? meta.Root : 0;
@@ -152,7 +183,6 @@ public static class StatCalculator
             values[root] = dt == 0 ? (long)Math.Ceiling(final - 1e-6) : (long)Math.Round(Unscale(dt, final));
             bases[root] = (long)Math.Floor(raw.GetValueOrDefault(root));
         }
-        return new StatSheet(values, bases);
     }
 
     /// <summary>One AttributeConfig row as the pipeline reads it: _iPreAttri, _iCalculateType (anything but 1-4 and 6

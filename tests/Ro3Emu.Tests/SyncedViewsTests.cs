@@ -8,6 +8,51 @@ namespace Ro3Emu.Tests;
 public sealed class SyncedViewsTests
 {
     [Fact]
+    public void PackedSkillUpdatesMatchFullDiffAcrossResizesPlanChangesAndStaleHints()
+    {
+        const uint id = SkillService.SkillDataSync;
+        var views = new SyncedViews();
+        var live = new DBSkillData { MaxPlanCount = 3, SkillList = { 11, 12 } };
+        live.SkillAssignPlans.Add(new SkillPlan { SkillAssigns = { [11] = new SkillData { SkillId = 11, SkillLevel = 1 } } });
+        var before = live.Clone();
+        views[id] = live;
+        long version = 0;
+        void Check(DBSkillData? hint = null)
+        {
+            var expected = AutoSync.Changes(before, live, ++version);
+            var delta = views.Advance(id, live, version, hint);
+            Assert.Equal(expected?.ToByteArray(), delta?.ToByteArray());
+            Assert.True(views.Same(id, live));
+            before = live.Clone();
+        }
+        Check();
+        live.SkillWheel = new SkillWheel { WhellSkills = { [1] = new SkillWheelSlot { SkillConfigId = 1101 } } };
+        Check();
+        live.SkillCdData = ByteString.CopyFrom(new byte[8192]);
+        Check();
+        var stale = before;
+        live.SkillCdData = ByteString.CopyFromUtf8("small");
+        Check();
+        live.SkillWheel = null;
+        Check(stale);
+        live.SkillAssignPlans.Add(new SkillPlan());
+        Check(); // the previous prefix is still identical, but a second plan follows
+        live.SkillAssignPlans[0].SkillAssigns[11].SkillLevel++;
+        Check();
+        live.SkillAssignPlans.RemoveAt(1);
+        Check();
+        live.SkillCdData = ByteString.Empty;
+        Check();
+        Assert.Equal(before, views[id]);
+        live.SkillList.Clear();
+        live.SkillAssignPlans.Clear();
+        live.MaxPlanCount = 0;
+        Check();
+        Assert.Equal(before, views[id]);
+        Assert.Equal(8192, stale.SkillCdData.Length);
+    }
+
+    [Fact]
     public void ParagonExpOnlyMatchesFullTreeDiffAndRebuildsAfterEditsOrInvalidation()
     {
         const uint id = ParagonService.Sync;

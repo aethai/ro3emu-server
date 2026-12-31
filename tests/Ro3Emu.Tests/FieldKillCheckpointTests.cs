@@ -87,6 +87,75 @@ public sealed class FieldKillCheckpointTests : IAsyncLifetime
     private Task BarrierAsync(GameSession s) => _server.OnLoopAsync(async () => { using var held = await CharacterService.LockAsync(s); });
 
     [Fact]
+    public async Task MinuteHeartbeatLeavesFieldGainsOpenUntilADungeonChangeActuallyNeedsAWrite()
+    {
+        var s = _server.Session(await _server.InWorldAsync("Window"));
+        var dungeons = _server.Service<DungeonService>();
+        var initial = Stack(s, Consumable);
+        await KillAsync(s, (Consumable, 2));
+        await _server.OnLoopAsync(async () =>
+        {
+            var journal = Assert.IsType<FieldGainsJournal>(s.FieldGains);
+            Assert.True(journal.Dirty);
+            s.Instances.DungeonSyncMinute = long.MinValue;
+            await dungeons.ReconcileAsync(s);
+            Assert.True(journal.Dirty);
+            Assert.Equal(1, journal.Kills);
+            Assert.NotEqual(long.MinValue, s.Instances.DungeonSyncMinute);
+
+            // Force a real season rollover. A failed barrier cannot acknowledge this minute.
+            var old = Assert.IsType<DungeonService.State>(s.Instances.Dungeons);
+            old.SeasonStart = long.MinValue;
+            s.Instances.DungeonSyncMinute = long.MinValue;
+            var write = journal.Writer;
+            try
+            {
+                journal.Writer = _ => Task.FromException(new InvalidOperationException("Checkpoint refused"));
+                var error = await Assert.ThrowsAsync<InvalidOperationException>(() => dungeons.ReconcileAsync(s));
+                Assert.Equal("Checkpoint refused", error.Message);
+                Assert.Same(old, s.Instances.Dungeons);
+                Assert.Equal(long.MinValue, s.Instances.DungeonSyncMinute);
+                Assert.True(journal.Dirty);
+            }
+            finally { journal.Writer = write; }
+            await dungeons.ReconcileAsync(s);
+            Assert.False(journal.Dirty);
+            Assert.NotSame(old, s.Instances.Dungeons);
+            Assert.NotEqual(long.MinValue, s.Instances.DungeonSyncMinute);
+        });
+        Assert.Equal(initial + 2, DurableStack(s.Role!.Id, Consumable));
+    }
+
+    [Fact]
+    public async Task RepeatedPublicationReleasesKillStagesWithoutRepeatingDropsOrLosingTheCheckpoint()
+    {
+        var s = _server.Session(await _server.InWorldAsync("Once"));
+        int items = Stack(s, Consumable);
+        await _server.OnLoopAsync(async () =>
+        {
+            var rewards = _server.Service<RewardService>();
+            var publish = _server.Service<CombatService>().Killed.Handlers.Single(h => h.Target == rewards);
+            var monster = Monster(s);
+            _drops = [(Consumable, 2)];
+            int notices = 0;
+            rewards.KillDropsGranted.Subscribe((_, _, _) => { notices++; return Task.CompletedTask; });
+            await rewards.PrepareKilledAsync(s, monster);
+            var settlement = Assert.IsType<RewardSettlement>(monster.RewardSettlement);
+            Assert.True(settlement.Committed);
+            settlement.ResetHuntStage += () => throw new InvalidOperationException("Unexpected rollback");
+            await publish(s, monster);
+            await publish(s, monster);
+            Assert.Null(settlement.ResetHuntStage);
+            Assert.Null(settlement.Enlist);
+            Assert.Null(settlement.Applied);
+            Assert.Equal(1, notices);
+            Assert.Equal(1, s.FieldGains!.Kills);
+        });
+        await BarrierAsync(s);
+        Assert.Equal(items + 2, DurableStack(s.Role!.Id, Consumable));
+    }
+
+    [Fact]
     public async Task PlainFieldKillsApplyInMemoryAndOneCheckpointWritesThemExactly()
     {
         var s = _server.Session(await _server.InWorldAsync("Batch"));

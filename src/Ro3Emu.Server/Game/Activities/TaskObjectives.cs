@@ -370,7 +370,7 @@ public sealed partial class TaskService
             TEchoLevel => EmblemService.Worn(s).LongCount(i => (i.Attrs?.GetValueOrDefault(1001) ?? 0) >= t[1]),
             TEchoResonance => EmblemService.Resonances(s, _data).Values.LongCount(stage => stage >= t[1]),
             TEnchants => s.Items.Where(i => i.Grid > 0 && ItemQuality(i.Entry) >= t[1]
-                && _data.Row("ItemConfig", i.Entry) is { } row && GameData.Int(row, "_iType") == 5).Sum(i => (long)i.Enchantments.Count),
+                && _data.Row("ItemConfig", i.Entry) is { } row && GameData.Int(row, "_iType") == 5).Sum(i => (long)i.EnchantmentCount),
             TStunts => s.Items.LongCount(i => i.Grid > 0 && _data.Row("ItemConfig", i.Entry) is { } row
                 && GameData.Int(row, "_iType") == 5 && EquipmentAffixes.Specials(i).LongCount() >= t[1]),
             TPetRoom => s.Pets?.IncubationLv ?? -1,

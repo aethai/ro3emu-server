@@ -51,6 +51,16 @@ public sealed class RewardSettlement(string sourceKey, string commandKind, bool 
     /// <summary>The slain monster's NPC id for its Codex kill count (CardService, with the kill's first card sight).</summary>
     internal int LibraryMonster { get; set; }
     internal Action? Applied { get; set; }
+
+    // A committed kill no longer needs write or rollback closures. Keep presentation and the
+    // task/AFK markers: later hooks still consume those, even after the reward hook returns.
+    internal void ReleaseCommittedStages()
+    {
+        if (!Committed) return;
+        Enlist = EnlistAfterCards = null;
+        BeforeAdditionalGoods = Applied = ResetTaskStage = ResetAfkStage = ResetHuntStage = null;
+    }
+
     internal async Task PresentAsync()
     {
         var present = Presentation;

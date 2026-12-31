@@ -175,7 +175,7 @@ public sealed partial class CharacterService
         {
             Session = session, RoleId = roleId, Plan = plan, OldProgress = old, StagedProgress = CloneProgress(old),
             OldItemGuids = [.. session.Items.Select(i => i.Guid)],
-            Items = [.. session.Items.Select(i => i.Clone())],
+            Items = StagedBag.ForAward(this, session.Items, plan, costs),
             Expense = [.. (costs ?? []).GroupBy(c => c.Entry).Select(g => (Entry: g.Key, Count: g.Sum(c => (long)c.Count)))],
             Notification = new Romsg.GetRewardNotify { TargetUid = roleId },
             BaseExp = taskBaseExp,
@@ -227,7 +227,10 @@ public sealed partial class CharacterService
 
     private void StageAwardGrants(AwardStaging s)
     {
-        var beforeGrants = s.Items.Where(i => i.Guid > 0).ToDictionary(i => i.Guid, i => i.Stack);
+        bool decompose = s.DeliveredTaskState != null || s.OwnedAward?.CommandKind == "cd13e/grant";
+        // Keep the duplicate-GUID validation even for an inconsistent input bag.
+        var beforeGrants = decompose || s.OldItemGuids.Count != s.Session.Items.Count
+            ? s.Items.Where(i => i.Guid > 0).ToDictionary(i => i.Guid, i => i.Stack) : null;
         foreach (var grant in s.Plan.Grants)
         {
             if (grant.Entry <= 0 || grant.Count <= 0 || data.Row("ItemConfig", grant.Entry) == null
@@ -249,8 +252,8 @@ public sealed partial class CharacterService
         }
         // Quest award auto returns are staged alongside the source grant, costs, tasks and daily state.
         // Other ApplyAward callers have no quest delivery boundary and retain their standalone behavior.
-        s.Decomposed = s.DeliveredTaskState == null && s.OwnedAward?.CommandKind != "cd13e/grant" ? new ItemAutoDecomposeTipsNtf()
-            : StageAutoDecomposeAward(s.Session, s.Items, s.StagedProgress, s.Received, beforeGrants, s.Gained);
+        if (decompose)
+            s.Decomposed = StageAutoDecomposeAward(s.Session, s.Items, s.StagedProgress, s.Received, beforeGrants!, s.Gained);
         s.JobExp = checked(s.JobExp + JobExpFromBase(s.BaseExp));
         AddVirtualReward(s.Notification, BaseExpItem, s.BaseExp);
         AddVirtualReward(s.Notification, JobExpItem, s.JobExp);
@@ -603,6 +606,6 @@ public sealed partial class CharacterService
     /// bag pack the grant goes to: a stack in the merchant cart (100) or a storage is not the bag.</summary>
     internal static bool CanStackGrant(InvItem item, int pack, int entry, int limit, int bind, long bindExpire = 0) =>
         item.Grid == 0 && item.Pack == pack && !item.IsLocked && item.Entry == entry && item.Stack < limit
-        && (item.Attrs?.Count ?? 0) == 0 && (item.StringAttrs?.Count ?? 0) == 0 && item.Enchantments.Count == 0
+        && (item.Attrs?.Count ?? 0) == 0 && (item.StringAttrs?.Count ?? 0) == 0 && item.EnchantmentCount == 0
         && item.BindType == bind && item.BindExpire == bindExpire;
 }

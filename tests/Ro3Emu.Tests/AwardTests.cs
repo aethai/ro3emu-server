@@ -145,7 +145,17 @@ public sealed class AwardTests : IAsyncLifetime
         var store = _app.Services.GetRequiredService<ItemStore>();
         var awards = new AwardService(_app.Services.GetRequiredService<GameData>());
 
-        Assert.True(await loop.InvokeAsync(() => character.ApplyAwardAsync(session, awards.Resolve(session, 31116))));
+        await loop.InvokeAsync(async () =>
+        {
+            var before = session.Items.Select(item => item.Clone()).ToArray();
+            Assert.True(await character.ApplyAwardAsync(session, awards.Resolve(session, 31116)));
+            Assert.Equal(before.Length, session.Items.Count);
+            for (int i = 0; i < before.Length; i++)
+            {
+                Assert.Equal(before[i].Guid, session.Items[i].Guid);
+                Assert.True(InvItem.SamePersistedValue(before[i], session.Items[i]));
+            }
+        });
         var currency = await Next(bot, CharacterService.ItemsSync, DBItemsInfoIncrement.Parser,
             m => !m.SyncAllMark && m.Currency.TryGetValue(2, out var value) && value.HasAll && value.All == 200000);
         Assert.Equal(200000, currency.Currency[2].All);

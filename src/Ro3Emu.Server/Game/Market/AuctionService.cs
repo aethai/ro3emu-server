@@ -433,14 +433,17 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
 
             IEnumerable<AuctionStore.Item> Listed(long id)
             {
+                var candidates = lots.SelfCandidates(id);
+                if (candidates.Count == 0) return [];
                 long? guildId = type == AuctionType.Guild ? guilds.GuildIdOf(id) : null;
-                return lots.SelfCandidates(id).Where(r => SelfListed(r, id) && Visible(s, r, guildId));
+                return candidates.Where(r => SelfListed(r, id) && Visible(s, r, guildId));
             }
 
             using var scope = await EnterSessionAuctionAsync(s, "auction/self-read", id => ReadKeys(id, Listed(id)));
             if (!store.IsCurrent(lots)) continue;
             var res = new QuerySelfAuctionRes { AuctionType = type };
-            res.SelfAuctions.Add(Listed(role.Id).OrderByDescending(r => r.LastBid).Select(r => View(s, r)));
+            if (lots.SelfCandidates(role.Id).Count != 0)
+                res.SelfAuctions.Add(Listed(role.Id).OrderByDescending(r => r.LastBid).Select(r => View(s, r)));
             return (res, type == AuctionType.Dungeon && res.SelfAuctions.Count == 0
                 ? lots.RecentDungeonLots(role.Id, RecordLimit) : []);
         }

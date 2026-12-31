@@ -6,6 +6,7 @@ using Ro3Emu.Bot;
 using Ro3Emu.Server;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Game;
+using Ro3Emu.Server.Game.Ownership;
 using Ro3Emu.Server.Maps;
 
 namespace Ro3Emu.Tests;
@@ -430,10 +431,23 @@ public sealed class WorldCoreTests : IAsyncLifetime
     [ClientDataFact]
     public async Task TheTicksFightSyncSkipsASessionThatLeftBeforeItsLoopTookTheHop()
     {
+        var handover = Service<RoleHandover>();
+        var detached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         GameSession s;
-        await using (var alice = await InWorld("Alice")) s = Player("alice");
-        // The world's loop picked the session as ready; by the time its loop runs the hop it has logged out.
-        for (int turn = 0; turn < 200 && s.Role != null; turn++) await Service<GameLoop>().InvokeAsync(() => Task.CompletedTask);
+        try
+        {
+            await using (var alice = await InWorld("Alice"))
+            {
+                s = Player("alice");
+                handover.PhaseForTest = (phase, session) =>
+                {
+                    if (phase == "Detached" && ReferenceEquals(session, s)) detached.TrySetResult();
+                };
+            }
+            // The socket close is asynchronous. Wait for this session's handover, not a count of empty turns.
+            await detached.Task.WaitAsync(Wait);
+        }
+        finally { handover.PhaseForTest = null; }
         Assert.Null(s.Role);
         await Service<GameLoop>().OnSessionAsync(s, () => Service<WorldCoreService>().SyncFightIfReadyAsync(s));
     }

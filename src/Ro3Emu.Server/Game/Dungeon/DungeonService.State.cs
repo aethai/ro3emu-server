@@ -133,7 +133,9 @@ public sealed partial class DungeonService
     }
 
     /// <summary>ProgressHandlers already run under CharacterService.StateLock; never reacquire it in a callback.</summary>
-    private async Task SyncLockedAsync(GameSession s)
+    private Task SyncLockedAsync(GameSession s) => ProjectLockedAsync(s, heartbeat: false);
+
+    private async Task ProjectLockedAsync(GameSession s, bool heartbeat)
     {
         if (s.Role == null || s.Instances.Dungeons == null) return;
         var state = CurrentState(s.Instances.Dungeons);
@@ -175,7 +177,12 @@ public sealed partial class DungeonService
             info.MultiDungeonUnlockIndex[id] = dungeon.AwardInfo.Count;
         }
         if (!JsonSerializer.SerializeToUtf8Bytes(state).AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(s.Instances.Dungeons)))
+        {
+            // A changed window still writes in the original order under the same character gate.
+            // A refused checkpoint must fail before any dungeon state or sync is published.
+            if (heartbeat && s.FieldGains is { Dirty: true } gains) await gains.FlushLockedAsync();
             await SaveAsync(s, state);
+        }
         await CharacterService.SyncAsync(s, Sync, info);
     }
 
@@ -186,7 +193,13 @@ public sealed partial class DungeonService
         if (s.DungeonAttempt is { } attempt) await RefreshBondsAsync(attempt);
         long minute = _clock.GetLocalNow().Ticks / TimeSpan.TicksPerMinute;
         if (s.Instances.DungeonSyncMinute == minute) return;
-        await SyncAsync(s);
+        // The minute boundary is shared by all sessions. Checking a menu with no changes must
+        // not force every farming role to submit its pending field rewards at the same instant.
+        if (s.Role != null && s.Instances.Dungeons != null)
+        {
+            using var stateLock = await CharacterService.LockAsync(s, flush: false);
+            await ProjectLockedAsync(s, heartbeat: true);
+        }
         await _functions.SyncAsync(s); // 3031 day gates can open while the player remains online.
         s.Instances.DungeonSyncMinute = minute;
     }

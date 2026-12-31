@@ -97,6 +97,20 @@ internal static class StagedBag
             granted[i] = mapped[granted[i]] ?? throw new KeyNotFoundException("Granted item missing from staged inventory.");
     }
 
+    // A grant of EXP/currencies with no costs cannot edit an item or produce a decomposition
+    // source. Keep a private list, but share existing positive-GUID rows as in StagedBag. The
+    // transaction still captures and checks the same inventory and assigns new GUIDs only to copies.
+    internal static List<InvItem> ForAward(CharacterService character, List<InvItem> items, AwardPlan plan,
+        IReadOnlyList<(int Entry, int Count)>? costs)
+    {
+        bool virtualOnly = costs is not { Count: > 0 };
+        foreach (var grant in plan.Grants)
+            if (grant.Entry is not (CharacterService.BaseExpItem or CharacterService.JobExpItem) && !character.IsCurrency(grant.Entry)) { virtualOnly = false; break; }
+        var staged = new List<InvItem>(items.Count);
+        foreach (var item in items) staged.Add(virtualOnly && item.Guid > 0 ? item : item.Clone());
+        return staged;
+    }
+
     internal static List<InvItem> Copy(List<InvItem> items, ExchangeRequest request, List<(int Entry, long Count)> need,
         List<(InvItem Item, int Count)> picked, bool lifeUse)
     {

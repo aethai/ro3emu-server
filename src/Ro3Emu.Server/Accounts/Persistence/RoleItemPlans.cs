@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Collections.Frozen;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.ObjectPool;
 using Ro3Emu.Server.Economy;
 
 namespace Ro3Emu.Server.Accounts.Persistence;
@@ -285,7 +286,7 @@ public sealed class RoleItemPlanBuilder
     }
     internal int Items(long role, IReadOnlyList<InvItem> value) => Add(new ItemSnapshotWritePlan(role, value));
     internal int ItemDelta(long role, IReadOnlyList<InvItem> before, IReadOnlyList<InvItem> after) =>
-        Add(new ItemDeltaWritePlan(role, before, after));
+        Add(new ItemDeltaWritePlan(role, before, after, _accounts?.ItemDeltaIndexes));
     /// <summary>Stage C2: the bag rows of a field-kill checkpoint, valid only under its economy envelope.</summary>
     internal int FieldCheckpointItems(long role, IReadOnlyList<(InvItem Before, InvItem After)> grown, IReadOnlyList<InvItem> created) =>
         Add(new FieldCheckpointItemPlan(role, grown, created));
@@ -848,7 +849,8 @@ internal sealed class ItemSnapshotWritePlan : DbPlan
     internal static void ApplyGuids(IReadOnlyList<InvItem> items, long[] guids)
     {
         if (items.Count != guids.Length) throw new InvalidOperationException("item receipt length changed");
-        for (int i = 0; i < items.Count; i++) items[i].Guid = guids[i];
+        for (int i = 0; i < items.Count; i++)
+            if (items[i].Guid != guids[i]) items[i].Guid = guids[i];
     }
 }
 
@@ -869,29 +871,60 @@ internal sealed class ItemDeltaWritePlan : DbPlan
     private readonly ItemValue?[] _writeBefore;
     private readonly long[] _deleted;
     internal int ExpectedReceiptCount => _afterGuids.Length;
-    internal ItemDeltaWritePlan(long role, IReadOnlyList<InvItem> before, IReadOnlyList<InvItem> after)
+    // Temporary lookup indexes only. Receipts, fingerprints and all values consumed by the
+    // asynchronous writer remain owned by the plan. No item references survive a lease.
+    internal sealed class Indexes
+    {
+        internal readonly Dictionary<long, InvItem> Before = [];
+        internal readonly HashSet<long> Kept = [];
+    }
+
+    private sealed class IndexPolicy : PooledObjectPolicy<Indexes>
+    {
+        public override Indexes Create() => new();
+
+        public override bool Return(Indexes indexes)
+        {
+            if (indexes.Before.EnsureCapacity(0) > 2048 || indexes.Kept.EnsureCapacity(0) > 2048) return false;
+            indexes.Before.Clear();
+            indexes.Kept.Clear();
+            return true;
+        }
+    }
+
+    internal static ObjectPool<Indexes> CreatePool() => new DefaultObjectPool<Indexes>(new IndexPolicy(), maximumRetained: 16);
+
+    internal ItemDeltaWritePlan(long role, IReadOnlyList<InvItem> before, IReadOnlyList<InvItem> after,
+        ObjectPool<Indexes>? pool = null)
     {
         _role = role;
-        var beforeByGuid = new Dictionary<long, InvItem>(before.Count);
-        foreach (var item in before) beforeByGuid[item.Guid] = item;
-        _afterGuids = new long[after.Count];
-        var index = new List<int>();
-        var values = new List<ItemValue>();
-        var previous = new List<ItemValue?>();
-        var kept = new HashSet<long>(after.Count);
-        for (int i = 0; i < after.Count; i++)
+        var scratch = pool?.Get() ?? new Indexes();
+        try
         {
-            var item = after[i];
-            _afterGuids[i] = item.Guid;
-            if (item.Guid != 0) kept.Add(item.Guid);
-            var old = item.Guid != 0 ? beforeByGuid.GetValueOrDefault(item.Guid) : null;
-            if (old != null && InvItem.SamePersistedValue(old, item)) continue;
-            index.Add(i);
-            values.Add(ItemValue.Capture(item));
-            previous.Add(old == null ? null : ItemValue.Capture(old));
+            var beforeByGuid = scratch.Before;
+            beforeByGuid.EnsureCapacity(before.Count);
+            foreach (var item in before) beforeByGuid[item.Guid] = item;
+            _afterGuids = new long[after.Count];
+            var index = new List<int>();
+            var values = new List<ItemValue>();
+            var previous = new List<ItemValue?>();
+            var kept = scratch.Kept;
+            kept.EnsureCapacity(after.Count);
+            for (int i = 0; i < after.Count; i++)
+            {
+                var item = after[i];
+                _afterGuids[i] = item.Guid;
+                if (item.Guid != 0) kept.Add(item.Guid);
+                var old = item.Guid != 0 ? beforeByGuid.GetValueOrDefault(item.Guid) : null;
+                if (old != null && InvItem.SamePersistedValue(old, item)) continue;
+                index.Add(i);
+                values.Add(ItemValue.Capture(item));
+                previous.Add(old == null ? null : ItemValue.Capture(old));
+            }
+            (_writeIndex, _writeValues, _writeBefore) = ([.. index], [.. values], [.. previous]);
+            _deleted = [.. before.Select(i => i.Guid).Where(g => !kept.Contains(g))];
         }
-        (_writeIndex, _writeValues, _writeBefore) = ([.. index], [.. values], [.. previous]);
-        _deleted = [.. before.Select(i => i.Guid).Where(g => !kept.Contains(g))];
+        finally { pool?.Return(scratch); }
     }
     internal override int Bytes => 128 + _afterGuids.Length * 8 + _deleted.Length * 8 + _writeValues.Sum(i => 160 +
         (i.Attrs?.Length ?? 0) * 2 + (i.Enchantments?.Length ?? 0) * 2 + (i.StringAttrs?.Length ?? 0) * 2);

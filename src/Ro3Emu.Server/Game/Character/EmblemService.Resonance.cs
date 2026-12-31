@@ -125,9 +125,10 @@ public sealed partial class EmblemService
     /// (:2674-2744) previews it from TryGetAttrValue(attr1, true, true), the final value. (inferred) It reads the sheet
     /// after the equipment conversions, once, and enters the raw contributions like EquipmentStunts' type 8.
     /// </summary>
-    internal static StatSheet ApplyResonanceConversions(GameSession session, Dictionary<int, double> raw, StatSheet sheet, GameData data)
+    internal static bool ApplyResonanceConversions(GameSession session, Dictionary<int, double> raw,
+        StatCalculator.Calculation sheet, GameData data)
     {
-        if (session.Progress == null) return sheet;
+        if (session.Progress == null) return false;
         bool changed = false;
         foreach (var op in ResonanceOps(session, data))
         {
@@ -138,6 +139,6 @@ public sealed partial class EmblemService
             raw[(int)op[4]] = raw.GetValueOrDefault((int)op[4]) + value;
             changed = true;
         }
-        return changed ? StatCalculator.Compute(raw, data) : sheet;
+        return changed;
     }
 }

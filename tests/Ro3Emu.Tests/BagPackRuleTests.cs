@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Ro3Emu.Server;
+using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Data;
 using Ro3Emu.Server.Game;
 
@@ -15,6 +16,24 @@ public sealed class BagPackRuleTests
 {
     private static readonly GameData Data = new(Options.Create(new ServerOptions { GameDataDir = SyntheticData.Dir }),
         NullLogger<GameData>.Instance);
+
+    [Fact]
+    public void TotemLoginSkipsOnlyBagsWithNoNormalizationOrMarkerWork()
+    {
+        var state = new Romsg.DBTotemInfo { CurrentPlan = 2 };
+        state.TotemPlans[2] = new Romsg.TotemPlan();
+        state.TotemPlans[2].SetUpTotem[1] = 0;
+        var item = new InvItem { Guid = 17, Entry = 3990011, Pack = 4 };
+        Assert.False(TotemService.NeedsLoginMarkers(Data, [item], state));
+        Assert.True(TotemService.NeedsLoginMarkers(Data, [new InvItem { Entry = 3990012, Pack = 100 }], state));
+        item.Attrs = new() { [10001] = 1 };
+        Assert.True(TotemService.NeedsLoginMarkers(Data, [item], state));
+        TotemService.ApplyMarkers([item], state, 10);
+        Assert.Equal(0, item.Attrs[10001]);
+        Assert.False(TotemService.NeedsLoginMarkers(Data, [item], state));
+        state.TotemPlans[2].SetUpTotem[1] = item.Guid;
+        Assert.True(TotemService.NeedsLoginMarkers(Data, [item], state));
+    }
 
     [Theory]
     [InlineData(3990011, 1)] // a material in the Divine Totem tab was the reported bug

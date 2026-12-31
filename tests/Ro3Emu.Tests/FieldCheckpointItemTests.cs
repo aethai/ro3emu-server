@@ -9,6 +9,31 @@ using Ro3Emu.Server.Game;
 
 namespace Ro3Emu.Tests;
 
+public sealed class FieldGainsJournalTests
+{
+    [Fact]
+    public void ReopeningAfterFailureOrClearPreservesOnlyTheNewBaseline()
+    {
+        var journal = new FieldGainsJournal(new GameSession(null!, null!), 1);
+        var item = new InvItem { Guid = 1, Entry = 100, Stack = 7 };
+        void Open(params InvItem[] rows) => journal.Open(rows, _ => true, new RoleProgress(), 100, 1000);
+
+        Assert.Throws<ArgumentException>(() => Open(item, item));
+        Assert.False(journal.Dirty);
+        Assert.Empty(journal.BaseItems);
+        Open(item);
+        item.Stack++;
+        Assert.Throws<InvalidOperationException>(() => Open(item));
+        Assert.Equal(7, journal.BaseItems[1].Stack);
+        journal.Clear();
+        Assert.Empty(journal.BaseItems);
+        item.Guid = 2;
+        Open(item);
+        Assert.False(journal.BaseItems.ContainsKey(1));
+        Assert.Equal(8, journal.BaseItems[2].Stack);
+    }
+}
+
 /// <summary>
 /// Stage C2: reserved item guid blocks and the checkpoint's own item part (FieldCheckpointItemPlan). Nothing uses them
 /// at runtime yet; these tests drive them directly. Synthetic items 1000000 and 1004000 are ordinary stackables.

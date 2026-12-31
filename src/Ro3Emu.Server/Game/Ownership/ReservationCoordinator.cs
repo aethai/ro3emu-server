@@ -62,6 +62,8 @@ public sealed class ReservationCoordinator(TimeProvider? clock = null)
     // overlap) and the realm keys held. A request scanned every held key of every operation, and woken waiters retry
     // together, so with thousands of players the loop spent nearly all its time here (LoadTest S3 at 2,000 bots: 95%).
     private readonly Dictionary<(int Domain, string Id), List<(long Operation, ReservationKey Key)>> _heldByDomain = [];
+    // Index() runs under _sync. Reuse empty buckets across successive short reservations.
+    private readonly Stack<List<(long Operation, ReservationKey Key)>> _freeBuckets = [];
     private int _realmHolds, _heldKeys;
     // Realm priority: a realm request is admitted only when nothing at all is held, so on a busy realm the role work that
     // keeps arriving could hold it out for minutes (a live realm of 80 players: Revive waited 174 s). A realm request
@@ -143,9 +145,10 @@ public sealed class ReservationCoordinator(TimeProvider? clock = null)
 
     private bool TryReserveKeysLocked(long operation, ReservationKey[] keys)
     {
-        var ordered = keys.Distinct().ToArray();
+        // The coordinator owns its copy even for a single key. No hashing or sorting is needed there.
+        ReservationKey[] ordered = keys.Length == 1 ? [keys[0]] : [.. keys.Distinct()];
         if (ordered.Length > 1) Array.Sort(ordered, KeyOrder);
-        if (_recovery.Values.Any(held => held.Any(a => ordered.Any(a.Overlaps))))
+        if (_recovery.Count != 0 && _recovery.Values.Any(held => held.Any(a => ordered.Any(a.Overlaps))))
             throw new InvalidOperationException("An overlapping committed owner operation requires recovery.");
         bool realm = ordered.Any(key => key.Kind == ReservationKind.Realm);
         if (HeldOverlaps(ordered))
@@ -194,13 +197,18 @@ public sealed class ReservationCoordinator(TimeProvider? clock = null)
             var domain = Domain(key);
             if (add)
             {
-                if (!_heldByDomain.TryGetValue(domain, out var list)) _heldByDomain[domain] = list = [];
+                if (!_heldByDomain.TryGetValue(domain, out var list))
+                    _heldByDomain[domain] = list = _freeBuckets.TryPop(out var empty) ? empty : [];
                 list.Add((operation, key));
             }
             else if (_heldByDomain.TryGetValue(domain, out var list))
             {
                 list.Remove((operation, key));
-                if (list.Count == 0) _heldByDomain.Remove(domain);
+                if (list.Count == 0)
+                {
+                    _heldByDomain.Remove(domain);
+                    if (list.Capacity <= 16 && _freeBuckets.Count < 64) _freeBuckets.Push(list);
+                }
             }
         }
     }

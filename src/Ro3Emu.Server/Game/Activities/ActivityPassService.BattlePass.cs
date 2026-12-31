@@ -280,7 +280,7 @@ public sealed partial class ActivityPassService
         if (!changed) return null;
         (int Entry, int Count)[] costs = activate && !_freePremiumPass ? [(premiumItem, 1)] : [];
         return new PassLevelPlan(activityId, reset, level, exp, activate, balance, info.ActivityInstance, premiumItem, costs,
-            [.. new BattlePassConfig(config).PrivilegeIds]);
+            activate ? [.. new BattlePassConfig(config).PrivilegeIds] : []);
     }
 
     private void Apply(PassLevelPlan plan, DBNewActivityInfo next, ActivityRuntimeState runtime)
@@ -301,9 +301,14 @@ public sealed partial class ActivityPassService
         { Initialized = true, LastBalance = plan.Balance, ActivityInstance = plan.ActivityInstance };
     }
 
-    private static long Owned(GameSession session, int entry) => entry > 0
-        ? session.Progress!.Currency.GetValueOrDefault(entry) + session.Items.Where(i => i.Entry == entry && i.Grid == 0).Sum(i => (long)i.Stack)
-        : 0;
+    private static long Owned(GameSession session, int entry)
+    {
+        if (entry <= 0) return 0;
+        long stacks = 0;
+        foreach (var item in session.Items)
+            if (item.Entry == entry && item.Grid == 0) stacks = checked(stacks + item.Stack);
+        return session.Progress!.Currency.GetValueOrDefault(entry) + stacks;
+    }
 }
 
 public sealed partial class ActivityRuntimeState
