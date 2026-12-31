@@ -281,7 +281,8 @@ public sealed class AntiCheatTests
     [Fact]
     public async Task ARoleSelectOverItsBudgetIsAnswered()
     {
-        await using var host = await StartAsync(o => o.AntiCheat.MessageLimits["1007"] = "0.5/1");
+        // The first selection spends the only token. Keep it spent across a slow login and role switch.
+        await using var host = await StartAsync(o => o.AntiCheat.MessageLimits["1007"] = "0.01/1");
         await using var bot = await host.InWorldAsync("Switcher");
         await bot.SwitchRoleAsync();
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => bot.EnterWorldAsync(bot.Roles.Single().Id));

@@ -141,17 +141,18 @@ public sealed class DbWriterFaultTests : IDisposable
         using var writer = new DbWriter($"Data Source={Database}", metrics);
         using var hold = new ManualResetEventSlim();
         using var running = new ManualResetEventSlim();
-        TimeSpan held = TimeSpan.Zero;
         var upkeep = writer.ExecuteInBackgroundAsync<int>(new Plan("upkeep", _executed, () =>
         {
             running.Set();
             hold.Wait(TimeSpan.FromSeconds(10));
-        }), ran => held = ran);
+        }), _ => _executed.Enqueue("reported"));
         Assert.True(running.Wait(TimeSpan.FromSeconds(10)));
-        var game = writer.ExecuteAsync<int>(new Plan("game", _executed, () => Thread.Sleep(200)));
+        var game = writer.ExecuteAsync<int>(new Plan("game", _executed));
         hold.Set();
         await Task.WhenAll(upkeep, game);
-        Assert.True(held < TimeSpan.FromMilliseconds(150), $"the upkeep's hold counted the game write: {held}");
+        // ReportHold follows the group's commit. The next game plan must start after that report, even
+        // when disk latency or a descheduled test thread makes the upkeep itself take hundreds of ms.
+        Assert.Equal<string>(["upkeep", "reported", "game"], _executed);
 
         await writer.ExecuteInBackgroundAsync<int>(new Plan("upkeep2", _executed), _ => throw new InvalidOperationException("Test-only callback failure."));
         Assert.Equal(1, await writer.ExecuteAsync<int>(new Plan("after", _executed)));
