@@ -487,8 +487,27 @@ public sealed class GameSession(IGameChannel channel, TrafficLog traffic, TimePr
     {
         if (!CanPresent()) return Task.CompletedTask;
         var frame = EntityFrame.Build(msgId, body, out int bodyLength);
-        traffic?.ServerToClient(Account, msgId, body.Descriptor, EntityFrame.Body(frame, bodyLength));
-        return SendEntityFrameAsync(msgId, frame, bodyLength);
+        return SendSharedAsync(msgId, body, frame, bodyLength);
+    }
+
+    // Same per-session presentation, traffic and notice timing as SendGameAsync. The caller has
+    // already frozen the ordered audience. Only the immutable bytes are shared across connections.
+    internal static async Task BroadcastGameAsync(GameSession[] viewers, uint msgId, IMessage body)
+    {
+        byte[]? frame = null;
+        int length = 0;
+        foreach (var viewer in viewers)
+        {
+            if (!viewer.CanPresent()) continue;
+            frame ??= EntityFrame.Build(msgId, body, out length);
+            await viewer.SendSharedAsync(msgId, body, frame, length);
+        }
+    }
+
+    private Task SendSharedAsync(uint msgId, IMessage body, byte[] frame, int length)
+    {
+        traffic?.ServerToClient(Account, msgId, body.Descriptor, EntityFrame.Body(frame, length));
+        return SendEntityFrameAsync(msgId, frame, length);
     }
 
     /// <summary>A message serialized once for many recipients (AOI broadcasts).</summary>

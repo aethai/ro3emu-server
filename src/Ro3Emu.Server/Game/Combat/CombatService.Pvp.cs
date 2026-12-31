@@ -119,7 +119,7 @@ public sealed partial class CombatService
         && target.Role != null && target.Progress != null && !target.Dead && !target.SceneLoading
         && source.SceneEntry != 0 && source.WorldScene == target.WorldScene
         && _sessions.Contains(source) && _sessions.Contains(target)
-        && _world.PlayersIn(source.WorldScene).Contains(source) && _world.PlayersIn(source.WorldScene).Contains(target)
+        && _world.BothOnMap(source.WorldScene, source, target)
         && IsPlayerHostile(source, target);
 
     internal bool CanHitMonster(GameSession source, MonsterUnit target) =>

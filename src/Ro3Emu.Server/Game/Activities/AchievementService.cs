@@ -269,8 +269,8 @@ public sealed partial class AchievementService : IShardTicker
         return level;
     }
 
-    private (long Type, long SubType, long Quality) Item(int entry) => _items.GetOrAdd(entry, id => _data.Row("ItemConfig", id) is { } row
-        ? (GameData.Int(row, "_iType"), GameData.Int(row, "_iSubType"), GameData.Int(row, "_iQuality")) : (-1, -1, -1));
+    private (long Type, long SubType, long Quality) Item(int entry) => _items.GetOrAdd(entry, static (id, data) => data.Row("ItemConfig", id) is { } row
+        ? (GameData.Int(row, "_iType"), GameData.Int(row, "_iSubType"), GameData.Int(row, "_iQuality")) : (-1, -1, -1), _data);
 
     private long Quality(int entry) => Item(entry).Quality;
 
@@ -449,7 +449,8 @@ public sealed partial class AchievementService : IShardTicker
 
     private bool CardOf(int entry, long type, long subtype) => Item(entry) is var item && item.Type == type && item.SubType == subtype;
 
-    private long PetQuality(int pet) => _petQuality.GetOrAdd(pet, id => _data.Row("PetBaseConfig", id) is { } row ? GameData.Int(row, "_iQuality") : -1);
+    private long PetQuality(int pet) => _petQuality.GetOrAdd(pet, static (id, data) =>
+        data.Row("PetBaseConfig", id) is { } row ? GameData.Int(row, "_iQuality") : -1, _data);
 
     /// <summary>The highest _iLevel whose _iScore the fashion score reaches, the level the Wardrobe's level panel
     /// shows and claims up to (UI_Sys_WardrobeLevelPanelCtrl, see DailyActivityService.StageError). That 303001 reads

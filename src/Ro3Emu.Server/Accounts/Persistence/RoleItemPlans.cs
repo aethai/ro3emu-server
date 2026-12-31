@@ -878,7 +878,7 @@ internal sealed class ItemDeltaWritePlan : DbPlan
         var index = new List<int>();
         var values = new List<ItemValue>();
         var previous = new List<ItemValue?>();
-        var kept = new HashSet<long>();
+        var kept = new HashSet<long>(after.Count);
         for (int i = 0; i < after.Count; i++)
         {
             var item = after[i];

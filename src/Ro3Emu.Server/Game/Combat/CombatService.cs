@@ -171,7 +171,7 @@ public sealed partial class CombatService : IShardTicker
     internal Task SendGfxAtAsync(GameSession owner, MonsterUnit at, long effect, long skill) => Casting.SendGfxAtAsync(owner, at, effect, skill);
     public Task SendSkillBulletAsync(GameSession source, SkillFixTimeBulletNotify bullet, bool highLevel = false) =>
         Casting.SendSkillBulletAsync(source, bullet, highLevel);
-    internal Task SendHitBulletsAsync(IEnumerable<GameSession> viewers, JsonElement row, SkillHitInfo hit, long masterId) =>
+    internal Task SendHitBulletsAsync(GameSession[] viewers, JsonElement row, SkillHitInfo hit, long masterId) =>
         Casting.SendHitBulletsAsync(viewers, row, hit, masterId);
     internal static bool FalconHigh(JsonElement row) => SkillCastingService.FalconHigh(row);
     internal Task CastAutoFalconAsync(GameSession s, JsonElement row, IReadOnlyList<MonsterUnit> targets) =>

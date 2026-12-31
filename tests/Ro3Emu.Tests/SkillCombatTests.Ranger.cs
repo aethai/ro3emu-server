@@ -49,19 +49,33 @@ public sealed partial class SkillCombatTests
         var (bot, a, dummy) = await ReadyAsync(alice, 3400, 13305, 1330501);
         a.GmCombat |= GmCombatSwitches.Unlimited;
         await HoldResonanceAsync(a, BlueMark);
-        long Shot()
+        // Damage is visible before CastResolved runs the resonance passive. Read both on the
+        // owning loop after that handler, never while it is editing the buff list.
+        var combat = _app.Services.GetRequiredService<CombatService>();
+        async Task<(long Damage, int? Stacks)> ShotAsync()
         {
             long before = dummy.Hp;
-            CastAgainAsync(bot, a, 1330501, dummy).GetAwaiter().GetResult();
-            Assert.True(SpinWait.SpinUntil(() => dummy.Hp < before, Wait));
-            return before - dummy.Hp;
+            var resolved = new TaskCompletionSource<(long Hp, int? Stacks)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var observer = combat.CastResolved.Subscribe((caster, cast, targets, _) =>
+            {
+                if (caster == a && cast.Request.SkillId == 1330501 && targets.Contains(dummy))
+                {
+                    var buffs = a.Buffs.Where(b => b.ConfigId == GaleBeatCount).ToArray();
+                    resolved.TrySetResult((dummy.Hp, buffs.Length == 0 ? null : buffs.Sum(b => b.PileCount)));
+                }
+                return Task.CompletedTask;
+            }, order: int.MaxValue);
+            await CastAgainAsync(bot, a, 1330501, dummy);
+            var (hp, stacks) = await resolved.Task.WaitAsync(Wait);
+            Assert.True(hp < before);
+            return (before - hp, stacks);
         }
-        long plain = 0;
-        for (int i = 0; i < 4; i++) plain = Shot();
-        Assert.Equal(4, a.Buffs.Where(b => b.ConfigId == GaleBeatCount).Sum(b => b.PileCount));
-        long enhanced = Shot();
+        for (int i = 0; i < 3; i++) await ShotAsync();
+        var (plain, count) = await ShotAsync();
+        Assert.Equal(4, count);
+        var (enhanced, remaining) = await ShotAsync();
         Assert.InRange(enhanced, plain * 12 / 10, plain * 15 / 10); // 7500 against the shot's 5600
-        Assert.True(SpinWait.SpinUntil(() => !a.Buffs.Any(b => b.ConfigId == GaleBeatCount), Wait));
+        Assert.Null(remaining);
     }
 
     [ClientDataFact] // Wolf Pack Disco: a player kill resets Warg Charge and Warg Bite and extends King of the Pack, three times at most

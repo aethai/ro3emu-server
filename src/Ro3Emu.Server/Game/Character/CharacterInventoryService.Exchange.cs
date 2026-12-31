@@ -368,21 +368,7 @@ public sealed partial class CharacterInventoryService
         try
         {
             ItemSnapshotWritePlan.ApplyGuids(s.StagedItems, (long[])receipts[s.ItemReceipt]!);
-            // Apply the complete committed snapshot without replacing surviving item objects held by callers.
-            var surviving = s.OriginalItems.ToDictionary(item => item.Guid);
-            var mapped = new Dictionary<InvItem, InvItem>(ReferenceEqualityComparer.Instance);
-            s.OriginalItems.Clear();
-            foreach (var item in s.StagedItems)
-            {
-                if (surviving.TryGetValue(item.Guid, out var live))
-                {
-                    if (!InvItem.SamePersistedValue(live, item)) { s.PublishedChanges.Add((live, live.Clone())); CopyItem(live, item); }
-                    mapped[item] = live;
-                    s.OriginalItems.Add(live);
-                }
-                else { mapped[item] = item; s.OriginalItems.Add(item); }
-            }
-            for (int i = 0; i < s.Granted.Count; i++) s.Granted[i] = mapped[s.Granted[i]];
+            StagedBag.Publish(s.OriginalItems, s.StagedItems, s.Granted, s.PublishedChanges);
             CopyProgress(s.LiveProgress, s.StagedProgress);
             if (request.BaseExp > 0 || request.JobExp > 0)
                 foreach (var credited in ExpCredited.Handlers) credited(session, request.BaseExp, request.JobExp);

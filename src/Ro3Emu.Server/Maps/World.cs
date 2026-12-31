@@ -224,7 +224,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     public async Task MoveUnitAsync(WorldUnit unit, MovementChangeNtf movement, GameSession? except = null)
     {
         loop.Shards?.TouchMap(unit.WorldScene, "world");
-        var entered = new List<GameSession>();
+        List<GameSession>? entered = null;
         // The spatial index follows the new position at once: area hits look units up by cell (MapInstance.Near) and must
         // not miss one whose presentation is still waiting for the gate below.
         if (!unit.Removed && _maps.TryGetValue(unit.WorldScene, out var current)) current.Moved(unit); // never creates a map
@@ -233,9 +233,8 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
         {
             if (unit.Removed) return;
             Map(unit.WorldScene).Moved(unit);
-            List<GameSession> candidates;
-            lock (_sync) candidates = [.. NearLocked(unit.WorldScene, unit.X, unit.Z).Concat(unit.Viewers).Distinct()];
-            var movers = new List<GameSession>();
+            var candidates = UnitMoveCandidates(unit);
+            List<GameSession>? movers = null;
             foreach (var player in candidates)
             {
                 bool visible = unit.Viewers.Contains(player);
@@ -243,53 +242,76 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
                 {
                     unit.Viewers.Add(player);
                     player.VisibleUnits.Add(unit);
-                    await Safe(player, () => sink.UnitsChangedAsync(player, [unit], []));
-                    entered.Add(player);
+                    await Safe(player, (sink, unit), static (p, state) => state.sink.UnitsChangedAsync(p, [state.unit], []));
+                    (entered ??= []).Add(player);
                 }
                 else if (visible && !InRange(player, unit, LeaveRadius))
                 {
                     unit.Viewers.Remove(player);
                     player.VisibleUnits.Remove(unit);
-                    await Safe(player, () => sink.UnitsChangedAsync(player, [], [unit.Uid]));
+                    await Safe(player, (sink, unit.Uid), static (p, state) => state.sink.UnitsChangedAsync(p, [], [state.Uid]));
                 }
-                else if (visible && player != except) movers.Add(player);
+                else if (visible && player != except) (movers ??= []).Add(player);
             }
-            if (movers.Count > 0) await Safe(movers[0], () => sink.UnitMoveManyAsync(movers, movement));
+            if (movers != null)
+                await Safe(movers[0], (sink, movers, movement), static (_, batch) => batch.sink.UnitMoveManyAsync(batch.movers, batch.movement));
         }
         finally { unit.PresentationGate.Release(); }
+        if (entered == null) return;
         foreach (var player in entered)
             if (!unit.Removed && player.VisibleUnits.Contains(unit)) await AfterUnitEnteredAsync(player, unit);
+    }
+
+    // Index puts each session in exactly one cell. Snapshot those cells in NearLocked order, then
+    // append previous viewers outside them (including unindexed sessions) for their leave messages.
+    private List<GameSession> UnitMoveCandidates(WorldUnit unit)
+    {
+        lock (_sync)
+        {
+            if (!_aoi.TryGetValue(unit.WorldScene, out var aoi)) return [.. unit.Viewers];
+            var result = new List<GameSession>(unit.Viewers.Count);
+            var (cx, cz) = Cell(unit.X, unit.Z);
+            for (int dx = -1; dx <= 1; dx++)
+                for (int dz = -1; dz <= 1; dz++)
+                    if (aoi.Grid.TryGetValue((cx + dx, cz + dz), out var list)) result.AddRange(list);
+            foreach (var p in unit.Viewers)
+            {
+                var (x, z) = p.AoiCell;
+                if (p.AoiIndexed != aoi || Math.Abs((long)x - cx) > 1 || Math.Abs((long)z - cz) > 1)
+                    result.Add(p);
+            }
+            return result;
+        }
     }
 
     /// <summary>Sends a message about the unit to every player that shows it (HP change, attack...).</summary>
     public async Task ToUnitViewersAsync(WorldUnit unit, uint msgId, Google.Protobuf.IMessage body)
     {
-        var viewers = unit.Viewers.ToList();
-        if (viewers.Count == 0) return;
+        if (unit.Viewers.Count == 0) return;
+        var viewers = unit.Viewers.ToArray();
         var prepared = new PreparedMessage(msgId, body); // serialized once for every viewer
         // A crowd shares the frame. Pass it as state instead of allocating a closure and delegate per viewer.
         foreach (var player in viewers) await Safe(player, prepared, static (viewer, frame) => viewer.SendPreparedAsync(frame));
     }
 
     /// <summary>Units the player should see from where it stands now, compared with what it shows.</summary>
-    private async Task RefreshUnitsAsync(GameSession player, List<WorldUnit> entered)
+    private async Task RefreshUnitsAsync(SceneAoi dispatch, GameSession player, List<WorldUnit> entered)
     {
         if (!player.ReceivesMessages || !_maps.TryGetValue(player.WorldScene, out var map)) return; // no viewer without a client
-        var left = new List<long>();
-        // Candidates: units near the player plus the ones it shows (they may have walked away).
-        var candidates = map.Near(player.Position.X, player.Position.Z, LeaveRadius).Concat(player.VisibleUnits).Concat(map.Far)
-            .Distinct().OrderBy(unit => unit.Uid).ToArray();
-        var held = new List<WorldUnit>(candidates.Length);
+        List<long>? left = null;
+        var candidates = dispatch.Candidates;
+        int held = 0;
         try
         {
+            dispatch.CollectCandidates(map, player, LeaveRadius);
             // Join/Move already hold their map's dispatch. Unit removal only takes PresentationGate, so
             // every base in this grouped 31037 reaches the client before its eventual leave.
-            foreach (var unit in candidates)
+            foreach (var (unit, _) in candidates)
             {
                 await unit.PresentationGate.WaitAsync();
-                held.Add(unit);
+                held++;
             }
-            foreach (var unit in candidates)
+            foreach (var (unit, _) in candidates)
             {
                 if (unit.Removed) continue;
                 bool visible = player.VisibleUnits.Contains(unit);
@@ -301,7 +323,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
                     {
                         player.VisibleUnits.Remove(unit);
                         unit.Viewers.Remove(player);
-                        left.Add(unit.Uid);
+                        (left ??= []).Add(unit.Uid);
                     }
                     continue;
                 }
@@ -315,14 +337,16 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
                 {
                     player.VisibleUnits.Remove(unit);
                     unit.Viewers.Remove(player);
-                    left.Add(unit.Uid);
+                    (left ??= []).Add(unit.Uid);
                 }
             }
-            if (entered.Count > 0 || left.Count > 0) await Safe(player, () => sink.UnitsChangedAsync(player, entered, left));
+            if (entered.Count > 0 || left != null)
+                await Safe(player, (sink, entered, left), static (viewer, batch) => batch.sink.UnitsChangedAsync(viewer, batch.entered, batch.left ?? []));
         }
         finally
         {
-            for (int i = held.Count - 1; i >= 0; i--) held[i].PresentationGate.Release();
+            for (int i = held - 1; i >= 0; i--) candidates[i].Unit.PresentationGate.Release();
+            dispatch.ForgetCandidates();
         }
     }
 
@@ -352,12 +376,12 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
         TouchMap(session);
         var entered = new List<WorldUnit>();
         var hold = await HoldAsync(session, joining: true);
-        try { if (current?.Invoke() != false) await JoinCoreAsync(session, entered); }
+        try { if (current?.Invoke() != false) await JoinCoreAsync(hold.Dispatch, session, entered); }
         finally { hold.Release(); }
         await AfterUnitsEnteredAsync(session, entered);
     }
 
-    private async Task JoinCoreAsync(GameSession session, List<WorldUnit> entered)
+    private async Task JoinCoreAsync(SceneAoi dispatch, GameSession session, List<WorldUnit> entered)
     {
         List<(GameSession Viewer, GameSession Subject)> enters = [];
         if (!_rebalancing) { _rebalancing = true; loop.Add(AoiRebalancer); }
@@ -380,7 +404,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
         log.LogInformation("{Name} joins scene {Scene}; sees {Count}", session.Role?.Name, session.SceneEntry, session.Visible.Count);
         foreach (var (viewer, subject) in enters) await EnterPlayerAsync(viewer, subject);
         if (session.Profile.PetActor is { } pet) await EnterPetAsync(session, pet);
-        await RefreshUnitsAsync(session, entered);
+        await RefreshUnitsAsync(dispatch, session, entered);
     }
 
     /// <summary>
@@ -480,15 +504,16 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
 
     private async Task EnterPlayerAsync(GameSession viewer, GameSession subject)
     {
-        await Safe(viewer, () => sink.EnterAsync(viewer, subject));
-        foreach (var handler in PlayerEntered) await Safe(viewer, () => handler(viewer, subject));
+        await Safe(viewer, (sink, subject), static (p, state) => state.sink.EnterAsync(p, state.subject));
+        foreach (var handler in PlayerEntered)
+            await Safe(viewer, (handler, subject), static (p, state) => state.handler(p, state.subject));
         if (subject.Profile.PetActor is { } pet) await EnterPetAsync(viewer, pet);
     }
 
     private async Task EnterPetAsync(GameSession viewer, PetFollowerActor pet)
     {
         lock (_sync) pet.Viewers.Add(viewer);
-        await Safe(viewer, () => sink.PetEnterAsync(viewer, pet));
+        await Safe(viewer, (sink, pet), static (p, state) => state.sink.PetEnterAsync(p, state.pet));
     }
 
     private async Task LeavePlayerAsync(GameSession viewer, GameSession subject)
@@ -496,9 +521,9 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
         if (subject.Profile.PetActor is { } pet)
         {
             lock (_sync) pet.Viewers.Remove(viewer);
-            await Safe(viewer, () => sink.PetLeaveAsync(viewer, pet));
+            await Safe(viewer, (sink, pet), static (p, state) => state.sink.PetLeaveAsync(p, state.pet));
         }
-        await Safe(viewer, () => sink.LeaveAsync(viewer, subject));
+        await Safe(viewer, (sink, subject), static (p, state) => state.sink.LeaveAsync(p, state.subject));
     }
 
     public async Task MoveAsync(GameSession session, WalkReq walk, bool forceTeleport = false, MovementChangeNtf? movement = null)
@@ -568,7 +593,7 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
                 foreach (var viewer in refill.Distinct())
                     foreach (var added in RefillLocked(viewer)) work.Add((viewer, added, Change.Enter));
         }
-        await RefreshUnitsAsync(session, entered);
+        await RefreshUnitsAsync(dispatch, session, entered);
         // Each viewer gets at most one of enter/move/leave about the mover, so the moves can go out as one batch
         // (serialized once) without reordering anything a single client sees.
         var movers = dispatch.MoveMovers;
@@ -590,10 +615,11 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
                 log.LogDebug("AOI move fan-out from {Name} failed: {Error}", session.Role?.Name, e.Message);
             }
             if (session.Profile.PetActor is { HasUpdate: true } movedPet)
-                foreach (var viewer in movers) await Safe(viewer, () => sink.PetMoveAsync(viewer, session, movedPet, walk));
+                foreach (var viewer in movers)
+                    await Safe(viewer, (sink, session, movedPet, walk), static (p, s) => s.sink.PetMoveAsync(p, s.session, s.movedPet, s.walk));
         }
         if (session.Profile.PetActor is { HasUpdate: true } selfPet)
-            await Safe(session, () => sink.PetMoveAsync(session, session, selfPet, walk));
+            await Safe(session, (sink, selfPet, walk), static (p, s) => s.sink.PetMoveAsync(p, p, s.selfPet, s.walk));
     }
 
     public async Task TurnAsync(GameSession session, float face)
@@ -835,6 +861,13 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
         lock (_sync) return [.. session.Observers];
     }
 
+    // AoiMember is updated together with Members under _sync. Check both players in one snapshot
+    // without copying the entire scene twice for each prospective PvP target.
+    internal bool BothOnMap(long scene, GameSession first, GameSession second)
+    {
+        lock (_sync) return _aoi.TryGetValue(scene, out var aoi) && first.AoiMember == aoi && second.AoiMember == aoi;
+    }
+
     /// <summary>Is any player with a client on the runtime map (without copying the list, for the map tick). Sessions without
     /// one (in-process bots) do not count: a map with only them rests like an empty one, as their units have no viewer.</summary>
     public bool HasPlayers(long worldScene)
@@ -917,10 +950,17 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     {
         var added = new List<GameSession>();
         if (viewer.Visible.Count >= viewer.ViewLimit || viewer.AoiIndexed is not { } aoi) return added;
-        foreach (var other in ByDistance(viewer, NearLocked(aoi.WorldScene, viewer.Position.X, viewer.Position.Z)))
+        // A departure can trigger a refill for every remaining observer. Most already show every
+        // nearby player. Sort only missing, in-range candidates, keeping policy checks nearest-first.
+        List<GameSession>? candidates = null;
+        foreach (var other in NearLocked(aoi.WorldScene, viewer.Position.X, viewer.Position.Z))
+            if (other != viewer && !viewer.Visible.Contains(other) && InRange(viewer, other, ViewRadius))
+                (candidates ??= []).Add(other);
+        if (candidates == null) return added;
+        foreach (var other in ByDistance(viewer, candidates))
         {
             if (viewer.Visible.Count >= viewer.ViewLimit) break;
-            if (other == viewer || viewer.Visible.Contains(other) || !InRange(viewer, other, ViewRadius) || !Observable(viewer, other)) continue;
+            if (!Observable(viewer, other)) continue;
             See(viewer, other);
             added.Add(other);
         }

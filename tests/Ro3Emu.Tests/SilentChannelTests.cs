@@ -39,6 +39,22 @@ public class SilentChannelTests
     }
 
     [Fact]
+    public async Task CombatAudienceSharesOneFrameAndSkipsSilentViewers()
+    {
+        var silent = new GameSession(new SilentChannel(), null!);
+        await GameSession.BroadcastGameAsync([silent], 31120, Probe());
+        var left = new RecordingChannel();
+        var right = new RecordingChannel();
+        var expected = new RecordingChannel();
+        var bullet = new SkillFixTimeBulletNotify { SourceId = 17, TargetId = 42 };
+        await new GameSession(expected, null!).SendGameAsync(31120, bullet);
+        await GameSession.BroadcastGameAsync([new(left, null!), silent, new(right, null!)], 31120, bullet);
+        var frame = Assert.Single(left.Frames);
+        Assert.Same(frame, Assert.Single(right.Frames));
+        Assert.Equal(Assert.Single(expected.Frames), frame);
+    }
+
+    [Fact]
     public async Task ABroadcastSerializesOnceAtTheFirstRecipientThatReceives()
     {
         var silent = new GameSession(new SilentChannel(), null!);

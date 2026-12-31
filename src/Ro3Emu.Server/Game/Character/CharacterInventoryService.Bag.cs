@@ -328,10 +328,11 @@ public sealed partial class CharacterInventoryService
     {
         var pack = new DBPackInfo();
         var cache = session == null ? null : ItemInfoCache.Of(session, seasons.SeasonId);
+        Func<InvItem, ItemBaseInfo> build = ItemInfo;
         InvItem? last = null;
         foreach (var item in items)
         {
-            pack.Items[item.Guid] = cache == null ? ItemInfo(item) : cache.Get(item, ItemInfo);
+            pack.Items[item.Guid] = cache == null ? build(item) : cache.Get(item, build);
             pack.SortedIndex[item.Guid] = item.Sort;
             last = item;
         }
@@ -453,10 +454,8 @@ public sealed partial class CharacterInventoryService
     internal static long NextSort(GameSession session, int pack) =>
         session.Items.Where(i => i.Grid == 0 && i.Pack == pack).Select(i => i.Sort).DefaultIfEmpty(0).Max() + 1;
 
-    /// <summary>
-    /// A granted equipment piece as the bag shows it (instance id, appraisal, score), or null for anything else: a loot
-    /// notice must carry them for the client's quick-equip offer (RewardService.KilledAsync).
-    /// </summary>
+    /// <summary>Returns bag details for equipment or null for other loot. Quick equip needs the instance ID,
+    /// appraisal and score in the loot notice from RewardService.KilledAsync.</summary>
     internal ItemBaseInfo? EquipmentInfo(InvItem item) => IsEquipment(item.Entry) ? ItemInfo(item) : null;
 
     internal ItemBaseInfo NoticeItem(int entry, int count) => SeasonItems.Stamp(Data.Config.ItemConfig.Get(data, entry), seasons.SeasonId, new() { ItemEntry = entry, Stack = count });

@@ -12,6 +12,30 @@ namespace Ro3Emu.Server.Game;
 /// </summary>
 internal static class StagedBag
 {
+    /// <summary>Publish in staging order, keeping surviving objects and the undo records for recovery.
+    /// Only grants need a staged-to-live lookup (including grants merged into an existing stack).</summary>
+    internal static void Publish(List<InvItem> items, List<InvItem> staged, List<InvItem> granted,
+        List<(InvItem Live, InvItem Previous)> changes)
+    {
+        var surviving = items.ToDictionary(item => item.Guid);
+        var mapped = new Dictionary<InvItem, InvItem?>(granted.Count, ReferenceEqualityComparer.Instance);
+        foreach (var grant in granted) mapped[grant] = null;
+        items.Clear();
+        foreach (var item in staged)
+        {
+            var live = surviving.GetValueOrDefault(item.Guid) ?? item;
+            if (!InvItem.SamePersistedValue(live, item))
+            {
+                changes.Add((live, live.Clone()));
+                live.CopyFrom(item);
+            }
+            if (mapped.ContainsKey(item)) mapped[item] = live;
+            items.Add(live);
+        }
+        for (int i = 0; i < granted.Count; i++)
+            granted[i] = mapped[granted[i]] ?? throw new KeyNotFoundException("Granted item missing from staged inventory.");
+    }
+
     internal static List<InvItem> Copy(List<InvItem> items, ExchangeRequest request, List<(int Entry, long Count)> need,
         List<(InvItem Item, int Count)> picked, bool lifeUse)
     {

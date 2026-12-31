@@ -142,7 +142,7 @@ public sealed partial class CombatEffectsService
     private Task SendMonsterTimelineAsync(MonsterUnit monster, UseInSkillInfo info, bool highLevel = false, bool extra = false) =>
         _combat.SendMonsterTimelineAsync(monster, info, highLevel, extra);
     private Task BossCooldownStartedAsync(MonsterUnit boss, int skillId, long endMs) => _combat.BossCooldownStartedAsync(boss, skillId, endMs);
-    private Task SendHitBulletsAsync(IEnumerable<GameSession> viewers, JsonElement row, SkillHitInfo hit, long masterId) =>
+    private Task SendHitBulletsAsync(GameSession[] viewers, JsonElement row, SkillHitInfo hit, long masterId) =>
         _combat.SendHitBulletsAsync(viewers, row, hit, masterId);
     private Task RecordDamageStatisticAsync(GameSession source, DamageStatistics entry) => _combat.RecordDamageStatisticAsync(source, entry);
     private static int ChantMilliseconds(GameData data, JsonElement row, StatSheet stats) => CombatService.ChantMilliseconds(data, row, stats);

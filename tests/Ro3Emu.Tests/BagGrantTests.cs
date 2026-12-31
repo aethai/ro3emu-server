@@ -18,6 +18,32 @@ public sealed class BagGrantTests : IAsyncLifetime
     public Task DisposeAsync() => _server.DisposeAsync().AsTask();
 
     [Fact]
+    public void PublishingMapsRepeatedGrantsToTheSurvivingStackAndKeepsTheUndoValue()
+    {
+        var original = new InvItem { Guid = 1, Stack = 4 };
+        var merged = original.Clone();
+        merged.Stack = 9;
+        var fresh = new InvItem { Guid = 3, Stack = 1 };
+        List<InvItem> items = [original, new() { Guid = 2 }];
+        List<InvItem> grants = [merged, fresh, merged];
+        List<(InvItem Live, InvItem Previous)> changes = [];
+        StagedBag.Publish(items, [fresh, merged], grants, changes);
+        Assert.Equal([fresh, original], items);
+        Assert.Equal([original, fresh, original], grants);
+        Assert.Equal(9, original.Stack);
+        var undo = Assert.Single(changes);
+        Assert.Same(original, undo.Live);
+        Assert.Equal(4, undo.Previous.Stack);
+    }
+
+    [Fact]
+    public void PublishingRejectsAnUnstagedReferenceEvenWhenTheGuidIsPresent()
+    {
+        var item = new InvItem { Guid = 1, Stack = 4 };
+        Assert.Throws<KeyNotFoundException>(() => StagedBag.Publish([item], [item], [item.Clone()], []));
+    }
+
+    [Fact]
     public async Task AGrantDoesNotStackIntoTheMerchantCart()
     {
         var bot = await _server.InWorldAsync("Cargo");
