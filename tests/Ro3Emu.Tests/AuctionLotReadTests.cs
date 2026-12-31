@@ -40,22 +40,22 @@ public sealed class AuctionLotReadTests : IDisposable
 
     private static long[] Ids(IEnumerable<AuctionStore.Item> items) => [.. items.Select(item => item.Id).Order()];
 
-    private void AssertReads(AuctionStore.Item open, AuctionStore.Item settled, AuctionStore.Item run)
+    private async Task AssertReadsAsync(AuctionStore.Item open, AuctionStore.Item settled, AuctionStore.Item run)
     {
         Assert.Equal(Ids([open, run]), Ids(_auctions.OpenItems()));
         Assert.Equal([settled.Id], Ids(_auctions.SettledItems(AuctionType.World)));
         Assert.Empty(_auctions.SettledItems(AuctionType.Dungeon));
-        Assert.Equal(Ids([open, settled]), Ids(_auctions.ItemsOfType(AuctionType.World)));
+        Assert.Equal(Ids([open, settled]), Ids((await _auctions.ItemsOfTypeAsync(AuctionType.World)).Items));
         Assert.Equal([run.Id], Ids(_auctions.RunItems(77)));
         Assert.Equal(Ids([open, run]), Ids(_auctions.ItemsById([run.Id, open.Id, 999_999])));
         Assert.Empty(_auctions.ItemsById([]));
     }
 
     [Fact]
-    public void ReadsSelectByStateTypeRunAndIdWithTheLotRevision()
+    public async Task ReadsSelectByStateTypeRunAndIdWithTheLotRevision()
     {
         var (open, settled, run) = Seed();
-        AssertReads(open, settled, run);
+        await AssertReadsAsync(open, settled, run);
 
         // The joined revision is the one a lot's next write expects: an update read back from OpenItems commits.
         var reread = _auctions.OpenItems().Single(item => item.Id == open.Id);
@@ -66,18 +66,18 @@ public sealed class AuctionLotReadTests : IDisposable
     }
 
     [Fact]
-    public void ADatabaseFromBeforeTheColumnsIsBackfilledFromTheLotState()
+    public async Task ADatabaseFromBeforeTheColumnsIsBackfilledFromTheLotState()
     {
         var (open, settled, run) = Seed();
         RemoveIndexColumns();
 
         _accounts.WriteSync<int>(new AuctionSchemaPlan());
 
-        AssertReads(open, settled, run);
+        await AssertReadsAsync(open, settled, run);
     }
 
     [Fact]
-    public void InvalidLegacyStateRollsBackTheMigrationAndCanBeRepaired()
+    public async Task InvalidLegacyStateRollsBackTheMigrationAndCanBeRepaired()
     {
         var (open, settled, run) = Seed();
         RemoveIndexColumns();
@@ -89,7 +89,7 @@ public sealed class AuctionLotReadTests : IDisposable
         FixtureSql.Execute(_accounts, "UPDATE auction_item SET state=$state WHERE id=$id",
             ("$state", System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(open)), ("$id", open.Id));
         _accounts.WriteSync<int>(new AuctionSchemaPlan());
-        AssertReads(open, settled, run);
+        await AssertReadsAsync(open, settled, run);
     }
 
     private void RemoveIndexColumns() =>

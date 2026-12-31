@@ -417,26 +417,40 @@ public sealed partial class AuctionService(AuctionStore store, RoleStore roles, 
         await SendSessionAuctionAsync(s, requestRole, requestLease, Query, res);
     }
 
+    // A cold read must not hold any participants. A write during the read or while queued for
+    // admission can change both the lots and their reservation keys. Retry with a fresh index.
+    private async Task<(QuerySelfAuctionRes Reply, IReadOnlyList<long> Unlisted)> ReadSelfAsync(GameSession s, AuctionType type)
+    {
+        var role = s.Role ?? throw new OperationCanceledException("Auction request has no role.");
+        var lease = s.Attachment;
+        var owner = s.Owner;
+        while (true)
+        {
+            var lots = await store.ItemsOfTypeAsync(type);
+            if (!CurrentSession(s, role, lease, owner))
+                throw new OperationCanceledException("Auction role attachment changed while reading lots.");
+            if (!store.IsCurrent(lots)) continue;
+
+            IEnumerable<AuctionStore.Item> Listed(long id)
+            {
+                long? guildId = type == AuctionType.Guild ? guilds.GuildIdOf(id) : null;
+                return lots.SelfCandidates(id).Where(r => SelfListed(r, id) && Visible(s, r, guildId));
+            }
+
+            using var scope = await EnterSessionAuctionAsync(s, "auction/self-read", id => ReadKeys(id, Listed(id)));
+            if (!store.IsCurrent(lots)) continue;
+            var res = new QuerySelfAuctionRes { AuctionType = type };
+            res.SelfAuctions.Add(Listed(role.Id).OrderByDescending(r => r.LastBid).Select(r => View(s, r)));
+            return (res, type == AuctionType.Dungeon && res.SelfAuctions.Count == 0
+                ? lots.RecentDungeonLots(role.Id, RecordLimit) : []);
+        }
+    }
+
     public async Task SelfAsync(GameSession s, QuerySelfAuctionReq req)
     {
         long requestRole = s.Role?.Id ?? 0;
         var requestLease = s.Attachment;
-        QuerySelfAuctionRes res;
-        IReadOnlyList<long> unlisted = [];
-        using (var scope = await EnterSessionAuctionAsync(s, "auction/self-read", role =>
-        {
-            long? guildId = req.AuctionType == AuctionType.Guild ? guilds.GuildIdOf(role) : null;
-            return ReadKeys(role, store.SelfCandidates(req.AuctionType, role).Where(r => SelfListed(r, role) && Visible(s, r, guildId)));
-        }))
-        {
-            long roleId = s.Role!.Id;
-            long? guildId = req.AuctionType == AuctionType.Guild ? guilds.GuildIdOf(roleId) : null;
-            res = new QuerySelfAuctionRes { AuctionType = req.AuctionType };
-            res.SelfAuctions.Add(store.SelfCandidates(req.AuctionType, roleId).Where(r => SelfListed(r, roleId) && Visible(s, r, guildId))
-                .OrderByDescending(r => r.LastBid).Select(r => View(s, r)));
-            if (req.AuctionType == AuctionType.Dungeon && res.SelfAuctions.Count == 0)
-                unlisted = store.RecentDungeonLots(roleId, RecordLimit);
-        }
+        var (res, unlisted) = await ReadSelfAsync(s, req.AuctionType);
         // The recovered no_decode_default_array client Lua iterates nil for a truly empty repeated field.
         // No valid server-side encoding can force a zero-length repeated field to be present; never mint a dummy row.
         // An empty party list raises in LC_DAL_Auction._updateDungeonAuctionInfo (ipairs(nil)) and changes nothing there, and

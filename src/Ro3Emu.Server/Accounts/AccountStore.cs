@@ -98,6 +98,7 @@ public sealed partial class AccountStore : IDisposable
             VerifyStartupIntegrity(db, options.Value.StartupFullIntegrityCheck);
         else if (closedCleanly && _log != null) LogStartupCheckSkipped(_log, _databasePath);
         AppliedMigrations = DatabaseMigrations.Migrate(db, _log);
+        _rewardRealmId = RewardSourceReadPlan.ReadRealmId(db);
         _writer = new(() => new DbWriter(_connectionString, AccessMetrics, _metrics, _log,
             startup: new()
             {
@@ -146,6 +147,10 @@ public sealed partial class AccountStore : IDisposable
     private static partial void LogStoppingOnWriterFault(ILogger logger, Exception exception);
 
     internal int AppliedMigrations { get; }
+    // Schema-only databases may lack the singleton. Keep them openable but never invent a
+    // replacement identity for a missing realm. Only a request for a reward key needs it.
+    private readonly string? _rewardRealmId;
+    internal string RewardRealmId => _rewardRealmId ?? throw new InvalidDataException("Missing reward realm");
 
     internal string DatabasePath => _databasePath;
     internal EconomyCatalog EconomyCatalog => _economyCatalog.Value;

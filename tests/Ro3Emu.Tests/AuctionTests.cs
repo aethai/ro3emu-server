@@ -273,20 +273,23 @@ public sealed partial class AuctionTests : AuctionTestsHost
                 return await Next(alice, AuctionService.Self, QuerySelfAuctionRes.Parser);
             }
             Assert.Contains((await Own()).SelfAuctions, item => item.AuctionId == row.Id);
-            int first = reads;
-            Assert.True(first > 0);
+            var auctions = Service<AuctionStore>();
+            var first = await auctions.ItemsOfTypeAsync(AuctionType.Dungeon);
             for (int i = 0; i < 3; i++) await Own();
-            Assert.Equal(first, reads);
+            Assert.Same(first, await auctions.ItemsOfTypeAsync(AuctionType.Dungeon));
+            Assert.Equal(0, reads);
 
             // A bid writes the lot: the next ask reads again and shows it.
             Assert.Equal(0, (await Bid(alice, row.Id, 1000, BiddingType.Manual)).Result);
             var after = (await Own()).SelfAuctions.Single(item => item.AuctionId == row.Id);
-            Assert.True(reads > first);
+            Assert.False(auctions.IsCurrent(first));
+            Assert.NotSame(first, await auctions.ItemsOfTypeAsync(AuctionType.Dungeon));
             Assert.NotEqual(0, after.LastBiddingTime);
 
             // So does a new lot.
             var added = Seed(AuctionType.Dungeon, alice);
             Assert.Contains((await Own()).SelfAuctions, item => item.AuctionId == added.Id);
+            Assert.Equal(0, reads);
         }
         finally { accounts.ReadSyncObserved = null; }
     }

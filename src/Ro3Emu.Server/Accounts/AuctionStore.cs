@@ -88,75 +88,75 @@ public sealed class AuctionStore(AccountStore accounts)
         return items;
     }
 
-    /// <summary>Every lot of one auction type, settled ones included. Shared instances for reading only: never mutate or
-    /// save them (read the lot again with <see cref="Get"/> for that).</summary>
-    public IReadOnlyList<Item> ItemsOfType(AuctionType type)
-    {
-        long generation = _accounts.Caches.Current(WrittenCache.Auction);
-        lock (_cacheLock)
-        {
-            // A write drops every type's list (and the self index built on it), not only the type asked again.
-            if (_ofTypeGeneration != generation) { _ofType.Clear(); _ofTypeGeneration = generation; }
-            if (_ofType.TryGetValue(type, out var hit) && hit.Generation == generation) return hit.Items;
-        }
-        var items = _accounts.ReadSync<List<Item>>(new AuctionReadPlan(AuctionReadKind.OfType, (long)type));
-        lock (_cacheLock)
-            if (Enum.IsDefined(type) && _accounts.Caches.Current(WrittenCache.Auction) == generation) _ofType[type] = (generation, items);
-        return items;
-    }
-
-    // Each client asks for its own lots about once a second, and SweepAsync checks open lots, prebuys and pending runs
-    // every second on the game loop. Write plans bump their WrittenCache generation after their job; a read during which
-    // it changed is not cached.
+    // Each client asks for its own lots about once a second. Share one in-flight read per type and
+    // generation. A late completion can't repopulate the cache after a write, and a failure can retry.
     private readonly object _cacheLock = new();
     private (long Generation, IReadOnlyList<Item> Items)? _open;
-    private readonly Dictionary<AuctionType, (long Generation, IReadOnlyList<Item> Items)> _ofType = [];
+    private readonly Dictionary<AuctionType, Task<LotIndex>> _ofType = [];
     private long _ofTypeGeneration = -1;
 
-    /// <summary>
-    /// The lots of one type a role's self list (QuerySelfAuction) can show, in <see cref="ItemsOfType"/> order: for the
-    /// dungeon type every lot not settled, for the others the lots the role owns or joined. Each client asks about once
-    /// a second and the request filtered every lot of the type, settled ones included, three times; at 1000 players
-    /// that was two thirds of all messages. The index belongs to the list it was built from, which a write replaces.
-    /// </summary>
-    public IReadOnlyList<Item> SelfCandidates(AuctionType type, long role)
+    /// <summary>All lots of this type, including settled ones. Check <see cref="IsCurrent"/>
+    /// again after waiting for the participants, before using a snapshot to reply.</summary>
+    public Task<LotIndex> ItemsOfTypeAsync(AuctionType type)
     {
-        if (!Enum.IsDefined(type) || role <= 0) return []; // a client may send any number as the type
-        var index = _selfIndex.GetValue(ItemsOfType(type), items => new SelfIndex(type, items));
-        return type == AuctionType.Dungeon ? index.Unsettled : index.ByRole.GetValueOrDefault(role) ?? [];
-    }
-
-    /// <summary>
-    /// The newest dungeon lots (up to <paramref name="limit"/>) the role was eligible for, any state: what its client may
-    /// still list after a relog or a restart when the self list has no row for it. A role that never had a dungeon lot gets
-    /// none. Kept in the same index as <see cref="SelfCandidates"/>, so no request scans the lots.
-    /// </summary>
-    public IReadOnlyList<long> RecentDungeonLots(long role, int limit)
-    {
-        if (role <= 0) return [];
-        var index = _selfIndex.GetValue(ItemsOfType(AuctionType.Dungeon), items => new SelfIndex(AuctionType.Dungeon, items));
-        return index.RecentByRole.TryGetValue(role, out var ids) ? ids.Count <= limit ? ids : ids[..limit] : [];
-    }
-
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<Item>, SelfIndex> _selfIndex = [];
-
-    private sealed class SelfIndex
-    {
-        public readonly List<Item> Unsettled = [];
-        public readonly Dictionary<long, List<Item>> ByRole = [];
-        /// <summary>Dungeon lots by eligible role, newest (highest id) first.</summary>
-        public readonly Dictionary<long, List<long>> RecentByRole = [];
-
-        public SelfIndex(AuctionType type, IReadOnlyList<Item> items)
+        lock (_cacheLock)
         {
+            long generation = _accounts.Caches.Current(WrittenCache.Auction);
+            if (!Enum.IsDefined(type)) return Task.FromResult(new LotIndex(type, generation, []));
+            if (_ofTypeGeneration != generation) { _ofType.Clear(); _ofTypeGeneration = generation; }
+            if (_ofType.TryGetValue(type, out var hit) && !hit.IsFaulted && !hit.IsCanceled) return hit;
+            return _ofType[type] = ReadLotsAsync(type, generation);
+        }
+    }
+
+    private async Task<LotIndex> ReadLotsAsync(AuctionType type, long generation)
+    {
+        var items = await _accounts.ReadAsync<List<Item>>(new AuctionReadPlan(AuctionReadKind.OfType, (long)type))
+            .ConfigureAwait(false);
+        return new LotIndex(type, generation, items);
+    }
+
+    public bool IsCurrent(LotIndex lots) => lots.Generation == _accounts.Caches.Current(WrittenCache.Auction);
+
+    /// <summary>One read-only view of the lots for both participant discovery and the reply.
+    /// No role-specific or session state is held across requests.</summary>
+    public sealed class LotIndex
+    {
+        internal long Generation { get; }
+        /// <summary>Shared instances for reading only. Read a lot again with Get before changing it.</summary>
+        public IReadOnlyList<Item> Items { get; }
+        private readonly AuctionType _type;
+        private readonly List<Item> _unsettled = [];
+        private readonly Dictionary<long, List<Item>> _byRole = [];
+        private readonly Dictionary<long, List<long>> _recentByRole = [];
+
+        /// <summary>Unsettled dungeon lots or the lots this role owns or joined, in database order.</summary>
+        public IReadOnlyList<Item> SelfCandidates(long role)
+        {
+            if (role <= 0) return [];
+            return _type == AuctionType.Dungeon ? _unsettled : _byRole.GetValueOrDefault(role) ?? [];
+        }
+
+        /// <summary>Newest eligible dungeon lots, including settled ones still listed by a reconnecting client.</summary>
+        public IReadOnlyList<long> RecentDungeonLots(long role, int limit)
+        {
+            if (role <= 0 || limit <= 0 || !_recentByRole.TryGetValue(role, out var ids)) return [];
+            return ids.Count <= limit ? ids : ids[..limit];
+        }
+
+        internal LotIndex(AuctionType type, long generation, IReadOnlyList<Item> items)
+        {
+            _type = type;
+            Generation = generation;
+            Items = items;
             foreach (var item in items)
             {
                 if (type == AuctionType.Dungeon)
                 {
-                    if (item.State != AuctionState.Settled) Unsettled.Add(item);
+                    if (item.State != AuctionState.Settled) _unsettled.Add(item);
                     foreach (long role in item.Eligible.Where(r => r > 0).Distinct())
                     {
-                        if (!RecentByRole.TryGetValue(role, out var ids)) RecentByRole[role] = ids = [];
+                        if (!_recentByRole.TryGetValue(role, out var ids)) _recentByRole[role] = ids = [];
                         ids.Add(item.Id);
                     }
                     continue;
@@ -169,12 +169,12 @@ public sealed class AuctionStore(AccountStore accounts)
 
         private void SortRecent()
         {
-            foreach (var ids in RecentByRole.Values) ids.Sort((a, b) => b.CompareTo(a));
+            foreach (var ids in _recentByRole.Values) ids.Sort((a, b) => b.CompareTo(a));
         }
 
         private void Add(long role, Item item)
         {
-            if (!ByRole.TryGetValue(role, out var list)) ByRole[role] = list = [];
+            if (!_byRole.TryGetValue(role, out var list)) _byRole[role] = list = [];
             if (list.Count == 0 || !ReferenceEquals(list[^1], item)) list.Add(item);
         }
     }

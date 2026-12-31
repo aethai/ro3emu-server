@@ -24,6 +24,35 @@ public sealed partial class DatabaseMigrationsTests : IDisposable
 
     private string DbPath => Path.Combine(_dir, "ro3emu.db");
 
+    [Fact]
+    public void MissingRealmStillRefusesRewardKeysWithoutASecondRead()
+    {
+        using (OpenStore()) { }
+        ExecRaw("DELETE FROM economy_meta WHERE singleton=1");
+        using var store = OpenStore();
+        store.ReadSyncObserved = (label, _) => Assert.NotEqual("reward/read-source", label);
+        var roles = new RoleStore(store);
+        Assert.Throws<InvalidDataException>(() => roles.RewardRealmId);
+        Assert.Equal(0, QueryLong("SELECT COUNT(*) FROM economy_meta"));
+    }
+
+    [Fact]
+    public void RewardRealmComesFromTheMigratedDatabaseBeforeAnyRoleRead()
+    {
+        string realm;
+        using (var first = OpenStore())
+        {
+            realm = new RoleStore(first).RewardRealmId;
+            Assert.False(string.IsNullOrEmpty(realm));
+        }
+        using var reopened = OpenStore();
+        int reads = 0;
+        reopened.ReadSyncObserved = (label, _) => { if (label == "reward/read-source") reads++; };
+        Assert.Equal(realm, new RoleStore(reopened).RewardRealmId);
+        Assert.Equal(realm, new RoleStore(reopened).RewardRealmId);
+        Assert.Equal(0, reads);
+    }
+
     private int ReadUserVersion()
     {
         using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = DbPath, Pooling = false }.ToString());
