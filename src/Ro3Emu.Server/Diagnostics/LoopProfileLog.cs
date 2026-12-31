@@ -86,6 +86,10 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
         AppendReplies(text, before, after, CombatService.UseSkill);
         AppendReplies(text, before, after, AuctionService.Self);
         AppendTop(text, "tickers (loop time)", SumDiffs(loopA.GetProperty("tickers"), loopB.GetProperty("tickers"), x => x));
+        var mapsA = Child(loopA, "mapWork");
+        var mapsB = Child(loopB, "mapWork");
+        AppendTop(text, "map ticks (lane/scene, included in tickers)", SumDiffs(mapsA, mapsB, x => x, "tick"));
+        AppendTop(text, "combat timers (lane/scene, included in work items)", SumDiffs(mapsA, mapsB, x => x, "combat"));
         // Queued items and timers by the method they run; a message's loop time is under the method that dispatches it.
         AppendTop(text, "work items (loop time)", SumDiffs(loopA.GetProperty("itemWork"), loopB.GetProperty("itemWork"), x => x));
         AppendTop(text, "map loops stopped (by the work that stopped them)", SumDiffs(Child(loopA, "parks"), Child(loopB, "parks"), x => x));

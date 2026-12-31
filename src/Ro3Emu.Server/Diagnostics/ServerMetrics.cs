@@ -246,6 +246,7 @@ public sealed class ServerMetrics : IDisposable
                 tickers = e.Tickers.ToDictionary(x => x.Key, x => x.Value.Snapshot()),
                 slowItems = e.SlowItems.ToDictionary(x => x.Key, x => x.Value.Snapshot()),
                 itemWork = ItemWorkSnapshot(e),
+                mapWork = e.MapWork.Snapshot(),
                 parks = e.Parks.ToDictionary(x => x.Key, x => x.Value.Snapshot()),
                 dbCallSites = e.DbCallSites.ToDictionary(x => x.Key, x => x.Value),
             },
@@ -355,6 +356,7 @@ public sealed class ServerMetrics : IDisposable
         public readonly ConcurrentDictionary<uint, InboundMetrics> Inbound = new();
         public readonly ConcurrentDictionary<uint, OutboundMetrics> Outbound = new();
         public readonly ConcurrentDictionary<string, DatabaseMetrics> Database = new();
+        public readonly MapWorkMetrics MapWork = new();
         public readonly ConcurrentDictionary<string, FixedHistogram> Tickers = new();
         public readonly ConcurrentDictionary<string, FixedHistogram> SlowItems = new();
         public readonly ConcurrentDictionary<string, FixedHistogram> ItemWork = new();

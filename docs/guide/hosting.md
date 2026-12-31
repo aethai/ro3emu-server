@@ -151,6 +151,12 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   work items (await continuations and posted work, by the method they run) that took the most loop time, and the loop's
   waits on the database. With several map loops it also says what stopped all of them at once (`map loops stopped`), how
   often and for how long: such a stop is felt on every map. Attach a few of these lines to a performance report: they show what grew with uptime or players.
+  The `map ticks` and `combat timers` lines rank pairs of physical lane and runtime scene ID. The first breaks down
+  `MapInstance` time. The second covers the start of scheduled combat callbacks up to their first suspension. Later
+  continuations appear under work items. Both rankings reuse elapsed time already counted above. A single GC pause
+  can raise several maps' totals at once, so compare the same interval across lanes before changing placement.
+  The operator metrics expose these counters under `loop.mapWork`, keyed by `lane/scene`. Each `tick` and `combat`
+  counter has a `count` and a `sum` in milliseconds. After 512 distinct keys, new keys share `(other)` until reset.
   The deadlines line counts world and map lanes together. The skipped percentage uses completed plus skipped ticks.
   Lane busy percentages measure elapsed time in work, including waits. The wire reply lines cover skill use and
   personal auction reads when replies were observed. They measure receive through the first same-ID socket send,

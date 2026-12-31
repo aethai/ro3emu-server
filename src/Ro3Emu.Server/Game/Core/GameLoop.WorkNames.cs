@@ -29,7 +29,18 @@ public sealed partial class GameLoop
         return PermitWork(item.Permit);
     }
 
-    // Work is written once, before the permit's first item is queued; dropped once named so a long-lived permit does not
+    // Combat's line pin wraps several distinct operations. Identify the timer before calling the actual work.
+    // As with every timer, only the synchronous prefix is timed here. Resumptions are separate queue items.
+    internal void IdentifyCombatTimer(long scene, Func<Task> callback, string? operation)
+    {
+        // A logical hop may have yielded already. RunTimer has cleared Work by then, so leave that item alone.
+        if (_metrics == null || CurrentLane is not { } lane || CurrentWork is not { Name: "timer", Work: not null } permit) return;
+        lane.CombatScene = scene;
+        permit.Work = operation == null ? callback : null;
+        permit.WorkName = operation;
+    }
+
+    // Work is dropped once named so a long-lived permit does not
     // keep the caller's closure (its session, request, buffers) alive.
     internal string PermitWork(WorkPermit permit)
     {

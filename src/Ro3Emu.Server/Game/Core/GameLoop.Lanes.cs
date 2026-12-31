@@ -18,6 +18,7 @@ public sealed partial class GameLoop
 
         public GameLoop Loop { get; } = loop;
         public Diagnostics.TickHistory? History;
+        public long? CombatScene;
         /// <summary>The logical loop the lane runs (<see cref="LoopShards.World"/> for lane 0).</summary>
         public int Index { get; } = index;
         public Thread Thread { get; set; } = null!;

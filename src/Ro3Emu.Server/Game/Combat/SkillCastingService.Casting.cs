@@ -930,7 +930,8 @@ public sealed partial class SkillCastingService
                     () => Live(s, action) ? SendWolfAsync(s, req.SkillId, req.TargetId) : Task.CompletedTask);
         }
         if (leadMs <= 0) await Timeline();
-        else ScheduleRuntime(action.WorldScene, TimeSpan.FromMilliseconds(leadMs), () => Live(s, action) ? Timeline() : Task.CompletedTask);
+        else ScheduleRuntime(action.WorldScene, TimeSpan.FromMilliseconds(leadMs), () => Live(s, action) ? Timeline() : Task.CompletedTask,
+            "SkillCastingService.Timeline");
         var template = _data.SkillTemplate(GameData.Int(row, "_iScriptShow"));
         var points = template is { } t ? Numbers(t, "m_kAtkPoints") : [];
         double point = points.FirstOrDefault(0.2);
@@ -941,12 +942,12 @@ public sealed partial class SkillCastingService
             if (action.Resolved || !Live(s, action)) return;
             action.Resolved = true;
             await ResolveCastAsync(s, action);
-        });
+        }, "SkillCastingService.ResolveCastAsync");
         ScheduleRuntime(action.WorldScene, TimeSpan.FromMilliseconds(leadMs + Math.Max(at, action.ChantMs + action.ActionMs) + 1), () =>
         {
             if (ReferenceEquals(s.SkillCast, action)) s.SkillCast = null;
             return Task.CompletedTask;
-        });
+        }, "SkillCastingService.EndCast");
     }
 
     /// <summary>Piecewise template time mapping; same scale as LC_Skill_RunTimeContext (inferred for attack points).</summary>
