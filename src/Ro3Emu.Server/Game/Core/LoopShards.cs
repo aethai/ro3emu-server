@@ -134,7 +134,7 @@ public sealed class LoopShards
     }
 
     // Keep the result adapter off the same-lane path. Those calls need no closure.
-    private Task HopAsync(int shard, Func<Task> work) =>
+    private Task<bool> HopAsync(int shard, Func<Task> work) =>
         _loop.HopAsync(this, shard, async () => { await work(); return true; });
 
     /// <summary>Hops a session's work may be forwarded before it runs where it landed (a session that keeps moving).</summary>
