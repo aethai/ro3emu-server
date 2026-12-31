@@ -27,6 +27,7 @@ public sealed partial class GameMessageHandler(MsgCatalog catalog, IEnumerable<M
 
     private Task DispatchAsync(GameSession session, uint msgId, ReadOnlyMemory<byte> body)
     {
+        if (msgId == CombatService.UseSkill) Diagnostics.SkillReplyTrace.Current?.Mark(Diagnostics.SkillStep.MapHop);
         if (!Routes.Accepts(session, msgId))
         {
             Refuse(session, msgId);

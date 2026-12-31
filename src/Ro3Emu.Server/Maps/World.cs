@@ -267,7 +267,8 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
         var viewers = unit.Viewers.ToList();
         if (viewers.Count == 0) return;
         var prepared = new PreparedMessage(msgId, body); // serialized once for every viewer
-        foreach (var player in viewers) await Safe(player, () => player.SendPreparedAsync(prepared));
+        // A crowd shares the frame. Pass it as state instead of allocating a closure and delegate per viewer.
+        foreach (var player in viewers) await Safe(player, prepared, static (viewer, frame) => viewer.SendPreparedAsync(frame));
     }
 
     /// <summary>Units the player should see from where it stands now, compared with what it shows.</summary>
@@ -1013,9 +1014,11 @@ public sealed partial class World(IAoiSink sink, GameLoop loop, ILogger<World> l
     }
 
     /// <summary>A send to one viewer must not stop updates to the others (its socket may be closing).</summary>
-    private async Task Safe(GameSession viewer, Func<Task> send)
+    private Task Safe(GameSession viewer, Func<Task> send) => Safe(viewer, send, static (_, work) => work());
+
+    private async Task Safe<T>(GameSession viewer, T state, Func<GameSession, T, Task> send)
     {
-        try { await send(); }
+        try { await send(viewer, state); }
         catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or ObjectDisposedException)
         {
             log.LogDebug("AOI send to {Name} failed: {Error}", viewer.Role?.Name, e.Message);

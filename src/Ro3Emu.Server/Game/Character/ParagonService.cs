@@ -94,9 +94,14 @@ public sealed partial class ParagonService
 
     public Task LoginAsync(GameSession s) => SyncIfOpenAsync(s);
 
-    private Task SyncIfOpenAsync(GameSession s) =>
-        s.Profile.Paragon == null || s.Progress == null || s.Role == null || !_functions.IsOpen(s, Function) ? Task.CompletedTask
-            : CharacterService.SyncAsync(s, Sync, Build(s, s.Profile.Paragon));
+    private async Task SyncIfOpenAsync(GameSession s)
+    {
+        if (s.Profile.Paragon is not { } stored || s.Progress is not { } p || s.Role == null || !_functions.IsOpen(s, Function)) return;
+        s.Shards?.Touch(s, "sync");
+        var inc = s.Synced.AdvanceParagon(stored, Math.Max(1, p.ParagonLevel), _character.ServerDay?.Invoke() ?? 1, p.ParagonExp,
+            CharacterService.NextVersion(s, Sync), () => Build(s, stored));
+        if (inc != null) await s.SendGameAsync(Sync, inc);
+    }
 
     /// <summary>The 5015 view: the stored nodes (every configured one), the progress columns and the derived fields.</summary>
     private DBParagonLevel Build(GameSession s, DBParagonLevel stored)
@@ -109,13 +114,15 @@ public sealed partial class ParagonService
         };
         // The reset-all refund walks the map in key order and stops at the first gap (inferred: ids 28/33/35/37 do not
         // exist), so the gaps up to the highest node travel as empty entries too.
-        for (int id = 1; id <= Nodes().Keys.DefaultIfEmpty(0).Max(); id++)
+        var nodes = Nodes();
+        int last = nodes.Count == 0 ? 0 : nodes.Keys.Max();
+        for (int id = 1; id <= last; id++)
         {
             var rune = new ParagonLevelRune { Points = stored.Runegroup.GetValueOrDefault(id)?.Points ?? 0 };
             // A slot always carries its rune, empty as itemEntry 0: OnDecodeParagonLevelRune drops runeData only for
             // that, and an increment cannot unset the field, so a removed core travels as itemEntry 0.
             if (stored.Runegroup.GetValueOrDefault(id)?.Rune is { ItemEntry: > 0 } core) rune.Rune = core.Clone();
-            else if (Nodes().TryGetValue(id, out var node) && node.Type != 1) rune.Rune = new ItemBaseInfo();
+            else if (nodes.TryGetValue(id, out var node) && node.Type != 1) rune.Rune = new ItemBaseInfo();
             info.Runegroup[id] = rune;
         }
         foreach (int group in ActiveGroups(stored)) info.ActiveGroup[group] = group;

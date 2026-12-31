@@ -28,6 +28,10 @@ public sealed class SyncedViews
     private uint _parsedId;
     private IMessage? _parsed;
     private SyncedBag? _bag;
+    // The packed 5015 tree stays unchanged between rune edits and level changes.
+    // Keep EXP separately so farming does not unpack and rebuild every rune per kill.
+    private sealed record ParagonView(ByteString Source, int Level, int ServerDay, long Exp);
+    private ParagonView? _paragon;
 
     /// <summary>The bag (5009) the client has, or null before its first sync.</summary>
     internal SyncedBag? Bag => _bag;
@@ -38,6 +42,7 @@ public sealed class SyncedViews
         set
         {
             if (_parsedId == id) _parsed = null;
+            if (id == ParagonService.Sync) _paragon = null;
             if (id == BagId && value is DBItemsInfo bag) _bag = SyncedBag.Of(bag);
             else if (Packed.Contains(id)) _packed[id] = (value.ToByteArray(), value.Descriptor.Parser);
             else _objects[id] = value;
@@ -53,6 +58,7 @@ public sealed class SyncedViews
         if (id == BagId && _bag != null) (_parsedId, _parsed) = (id, _bag.ToMessage());
         else if (_packed.TryGetValue(id, out var packed)) (_parsedId, _parsed) = (id, packed.Parser.ParseFrom(packed.Bytes));
         else return null;
+        if (id == ParagonService.Sync && _paragon != null) ((DBParagonLevel)_parsed).Exp = _paragon.Exp;
         return _parsed;
     }
 
@@ -61,6 +67,7 @@ public sealed class SyncedViews
     public bool Remove(uint id)
     {
         if (_parsedId == id) _parsed = null;
+        if (id == ParagonService.Sync) _paragon = null;
         bool bag = id == BagId && _bag != null;
         if (bag) _bag = null;
         return _objects.Remove(id) | _packed.Remove(id) | bag;
@@ -72,6 +79,7 @@ public sealed class SyncedViews
         _packed.Clear();
         _parsed = null;
         _bag = null;
+        _paragon = null;
     }
 
     /// <summary>
@@ -90,9 +98,28 @@ public sealed class SyncedViews
         return increment;
     }
 
-    /// <summary>Whether <paramref name="live"/> equals what the client was last sent, without parsing a packed copy.</summary>
+    /// <summary>5015 depends on the persisted nodes, level, EXP and server day (the catch-up bonus).
+    /// Compare the sparse source by value, including any edit made in place. Use the normal diff for resets to zero.</summary>
+    internal IMessage? AdvanceParagon(DBParagonLevel stored, int level, int day, long exp, long version, Func<DBParagonLevel> build)
+    {
+        const uint id = ParagonService.Sync;
+        var source = stored.ToByteString();
+        if (_paragon is { } last && last.Level == level && last.ServerDay == day && last.Source.Equals(source))
+        {
+            if (last.Exp == exp) return null;
+            var delta = AutoSync.Changes(new DBParagonLevel { Exp = last.Exp }, new DBParagonLevel { Exp = exp }, version);
+            _paragon = last with { Exp = exp };
+            if (_parsedId == id) _parsed = null;
+            return delta;
+        }
+        var increment = Advance(id, build(), version);
+        _paragon = new(source, level, day, exp);
+        return increment;
+    }
+
+    /// <summary>Whether <paramref name="live"/> equals what the client was last sent.</summary>
     internal bool Same(uint id, IMessage live) =>
-        id == BagId && _bag != null ? live.Equals(GetValueOrDefault(id))
+        (id == BagId && _bag != null || id == ParagonService.Sync && _paragon != null) ? live.Equals(GetValueOrDefault(id))
         : _packed.TryGetValue(id, out var packed) ? live.ToByteString().Span.SequenceEqual(packed.Bytes)
             : _objects.TryGetValue(id, out var before) && before.Equals(live);
 }

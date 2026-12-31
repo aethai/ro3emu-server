@@ -22,6 +22,7 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
     /// <summary>Always in the self property list, even when no table contributes to them.</summary>
     private static readonly int[] SelfProperties = [1, 2, 3, 4, 5, 6, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, Hp, Sp, Lv];
     private static readonly int[] AoiProperties = [MaxHp, Hp, MaxSp, Sp, Speed, Lv, 2003];
+    private static readonly int[] HpSpProperties = [Hp, Sp];
 
     // ---- entity data ----
 
@@ -399,14 +400,17 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
     /// <param name="showChange">Base level up or committed stat points: the client floats the attribute changes.</param>
     internal async Task SendStatsAsync(GameSession session, bool showChange = false, bool keepBase = false)
     {
-        var oldIds = session.EntityProperties.Select(p => (int)p.Id).ToHashSet();
+        var previous = session.EntityProperties;
         var stats = RefreshSheet(session, keepBase);
+        // RefreshSheet already built the current property list. Include old ids to clear removed buffs on the client.
+        var sent = session.Profile.SentPropertyIds;
+        foreach (var property in previous) sent.Add((int)property.Id);
+        foreach (var property in session.EntityProperties) sent.Add((int)property.Id);
         var all = new AllProperty { EntityID = session.Role!.Id };
-        foreach (var id in PropertyIds(stats).Union(oldIds).Union(session.Profile.SentPropertyIds).Order())
+        foreach (var id in sent.Order())
         {
             long value = stats[id];
             all.Propertys.Add(new Property { PropertyId = id, Data = value, BaseData = stats.Base.GetValueOrDefault(id, value), Vd64 = value });
-            session.Profile.SentPropertyIds.Add(id);
         }
         var change = new Romsg.OnePropertyChange { Property = all };
         if (showChange) change.AttrModTypes.Add(AttrModTypeBase);
@@ -415,6 +419,17 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
         var aoi = new AOIAttrChange { EntityUuid = (ulong)session.Role.Id };
         foreach (var id in AoiProperties) aoi.Property.Add(new AoIProperty { Idx = id, Data = stats[id], BaseData = stats[id] });
         await ToSelfAndViewersAsync(session, AoiAttrChange, aoi);
+    }
+
+    /// <summary>No work or await between reading the cap and applying Soul Drain. SP alone cannot change HP conditions.</summary>
+    internal Task RestoreSpPercentAsync(GameSession session, double percent)
+    {
+        var stats = Stats(session);
+        long sp = Math.Min(stats[MaxSp], stats[Sp] + (long)Math.Round(stats[MaxSp] * percent / 100));
+        if (sp <= stats[Sp]) return Task.CompletedTask;
+        session.CurrentSp = sp;
+        ApplyHpSp(session, stats);
+        return PublishHpSpAsync(session, stats);
     }
 
     /// <summary>
@@ -429,10 +444,15 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
         // Only HP and SP moved: the same sheet with them, unless a totem's HP condition reads HP (one build, not two).
         if (readsHp && hp != null) stats = Stats(session);
         else ApplyHpSp(session, stats);
+        await PublishHpSpAsync(session, stats);
+    }
+
+    private async Task PublishHpSpAsync(GameSession session, StatSheet stats)
+    {
         session.EntityProperties = EntityPropertiesOf(stats);
         var all = new AllProperty { EntityID = session.Role!.Id };
         var aoi = new AOIAttrChange { EntityUuid = (ulong)session.Role.Id };
-        foreach (var id in new[] { Hp, Sp })
+        foreach (var id in HpSpProperties)
         {
             all.Propertys.Add(new Property { PropertyId = id, Data = stats[id], BaseData = 0, Vd64 = stats[id] });
             aoi.Property.Add(new AoIProperty { Idx = id, Data = stats[id] });

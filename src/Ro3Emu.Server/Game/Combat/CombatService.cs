@@ -576,18 +576,11 @@ public sealed partial class CombatService : IShardTicker
     /// Bolt 1200411, Lightning Bolt 1200503, Double Strafe 1300304) showed no hit; the bullet goes in 31120 instead
     /// (<see cref="BulletEffect"/>).
     /// </summary>
-    internal int HitEffect(long scriptShow)
-    {
-        var effects = _data.SkillTemplateTable("Lua_Config_EffectData");
-        int first = 0;
-        for (long id = scriptShow * 100; id < scriptShow * 100 + 100; id++)
-        {
-            if (SkillEffectData.Find(effects, id) is not { HasDamage: true } effect) continue;
-            if (effect.HasHitReaction) return (int)id;
-            if (first == 0) first = (int)id;
-        }
-        return first != 0 ? first : 1000002;
-    }
+    internal int HitEffect(long scriptShow) => _hitEffects.GetOrAdd(scriptShow, static (show, data) =>
+        SkillEffectData.HitPoint(data.SkillTemplateTable("Lua_Config_EffectData"), show, DefaultHitEffect), _data);
+
+    // The host's templates never change. Cache the fallback too: a miss formats and looks up all 100 ids.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, int> _hitEffects = new();
 
     /// <summary>The hit effect a buff-only cast shows on the units it buffed: HitEffect's pick when it is an entry of the show's own
     /// range that draws a prefab or a flash, else 0. HitEffect's fallback 1000002 is a struck unit's hit (fx_common_hit_1, ReceivingDamage,

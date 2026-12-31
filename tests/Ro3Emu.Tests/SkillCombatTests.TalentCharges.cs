@@ -199,6 +199,29 @@ public sealed partial class SkillCombatTests
             x => x.UnitId == monster.Uid && x.Buffs.Any(b => b.ConfigId == 902401));
     }
 
+    [ClientDataFact]
+    public async Task SoulDrainRestoresRoundedSpOnlyUpToTheCapAndLeavesHpAlone()
+    {
+        await using var alice = await InWorld("Alice");
+        var character = _app.Services.GetRequiredService<CharacterService>();
+        await Loop.InvokeAsync(async () =>
+        {
+            var s = Session("alice");
+            await character.SetHpSpAsync(s, 10, 0);
+            long cap = character.Stats(s)[102];
+            long hp = character.Stats(s)[2000];
+            Assert.True(cap > 1);
+            await character.RestoreSpPercentAsync(s, 37.5);
+            Assert.Equal((long)Math.Round(cap * 37.5 / 100), character.Stats(s)[2001]);
+            await character.RestoreSpPercentAsync(s, 100);
+            Assert.Equal(cap, character.Stats(s)[2001]);
+            var full = s.EntityProperties;
+            await character.RestoreSpPercentAsync(s, 10);
+            Assert.Same(full, s.EntityProperties);
+            Assert.Equal(hp, character.Stats(s)[2000]);
+        });
+    }
+
     // Soul Reaper (10103106 for the Wizard line): "When [Soul Drain] scores a Kill, gain ${1} MATK, up to ${2}."
     [ClientDataFact]
     public async Task SoulReaperAddsMatkForAKill()

@@ -79,7 +79,8 @@ public sealed partial class SkillCastingService
     private Func<GameSession, GameSession, JsonElement, Task<bool>>? ReviveItemSkill => _combat.ReviveItemSkill;
     private AsyncHook<GameSession, ActiveSkillCast, IReadOnlyList<MonsterUnit>, SkillHitInfo> CastResolved => _combat.CastResolved;
 
-    private void ScheduleRuntime(long worldScene, TimeSpan delay, Func<Task> work) => _combat.ScheduleRuntime(worldScene, delay, work);
+    private void ScheduleRuntime(long worldScene, TimeSpan delay, Func<Task> work, string? operation = null)
+        => _combat.ScheduleRuntime(worldScene, delay, work, operation);
     private static bool CurrentCastMap(GameSession s, ActiveSkillCast action) => CombatService.CurrentCastMap(s, action);
     private int HitEffect(long scriptShow) => _combat.HitEffect(scriptShow);
     private Task ToPlayerAndViewersAsync(GameSession s, uint msgId, IMessage message) => _combat.ToPlayerAndViewersAsync(s, msgId, message);

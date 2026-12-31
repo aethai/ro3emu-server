@@ -9,6 +9,9 @@ public sealed class ConnectionMetrics(ServerMetrics owner, long id)
 {
     [ThreadStatic] private static RequestMeasurement? _replyCandidate;
     private readonly ConcurrentQueue<FrameStamp> _frames = new();
+    // Only stamped 31102 replies enter this FIFO. The regular stamp stays small for all other frames.
+    private ConcurrentQueue<SkillReplyTrace>? _skills;
+    internal bool ProfileSkills => owner.SkillReplyThresholdMs > 0;
     private FrameStamp _sending;
     private long _currentBytes, _peakBytes;
     private int _closed;
@@ -70,6 +73,11 @@ public sealed class ConnectionMetrics(ServerMetrics owner, long id)
         if (request is { Active: true } && ReferenceEquals(request.Connection, this) && Interlocked.CompareExchange(ref request.ReplyStamped, 1, 0) == 0)
         {
             received = request.ReceivedAt; replyId = request.Id;
+            if (request.Skill is { } trace)
+            {
+                trace.Mark(SkillStep.Enqueue);
+                (_skills ??= new()).Enqueue(trace);
+            }
         }
         _frames.Enqueue(new(bytes, replyId, received));
         Interlocked.Increment(ref _enqueuedFrames);
@@ -84,7 +92,7 @@ public sealed class ConnectionMetrics(ServerMetrics owner, long id)
         if (bytes == expected)
         {
             Interlocked.Increment(ref e.FramesOut);
-            if (_sending.ReceivedAt != 0) e.Message(_sending.ReplyId).WireReplyMs.RecordSince(_sending.ReceivedAt);
+            if (_sending.ReceivedAt != 0) RecordReply(e, _sending, 0, 0, Stopwatch.GetTimestamp());
         }
         else
         {
@@ -100,8 +108,9 @@ public sealed class ConnectionMetrics(ServerMetrics owner, long id)
     /// One coalesced write of <paramref name="frames"/> whole queued frames, fully accepted by the socket in
     /// <paramref name="calls"/> send calls. The transport finishes partial sends itself, so they are counted, not failures.
     /// </summary>
-    public void SentBatch(int frames, int bytes, int calls, int partial)
+    public void SentBatch(int frames, int bytes, int calls, int partial, long batchStart = 0, long sendStart = 0)
     {
+        long end = ProfileSkills ? Stopwatch.GetTimestamp() : 0;
         var e = owner.Current;
         Interlocked.Add(ref e.SocketSends, calls);
         Interlocked.Add(ref e.PartialSends, partial);
@@ -111,12 +120,20 @@ public sealed class ConnectionMetrics(ServerMetrics owner, long id)
         {
             if (!_frames.TryDequeue(out var frame)) break;
             Interlocked.Increment(ref e.FramesOut);
-            if (frame.ReceivedAt != 0) e.Message(frame.ReplyId).WireReplyMs.RecordSince(frame.ReceivedAt);
+            if (frame.ReceivedAt != 0) RecordReply(e, frame, batchStart, sendStart, end);
             Release(frame.Bytes);
             Interlocked.Increment(ref _completedFrames);
         }
         Interlocked.Exchange(ref _sendProgress, null)?.TrySetResult();
     }
+    private void RecordReply(ServerMetrics.Epoch epoch, FrameStamp frame, long batchStart, long sendStart, long end)
+    {
+        if (end == 0) end = Stopwatch.GetTimestamp();
+        epoch.Message(frame.ReplyId).WireReplyMs.Record(Stopwatch.GetElapsedTime(frame.ReceivedAt, end).TotalMilliseconds);
+        if (frame.ReplyId == Game.CombatService.UseSkill && _skills != null && _skills.TryDequeue(out var trace))
+            trace.Sent(batchStart, sendStart, end);
+    }
+
     public void WriterFailed()
     {
         Interlocked.Increment(ref owner.Current.WriterErrors);

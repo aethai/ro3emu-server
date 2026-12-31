@@ -84,8 +84,13 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
         AppendRuntime(text, before.GetProperty("runtime"), after.GetProperty("runtime"), seconds);
         AppendDeadlines(text, loopA, loopB, seconds);
         AppendReplies(text, before, after, CombatService.UseSkill);
+        AppendSkillStages(text, Child(loopA, "skillReplies"), Child(loopB, "skillReplies"));
         AppendReplies(text, before, after, AuctionService.Self);
         AppendTop(text, "tickers (loop time)", SumDiffs(loopA.GetProperty("tickers"), loopB.GetProperty("tickers"), x => x));
+        var mapsA = Child(loopA, "mapWork");
+        var mapsB = Child(loopB, "mapWork");
+        AppendTop(text, "map ticks (lane/scene, included in tickers)", SumDiffs(mapsA, mapsB, x => x, "tick"));
+        AppendTop(text, "combat timers (lane/scene, included in work items)", SumDiffs(mapsA, mapsB, x => x, "combat"));
         // Queued items and timers by the method they run; a message's loop time is under the method that dispatches it.
         AppendTop(text, "work items (loop time)", SumDiffs(loopA.GetProperty("itemWork"), loopB.GetProperty("itemWork"), x => x));
         AppendTop(text, "map loops stopped (by the work that stopped them)", SumDiffs(Child(loopA, "parks"), Child(loopB, "parks"), x => x));
@@ -157,6 +162,20 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
         if (replies.Count <= 0) return;
         text.Append(CultureInfo.InvariantCulture,
             $"\n  wire reply (receive to send) {Message(id)}: n={replies.Count:F0}, p99 <={replies.P99} ms, {replies.Above50:F0} over 50 ms");
+    }
+
+    internal static void AppendSkillStages(StringBuilder text, JsonElement before, JsonElement after)
+    {
+        var stages = Child(after, "stages");
+        if (stages.ValueKind != JsonValueKind.Object || Diff(before, after, "count") <= 0) return;
+        var previous = Child(before, "stages");
+        text.Append(CultureInfo.InvariantCulture,
+            $"\n  skill replies {CombatService.UseSkill}: {Diff(before, after, "slow"):F0} >= {Number(after, "thresholdMs"):F0} ms, stage p99 upper bounds (ms):");
+        foreach (var stage in stages.EnumerateObject())
+        {
+            var delta = Percentiles(Child(previous, stage.Name), stage.Value);
+            if (delta.Count > 0) text.Append(CultureInfo.InvariantCulture, $" {stage.Name}={delta.P99}");
+        }
     }
 
     private static double Diff(JsonElement a, JsonElement b, string name) => Number(b, name) - Number(a, name);
@@ -233,7 +252,27 @@ public sealed partial class LoopProfileLog(ServerMetrics metrics, SessionCensus 
         text.Append(CultureInfo.InvariantCulture,
             $", CPU {Diff(a, b, "processCpuSeconds") / seconds:F2} cores, gen2 GC {Diff(a, b, "gen2"):F0}");
         text.Append(CultureInfo.InvariantCulture,
-            $" (pauses {Diff(a, b, "pauseMs") / 1000:F1} s), memory {Number(b, "workingSetBytes") / (1024 * 1024):F0} MB");
+            $" (all GC pauses {Diff(a, b, "pauseMs") / 1000:F1} s), memory {Number(b, "workingSetBytes") / (1024 * 1024):F0} MB");
+        AppendGc(text, Child(a, "gc"), Child(b, "gc"));
+    }
+
+    private static void AppendGc(StringBuilder text, JsonElement a, JsonElement b)
+    {
+        if (b.ValueKind != JsonValueKind.Object) return;
+        const double MiB = 1024 * 1024;
+        text.Append(CultureInfo.InvariantCulture,
+            $"\n  last GC (MiB): heap {Number(b, "heapSizeBytes") / MiB:F0}, fragmented {Number(b, "fragmentedBytes") / MiB:F0}, committed {Number(b, "totalCommittedBytes") / MiB:F0}");
+        text.Append(CultureInfo.InvariantCulture,
+            $", LOH {Number(b, "largeObjectHeapBytes") / MiB:F0}, load {Number(b, "memoryLoadBytes") / MiB:F0}/{Number(b, "highMemoryLoadThresholdBytes") / MiB:F0}");
+        var before = Child(a, "reasons");
+        var after = Child(b, "reasons");
+        if (after.ValueKind != JsonValueKind.Object) return;
+        text.Append(CultureInfo.InvariantCulture, $", gen2 starts (blocking {Diff(a, b, "blocking"):F0})");
+        foreach (var reason in after.EnumerateObject())
+        {
+            double count = Diff(before, after, reason.Name);
+            if (count > 0) text.Append(CultureInfo.InvariantCulture, $" {reason.Name}={count:F0}");
+        }
     }
 
     private static void AppendDatabase(StringBuilder text, JsonElement a, JsonElement b, JsonElement labelsA, JsonElement labelsB)

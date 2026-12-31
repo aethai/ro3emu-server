@@ -1,6 +1,8 @@
 using Google.Protobuf;
+using Microsoft.Extensions.Logging.Abstractions;
 using Romsg;
 using Ro3Emu.Server.Game;
+using Ro3Emu.Server.Maps;
 
 namespace Ro3Emu.Tests;
 
@@ -57,9 +59,34 @@ public class SilentChannelTests
         // Offline tools build sessions with a null channel; they still count as receiving, as before.
         Assert.True(new GameSession(null!, null!).ReceivesMessages);
 
+    private sealed class TestUnit : WorldUnit
+    {
+        public override EntityBase Entity() => new();
+    }
+
+    [Fact]
+    public async Task UnitBroadcastSharesTheFrameAndContinuesAfterAFailedViewer()
+    {
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance);
+        var world = new World(null!, loop, NullLogger<World>.Instance);
+        var unit = new TestUnit();
+        var closed = new RecordingChannel { Failure = new IOException("closed") };
+        var first = new RecordingChannel();
+        var second = new RecordingChannel();
+        foreach (var channel in new[] { closed, first, second }) unit.Viewers.Add(new GameSession(channel, null!));
+
+        await world.ToUnitViewersAsync(unit, CharacterService.AoiAttrChange, new AOIAttrChange());
+
+        Assert.Same(Assert.Single(first.Frames), Assert.Single(second.Frames));
+        Assert.Same(Assert.Single(first.Frames), Assert.Single(closed.Frames));
+        closed.Failure = new InvalidOperationException("unexpected");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => world.ToUnitViewersAsync(unit, CharacterService.AoiAttrChange, new AOIAttrChange()));
+    }
+
     private sealed class RecordingChannel : Ro3Emu.Server.Net.IGameChannel
     {
         public List<byte[]> Frames { get; } = [];
+        public Exception? Failure { get; set; }
         public bool AcceptsOutbound => true;
         public string Remote => "test";
         public System.Net.IPAddress? LocalAddress => null;
@@ -68,7 +95,11 @@ public class SilentChannelTests
         public bool Encrypted => true;
         public object? Session { get; set; }
         public Task SendAsync(ushort index, IMessage message) => Task.CompletedTask;
-        public Task SendFrameAsync(byte[] frame) { Frames.Add(frame); return Task.CompletedTask; }
+        public Task SendFrameAsync(byte[] frame)
+        {
+            Frames.Add(frame);
+            return Failure is { } error ? Task.FromException(error) : Task.CompletedTask;
+        }
         public void Abort() { }
         public void AbortAfterFlush() { }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

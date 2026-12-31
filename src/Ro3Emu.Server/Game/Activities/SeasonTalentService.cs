@@ -104,7 +104,6 @@ public sealed partial class SeasonTalentService
 
     private bool HasTalentGraph() => Trees().Any(tree => tree.Id > 0) && Nodes().Count > 0;
 
-    private bool Applies(SeasonTalentTreeConfig row) => row.MultiverseArray.Contains(_seasons.PlayBook);
     private bool Applies(TalentTree tree) => tree.Books.Contains(_seasons.PlayBook);
 
     private void Seed(DBSeasonTalent state)
@@ -175,7 +174,7 @@ public sealed partial class SeasonTalentService
 
     /// <summary>SeasonTalentTreeConfig's rows (table order), read once: a login rebuilt the unlocks several times,
     /// each time looking every field up in the JSON rows.</summary>
-    private IReadOnlyList<TalentTree> Trees() => _trees ??= [.. SeasonTalentTreeConfig.All(_data).Select(row =>
+    private TalentTree[] Trees() => _trees ??= [.. SeasonTalentTreeConfig.All(_data).Select(row =>
         new TalentTree(row.Id, row.MultiverseArray, row.TreeCondition, row.NeedLevel, row.UpPvPLvLimit))];
     private TalentTree[]? _trees;
 
@@ -225,12 +224,30 @@ public sealed partial class SeasonTalentService
         SeasonTalentConfig.Get(_data, kv.Key) is not { } row || row.Type == ChoiceNodeType ? 0
             : Math.Max(0, row.Type == PvpNodeType ? state.BattleOathLevel : kv.Value.CurrentLevel));
 
-    /// <summary>Effect rows by (group, level, career). CharacterService.Stats asks for every bought node, and the table does
-    /// not change once loaded, so it is scanned once per key.</summary>
-    private readonly ConcurrentDictionary<(long Group, long Level, int Career), SeasonTalentEffectConfig?> _effects = new();
+    /// <summary>The generated views decode JSON arrays on each access. Keep the immutable parts of the
+    /// selected row with the lookup result. Equipment, buffs, skills and eligibility still come from the session.</summary>
+    private sealed class TalentEffect
+    {
+        public SeasonTalentEffectConfig Config { get; }
+        public long[][] Attrs { get; }
+        public long[] SpecialEffectList { get; }
+        public bool Supported { get; }
 
-    private SeasonTalentEffectConfig? Effect(long group, long level, int career) =>
-        _effects.GetOrAdd((group, level, career), static (key, self) => self.FindEffect(key.Group, key.Level, key.Career), this);
+        public TalentEffect(SeasonTalentEffectConfig row)
+        {
+            Config = row;
+            Attrs = row.Attrs;
+            SpecialEffectList = row.SpecialEffectList;
+            Supported = Attrs.Length > 0 && row.Costs.Length > 0 && SpecialEffectList.Length == 0
+                && row.ProfessionId.Length == 0 && row.SkillPoint == 0 && row.SkillPointCosts == 0;
+        }
+    }
+
+    private readonly ConcurrentDictionary<(long Group, long Level, int Career), TalentEffect?> _effects = new();
+
+    private TalentEffect? Effect(long group, long level, int career) =>
+        _effects.GetOrAdd((group, level, career), static (key, self) =>
+            self.FindEffect(key.Group, key.Level, key.Career) is { } row ? new TalentEffect(row) : null, this);
 
     private SeasonTalentEffectConfig? FindEffect(long group, long level, int career)
     {
@@ -245,10 +262,6 @@ public sealed partial class SeasonTalentService
         }
         return generic; // Lua CFG GetCfgByJob falls back to job 0.
     }
-
-    private static bool Supported(SeasonTalentEffectConfig row) => row.Attrs.Length > 0 && row.Costs.Length > 0
-        && row.SpecialEffectList.Length == 0 && row.ProfessionId.Length == 0
-        && row.SkillPoint == 0 && row.SkillPointCosts == 0;
 
     private List<(int Entry, long Count)>? Costs(SeasonTalentEffectConfig effect)
     {
@@ -369,14 +382,14 @@ public sealed partial class SeasonTalentService
         long cap = oath ? state.BattleOathMaxLevel : row.MaxLevel;
         if (cap <= 0 || current >= cap) return ErrorCodes.SkillMaxLevel;
         long group = row.LevelGroupId;
-        if (group <= 0 || Effect(group, current + 1, s.Progress.Career) is not { } effect || !Supported(effect))
+        if (group <= 0 || Effect(group, current + 1, s.Progress.Career) is not { Supported: true } effect)
             return ErrorCodes.FeatureUnavailable; // no invented connector, missing group or profession/special engine
         if (!oath && current < PaidLevel(state, id))
         {
             cost = [];
             return 0;
         }
-        cost = Costs(effect);
+        cost = Costs(effect.Config);
         if (cost == null) return ErrorCodes.FeatureUnavailable;
         return cost.GroupBy(c => c.Entry).Any(g => _character.CountOf(s, g.Key) < g.Sum(c => c.Count))
             ? _character.ShortageOf(s, cost) : 0;
@@ -465,15 +478,16 @@ public sealed partial class SeasonTalentService
     {
         foreach (var row in ActiveEffects(s))
         {
-            if (Supported(row))
+            if (row.Supported)
                 foreach (var pair in row.Attrs)
                     if (pair.Length >= 2) yield return (pair[0], pair[1]);
-            foreach (var pair in SpecialAttributes(s, row.Row)) yield return pair;
+            if (row.SpecialEffectList.Length != 0)
+                foreach (var pair in SpecialAttributes(s, row.SpecialEffectList)) yield return pair;
         }
     }
 
     /// <summary>The active plan's SeasonTalentEffectConfig rows at their bought levels, and the oath's at its level.</summary>
-    private IEnumerable<SeasonTalentEffectConfig> ActiveEffects(GameSession s)
+    private IEnumerable<TalentEffect> ActiveEffects(GameSession s)
     {
         if (!Available(s) || s.Season.SeasonTalent is not { } state || s.Progress == null
             || !state.Plan.TryGetValue(state.CurPlanId, out var plan)) yield break;
@@ -491,9 +505,12 @@ public sealed partial class SeasonTalentService
             yield return oathRow;
     }
 
-    private bool TreeEligible(GameSession s, long treeId, long total) =>
-        SeasonTalentTreeConfig.Get(_data, treeId) is { } tree && Applies(tree)
-        && _functions.ConditionMet(s, tree.TreeCondition)
-        && total >= tree.NeedLevel;
+    private bool TreeEligible(GameSession s, long treeId, long total)
+    {
+        foreach (var tree in Trees())
+            if (tree.Id == treeId)
+                return Applies(tree) && _functions.ConditionMet(s, tree.Condition) && total >= tree.NeedLevel;
+        return false;
+    }
 
 }

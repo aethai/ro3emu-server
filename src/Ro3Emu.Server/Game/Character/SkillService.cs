@@ -231,22 +231,36 @@ public sealed partial class SkillService
         return Math.Max(saved, initial);
     }
 
-    private DBSkillData BuildFresh(GameSession session)
+    private int FillSkillList(DBSkillData skillData, RoleProgress p)
     {
-        var p = session.Progress!;
         int atk = NormalAttack(p.Career);
         int atkGroup = _data.Row("SkillConfig", atk) is { } a ? (int)GameData.Int(a, "_iSkillID") : 0;
         var tree = Tree(p.Career);
-        var skillData = new DBSkillData { MaxPlanCount = PlanCount, CurrentPlanIndex = 0, CurrentAtkSkillId = atk };
+        skillData.CurrentAtkSkillId = atk;
+        skillData.SkillList.Clear();
         if (atkGroup > 0) skillData.SkillList.Add(atkGroup);
         skillData.SkillList.Add(tree.Select(t => t.Group).Where(g => g != atkGroup).Distinct());
         if (QueueGroup(p.Career) is > 0 and var queueGroup && !skillData.SkillList.Contains(queueGroup)) skillData.SkillList.Add(queueGroup);
         foreach (int attack in TreeAttackGroups(p.Career).Order())
             if (!skillData.SkillList.Contains(attack)) skillData.SkillList.Add(attack);
 
-        var plan = new SkillPlan { IsUnlock = true };
+        return atkGroup;
+    }
+
+    private void FillCurrentAssignments(DBSkillData skillData, SkillPlan plan, RoleProgress p)
+    {
+        plan.SkillAssigns.Clear();
         foreach (int group in skillData.SkillList)
             plan.SkillAssigns[group] = new SkillData { SkillId = group, SkillLevel = Level(p, group) };
+    }
+
+    private DBSkillData BuildFresh(GameSession session)
+    {
+        var p = session.Progress!;
+        var skillData = new DBSkillData { MaxPlanCount = PlanCount, CurrentPlanIndex = 0 };
+        int atkGroup = FillSkillList(skillData, p);
+        var plan = new SkillPlan { IsUnlock = true };
+        FillCurrentAssignments(skillData, plan, p);
         plan.SkillQueue[0] = new SkillData(); // the client pairs() it unguarded
         plan.ManualLoadSkill.Add(new SkillData()); // repeated load lists are read by the client even when empty
         plan.AutoLoadSkill.Add(new SkillData());
@@ -270,12 +284,16 @@ public sealed partial class SkillService
             skillData.SkillAssignPlans.Add(blank);
         }
 
-        var wheel = new SkillWheel { AtkSkillId = atk };
+        skillData.SkillWheel = new SkillWheel { AtkSkillId = skillData.CurrentAtkSkillId };
+        FillBar(skillData.SkillWheel, p);
+        skillData.OriginSkillWheel = skillData.SkillWheel.Clone();
+        return skillData;
+    }
+
+    private void FillBar(SkillWheel wheel, RoleProgress p)
+    {
         foreach (var (slot, group) in Bar(p))
             if (RealId(group, Level(p, group)) is var id and > 0) wheel.WhellSkills[slot] = new SkillWheelSlot { SkillConfigId = id, Enable = true };
-        skillData.SkillWheel = wheel;
-        skillData.OriginSkillWheel = wheel.Clone();
-        return skillData;
     }
 
     /// <summary>Load 5025 plans once per selected role, preserving the former single active progression plan.</summary>
@@ -462,17 +480,15 @@ public sealed partial class SkillService
     {
         if (session.Combat.SkillPlans == null) throw new InvalidOperationException("Skill plans must be loaded before use.");
         var state = session.Combat.SkillPlans!.Clone();
-        var current = state.SkillAssignPlans[state.CurrentPlanIndex];
-        current.SkillAssigns.Clear();
-        var generated = BuildFresh(session);
-        foreach (var (group, level) in generated.SkillAssignPlans[0].SkillAssigns) current.SkillAssigns[group] = level.Clone();
-        current.SkillPoints.Clear();
-        foreach (var (rank, points) in generated.SkillAssignPlans[0].SkillPoints) current.SkillPoints[rank] = points;
-        state.SkillList.Clear();
-        state.SkillList.Add(generated.SkillList);
+        // A buff can refresh the wheel during a cast. Rebuild the active assignments on the private copy.
+        // The loop below computes every plan's points. Blank plans are only needed when creating a fresh set.
+        var selected = state.SkillAssignPlans[state.CurrentPlanIndex];
+        var progress = session.Progress!;
+        FillSkillList(state, progress);
+        FillCurrentAssignments(state, selected, progress);
         foreach (var plan in state.SkillAssignPlans)
         {
-            foreach (var (old, replacement) in Replacements(session.Progress!.Career))
+            foreach (var (old, replacement) in Replacements(progress.Career))
             {
                 if (plan.SkillAssigns.TryGetValue(old, out var assignment))
                 {
@@ -483,12 +499,12 @@ public sealed partial class SkillService
                 foreach (var load in plan.ManualLoadSkill.Concat(plan.AutoLoadSkill).Concat(plan.SkillQueue.Values))
                     if (load.SkillId == old) load.SkillId = replacement;
             }
-            foreach (int group in generated.SkillList)
+            foreach (int group in state.SkillList)
                 if (!plan.SkillAssigns.ContainsKey(group))
-                    plan.SkillAssigns[group] = new SkillData { SkillId = group, SkillLevel = Initial(session.Progress!, group) };
-            var preview = CharacterService.GenreCloneProgress(session.Progress!);
+                    plan.SkillAssigns[group] = new SkillData { SkillId = group, SkillLevel = Initial(progress, group) };
+            var preview = CharacterService.GenreCloneProgress(progress);
             preview.Skills.Clear();
-            foreach (int group in generated.SkillList)
+            foreach (int group in state.SkillList)
                 if (plan.SkillAssigns.TryGetValue(group, out var assigned)
                     && assigned.SkillLevel > Initial(preview, group)) preview.Skills[group] = assigned.SkillLevel;
             plan.SkillPoints.Clear();
@@ -496,23 +512,19 @@ public sealed partial class SkillService
             // A rebuilt plan (a job change, an invalid saved plan) keeps no bar, Auto-Battle or queue slot for a skill
             // the plan no longer has: the client casts its AutoLoadSkill list as is and every cast came back 3002.
             PruneLoads(plan, preview);
-            CompactQueue(plan);
             if (plan.ManualLoadSkill.Count == 0) plan.ManualLoadSkill.Add(new SkillData());
             if (plan.AutoLoadSkill.Count == 0) plan.AutoLoadSkill.Add(new SkillData());
         }
-        state.CurrentAtkSkillId = generated.CurrentAtkSkillId;
-        state.SkillWheel = generated.SkillWheel;
-        state.OriginSkillWheel = generated.OriginSkillWheel;
-        var selected = state.SkillAssignPlans[state.CurrentPlanIndex];
+        state.SkillWheel = new SkillWheel { AtkSkillId = state.CurrentAtkSkillId };
         if (selected.ManualLoadSkill.Any(skill => skill.SkillId > 0))
         {
-            state.SkillWheel.WhellSkills.Clear();
             for (int slot = 1; slot <= Math.Min(BarSlots, selected.ManualLoadSkill.Count); slot++)
-                if (selected.ManualLoadSkill[slot - 1] is { SkillId: > 0 } skill && BarGroup(session.Progress!, skill.SkillId) is var group and > 0
-                    && RealId(group, group == skill.SkillId ? skill.SkillLevel : Level(session.Progress!, group)) is var id and > 0)
+                if (selected.ManualLoadSkill[slot - 1] is { SkillId: > 0 } skill && BarGroup(progress, skill.SkillId) is var group and > 0
+                    && RealId(group, group == skill.SkillId ? skill.SkillLevel : Level(progress, group)) is var id and > 0)
                     state.SkillWheel.WhellSkills[slot] = new SkillWheelSlot { SkillConfigId = id, Enable = true };
         }
-        if (selected.SkillQueue.Values.Any(skill => skill.SkillId > 0) && QueueGroup(session.Progress!.Career) is > 0 and var lineup
+        else FillBar(state.SkillWheel, progress);
+        if (selected.SkillQueue.Values.Any(skill => skill.SkillId > 0) && QueueGroup(progress.Career) is > 0 and var lineup
             && RealId(lineup, 1) is var lineupId and > 0)
         {
             state.SkillWheel.SkillQueue = new SkillWheelSlot { SkillConfigId = lineupId, Enable = true };

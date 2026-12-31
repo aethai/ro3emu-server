@@ -284,7 +284,8 @@ public sealed partial class WildAfkService : IShardTicker
         var state = s.Activities.WildAfk!;
         var bytes = state.Info.ToByteArray();
         if (state.SyncedInfo is { } last && last.AsSpan().SequenceEqual(bytes)) return; // the diff would be empty
-        await CharacterService.SyncAsync(s, Sync, state.Info.Clone());
+        // 5035 is packed before SendGameAsync yields. Neither the snapshot nor FillPlans retains the live maps.
+        await CharacterService.SyncAsync(s, Sync, state.Info);
         state.SyncedInfo = bytes;
     }
 

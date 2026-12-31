@@ -79,14 +79,19 @@ public sealed partial class SkillCastingService
         // One instant for both: whether the running cast's shown hit lands and whether it yields. Read apart, a press at
         // the edge of the slack found the hit still ahead, then the cast yielding a millisecond later, and lost the hit.
         long arrivedMs = Now;
+        var trace = lineup ? null : Diagnostics.SkillReplyTrace.Current;
         await LandShownHitBeforeAdmissionAsync(s, arrivedMs);
+        trace?.Mark(Diagnostics.SkillStep.PriorHit);
         if (s.Owners is { } owners && s.Role is { } role)
             admission = await owners.EnterWithGateAsync("combat/cast", s.SkillCastGate, [ReservationKey.Role(role.Id)]);
         else await s.SkillCastGate.WaitAsync();
         try
         {
+            trace?.Mark(Diagnostics.SkillStep.CastGate);
             await LandShownHitAsync(s, arrivedMs); // under a wider admission (GM !skill under Realm) it lands here
+            trace?.Mark(Diagnostics.SkillStep.ShownHit);
             using var state = await CharacterService.LockAsync(s, flush: false); // runtime combat state; an item cost writes the field journal first (exchange)
+            trace?.Mark(Diagnostics.SkillStep.StateLock);
             // Complete the runtime admission before any socket send can suspend. Frozen packets
             // retain the original order; an obsolete attachment cannot start a committed cast.
             if (s.Owners?.Current is { Notices: null } context) notices = new OwnerNotices(context);
@@ -94,6 +99,7 @@ public sealed partial class SkillCastingService
             else await CastCoreAsync(s, request, arrivedMs, lineup);
         }
         finally { notices?.Dispose(); s.SkillCastGate.Release(); admission?.Dispose(); }
+        trace?.Mark(Diagnostics.SkillStep.Cast);
         if (notices != null) await notices.FlushAsync();
     }
 
@@ -930,7 +936,8 @@ public sealed partial class SkillCastingService
                     () => Live(s, action) ? SendWolfAsync(s, req.SkillId, req.TargetId) : Task.CompletedTask);
         }
         if (leadMs <= 0) await Timeline();
-        else ScheduleRuntime(action.WorldScene, TimeSpan.FromMilliseconds(leadMs), () => Live(s, action) ? Timeline() : Task.CompletedTask);
+        else ScheduleRuntime(action.WorldScene, TimeSpan.FromMilliseconds(leadMs), () => Live(s, action) ? Timeline() : Task.CompletedTask,
+            "SkillCastingService.Timeline");
         var template = _data.SkillTemplate(GameData.Int(row, "_iScriptShow"));
         var points = template is { } t ? Numbers(t, "m_kAtkPoints") : [];
         double point = points.FirstOrDefault(0.2);
@@ -941,12 +948,12 @@ public sealed partial class SkillCastingService
             if (action.Resolved || !Live(s, action)) return;
             action.Resolved = true;
             await ResolveCastAsync(s, action);
-        });
+        }, "SkillCastingService.ResolveCastAsync");
         ScheduleRuntime(action.WorldScene, TimeSpan.FromMilliseconds(leadMs + Math.Max(at, action.ChantMs + action.ActionMs) + 1), () =>
         {
             if (ReferenceEquals(s.SkillCast, action)) s.SkillCast = null;
             return Task.CompletedTask;
-        });
+        }, "SkillCastingService.EndCast");
     }
 
     /// <summary>Piecewise template time mapping; same scale as LC_Skill_RunTimeContext (inferred for attack points).</summary>

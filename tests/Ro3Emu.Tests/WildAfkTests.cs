@@ -117,20 +117,20 @@ public partial class WildAfkTests : IAsyncLifetime
             };
             await Service<World>().AddUnitAsync(mvp);
         });
-        // The targets are collected by the tick of the loop that runs the map (its own thread with Loops:Threads).
-        async Task<long> MapTick()
+        // Both TickSerial and the aggro cache belong to the player's map. A world-loop read returns false on split maps.
+        Task<T> ReadMap<T>(Func<GameSession, T> read) => loop.InvokeSharedAsync(() =>
         {
-            long serial = 0;
-            await loop.InvokeSharedAsync(() => loop.OnSessionAsync(Session(bot), _ => { serial = loop.TickSerial; return Task.CompletedTask; }));
-            return serial;
-        }
+            var player = Session(bot);
+            return loop.OnSessionAsync(player, () => Task.FromResult(read(player)));
+        });
+        Task<long> MapTick() => ReadMap(_ => loop.TickSerial);
         long tick = await MapTick();
         Assert.True(SpinWait.SpinUntil(() => MapTick().Result > tick, Wait));
-        Assert.True(await State(bot, afk.MvpAggro));
+        Assert.True(await ReadMap(afk.MvpAggro));
         await loop.InvokeAsync(() => { mvp!.Target = null; return Task.CompletedTask; });
         tick = await MapTick();
         Assert.True(SpinWait.SpinUntil(() => MapTick().Result > tick, Wait));
-        Assert.False(await State(bot, afk.MvpAggro));
+        Assert.False(await ReadMap(afk.MvpAggro));
     }
 
     /// <summary>A player who stopped Bonus Time can turn it back on in town: the switch already stays on when they walk from a

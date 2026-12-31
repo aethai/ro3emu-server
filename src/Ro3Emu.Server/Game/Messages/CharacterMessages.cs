@@ -62,14 +62,18 @@ public sealed class CharacterMessages(
         routes.Map<CastSkillReq>(CombatService.UseSkill, "gathering", RouteAdmission.Economic, async (session, cast) =>
         {
             bool pickedUp = false;
+            var trace = Diagnostics.SkillReplyTrace.Current;
+            trace?.Mark(Diagnostics.SkillStep.Route);
             await AsRoleAsync(session, "dispatcher/31102", async () =>
             {
+                trace?.Mark(Diagnostics.SkillStep.RoleWait);
                 // Starting another action cancels collection even if it never lands a combat hit (inferred).
                 await activities.InterruptConchAsync(session);
                 await gathering.InterruptAsync(session);
                 // Dragon Coffin Island's crystals and soul are taken by their interaction skills (TimedBattleService.DragonIsland).
                 pickedUp = await timedBattles.TryDragonPickupAsync(session, cast);
             });
+            trace?.Mark(Diagnostics.SkillStep.Interactions);
             if (!pickedUp) await combat.CastAsync(session, cast);
         });
         routes.Map<NpcInteractionReq>(SceneService.NpcInteraction, "gathering", RouteAdmission.Role, async (session, npcInteraction) =>

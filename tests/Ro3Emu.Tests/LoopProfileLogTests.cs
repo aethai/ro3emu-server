@@ -11,6 +11,101 @@ public sealed class LoopProfileLogTests
     private static Task ProfiledWork() => Task.CompletedTask;
 
     [Fact]
+    public void Gen2TriggersReportOnlyTheCurrentIntervalAndResetWithTheirEpoch()
+    {
+        using var metrics = new ServerMetrics(observeRuntime: false);
+        var options = Options.Create(new ServerOptions { GameDataDir = SyntheticData.Dir });
+        var census = new SessionCensus(new SessionRegistry(NullLogger<SessionRegistry>.Instance));
+        var profile = new LoopProfileLog(metrics, census, new MsgCatalog(options, NullLogger<MsgCatalog>.Instance), options,
+            NullLogger<LoopProfileLog>.Instance);
+        var starts = metrics.Current.Collections;
+        starts.Record(4, 1);
+        starts.Record(9, 0);
+        var before = profile.Capture();
+        starts.Record(0, 1);
+        starts.Record(9, 0);
+        starts.Record(uint.MaxValue, 0);
+        var after = profile.Capture();
+        string? text = profile.Report(before, after);
+        Assert.NotNull(text);
+        Assert.Contains("gen2 starts (blocking 2) allocSmall=1 inducedLowMemory=1 other=1", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("allocLarge=", text, StringComparison.Ordinal);
+        metrics.Reset();
+        starts.Record(9, 0);
+        var gc = profile.Capture().GetProperty("metrics").GetProperty("runtime").GetProperty("gc");
+        Assert.Empty(gc.GetProperty("reasons").EnumerateObject());
+        Assert.Equal(0, gc.GetProperty("blocking").GetInt64());
+        Assert.True(gc.GetProperty("totalCommittedBytes").GetInt64() >= 0);
+    }
+
+    [Fact]
+    public void MapCostsUseIntervalDeltasAndResetWithTheirEpoch()
+    {
+        using var metrics = new ServerMetrics(observeRuntime: false);
+        var options = Options.Create(new ServerOptions { GameDataDir = SyntheticData.Dir });
+        var census = new SessionCensus(new SessionRegistry(NullLogger<SessionRegistry>.Instance));
+        var profile = new LoopProfileLog(metrics, census, new MsgCatalog(options, NullLogger<MsgCatalog>.Instance), options,
+            NullLogger<LoopProfileLog>.Instance);
+        long second = System.Diagnostics.Stopwatch.Frequency;
+        metrics.Current.MapWork.Record(2, 10312, second * 9, combat: true);
+        metrics.Current.MapWork.Record(1, 10110, second, combat: false);
+        var before = profile.Capture();
+        metrics.Current.MapWork.Record(2, 10312, second * 2, combat: true);
+        metrics.Current.MapWork.Record(2, 10312, second, combat: false);
+        var after = profile.Capture();
+        string? text = profile.Report(before, after);
+        Assert.NotNull(text);
+        Assert.Contains("2/10312 2.0 s (1x)", text, StringComparison.Ordinal);
+        Assert.Contains("2/10312 1.0 s (1x)", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("1/10110", text, StringComparison.Ordinal);
+        metrics.Reset();
+        Assert.Null(profile.Report(after, profile.Capture()));
+        Assert.Empty(metrics.Current.MapWork.Snapshot());
+    }
+
+    [Fact]
+    public void MapCostsKeepKnownScenesAfterOverflow()
+    {
+        var maps = new MapWorkMetrics();
+        for (int i = 0; i < MapWorkMetrics.Limit + 5; i++) maps.Record(3, i, 1, combat: false);
+        maps.Record(3, 0, 2, combat: true);
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(maps.Snapshot());
+        Assert.Equal(MapWorkMetrics.Limit + 1, snapshot.EnumerateObject().Count());
+        Assert.Equal(5, snapshot.GetProperty("(other)").GetProperty("tick").GetProperty("count").GetInt64());
+        Assert.Equal(1, snapshot.GetProperty("3/0").GetProperty("combat").GetProperty("count").GetInt64());
+    }
+
+    [Fact]
+    public async Task OnlyMarkedTimersAreChargedToTheCombatScene()
+    {
+        using var metrics = new ServerMetrics(observeRuntime: false);
+        using var loop = new GameLoop(NullLogger<GameLoop>.Instance, metrics);
+        await loop.StartAsync(default);
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await loop.InvokeAsync(() =>
+        {
+            loop.Schedule(TimeSpan.Zero, () =>
+            {
+                loop.IdentifyCombatTimer(10312, ProfiledWork, "SkillCastingService.EndCast");
+                return Task.CompletedTask;
+            });
+            loop.Schedule(TimeSpan.Zero, () =>
+            {
+                loop.IdentifyCombatTimer(10312, ProfiledWork, null);
+                return ProfiledWork();
+            });
+            loop.Schedule(TimeSpan.Zero, () => { done.SetResult(); return Task.CompletedTask; });
+            return Task.CompletedTask;
+        });
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await loop.InvokeAsync(() => Task.CompletedTask);
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(metrics.Current.MapWork.Snapshot());
+        Assert.Equal(2, snapshot.GetProperty("0/10312").GetProperty("combat").GetProperty("count").GetInt64());
+        Assert.Contains("SkillCastingService.EndCast", metrics.Current.ItemWork.Keys);
+        Assert.Contains("LoopProfileLogTests.ProfiledWork", metrics.Current.ItemWork.Keys);
+    }
+
+    [Fact]
     public async Task TheProfileNamesTheWorkTheLoopRanOverTheInterval()
     {
         using var metrics = new ServerMetrics(observeRuntime: false);

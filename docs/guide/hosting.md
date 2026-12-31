@@ -94,6 +94,17 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   so it keeps one GC heap per core: fewer and shorter pauses than DATAS's adaptive heaps in 12 h soaks (total pause
   624 s to 109 s), for about 0.1 GB more working set. On a host with many cores `DOTNET_GCHeapCount=<n>` caps the heaps
   and their memory. Per-loop numbers are on `/ro3emu/metrics/shards`.
+- **Diagnosing Gen2 pauses.** The loop profile lists Gen2 starts by trigger, including `allocSmall` and
+  `allocLarge` for allocation pressure and `inducedLowMemory` for a low-memory notification. `blocking` counts
+  blocking starts. A background collection can also pause the process. The pause total covers all generations.
+  The counters in `runtime.gc.reasons` come from [CLR GCStart events](https://learn.microsoft.com/en-us/dotnet/fundamentals/diagnostics/runtime-garbage-collection-events).
+  They can arrive late or be missed, so compare them with `runtime.gen2` over several intervals.
+  The memory line describes the last completed GC of any generation. The heap includes fragments and the
+  large object heap (LOH). Load and its high threshold refer to the host. Check available memory, commit
+  headroom and competing processes before tuning. For a memory-constrained host, try `DOTNET_GCHeapCount=4`
+  in the server process environment before launch, leaving map loops unchanged. Compare working set, pauses,
+  tick p99 and timeouts at similar load. Fewer heaps can increase collection frequency. Unset the variable
+  and restart to restore automatic sizing.
 - **Collection after preload (opt-in).** With `Ro3Emu__PreloadGameData=true`, setting
   `Ro3Emu__CollectAfterPreload=true` requests one compacting collection through generation 1 before the loop
   and gates start. This can move part of the first collection into startup, but can also change the timing
@@ -146,11 +157,30 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   monitor on this lane. Phase snapshot reads do not take that lock. `ParkMs` measures barrier waits. `ProcessGcMs` is the change in the
   process-wide GC pause counter. Counters can overlap and GC updates can arrive late. Avoid adding these times
   or treating the remainder as CPU starvation. Compare the same UTC window across lanes.
+
+  The same threshold enables skill reply timing (31102). The loop profile logs each stage's p99 upper
+  bound. The metrics snapshot under `loop.skillReplies` also keeps the last 128 slow replies in memory.
+  Match each sample's `ms` array to `order` and compare `endUtc` with the tick files.
+  The values in one row sum to the time from gate receipt
+  to the socket accepting the reply, excluding the trip to the client. Percentiles from separate stages
+  need not describe the same request. The samples contain timings and stage labels without player identifiers.
+
+  `WorldQueue` and `MapHop` measure entry onto the world and session loops. `RoleWait`, `CastGate`
+  and `StateLock` include admission, scheduling and resumption. `PriorHit` and `ShownHit` cover pending
+  hits. `WriterQueue` ends when the writer starts the batch, `Batch` includes conversion and `Socket`
+  covers the send calls until completion. A reply that skips stages (such as an early refusal) charges
+  the elapsed time to the next recorded boundary.
 - **Loop profile in the log:** every 10 minutes (`Ro3Emu__LoopProfileLogMinutes`, `0` off) the server logs where the game
   loop spent that interval: busy share, tick p50/p99, overruns, CPU, gen2 GC and memory, then the tickers, messages and
   work items (await continuations and posted work, by the method they run) that took the most loop time, and the loop's
   waits on the database. With several map loops it also says what stopped all of them at once (`map loops stopped`), how
   often and for how long: such a stop is felt on every map. Attach a few of these lines to a performance report: they show what grew with uptime or players.
+  The `map ticks` and `combat timers` lines rank pairs of physical lane and runtime scene ID. The first breaks down
+  `MapInstance` time. The second covers the start of scheduled combat callbacks up to their first suspension. Later
+  continuations appear under work items. Both rankings reuse elapsed time already counted above. A single GC pause
+  can raise several maps' totals at once, so compare the same interval across lanes before changing placement.
+  The operator metrics expose these counters under `loop.mapWork`, keyed by `lane/scene`. Each `tick` and `combat`
+  counter has a `count` and a `sum` in milliseconds. After 512 distinct keys, new keys share `(other)` until reset.
   The deadlines line counts world and map lanes together. The skipped percentage uses completed plus skipped ticks.
   Lane busy percentages measure elapsed time in work, including waits. The wire reply lines cover skill use and
   personal auction reads when replies were observed. They measure receive through the first same-ID socket send,

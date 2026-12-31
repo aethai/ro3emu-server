@@ -59,8 +59,9 @@ public sealed partial class CombatEffectsService
             await ownRule.LandOwnSkillAsync(s, row);
             return;
         }
+        string script = Script(row);
         // A flying mount's take-off/landing only moves its rider; their enemy-selector templates hit nobody.
-        if (Script(row) is FlightTakeOffScript or FlightLandingScript) { await MountFlightSwitchAsync(s, action); return; }
+        if (script is FlightTakeOffScript or FlightLandingScript) { await MountFlightSwitchAsync(s, action); return; }
         if (IsResurrection(row))
         {
             var target = FindPlayer(s, action.Request.TargetId, dead: true);
@@ -76,7 +77,7 @@ public sealed partial class CombatEffectsService
             else if (ReviveOffer != null) await ReviveOffer(s, target, row);
             return;
         }
-        if (EndureWhileCasting(Script(row))) await _buffs.AddAsync(s, EndureBuff, Math.Max(1, action.ActionMs), s.Role!.Id);
+        if (EndureWhileCasting(script)) await _buffs.AddAsync(s, EndureBuff, Math.Max(1, action.ActionMs), s.Role!.Id);
         if (await CreateSkillObjectAsync(s, action))
         {
             // A field resolves its effects later; "After using [Meteor Storm] ..." talent procs centre on its target point.
@@ -92,15 +93,15 @@ public sealed partial class CombatEffectsService
         // SkillConfig._bMovement is enum_SkillLockMoveType (may the caster walk while casting), not a displacement.
         await EndReadingAsync(s, action);
         if (ReturnsToShadow(s, row)) { await ReturnToShadowAsync(s, action); return; }
-        if (Script(row) is "RetreatingShadows" or "RetreatingShadowsS1") LeaveShadow(s, action);
+        if (script is "RetreatingShadows" or "RetreatingShadowsS1") LeaveShadow(s, action);
         await MoveCasterAsync(s, action);
         if (!CurrentCastMap(s, action)) return;
         if (await StartChannelAsync(s, action)) return;
-        if (Script(row) == "VenomSplasher") { await PlantDynamiteAsync(s, action); return; }
-        if (Script(row) == "BombSuicide1") { await EnergyReleaseAsync(s, action); return; }
+        if (script == "VenomSplasher") { await PlantDynamiteAsync(s, action); return; }
+        if (script == "BombSuicide1") { await EnergyReleaseAsync(s, action); return; }
         // High-Energy Impact and its Melody forms (Soul Echo): the take-off rows, each landing ten rows up.
-        if (Script(row) is "AxeLeapAttack" or "AxeLeapAttackS1BD1" or "AxeLeapAttackS1BD2") { await HighEnergyTakeOffAsync(s, action); return; }
-        if (Script(row) is "huixuanshizizhan" or "huixuanshizizhanS1") // its Graffiti Mastery form (Soul Echo) spends the blades too
+        if (script is "AxeLeapAttack" or "AxeLeapAttackS1BD1" or "AxeLeapAttackS1BD2") { await HighEnergyTakeOffAsync(s, action); return; }
+        if (script is "huixuanshizizhan" or "huixuanshizizhanS1") // its Graffiti Mastery form (Soul Echo) spends the blades too
         {
             await ApplyEffectsAsync(s, WithRow(action, await CrossRipperRowAsync(s, row)), action.Request.TargetPos ?? action.Origin);
             return;
@@ -145,8 +146,9 @@ public sealed partial class CombatEffectsService
         var row = action.Row;
         if (radiusOverride == null && EnemiesByText(s, action, center) is { } byText) return byText;
         var skill = new SkillConfig(row);
-        int max = Script(row) is "LandMine" or "ClaymoreTrap" or "FreezingTrap" or "BlastMine" ? TrapTargets(row)
-            : Script(row) == "BombSuicide1" ? int.Parse(skill.DescData[2], System.Globalization.CultureInfo.InvariantCulture) // Energy Release: "up to ${3} enemies"; its row holds 1
+        string script = Script(row);
+        int max = script is "LandMine" or "ClaymoreTrap" or "FreezingTrap" or "BlastMine" ? TrapTargets(row)
+            : script == "BombSuicide1" ? int.Parse(skill.DescData[2], System.Globalization.CultureInfo.InvariantCulture) // Energy Release: "up to ${3} enemies"; its row holds 1
             : FieldTargets(row) is > 0 and var fieldTargets ? fieldTargets : (int)Math.Max(1, GameData.Int(row, "_iTargetMax"));
         if ((GameData.Int(row, "_iRangeType") != 2 && !AreaDespiteRangeType(skill) || LocksItsTarget(row) && action.Request.TargetId != 0) && radiusOverride == null)
         {
@@ -157,7 +159,7 @@ public sealed partial class CombatEffectsService
             or SkillRelease.DragCircle)) center = action.Origin;
         float height = GameData.Int(row, "_iAreaHeightRange") / 100f;
         // Read once for every candidate below, not by name from the row per candidate.
-        DashStrip? dash = radiusOverride == null && Script(row) is "yingliu" or "yingliuS1" ? DashStrip.Of(row) : null; // read once
+        DashStrip? dash = radiusOverride == null && script is "yingliu" or "yingliuS1" ? DashStrip.Of(row) : null; // read once
         var area = PetCombatService.SkillArea.Of(row);
         // A radius override is a plain circle around the given center; otherwise the row's own area.
         bool InShape(MonsterUnit m) => radiusOverride is { } radius
@@ -202,6 +204,7 @@ public sealed partial class CombatEffectsService
         public required Func<bool> CurrentCaster;
         public required Func<bool> CanApplyMoreEffects;
         public required Func<bool> CurrentKillRecipient;
+        public List<MonsterUnit>? Killed;
         /// <summary>The damage each monster took from this cast, which it hates the caster for.</summary>
         public Dictionary<MonsterUnit, long> Dealt { get; } = [];
     }
@@ -247,18 +250,20 @@ public sealed partial class CombatEffectsService
             RootCtxGuid = action.Id, ComboIndex = action.Request.ComboIndex, ShowPoint = HitShowPoint(ctx.Row),
             Split = HitSplit(ctx.Row), SrcElement = attackElement,
         };
-        var killed = new List<MonsterUnit>();
         var processed = new List<MonsterUnit>();
         if (TargetCountRow != null && targets.Count > 0) ctx.Row = TargetCountRow(s, ctx.Row, targets.Count);
         bool damage = Numbers(ctx.Row, "_kDamageParam1").Any(v => v > 0) || Numbers(ctx.Row, "_kDamageParam2").Any(v => v > 0);
         try
         {
-            await ApplyMonsterTargetsAsync(ctx, targets, attacker, alreadySlowed, damage, hit, processed, killed);
+            await ApplyMonsterTargetsAsync(ctx, targets, attacker, alreadySlowed, damage, hit, processed);
             var buffed = await ApplyFriendlyRecipientsAsync(ctx, friendly ? allies : [s], stats, targets.Count, friendly, damage, hit);
             await PublishEffectHitAsync(ctx, hit, processed, buffed, friendly, damage);
-            await FinalizeKilledMonstersAsync(ctx, killed, includeInterrupts: true);
+            if (ctx.Killed is { } killed) await FinalizeKilledMonstersAsync(ctx, killed, includeInterrupts: true);
         }
-        finally { await FinalizeKilledMonstersAsync(ctx, killed, includeInterrupts: false); }
+        finally
+        {
+            if (ctx.Killed is { } killed) await FinalizeKilledMonstersAsync(ctx, killed, includeInterrupts: false);
+        }
         // A player's own cast: not a field, not an extra cast such as a talent proc, so procs never chain.
         if (field == null && !action.Request.IsExtraSkill)
             foreach (var handler in CastResolved.Handlers)
@@ -356,7 +361,7 @@ public sealed partial class CombatEffectsService
     }
 
     private async Task ApplyMonsterTargetsAsync(EffectContext ctx, List<MonsterUnit> targets, CombatService.Fighter attacker,
-        HashSet<long> alreadySlowed, bool damage, SkillHitInfo hit, List<MonsterUnit> processed, List<MonsterUnit> killed)
+        HashSet<long> alreadySlowed, bool damage, SkillHitInfo hit, List<MonsterUnit> processed)
     {
         var s = ctx.Caster;
         foreach (var target in targets)
@@ -364,7 +369,7 @@ public sealed partial class CombatEffectsService
             if (!ctx.CanApplyMoreEffects()) break; // a previous target's awaited callback may have invalidated the caster
             if (target.Dead || target.Hp <= 0) continue; // another awaited cast may already own this death source
             processed.Add(target);
-            if (damage) await ApplyMonsterHitDamageAsync(ctx, target, attacker, hit, killed);
+            if (damage) await ApplyMonsterHitDamageAsync(ctx, target, attacker, hit);
             if (ctx.CanApplyMoreEffects())
                 foreach (var tuple in HostileBuffs(ctx.Row))
                     // Signum Crucis on Holy Light: "reduces the Physical DEF of Undead-property targets and Demon Race targets"
@@ -387,7 +392,7 @@ public sealed partial class CombatEffectsService
     }
 
     private async Task ApplyMonsterHitDamageAsync(EffectContext ctx, MonsterUnit target, CombatService.Fighter attacker,
-        SkillHitInfo hit, List<MonsterUnit> killed)
+        SkillHitInfo hit)
     {
         var s = ctx.Caster;
         var (amount, result) = MonsterHitDamage(s, attacker, target, ctx.Row, ctx.Script);
@@ -399,7 +404,7 @@ public sealed partial class CombatEffectsService
         long effective = beforeHp - target.Hp;
         PetCombatService.RecordGuardianDamage(ctx.Action, target.Uid, amount);
         ctx.Dealt[target] = amount;
-        if (target.Hp == 0) killed.Add(target); // reserve before awaited damage callbacks
+        if (target.Hp == 0) (ctx.Killed ??= []).Add(target); // reserve before awaited damage callbacks
         if (effective > 0 && target.Hp > 0) await _buffs.BreakHitControlsAsync(target);
         await SettleMonsterHitAsync(s, target, beforeHp, amount);
         if (ctx.CanApplyMoreEffects())
@@ -513,8 +518,9 @@ public sealed partial class CombatEffectsService
 
     private async Task FinalizeKilledMonstersAsync(EffectContext ctx, List<MonsterUnit> killed, bool includeInterrupts)
     {
-        foreach (var target in killed.Where(target => target.Hp == 0 && target.DeathDurable))
+        foreach (var target in killed)
         {
+            if (target.Hp != 0 || !target.DeathDurable) continue;
             if (includeInterrupts)
             {
                 if (_log.IsEnabled(LogLevel.Debug)) _log.LogDebug("{Name} killed {Monster} ({Npc})", ctx.CastingRole.Name, target.Uid, target.Template.NpcId);

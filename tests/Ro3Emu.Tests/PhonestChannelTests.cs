@@ -2,6 +2,8 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using Microsoft.Extensions.Logging.Abstractions;
+using Ro3Emu.Server.Diagnostics;
+using Ro3Emu.Server.Game;
 using Ro3Emu.Server.Net;
 
 namespace Ro3Emu.Tests;
@@ -27,6 +29,29 @@ public sealed class PhonestChannelTests : IAsyncLifetime
         _client.Dispose();
         _server.Dispose();
         return Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task DelayedSkillReplyChargesTheWriterQueueUntilTheSocketBatchStarts()
+    {
+        using var metrics = new ServerMetrics(false) { SkillReplyThresholdMs = 10 };
+        var connection = metrics.Connect();
+        await using var channel = new PhonestChannel(_server, NullLogger.Instance)
+        {
+            Metrics = connection, SendDelay = TimeSpan.FromMilliseconds(50)
+        };
+        using (var request = metrics.BeginRequest(connection, CombatService.UseSkill, System.Diagnostics.Stopwatch.GetTimestamp()))
+        {
+            Task queued;
+            using (connection.Outgoing(CombatService.UseSkill, 8)) queued = channel.SendFrameAsync(Frame(1, 8));
+            await queued;
+            request.Complete();
+        }
+        await connection.WaitForDrainAsync(TimeSpan.FromSeconds(10));
+        var profile = System.Text.Json.JsonSerializer.SerializeToElement(metrics.Current.SkillReplies!.Snapshot(10));
+        var sample = Assert.Single(profile.GetProperty("recent").EnumerateArray());
+        Assert.True(sample.GetProperty("Ms")[(int)SkillStep.WriterQueue].GetDouble() >= 45);
+        Assert.Equal(14, connection.BytesSent);
     }
 
     private static byte[] Frame(ushort index, int bodyLength, byte fill = 7)

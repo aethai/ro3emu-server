@@ -31,8 +31,7 @@ public sealed class PassiveSkills : IShardTicker
     private const int AstralBodyBuff = 12361;
     private const int UnionBuff = 1162701; // BuffConfig "Union": "Each stack increases your Physical ATK, ..." (_iMaxStack 10)
     private const long Crusader = 1210; // JobConfig: the Crusader line (Paladin 1310, Royal Guard 1410) descends from it
-    private const int AttrMaxSp = 102; // CharacterService stats: 101 Max HP, 102 Max SP, 2000 HP, 2001 SP
-    private const int AttrMaxHp = 101, AttrHp = 2000, AttrSp = 2001;
+    private const int AttrMaxHp = 101, AttrHp = 2000;
     // "Permanent" for the Prayer of Gratitude shield: a day, renewed on every scene load (inferred).
     private const int PermanentMs = 86_400_000;
 
@@ -291,13 +290,10 @@ public sealed class PassiveSkills : IShardTicker
     }
 
     // Soul Drain: "Each Kill restores ${2}% of Max MP as MP."
-    private async Task OnKilledAsync(GameSession s, MonsterUnit monster)
-    {
-        if (s.Role == null || Learned(s, SoulDrain) is not { Skill: var drain }) return;
-        var stats = _character.Stats(s);
-        long sp = Math.Min(stats[AttrMaxSp], stats[AttrSp] + (long)Math.Round(stats[AttrMaxSp] * Value(drain.DescData, 1) / 100));
-        if (sp > stats[AttrSp]) await _character.SetHpSpAsync(s, null, sp);
-    }
+    private Task OnKilledAsync(GameSession s, MonsterUnit monster) =>
+        s.Role != null && _combat.LearnedPassive(s, SoulDrain) is { } drain
+            ? _character.RestoreSpPercentAsync(s, Value(drain.DescData, 1))
+            : Task.CompletedTask;
 
     // Prey on the Weak: "Damage dealt to enemies afflicted with status effects is increased by ${1}%." A status effect is
     // any negative buff on the monster (BuffConfig._iType 2) (inferred).

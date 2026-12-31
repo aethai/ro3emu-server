@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Reflection;
@@ -17,16 +18,65 @@ internal static class EventPlanFingerprint
     /// <summary>SHA-256 (hex) of the JSON of [guards, parts]; the bytes hashed are the stored request fingerprint's input.</summary>
     internal static string Hash(object? guards, object? parts)
     {
-        using var stream = new MemoryStream(1024);
-        using (var writer = new Utf8JsonWriter(stream))
+        using var buffer = new FingerprintBuffer();
+        using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartArray();
             Write(writer, guards, 0);
             Write(writer, parts, 0);
             writer.WriteEndArray();
         }
-        // The stream's own buffer, not a ToArray copy: the same bytes.
-        return Convert.ToHexString(SHA256.HashData(stream.GetBuffer().AsSpan(0, (int)stream.Length)));
+        return buffer.Finish();
+    }
+
+    /// <summary>Feed complete chunks to SHA-256 without growing a stream to the size of the whole
+    /// inventory. Only a single large JSON token can require a larger contiguous buffer.</summary>
+    private sealed class FingerprintBuffer : IBufferWriter<byte>, IDisposable
+    {
+        private byte[] _bytes = ArrayPool<byte>.Shared.Rent(8192);
+        private int _written;
+        private IncrementalHash? _hash;
+
+        public void Advance(int count)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(count);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(count, _bytes.Length - _written);
+            _written += count;
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(sizeHint);
+            if (Math.Max(1, sizeHint) > _bytes.Length - _written)
+            {
+                _hash ??= IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                _hash.AppendData(_bytes, 0, _written);
+                _written = 0;
+                if (sizeHint > _bytes.Length)
+                {
+                    var larger = ArrayPool<byte>.Shared.Rent(sizeHint);
+                    ArrayPool<byte>.Shared.Return(_bytes, clearArray: true);
+                    _bytes = larger;
+                }
+            }
+            return _bytes.AsMemory(_written);
+        }
+
+        public string Finish()
+        {
+            if (_hash == null) return Convert.ToHexString(SHA256.HashData(_bytes.AsSpan(0, _written)));
+            _hash.AppendData(_bytes, 0, _written);
+            return Convert.ToHexString(_hash.GetHashAndReset());
+        }
+
+        public void Dispose()
+        {
+            _hash?.Dispose();
+            ArrayPool<byte>.Shared.Return(_bytes, clearArray: true);
+            _bytes = [];
+        }
     }
 
     /// <summary>A type's fingerprinted fields in their written order, with the property names already encoded. Pure

@@ -3,8 +3,28 @@ using Ro3Emu.Server.Data.Config;
 
 namespace Ro3Emu.Server.Game;
 
+/// <summary>Staging a multi-hit cast parses and rewrites the same JSON several times. Keep only the last
+/// immutable pattern per config id on this host. A buff can change the row without changing its id, so both
+/// the effective row and the show must match. Caster state, rolls and scheduled work remain per cast.</summary>
+internal sealed class ChannelHitCache
+{
+    private sealed record Pattern(JsonElement Row, JsonElement? Show, (double Point, JsonElement Row)[] Hits);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, Pattern> _patterns = new();
+
+    internal ReadOnlyMemory<(double Point, JsonElement Row)> Get(JsonElement row, JsonElement? show)
+    {
+        long id = new SkillConfig(row).Id;
+        if (id > 0 && _patterns.TryGetValue(id, out var cached) && cached.Row.Equals(row) && Nullable.Equals(cached.Show, show))
+            return cached.Hits;
+        var hits = SkillCastingService.ChannelHits(row, show);
+        if (id > 0) _patterns[id] = new Pattern(row, show, hits);
+        return hits;
+    }
+}
+
 public sealed partial class SkillCastingService
 {
+    private readonly ChannelHitCache _channelHits = new();
     /// <summary>
     /// Skills that keep dealing damage while their caster walks: the description's total is the row's ratio times the show's
     /// attack points after the first. Myriad Stars Chase the Moon (Lv. 5): [20000], points 0, 0.5, 0.7 ... 1.7, "PATK * 1400%".
@@ -122,7 +142,7 @@ public sealed partial class SkillCastingService
     internal async Task<bool> StartChannelAsync(GameSession s, ActiveSkillCast action)
     {
         var show = _data.SkillTemplate(new SkillConfig(action.Row).ScriptShow);
-        var hits = ChannelHits(action.Row, show);
+        var hits = _channelHits.Get(action.Row, show);
         if (hits.Length == 0) return false;
         foreach (var buff in new SkillConfig(action.Row).Buff1)
             if (buff is [var id, var chance, var duration, ..] && id > 0 && Rolls.Proc(10000) < chance
@@ -130,9 +150,9 @@ public sealed partial class SkillCastingService
                 await _buffs.AddAsync(s, (int)id, (int)duration, s.Role!.Id);
         for (int i = 0; i < hits.Length; i++)
         {
-            var row = hits[i].Row;
+            var (point, row) = hits.Span[i];
             bool first = i == 0;
-            long due = action.StartMs + ImpactOffset(show, hits[i].Point, action.ChantMs, action.ActionMs);
+            long due = action.StartMs + ImpactOffset(show, point, action.ChantMs, action.ActionMs);
             ScheduleRuntime(action.WorldScene, TimeSpan.FromMilliseconds(Math.Max(0, due - Now)), () => ChannelHitAsync(s, action, row, first));
         }
         return true;

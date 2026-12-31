@@ -55,6 +55,14 @@ public sealed class EventPlanFingerprintTests
         Assert.Equal("5CAE62C81DD5A2AFF51521DEFA93C6266A601199716D9C9195A6A8BD3D968B00", EventPlanFingerprint.Hash(guards, parts));
     }
 
+    [Fact]
+    public void LargePlansAndOversizedTokensMatchTheStoredFormat()
+    {
+        var items = Enumerable.Range(1, 512).Select(i => new InvItem { Guid = i, Entry = i, Stack = 1 }).ToArray();
+        object[] parts = [items, new string('ą', 90000), new byte[100000], items, "tail"];
+        Assert.Equal(LegacyHash(null, parts), EventPlanFingerprint.Hash(null, parts));
+    }
+
     private static string LegacyHash(object? guards, object? parts)
     {
         using var stream = new MemoryStream();

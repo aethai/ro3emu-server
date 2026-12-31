@@ -10,19 +10,19 @@ public sealed partial class CombatService
     /// <summary>Scheduled hit/end work and suspended hit settlement pin their original public line.</summary>
     public bool HasPendingMapWork(RuntimeMapKey map) => _pendingSceneWork.ForMap(map.WorldScene).GetValueOrDefault(map.WorldScene) != 0;
 
-    internal void ScheduleRuntime(long map, TimeSpan delay, Func<Task> callback)
+    internal void ScheduleRuntime(long map, TimeSpan delay, Func<Task> callback, string? operation = null)
     {
-        // The table is taken once: the count drops on the map's own table even after a private map closed and was
-        // unplaced (a second lookup would place it again).
+        // Keep the original table. Looking it up after a private map closed would place that map again.
         var pending = _pendingSceneWork.ForMap(map);
         pending[map] = pending.GetValueOrDefault(map) + 1;
         _loop.ScheduleRuntime(map, delay, async () =>
         {
-            try { await callback(); }
-            finally
+            try
             {
-                if (--pending[map] == 0) pending.Remove(map);
+                _loop.IdentifyCombatTimer(map, callback, operation);
+                await callback();
             }
+            finally { if (--pending[map] == 0) pending.Remove(map); }
         });
     }
 
