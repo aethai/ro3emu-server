@@ -128,13 +128,35 @@ internal sealed class EventEconomyTransactionPlan(RoleItemPlan child, EventEcono
         return result;
     }
 
+    // Keep every location of an affected asset, including unchanged stacks that can back
+    // an equal cost and grant. Preserve the union's first-seen order for leg and edge ids.
+    private static List<(EconomyAsset Asset, EconomyLocation Location)> AffectedKeys(
+        Dictionary<(EconomyAsset Asset, EconomyLocation Location), EconomyHolding> before,
+        Dictionary<(EconomyAsset Asset, EconomyLocation Location), EconomyHolding> after, EventEconomyMutation intent)
+    {
+        var assets = new HashSet<EconomyAsset>();
+        foreach (var cost in intent.Costs) assets.Add(cost.Asset);
+        foreach (var good in intent.Goods) assets.Add(good.Asset);
+        foreach (var (key, opening) in before)
+            if (!after.TryGetValue(key, out var closing) || opening != closing) assets.Add(key.Asset);
+        foreach (var key in after.Keys)
+            if (!before.ContainsKey(key)) assets.Add(key.Asset);
+
+        var keys = new List<(EconomyAsset, EconomyLocation)>();
+        foreach (var key in before.Keys)
+            if (assets.Contains(key.Asset)) keys.Add(key);
+        foreach (var key in after.Keys)
+            if (assets.Contains(key.Asset) && !before.ContainsKey(key)) keys.Add(key);
+        return keys;
+    }
+
     internal static List<EconomyLeg> BuildLegs(
         Dictionary<(EconomyAsset Asset, EconomyLocation Location), EconomyHolding> before,
         Dictionary<(EconomyAsset Asset, EconomyLocation Location), EconomyHolding> after, EventEconomyMutation intent)
     {
         var expected = intent.OwnerDeltas.GroupBy(q => (q.Owner, q.Asset))
             .ToDictionary(g => g.Key, g => g.Aggregate(0L, (n, q) => checked(n + q.Delta)));
-        var keys = before.Keys.Concat(after.Keys).Distinct().ToArray();
+        var keys = AffectedKeys(before, after, intent);
         // Compare each beneficiary, including zero-total transfers between compartments.
         var actual = keys.GroupBy(k => (k.Location.Owner, k.Asset)).ToDictionary(g => g.Key,
             g => g.Aggregate(0L, (n, k) => checked(n + (after.GetValueOrDefault(k)?.Quantity ?? 0) - (before.GetValueOrDefault(k)?.Quantity ?? 0))));

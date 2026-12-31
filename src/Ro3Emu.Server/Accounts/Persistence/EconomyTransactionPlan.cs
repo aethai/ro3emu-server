@@ -103,7 +103,7 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
             ? null : EconomyRoleProgressRead.Read(db, tx, mutation.ActorRoleId);
         var receipts = (object?[])child.Execute(db, tx);
         ValidateChildReceipts(receipts, ItemReceiptPlans.ExpectedIds(child.Parts[0]), mutation.CommandKind);
-        var after = EconomyRoleAssetRead.Read(db, tx, mutation.ActorRoleId);
+        var after = EconomyRoleAssetRead.Read(db, tx, mutation.ActorRoleId, before.Count);
         if (child.Parts.Skip(2).OfType<DungeonObligationActivatePlan>().SingleOrDefault() is { } activation)
         {
             // Activation issues its own per-recipient earned receipts inside this same commit. Those Pending
@@ -772,10 +772,10 @@ internal static class EconomyRoleAssetRead
         return result;
     }
     internal static Dictionary<(EconomyAsset Asset, EconomyLocation Location), EconomyHolding> Read(
-        SqliteConnection db, SqliteTransaction tx, long role)
+        SqliteConnection db, SqliteTransaction tx, long role, int capacity = 256)
     {
-        // Sized for an aged bag (~170 rows plus currencies): growing from empty rehashed several times per read.
-        var result = new Dictionary<(EconomyAsset, EconomyLocation), EconomyHolding>(256);
+        // The second read of a transaction usually has the same number of holdings.
+        var result = new Dictionary<(EconomyAsset, EconomyLocation), EconomyHolding>(capacity);
         string ownerId = role.ToString(CultureInfo.InvariantCulture);
         var owner = new EconomyOwner(EconomyOwnerKind.Role, ownerId);
         using (var progress = DbSql.Command(db, tx, "SELECT currency FROM role WHERE id=$role"))
@@ -783,11 +783,12 @@ internal static class EconomyRoleAssetRead
             progress.Parameters.AddWithValue("$role", role);
             string text = progress.ExecuteScalar() as string ?? throw new InvalidDataException("Role currency is missing.");
             var seen = new HashSet<long>();
-            if (text.Length != 0) foreach (string pair in text.Split(','))
+            if (text.Length != 0) foreach (var range in text.AsSpan().Split(','))
             {
-                string[] fields = pair.Split(':');
-                if (fields.Length != 2 || !long.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out long id) ||
-                    !long.TryParse(fields[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long quantity) ||
+                var pair = text.AsSpan(range);
+                int colon = pair.IndexOf(':');
+                if (colon < 0 || !long.TryParse(pair[..colon], NumberStyles.None, CultureInfo.InvariantCulture, out long id) ||
+                    !long.TryParse(pair[(colon + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out long quantity) ||
                     id <= 0 || quantity < 0 || !seen.Add(id)) throw new InvalidDataException("Invalid role currency encoding.");
                 if (quantity > 0) Add(new(EconomyAssetKind.Currency, id),
                     new(owner, EconomyCompartment.Currency, $"role/{ownerId}/currency/{id}"), quantity, "");

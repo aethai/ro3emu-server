@@ -17,7 +17,8 @@ public sealed partial class AuctionService
         long queuedAt = 0;
         while (true)
         {
-            var keys = stage().Distinct().ToArray();
+            var keys = stage();
+            if (keys.Length > 1) keys = [.. keys.Distinct()];
             var scope = owners.TryEnter(origin, keys, out var changed);
             if (scope == null)
             {
@@ -27,14 +28,15 @@ public sealed partial class AuctionService
             }
             try
             {
-                var current = stage().Distinct().ToArray();
-                if (!keys.ToHashSet().SetEquals(current))
+                var current = stage();
+                if (!keys.AsSpan().SequenceEqual(current) && !keys.ToHashSet().SetEquals(current))
                 {
                     scope.Dispose();
                     continue;
                 }
-                foreach (var key in keys.Where(key => key.Kind == ReservationKind.RolePart))
-                    scope.Context.Pin(owners.Get(long.Parse(key.Id, CultureInfo.InvariantCulture)));
+                foreach (var key in keys)
+                    if (key.Kind == ReservationKind.RolePart)
+                        scope.Context.Pin(owners.Get(long.Parse(key.Id, CultureInfo.InvariantCulture)));
                 if (queuedAt != 0) owners.RecordQueueAge(queuedAt);
                 return scope;
             }
@@ -107,11 +109,19 @@ public sealed partial class AuctionService
     // Query projections read one caller's live personal state alongside selected durable rows.
     // They need that caller and the rows, not every lot participant's inventory/progress.
     private static ReservationKey[] ReadKeys(long role, IEnumerable<AuctionStore.Item> rows,
-        IEnumerable<AuctionStore.Prebuy>? orders = null) =>
-        [.. RoleKeys([role]).Concat(rows.Select(row => ReservationKey.Entity("auction_item", row.SourceKey)))
-            .Concat((orders ?? []).Where(order => order.Id != 0).Select(order =>
-                ReservationKey.Entity("auction_prebuy", order.Id.ToString(CultureInfo.InvariantCulture))))
-            .Distinct()];
+        IEnumerable<AuctionStore.Prebuy>? orders = null)
+    {
+        // Most self queries have no lots. EnterAuctionAsync deduplicates larger sets and
+        // repeats discovery under the reservation, including for the single-role case.
+        List<ReservationKey>? keys = null;
+        foreach (var row in rows) (keys ??= []).Add(ReservationKey.Entity("auction_item", row.SourceKey));
+        if (orders != null)
+            foreach (var order in orders)
+                if (order.Id != 0) (keys ??= []).Add(ReservationKey.Entity("auction_prebuy", order.Id.ToString(CultureInfo.InvariantCulture)));
+        if (keys == null) return role > 0 ? [ReservationKey.Role(role)] : [];
+        if (role > 0) keys.Insert(0, ReservationKey.Role(role));
+        return [.. keys];
+    }
 
     private static void RequireScope(LegacyOwnerScope scope, RoleItemPlanBuilder builder)
     {

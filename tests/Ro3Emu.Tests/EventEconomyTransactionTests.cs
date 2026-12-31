@@ -32,6 +32,49 @@ public sealed class EventEconomyTransactionTests : IDisposable
 
     private static EconomyOwner Owner(long role) => new(EconomyOwnerKind.Role, role.ToString(CultureInfo.InvariantCulture));
 
+    [Fact]
+    public void SparseEventKeepsEqualCostAndGrantAndChecksUnrelatedAssets()
+    {
+        var item = new EconomyAsset(EconomyAssetKind.Item, 3);
+        var coin = new EconomyAsset(EconomyAssetKind.Currency, 1);
+        var slot = new EconomyLocation(Owner(_role), EconomyCompartment.Inventory, "item/1", "1");
+        var wallet = new EconomyLocation(Owner(_role), EconomyCompartment.Currency, "1");
+        var intent = new EventEconomyMutation(Catalog, "op", "event-account", _role, "event/test-draw",
+            "src", 1_000_000, [new(item, 1)], [new(item, 1)], [], [7, 8]);
+        Dictionary<(EconomyAsset, EconomyLocation), EconomyHolding> before = new()
+        {
+            [(coin, wallet)] = new(coin, wallet, 100),
+            [(item, slot)] = new(item, slot, 5, "old"),
+        };
+        var after = before.ToDictionary(pair => pair.Key, pair => pair.Value with { });
+        var legs = EventEconomyTransactionPlan.BuildLegs(before, after, intent);
+        Assert.Equal(new[] { EconomyLegKind.Sink, EconomyLegKind.Source }, legs.Select(l => l.Kind));
+        Assert.Equal(new long[] { -1, 1 }, legs.Select(l => l.Delta));
+        Assert.All(legs, leg => Assert.Equal(slot, leg.Location));
+
+        after[(item, slot)] = new(item, slot, 5, "new");
+        var metadata = EventEconomyTransactionPlan.BuildLegs(before, after, intent).Last();
+        Assert.Equal(EconomyLegKind.Metadata, metadata.Kind);
+        Assert.Equal("old", metadata.BeforeFingerprint);
+        Assert.Equal("new", metadata.AfterFingerprint);
+        var noGrant = new EventEconomyMutation(Catalog, "op2", "event-account", _role, "event/test-draw",
+            "src2", 1_000_000, [], [], [], [9]);
+        var only = Assert.Single(EventEconomyTransactionPlan.BuildLegs(before, after, noGrant));
+        Assert.Equal(EconomyLegKind.Metadata, only.Kind);
+        Assert.Equal(slot, only.Location);
+        var moved = slot with { Key = "item/1/other" };
+        after.Remove((item, slot));
+        after.Add((item, moved), new(item, moved, 5, "old"));
+        var transfer = EventEconomyTransactionPlan.BuildLegs(before, after, noGrant);
+        Assert.Equal(new long[] { -5, 5 }, transfer.Select(l => l.Delta));
+        Assert.All(transfer, leg => Assert.Equal(EconomyLegKind.Transfer, leg.Kind));
+        after[(coin, wallet)] = new(coin, wallet, 99);
+        Assert.Throws<InvalidOperationException>(() => EventEconomyTransactionPlan.BuildLegs(before, after, intent));
+        var other = wallet with { Owner = Owner(_other) };
+        after.Add((coin, other), new(coin, other, 1));
+        Assert.Throws<InvalidOperationException>(() => EventEconomyTransactionPlan.BuildLegs(before, after, intent));
+    }
+
     private RoleItemPlanBuilder Draw(string operation, string source, long? recipient = null, long declaredCost = 10,
         long day = 1, int bindType = 0)
     {

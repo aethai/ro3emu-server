@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Microsoft.Extensions.ObjectPool;
 using Ro3Emu.Server.Data;
 
 namespace Ro3Emu.Server.Game;
@@ -100,8 +101,31 @@ public static class StatCalculator
     public static StatSheet Compute(IReadOnlyDictionary<int, double> raw, GameData data)
     {
         var metas = Metas(data);
+        // Only the intermediate sums are leased. The two dictionaries in a published
+        // sheet always belong to it, even when another map computes stats concurrently.
+        var pool = data.Derived("StatCalculator.Groups", static _ =>
+            new DefaultObjectPool<Dictionary<int, Sums>>(new GroupPolicy(), maximumRetained: 16));
+        var groups = pool.Get();
+        try { return Compute(raw, metas, groups); }
+        finally { pool.Return(groups); }
+    }
+
+    private sealed class GroupPolicy : PooledObjectPolicy<Dictionary<int, Sums>>
+    {
+        public override Dictionary<int, Sums> Create() => [];
+
+        public override bool Return(Dictionary<int, Sums> obj)
+        {
+            if (obj.EnsureCapacity(0) > 1024) return false;
+            obj.Clear();
+            return true;
+        }
+    }
+
+    private static StatSheet Compute(IReadOnlyDictionary<int, double> raw, FrozenDictionary<int, Meta> metas,
+        Dictionary<int, Sums> groups)
+    {
         var (values, bases) = (new Dictionary<int, long>(raw.Count + StatSheet.Headroom), new Dictionary<int, long>(raw.Count + 8));
-        var groups = new Dictionary<int, Sums>(Math.Min(raw.Count, metas.Count));
         foreach (var (id, value) in raw)
         {
             int root = metas.TryGetValue(id, out var meta) ? meta.Root : 0;

@@ -112,7 +112,7 @@ internal sealed class FamilyEconomyTransactionPlan(RoleItemPlan child, EconomyMu
         var before = EconomyRoleAssetRead.Read(db, tx, mutation.ActorRoleId);
         var receipts = (object?[])child.Execute(db, tx);
         ValidateResults(receipts);
-        var after = EconomyRoleAssetRead.Read(db, tx, mutation.ActorRoleId);
+        var after = EconomyRoleAssetRead.Read(db, tx, mutation.ActorRoleId, before.Count);
         var legs = BuildLegs(before, after);
         var expected = ExpectedRevisions?[mutation.ActorRoleId] ?? throw new InvalidOperationException("Missing role vector.");
         var beforeParts = RoleWrites.Select(x => x.Part).Distinct().Order(StringComparer.Ordinal)
