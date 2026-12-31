@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.ObjectPool;
 using Ro3Emu.Server.Accounts.Persistence;
 using Ro3Emu.Server.Diagnostics;
 using Ro3Emu.Server.Economy;
@@ -23,6 +24,7 @@ public sealed partial class AccountStore : IDisposable
 
     /// <summary>Generations of the stores' caches over this database, bumped by its writer.</summary>
     internal CacheGenerations Caches { get; } = new();
+    internal ObjectPool<ItemDeltaWritePlan.Indexes> ItemDeltaIndexes { get; } = ItemDeltaWritePlan.CreatePool();
     private readonly Lazy<DbReadPool> _readers;
     private readonly Lazy<DbReadPool> _panelReaders;
     private readonly Game.GameLoop? _loop;

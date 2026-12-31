@@ -23,13 +23,8 @@ public sealed partial class CharacterInventoryService
 
     private static DBEquipInfo? PrunedEquipmentPlans(GameSession session, IReadOnlyList<InvItem> items)
     {
-        var owned = items.Select(i => i.Guid).ToHashSet();
         var next = session.Profile.EquipmentPlans.Clone();
-        bool changed = false;
-        foreach (var plan in next.EquipPlans.Values)
-            foreach (int grid in plan.ItemsEquipGrid.Where(p => !owned.Contains(p.Value)).Select(p => p.Key).ToArray())
-                changed |= plan.ItemsEquipGrid.Remove(grid);
-        return changed ? next : null;
+        return StagedBag.PruneEquipmentPlans(next, items) ? next : null;
     }
 
     /// <summary>Stage is completed by the caller under StateLock/WholeRole. Apply contains no awaits or hooks.</summary>

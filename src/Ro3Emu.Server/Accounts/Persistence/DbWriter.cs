@@ -125,6 +125,9 @@ public sealed partial class DbWriter : IDisposable
     private readonly ItemFingerprints _fingerprints = new();
     /// <summary>The item fingerprint memo of the writer running on this thread; null off a writer thread.</summary>
     internal static ItemFingerprints? FingerprintsOnThread => _onThread?._fingerprints;
+    // The writer is serial. A nested plan must lease separate buffers until its caller is done.
+    private readonly EconomyRoleAssetRead _assetRows = new();
+    internal static EconomyRoleAssetRead? AssetRowsOnThread => _onThread?._assetRows;
     /// <summary>Receives the stored rows the economy decoder could not read (<see cref="ReportStandingIssue"/>).</summary>
     internal Action<EconomyIssue>? StandingIssue { get; init; }
     /// <summary>For a plan's Execute: a stored row it found unreadable, left out of its economy checks.</summary>

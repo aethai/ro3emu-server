@@ -98,12 +98,13 @@ internal sealed class EconomyTransactionPlan(RoleItemPlan child, EconomyMutation
             if (owner.ExecuteScalar() is not string account || account != mutation.ActorAccount)
                 throw new EconomyOperationConflictException("Authenticated account does not own the economic role.");
         }
-        var before = EconomyRoleAssetRead.Read(db, tx, mutation.ActorRoleId);
+        using var assets = EconomyRoleAssetRead.Rent();
+        var before = assets.Read(db, tx, mutation.ActorRoleId);
         EconomyRoleProgress? beforeProgress = mutation.RewardEvidence is null
             ? null : EconomyRoleProgressRead.Read(db, tx, mutation.ActorRoleId);
         var receipts = (object?[])child.Execute(db, tx);
         ValidateChildReceipts(receipts, ItemReceiptPlans.ExpectedIds(child.Parts[0]), mutation.CommandKind);
-        var after = EconomyRoleAssetRead.Read(db, tx, mutation.ActorRoleId);
+        var after = assets.Read(db, tx, mutation.ActorRoleId);
         if (child.Parts.Skip(2).OfType<DungeonObligationActivatePlan>().SingleOrDefault() is { } activation)
         {
             // Activation issues its own per-recipient earned receipts inside this same commit. Those Pending
@@ -760,8 +761,60 @@ internal static class EconomyRoleProgressRead
     }
 }
 
-internal static class EconomyRoleAssetRead
+/// <summary>One synchronous transaction's opening and closing snapshots. Both reads use SQLite.
+/// Only immutable holdings can escape this scope. Never keep a dictionary after Dispose.</summary>
+internal sealed class EconomyRoleAssetRead : IDisposable
 {
+    private const int MaxRetained = 2048;
+    private Dictionary<(EconomyAsset, EconomyLocation), EconomyHolding> _opening = [], _closing = [];
+    private List<OpeningItem> _items = [];
+    private bool _leased;
+    private int _reads;
+
+    internal static EconomyRoleAssetRead Rent()
+    {
+        var reader = DbWriter.AssetRowsOnThread is { _leased: false } free ? free : new EconomyRoleAssetRead();
+        reader._leased = true;
+        return reader;
+    }
+
+    public void Dispose()
+    {
+        if (_opening.EnsureCapacity(0) > MaxRetained) _opening = [];
+        else _opening.Clear();
+        if (_closing.EnsureCapacity(0) > MaxRetained) _closing = [];
+        else _closing.Clear();
+        if (_items.Capacity > MaxRetained) _items = [];
+        else _items.Clear();
+        _reads = 0;
+        _leased = false;
+    }
+
+    // Both SELECTs are ordered by guid. A deletion advances the cursor, an insertion leaves
+    // it in place. Never use a matching guid alone as proof that the row is unchanged.
+    private readonly record struct OpeningItem(long Guid, long Pack, long Sort, long Grid, EconomyHolding Holding);
+
+    private EconomyHolding Item(ref int cursor, EconomyOwner owner, long guid, long entry, long stack,
+        long pack, long sort, long grid, string fingerprint)
+    {
+        if (_reads == 2)
+        {
+            while (cursor < _items.Count && _items[cursor].Guid < guid) cursor++;
+            if (cursor < _items.Count && _items[cursor].Guid == guid)
+            {
+                var previous = _items[cursor++];
+                var held = previous.Holding;
+                if (previous.Pack == pack && previous.Sort == sort && previous.Grid == grid &&
+                    held.Location.Owner == owner && held.Asset.Id == entry && held.Quantity == stack &&
+                    held.Fingerprint == fingerprint) return held;
+            }
+        }
+        var result = new EconomyHolding(new(EconomyAssetKind.Item, entry), new(owner, EconomyCompartment.Inventory,
+            $"item/{guid}/pack-{pack}/grid-{grid}/sort-{sort}", guid.ToString(CultureInfo.InvariantCulture)), stack, fingerprint);
+        if (_reads == 1) _items.Add(new(guid, pack, sort, grid, result));
+        return result;
+    }
+
     internal static IReadOnlyDictionary<long, int> ReadItemBinds(SqliteConnection db, SqliteTransaction tx, long role)
     {
         var result = new Dictionary<long, int>();
@@ -771,11 +824,13 @@ internal static class EconomyRoleAssetRead
         while (row.Read()) result.Add(row.GetInt64(0), row.GetInt32(1));
         return result;
     }
-    internal static Dictionary<(EconomyAsset Asset, EconomyLocation Location), EconomyHolding> Read(
+    internal Dictionary<(EconomyAsset Asset, EconomyLocation Location), EconomyHolding> Read(
         SqliteConnection db, SqliteTransaction tx, long role)
     {
-        // Sized for an aged bag (~170 rows plus currencies): growing from empty rehashed several times per read.
-        var result = new Dictionary<(EconomyAsset, EconomyLocation), EconomyHolding>(256);
+        if (!_leased || _reads >= 2) throw new InvalidOperationException("Asset read outside its snapshot pair.");
+        var result = ++_reads == 1 ? _opening : _closing;
+        result.EnsureCapacity(_reads == 1 ? 256 : _opening.Count);
+        int cursor = 0;
         string ownerId = role.ToString(CultureInfo.InvariantCulture);
         var owner = new EconomyOwner(EconomyOwnerKind.Role, ownerId);
         using (var progress = DbSql.Command(db, tx, "SELECT currency FROM role WHERE id=$role"))
@@ -783,14 +838,15 @@ internal static class EconomyRoleAssetRead
             progress.Parameters.AddWithValue("$role", role);
             string text = progress.ExecuteScalar() as string ?? throw new InvalidDataException("Role currency is missing.");
             var seen = new HashSet<long>();
-            if (text.Length != 0) foreach (string pair in text.Split(','))
+            if (text.Length != 0) foreach (var range in text.AsSpan().Split(','))
             {
-                string[] fields = pair.Split(':');
-                if (fields.Length != 2 || !long.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out long id) ||
-                    !long.TryParse(fields[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long quantity) ||
+                var pair = text.AsSpan(range);
+                int colon = pair.IndexOf(':');
+                if (colon < 0 || !long.TryParse(pair[..colon], NumberStyles.None, CultureInfo.InvariantCulture, out long id) ||
+                    !long.TryParse(pair[(colon + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out long quantity) ||
                     id <= 0 || quantity < 0 || !seen.Add(id)) throw new InvalidDataException("Invalid role currency encoding.");
-                if (quantity > 0) Add(new(EconomyAssetKind.Currency, id),
-                    new(owner, EconomyCompartment.Currency, $"role/{ownerId}/currency/{id}"), quantity, "");
+                if (quantity > 0) Add(new(new(EconomyAssetKind.Currency, id),
+                    new(owner, EconomyCompartment.Currency, $"role/{ownerId}/currency/{id}"), quantity));
             }
         }
         using (var items = DbSql.Command(db, tx, """
@@ -810,18 +866,15 @@ internal static class EconomyRoleAssetRead
                 string? Text(int column) => row.IsDBNull(column) ? null : row.GetString(column);
                 var raw = new ItemFingerprints.Key(Text(6), Text(8), Text(7), bind, expiry, locked);
                 string fingerprint = DbWriter.FingerprintsOnThread is { } known ? known.Get(raw, Fingerprint) : Fingerprint(raw);
-                Add(new(EconomyAssetKind.Item, entry), new(owner, EconomyCompartment.Inventory,
-                    $"item/{guid}/pack-{pack}/grid-{grid}/sort-{sort}", guid.ToString(CultureInfo.InvariantCulture)), stack, fingerprint);
+                Add(Item(ref cursor, owner, guid, entry, stack, pack, sort, grid, fingerprint));
             }
         }
-        foreach (var holding in EconomyDungeonPending.Read(db, tx, role))
-            Add(holding.Asset, holding.Location, holding.Quantity, holding.Fingerprint);
+        foreach (var holding in EconomyDungeonPending.Read(db, tx, role)) Add(holding);
         return result;
 
-        void Add(EconomyAsset asset, EconomyLocation location, long quantity, string fingerprint)
+        void Add(EconomyHolding holding)
         {
-            var holding = new EconomyHolding(asset, location, quantity, fingerprint);
-            if (!result.TryAdd((asset, location), holding)) throw new InvalidDataException("Duplicate purchase holding.");
+            if (!result.TryAdd((holding.Asset, holding.Location), holding)) throw new InvalidDataException("Duplicate purchase holding.");
         }
     }
 

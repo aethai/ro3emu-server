@@ -32,6 +32,105 @@ public sealed class EventEconomyTransactionTests : IDisposable
 
     private static EconomyOwner Owner(long role) => new(EconomyOwnerKind.Role, role.ToString(CultureInfo.InvariantCulture));
 
+    [Fact]
+    public void PairedReadsReuseOnlyUnchangedRowsAndReleaseOnFailure()
+    {
+        FixtureSql.Execute(_accounts, """
+            INSERT INTO item(guid,role_id,entry,stack,pack,sort) VALUES
+              (101,$role,3,2,1,1),(102,$role,3,2,1,2),(104,$role,3,2,1,4),
+              (105,$role,3,2,1,5),(106,$role,3,2,1,6),(107,$role,3,2,1,7)
+            """, ("$role", _role));
+        Assert.Equal(6, _accounts.WriteSync<int>(new ReadPairPlan(_role, _other)));
+    }
+
+    private sealed class ReadPairPlan(long role, long other) : DbPlan
+    {
+        internal override int Bytes => 128;
+        internal override string Label => "test/paired-holdings";
+        internal override bool AllowsUnversionedRoleMutation => true;
+        internal override object Execute(SqliteConnection db, SqliteTransaction tx)
+        {
+            using (var failed = EconomyRoleAssetRead.Rent())
+                Assert.Throws<InvalidDataException>(() => failed.Read(db, tx, -1));
+            using (var pair = EconomyRoleAssetRead.Rent())
+            {
+                Assert.Same(DbWriter.AssetRowsOnThread, pair);
+                var opening = pair.Read(db, tx, role);
+                using var change = DbSql.Command(db, tx, """
+                    DELETE FROM item WHERE guid=102;
+                    INSERT INTO item(guid,role_id,entry,stack,pack,sort) VALUES(103,$role,3,2,1,3);
+                    UPDATE item SET is_locked=1 WHERE guid=104;
+                    UPDATE item SET sort=20 WHERE guid=105;
+                    UPDATE item SET stack=4 WHERE guid=106;
+                    """);
+                change.Parameters.AddWithValue("$role", role);
+                change.ExecuteNonQuery();
+                var closing = pair.Read(db, tx, role);
+                using var control = EconomyRoleAssetRead.Rent();
+                Assert.NotSame(pair, control);
+                Assert.Equal(control.Read(db, tx, role), closing);
+                var old = opening.Values.Where(i => i.Asset.Kind == EconomyAssetKind.Item).ToDictionary(i => i.Location.Instance);
+                var now = closing.Values.Where(i => i.Asset.Kind == EconomyAssetKind.Item).ToDictionary(i => i.Location.Instance);
+                Assert.Same(old["101"], now["101"]);
+                Assert.Same(old["107"], now["107"]);
+                Assert.DoesNotContain("102", now.Keys);
+                Assert.DoesNotContain("103", old.Keys);
+                Assert.NotEqual(old["104"].Fingerprint, now["104"].Fingerprint);
+                Assert.NotEqual(old["105"].Location, now["105"].Location);
+                Assert.Equal(2, old["106"].Quantity);
+                Assert.Equal(4, now["106"].Quantity);
+                Assert.Throws<InvalidOperationException>(() => pair.Read(db, tx, role));
+            }
+            using var next = EconomyRoleAssetRead.Rent();
+            int count = next.Read(db, tx, role).Values.Count(i => i.Asset.Kind == EconomyAssetKind.Item);
+            Assert.All(next.Read(db, tx, other).Values, i => Assert.Equal(Owner(other), i.Location.Owner));
+            return count;
+        }
+    }
+
+    [Fact]
+    public void SparseEventKeepsEqualCostAndGrantAndChecksUnrelatedAssets()
+    {
+        var item = new EconomyAsset(EconomyAssetKind.Item, 3);
+        var coin = new EconomyAsset(EconomyAssetKind.Currency, 1);
+        var slot = new EconomyLocation(Owner(_role), EconomyCompartment.Inventory, "item/1", "1");
+        var wallet = new EconomyLocation(Owner(_role), EconomyCompartment.Currency, "1");
+        var intent = new EventEconomyMutation(Catalog, "op", "event-account", _role, "event/test-draw",
+            "src", 1_000_000, [new(item, 1)], [new(item, 1)], [], [7, 8]);
+        Dictionary<(EconomyAsset, EconomyLocation), EconomyHolding> before = new()
+        {
+            [(coin, wallet)] = new(coin, wallet, 100),
+            [(item, slot)] = new(item, slot, 5, "old"),
+        };
+        var after = before.ToDictionary(pair => pair.Key, pair => pair.Value with { });
+        var legs = EventEconomyTransactionPlan.BuildLegs(before, after, intent);
+        Assert.Equal([EconomyLegKind.Sink, EconomyLegKind.Source], legs.Select(l => l.Kind));
+        Assert.Equal([-1L, 1L], legs.Select(l => l.Delta));
+        Assert.All(legs, leg => Assert.Equal(slot, leg.Location));
+
+        after[(item, slot)] = new(item, slot, 5, "new");
+        var metadata = EventEconomyTransactionPlan.BuildLegs(before, after, intent).Last();
+        Assert.Equal(EconomyLegKind.Metadata, metadata.Kind);
+        Assert.Equal("old", metadata.BeforeFingerprint);
+        Assert.Equal("new", metadata.AfterFingerprint);
+        var noGrant = new EventEconomyMutation(Catalog, "op2", "event-account", _role, "event/test-draw",
+            "src2", 1_000_000, [], [], [], [9]);
+        var only = Assert.Single(EventEconomyTransactionPlan.BuildLegs(before, after, noGrant));
+        Assert.Equal(EconomyLegKind.Metadata, only.Kind);
+        Assert.Equal(slot, only.Location);
+        var moved = slot with { Key = "item/1/other" };
+        after.Remove((item, slot));
+        after.Add((item, moved), new(item, moved, 5, "old"));
+        var transfer = EventEconomyTransactionPlan.BuildLegs(before, after, noGrant);
+        Assert.Equal([-5L, 5L], transfer.Select(l => l.Delta));
+        Assert.All(transfer, leg => Assert.Equal(EconomyLegKind.Transfer, leg.Kind));
+        after[(coin, wallet)] = new(coin, wallet, 99);
+        Assert.Throws<InvalidOperationException>(() => EventEconomyTransactionPlan.BuildLegs(before, after, intent));
+        var other = wallet with { Owner = Owner(_other) };
+        after.Add((coin, other), new(coin, other, 1));
+        Assert.Throws<InvalidOperationException>(() => EventEconomyTransactionPlan.BuildLegs(before, after, intent));
+    }
+
     private RoleItemPlanBuilder Draw(string operation, string source, long? recipient = null, long declaredCost = 10,
         long day = 1, int bindType = 0)
     {

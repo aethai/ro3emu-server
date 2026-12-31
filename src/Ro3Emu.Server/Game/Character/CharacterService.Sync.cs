@@ -149,7 +149,7 @@ public sealed partial class CharacterService
         if (session.Synced.Bag is { } sent) packs.UnionWith(sent.Packs);
         foreach (var pack in packs.Order())
         {
-            var packInfo = _inventory.ProjectPack(bag.Where(i => i.Pack == pack), projection);
+            var packInfo = _inventory.ProjectPack(pack, bag.Where(i => i.Pack == pack), projection);
             packInfo.PackCapacity = pack == 100 ? CareerPackCapacity(session) : PackCapacity(pack);
             info.PackInfo[pack] = packInfo;
         }

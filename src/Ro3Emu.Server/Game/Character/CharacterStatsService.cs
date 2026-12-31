@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Google.Protobuf;
+using Microsoft.Extensions.ObjectPool;
 using Romsg;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Accounts.Persistence;
@@ -164,7 +165,15 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
 
     private StatSheet BuildStats(GameSession session, RoleProgress p, BaseMode mode)
     {
-        var raw = new Dictionary<int, double>();
+        var pool = data.Derived("CharacterStats.Raw", static _ =>
+            new DefaultObjectPool<Dictionary<int, double>>(new StatCalculator.ScratchPolicy<double>(), maximumRetained: 16));
+        var raw = pool.Get();
+        try { return BuildStats(session, p, mode, raw); }
+        finally { pool.Return(raw); }
+    }
+
+    private StatSheet BuildStats(GameSession session, RoleProgress p, BaseMode mode, Dictionary<int, double> raw)
+    {
         void Add(long id, double v) => raw[(int)id] = raw.GetValueOrDefault((int)id) + v;
 
         var matchAttributes = character.MatchAttributes?.Invoke(session);
@@ -183,9 +192,12 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
         raw[Speed] += session.Combat.SpeedBonus;
         if (!raw.ContainsKey(BaseAspd)) raw[BaseAspd] = 100;
 
-        var sheet = EquipmentStunts.ApplyConversions(session, raw, data);
-        if (matchAttributes == null) sheet = EmblemService.ApplyResonanceConversions(session, raw, sheet, data);
-        return ApplySpeedOverflow(raw, sheet);
+        var sheet = new StatCalculator.Calculation(raw, data);
+        sheet.Refresh();
+        if (EquipmentStunts.ApplyConversions(session, raw, sheet, data)) sheet.Refresh();
+        if (matchAttributes == null && EmblemService.ApplyResonanceConversions(session, raw, sheet, data)) sheet.Refresh();
+        if (AddSpeedOverflow(raw, id => sheet[id])) sheet.Refresh();
+        return sheet.Finish();
     }
 
     /// <summary>AttributeConfig 30 "Other Elemental Damage Reduction%" and 31 "Crowd Control Resistance". Rows 20-24 of the
@@ -212,19 +224,22 @@ public sealed partial class CharacterStatsService(CharacterService character, Ga
     /// client's own tooltips say so (AttributeConfig 115/116 _kTips: "Every 1 excess ASPD is converted to 0.1% Physical
     /// ATK (Max: 20%)") and its panel shows the excess (LC_PlayerInfoHelper._doFormulaOverThreshold).
     /// </summary>
-    internal StatSheet ApplySpeedOverflow(Dictionary<int, double> raw, StatSheet sheet)
+    internal StatSheet ApplySpeedOverflow(Dictionary<int, double> raw, StatSheet sheet) =>
+        AddSpeedOverflow(raw, id => sheet[id]) ? StatCalculator.Compute(raw, data) : sheet;
+
+    private bool AddSpeedOverflow(Dictionary<int, double> raw, Func<int, long> read)
     {
         var p = Data.Config.PublicParams.Of(data);
-        if (p.FinalAtkSpdThdAndCastSpdThd is not { Length: >= 2 } limits) return sheet;
+        if (p.FinalAtkSpdThdAndCastSpdThd is not { Length: >= 2 } limits) return false;
         bool changed = ApplyRule(p.OverflowAtkSpd2PhysDmgR, limits[0])
             | ApplyRule(p.OverflowCastSpd2MagicDmgR, limits[1]);
-        return changed ? StatCalculator.Compute(raw, data) : sheet;
+        return changed;
 
         bool ApplyRule(long[]? rule, long threshold)
         {
             if (rule is not { Length: >= 5 }) return false;
             (int source, double step, int target, double perStep, double cap) = ((int)rule[0], rule[1], (int)rule[2], rule[3], rule[4]);
-            double excess = sheet[source] - threshold;
+            double excess = read(source) - threshold;
             if (excess <= 0 || step <= 0) return false;
             raw[target] = raw.GetValueOrDefault(target) + Math.Min(Math.Floor(excess / step) * perStep, cap);
             return true;

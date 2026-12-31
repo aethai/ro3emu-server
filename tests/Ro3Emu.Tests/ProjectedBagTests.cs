@@ -36,14 +36,17 @@ public sealed class ProjectedBagTests
             {
                 next.PackInfo[id] = new DBPackInfo { PackCapacity = 80 };
                 projected.PackInfo[id] = new DBPackInfo { PackCapacity = 80 };
+                cache.CheckLayout(id, live.Where(i => i.Pack == id));
             }
             foreach (var item in live)
             {
                 var pack = projected.PackInfo[item.Pack];
                 next.PackInfo[item.Pack].Items[item.Guid] = Wire(item, season);
                 if (cache.NeedsInfo(item)) pack.Items[item.Guid] = Wire(item, season);
-                pack.SortedIndex[item.Guid] = next.PackInfo[item.Pack].SortedIndex[item.Guid] = item.Sort;
+                next.PackInfo[item.Pack].SortedIndex[item.Guid] = item.Sort;
+                if (!cache.ReusesLayout(item.Pack)) pack.SortedIndex[item.Guid] = item.Sort;
             }
+            if (version == 1) Assert.True(cache.ReusesLayout(1));
             Assert.Equal(rebuilt, projected.PackInfo.Values.Sum(p => p.Items.Count));
             ++version;
             var expected = last == null ? AutoSync.Full(next, version) : AutoSync.Changes(last, next, version);
@@ -56,6 +59,9 @@ public sealed class ProjectedBagTests
         a.Attrs![1] = 0;
         a.Stack++;
         Sync(1);
+        live.Reverse();
+        Sync(0);
+        live.Reverse();
         a.Sort = 0;
         Sync(1);
         a.Pack = 2;

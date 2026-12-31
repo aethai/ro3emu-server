@@ -52,7 +52,7 @@ public sealed partial class FunctionService
     public Task SyncAsync(GameSession session)
     {
         if (session.Profile.DeferFunctionSync) return Task.CompletedTask;
-        if (session.Synced.GetValueOrDefault(FunctionOpenSync) is FunctionOpenInfo sent && SameOpenSet(session, sent))
+        if (session.Synced.TryOpenFunctions(out var sent) && SameOpenSet(session, sent))
         {
             CharacterService.NextVersion(session, FunctionOpenSync);
             return Task.CompletedTask;
@@ -78,16 +78,15 @@ public sealed partial class FunctionService
         id > 0 && (session.Activities.DailyReady || id is not (25 or 5902)) && IsOpen(session, id);
 
     /// <summary><see cref="Build"/> would give exactly <paramref name="sent"/>: every shown function is there, and nothing else.</summary>
-    private bool SameOpenSet(GameSession session, FunctionOpenInfo sent)
+    private bool SameOpenSet(GameSession session, ReadOnlySpan<long> sent)
     {
         int shown = 0;
         foreach (long id in FunctionIds)
         {
             if (!Shown(session, id)) continue;
-            if (!sent.FunctionOpenInfos.TryGetValue(id, out bool open) || !open) return false;
-            shown++;
+            if (shown >= sent.Length || sent[shown++] != id) return false;
         }
-        return shown == sent.FunctionOpenInfos.Count;
+        return shown == sent.Length;
     }
 
     /// <summary>A FunctionConfig row's open condition holds (a function without a row is not gated).</summary>

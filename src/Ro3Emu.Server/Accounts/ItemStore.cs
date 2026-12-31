@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using ItemAttributes = System.Collections.Immutable.ImmutableArray<System.Collections.Generic.KeyValuePair<int, long>>;
 
 using Ro3Emu.Server.Accounts.Persistence;
 
@@ -25,7 +26,70 @@ public sealed class InvItem
     /// Per-instance ItemBaseInfo.itemInfos (ItemAttrTypeEnum keys: rolled base stats 30-49 / 60-79, entries, appraisal
     /// ...), stored as JSON; null for plain stackable items.
     /// </summary>
-    public Dictionary<int, long>? Attrs { get; set; }
+    public Dictionary<int, long>? Attrs
+    {
+        get
+        {
+            while (true)
+            {
+                object? source = Volatile.Read(ref _attrs);
+                if (source is not ItemAttributes stored) return (Dictionary<int, long>?)source;
+                var copy = new Dictionary<int, long>(stored.Length);
+                foreach (var (key, value) in stored) copy.Add(key, value);
+                if (ReferenceEquals(Interlocked.CompareExchange(ref _attrs, copy, source), source)) return copy;
+            }
+        }
+        set => Volatile.Write(ref _attrs, value);
+    }
+
+    // Only pack fresh database rows. A dictionary already handed to a caller must stay live.
+    // The immutable sequence also backs the last-sent item until the first mutable access.
+    private object? _attrs;
+    internal void LoadAttributes(string json)
+    {
+        var attrs = System.Text.Json.JsonSerializer.Deserialize<Dictionary<int, long>>(json);
+        if (Grid == 0 && attrs is { Count: > 0 and <= 32 })
+        {
+            ItemAttributes stored = [.. attrs];
+            _attrs = stored;
+        }
+        else _attrs = attrs;
+    }
+
+    internal ItemAttributes StoredAttributes => _attrs is ItemAttributes stored ? stored : default;
+    internal int AttributeCount => _attrs is ItemAttributes stored ? stored.Length : Attrs?.Count ?? 0;
+
+    internal bool TryAttribute(int key, out long value)
+    {
+        if (_attrs is Dictionary<int, long> attrs) return attrs.TryGetValue(key, out value);
+        foreach (var pair in StoredAttributes.AsSpan())
+            if (pair.Key == key)
+            {
+                value = pair.Value;
+                return true;
+            }
+        value = 0;
+        return false;
+    }
+
+    internal long AttributeOrZero(int key) => TryAttribute(key, out long value) ? value : 0;
+
+    internal bool MatchesAttributes(ItemAttributes values)
+    {
+        if (values == StoredAttributes && !values.IsDefault) return true;
+        if (values.AsSpan().Length != AttributeCount) return false;
+        foreach (var (key, value) in values.AsSpan())
+            if (!TryAttribute(key, out long current) || current != value) return false;
+        return true;
+    }
+
+    private static bool SameAttributes(InvItem a, InvItem b)
+    {
+        if (a._attrs is ItemAttributes left) return b.MatchesAttributes(left);
+        if (b._attrs is ItemAttributes right) return a.MatchesAttributes(right);
+        return SameDict(a.Attrs, b.Attrs);
+    }
+
     /// <summary>String itemInfos values (card cost history 510-529).</summary>
     public Dictionary<int, string>? StringAttrs { get; set; }
     public int BindType { get; set; }
@@ -48,7 +112,7 @@ public sealed class InvItem
     internal InvItem Clone() => new()
     {
         Guid = Guid, Entry = Entry, Stack = Stack, Pack = Pack, Sort = Sort, Grid = Grid,
-        Attrs = Attrs == null ? null : new(Attrs),
+        _attrs = _attrs is Dictionary<int, long> attrs ? new Dictionary<int, long>(attrs) : _attrs,
         StringAttrs = StringAttrs == null ? null : new(StringAttrs), BindType = BindType, BindExpire = BindExpire, IsLocked = IsLocked,
         _enchantments = EnchantmentCount == 0 ? null : Enchantments.ToDictionary(p => p.Key,
             p => new ItemEnchantment { Attr = new(p.Value.Attr), GetTime = p.Value.GetTime }),
@@ -69,7 +133,7 @@ public sealed class InvItem
         if (a.Guid != b.Guid || a.Entry != b.Entry || (!ignoreStack && a.Stack != b.Stack) || a.Pack != b.Pack
             || a.Sort != b.Sort || a.Grid != b.Grid || a.IsLocked != b.IsLocked
             || a.BindType != b.BindType || a.BindExpire != b.BindExpire) return false;
-        if (!SameDict(a.Attrs, b.Attrs) || !SameDict(a.StringAttrs, b.StringAttrs)) return false;
+        if (!SameAttributes(a, b) || !SameDict(a.StringAttrs, b.StringAttrs)) return false;
         if (a.EnchantmentCount != b.EnchantmentCount) return false;
         if (a.EnchantmentCount == 0) return true;
         foreach (var (k, v) in a.Enchantments)
@@ -86,7 +150,9 @@ public sealed class InvItem
         h = Mix(h, (ulong)item.Entry); h = Mix(h, (ulong)item.Pack); h = Mix(h, (ulong)item.Sort); h = Mix(h, (ulong)item.Grid);
         h = Mix(h, item.IsLocked ? 1UL : 0UL); h = Mix(h, (ulong)item.BindType); h = Mix(h, (ulong)item.BindExpire);
         ulong attrs = 0, strings = 0, enchants = 0;
-        if (item.Attrs != null) foreach (var (k, v) in item.Attrs) attrs += Mix((ulong)k, (ulong)v);
+        if (item._attrs is ItemAttributes numeric)
+            foreach (var (k, v) in numeric) attrs += Mix((ulong)k, (ulong)v);
+        else if (item.Attrs is { } dictionary) foreach (var (k, v) in dictionary) attrs += Mix((ulong)k, (ulong)v);
         if (item.StringAttrs != null) foreach (var (k, v) in item.StringAttrs) strings += Mix((ulong)k, (ulong)StringComparer.Ordinal.GetHashCode(v));
         if (item._enchantments is { } stored)
         {
@@ -97,7 +163,7 @@ public sealed class InvItem
                 enchants += Mix(Mix((ulong)k, (ulong)v.GetTime), Mix(attr, (ulong)v.Attr.Count));
             }
         }
-        h = Mix(h, Mix(attrs, (ulong)(item.Attrs?.Count ?? 0)));
+        h = Mix(h, Mix(attrs, (ulong)item.AttributeCount));
         h = Mix(h, Mix(strings, (ulong)(item.StringAttrs?.Count ?? 0)));
         return Mix(h, Mix(enchants, (ulong)item.EnchantmentCount));
     }
@@ -179,11 +245,11 @@ public sealed class ItemStore(AccountStore accounts)
         var item = new InvItem
         {
             Guid = r.GetInt64(0), Entry = r.GetInt32(1), Stack = r.GetInt32(2), Pack = r.GetInt32(3), Sort = r.GetInt64(4), Grid = r.GetInt32(5),
-            Attrs = r.IsDBNull(6) ? null : System.Text.Json.JsonSerializer.Deserialize<Dictionary<int, long>>(r.GetString(6)),
             IsLocked = r.GetBoolean(7),
             StringAttrs = r.IsDBNull(9) ? null : System.Text.Json.JsonSerializer.Deserialize<Dictionary<int, string>>(r.GetString(9)),
             BindType = r.GetInt32(10), BindExpire = r.GetInt64(11),
         };
+        if (!r.IsDBNull(6)) item.LoadAttributes(r.GetString(6));
         if (!r.IsDBNull(8) && System.Text.Json.JsonSerializer.Deserialize<Dictionary<int, ItemEnchantment>>(r.GetString(8)) is { } enchants)
             item.Enchantments = enchants;
         return item;

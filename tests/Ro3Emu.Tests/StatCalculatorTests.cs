@@ -13,6 +13,25 @@ public sealed class StatCalculatorTests
         Options.Create(new ServerOptions { DataDir = Path.Combine(ClientData.RepoRoot, "data") }), NullLogger<GameData>.Instance);
 
     [ClientDataFact]
+    public void ConversionStagesMatchFreshComputationsAndCannotWriteAfterPublication()
+    {
+        var raw = new Dictionary<int, double> { [103] = 22, [1031] = 100, [101] = 7 };
+        var calculation = new StatCalculator.Calculation(raw, Data);
+        calculation.Refresh();
+        Assert.Equal(23, calculation[103]);
+        raw.Remove(1031);
+        raw[103] = 51.2;
+        calculation.Refresh();
+        Assert.Equal(0, calculation[1031]);
+        var expected = StatCalculator.Compute(raw, Data);
+        var actual = calculation.Finish();
+        raw.Clear();
+        Assert.Throws<InvalidOperationException>(calculation.Refresh);
+        Assert.Equal(expected.Data, actual.Data);
+        Assert.Equal(expected.Base, actual.Base);
+    }
+
+    [ClientDataFact]
     public void PercentMembersScaleTheirRootAndTheResultRoundsUp()
     {
         // STR 5 at PATK base 17: PATK raw 17 + 5 (STR -> ATK +1) = 22, per_atk 1031 = 5 * 20 = 100 (= 1 %).

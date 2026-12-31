@@ -276,8 +276,9 @@ public sealed partial class CharacterInventoryService
             StageExchangeGoods(s);
             if (request.RewardSettlement?.AutoDecompose == true)
             {
+                using var stacks = StagedBag.Stacks(data, s.BeforeItems);
                 s.Decomposed = StageAutoDecomposeAward(session, s.StagedItems, s.StagedProgress, s.Granted,
-                    s.BeforeItems.ToDictionary(i => i.Guid, i => i.Stack), s.PostCommitHooks, item => StagedBag.Own(s.StagedItems, s.BeforeItems, item));
+                    stacks.Rows, s.PostCommitHooks, item => StagedBag.Own(s.StagedItems, s.BeforeItems, item));
                 s.Granted.RemoveAll(item => !s.StagedItems.Contains(item));
             }
             // Tower clear goods retain their existing non-auto-decompose rule but join this kill's one commit.
@@ -368,7 +369,7 @@ public sealed partial class CharacterInventoryService
         try
         {
             ItemSnapshotWritePlan.ApplyGuids(s.StagedItems, (long[])receipts[s.ItemReceipt]!);
-            StagedBag.Publish(s.OriginalItems, s.StagedItems, s.Granted, s.PublishedChanges);
+            StagedBag.Publish(s.OriginalItems, s.StagedItems, s.Granted, s.PublishedChanges, data);
             CopyProgress(s.LiveProgress, s.StagedProgress);
             if (request.BaseExp > 0 || request.JobExp > 0)
                 foreach (var credited in ExpCredited.Handlers) credited(session, request.BaseExp, request.JobExp);
@@ -602,7 +603,7 @@ public sealed partial class CharacterInventoryService
         int limit = (int)Math.Max(1, GameData.Int(row, "_iStackLimit"));
         int remaining = grant.Count;
         var changed = new List<InvItem>();
-        foreach (var item in session.Items.Where(i => i.Grid == 0 && i.Pack == pack && !i.IsLocked && i.Enchantments.Count == 0
+        foreach (var item in session.Items.Where(i => i.Grid == 0 && i.Pack == pack && !i.IsLocked && i.EnchantmentCount == 0
             && i.Entry == grant.Entry && i.BindType == grant.BindType
             && i.BindExpire == grant.BindExpire && i.Stack < limit && (i.StringAttrs?.Count ?? 0) == 0
             && (i.Attrs?.GetValueOrDefault(530) ?? 0) == grant.CardType

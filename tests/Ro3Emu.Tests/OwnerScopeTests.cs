@@ -37,6 +37,32 @@ public sealed class OwnerScopeTests : IAsyncLifetime
     public OwnerScopeTests() => _loop = new(_errors);
 
     [Fact]
+    public async Task RepeatedPinsCheckEveryEpochAndReleaseEachOwnerOnce()
+    {
+        await _loop.InvokeAsync(async () =>
+        {
+            var a = new RoleOwner(1001, 21);
+            var b = new RoleOwner(1002, 22);
+            using (var scope = await _owners.EnterAsync("pins", ReservationKey.Role(a.RoleId), ReservationKey.Role(b.RoleId)))
+            {
+                var ctx = scope.Context;
+                foreach (var owner in new[] { a, b })
+                {
+                    ctx.Pin(owner);
+                    ctx.Pin(owner);
+                    Assert.Equal(ctx.Operation, Assert.Single(owner.Operations));
+                    Assert.Equal(owner.LifecycleEpoch, ctx.ExpectedRoleEpoch(owner.RoleId));
+                    owner.LifecycleEpoch++;
+                    Assert.Throws<InvalidOperationException>(() => ctx.Pin(owner));
+                }
+                Assert.Null(ctx.ExpectedRoleEpoch(1003));
+            }
+            Assert.Empty(a.Operations);
+            Assert.Empty(b.Operations);
+        });
+    }
+
+    [Fact]
     public async Task ADetachedWorksCancellationIsNotLoggedAsAFailure()
     {
         await _loop.InvokeAsync(() =>

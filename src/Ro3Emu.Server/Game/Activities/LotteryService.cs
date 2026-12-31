@@ -57,18 +57,33 @@ public sealed partial class LotteryService
         if (activityId == 0) return true;
         if (session.Activities.NewActivities?.ActivityInfo.ContainsKey(activityId) != true
             || _data.Row("NewActivityConfig", activityId) is not { } activity) return false;
-        if (activity.TryGetField("_kMultiverseArray", out var books)
-            && books.ValueKind == JsonValueKind.Array
-            && !books.EnumerateArray().Any(book => GameData.Number(book) is 0
-                || GameData.Number(book) == (session.SeasonState?.PlayBookId ?? _seasons.PlayBook))) return false;
+        if (activity.TryGetField("_kMultiverseArray", out var books) && books.ValueKind == JsonValueKind.Array)
+        {
+            bool applies = false;
+            foreach (var book in books.EnumerateArray())
+            {
+                var value = GameData.Number(book);
+                if (value is 0 || value == (session.SeasonState?.PlayBookId ?? _seasons.PlayBook)) { applies = true; break; }
+            }
+            if (!applies) return false;
+        }
         long now = _clock.GetUtcNow().ToUnixTimeSeconds();
         return _functions.ConditionMet(session, GameData.Int(activity, "_kOpenCondition"))
             && _activityClock.ResolveActivity(activity, now, session.Role!.CreateTime, _seasons.PlayBook).Contains(now);
     }
 
-    private DBLotteryData Project(GameSession session, DBLotteryData source, bool resetDay)
+    private static bool MaxDrawOpen(JsonElement row) =>
+        row.TryGetField("_kMaxRoll", out var rolls) && rolls.ValueKind == JsonValueKind.Array
+        && rolls.GetArrayLength() == 2 && (long)(GameData.Number(rolls[0]) ?? 0) > 0 && (long)(GameData.Number(rolls[1]) ?? 0) > 0;
+
+    private DBLotteryData Project(GameSession session, DBLotteryData source, bool resetDay) =>
+        ProjectCore(session, source, resetDay, reconcile: false);
+
+    // Pass progress requests a refresh after every kill. Reconcile still checks every opening condition,
+    // but only needs a private tree for a real change. Draws always get an independent, writable copy.
+    private DBLotteryData ProjectCore(GameSession session, DBLotteryData source, bool resetDay, bool reconcile)
     {
-        var next = source.Clone();
+        var next = reconcile && !resetDay ? source : source.Clone();
         if (resetDay)
         {
             foreach (var (poolId, state) in next.LotteryPool)
@@ -82,13 +97,22 @@ public sealed partial class LotteryService
         {
             int id = checked((int)GameData.Int(row, "_iID"));
             if (id <= 0) continue;
+            bool open = Open(session, row), maxDraw = MaxDrawOpen(row);
+            var draw = new DrawConfig(row);
+            if (ReferenceEquals(source, next))
+            {
+                if (source.LotteryPool.TryGetValue(id, out var stored) && stored.PoolId == id &&
+                    stored.IsOpen == open && stored.MaxDrawTypeOpen == maxDraw &&
+                    (draw.GuaranteedCnt <= 0 || !NeedsPityMigration(draw, source))) continue;
+                next = source.Clone();
+            }
             if (!next.LotteryPool.TryGetValue(id, out var pool)) next.LotteryPool[id] = pool = new LotteryPoolData { PoolId = id };
             pool.PoolId = id;
-            pool.IsOpen = Open(session, row);
-            pool.MaxDrawTypeOpen = Flat(row, "_kMaxRoll") is [> 0, > 0];
+            pool.IsOpen = open;
+            pool.MaxDrawTypeOpen = maxDraw;
             // A pity record kept under the row's type before (#730) moves to its id here too, so the panel shows it at login
             // (only a type no other row shares: 200 and 201; the pet pools' 103-120 share theirs).
-            if (new DrawConfig(row).GuaranteedCnt > 0) PityKey(row, next);
+            if (draw.GuaranteedCnt > 0) PityKey(row, next);
         }
         return next;
     }
@@ -136,7 +160,7 @@ public sealed partial class LotteryService
             if (!session.Activities.ActivitiesReady || session.Activities.Lottery == null || session.Role == null
                 || !ReferenceEquals(session.Attachment, roleAttachment) || !_deadlines.IsCurrent(session, attachment)) return;
             long day = _activityClock.Day(_clock.GetUtcNow().ToUnixTimeSeconds());
-            var projected = Project(session, session.Activities.Lottery, session.Activities.LotteryDay != day);
+            var projected = ProjectCore(session, session.Activities.Lottery, session.Activities.LotteryDay != day, reconcile: true);
             if (session.Activities.LotteryDay == day && session.Activities.Lottery.Equals(projected)) { succeeded = true; return; }
             var builder = _roles.NewTransaction();
             builder.RoleBlob(role.Id, "lottery", Pack(projected, day));
@@ -331,13 +355,22 @@ public sealed partial class LotteryService
     {
         var draw = new DrawConfig(row);
         int id = checked((int)draw.Id), type = checked((int)draw.Type);
-        if (!next.PityRecords.ContainsKey(id) && type != id && next.PityRecords.TryGetValue(type, out var old)
-            && _data.Table("DrawConfig").Values.Count(r => new DrawConfig(r).Type == type) == 1)
+        if (NeedsPityMigration(draw, next))
         {
-            next.PityRecords[id] = old;
+            next.PityRecords[id] = next.PityRecords[type];
             next.PityRecords.Remove(type);
         }
         return id;
+    }
+
+    private bool NeedsPityMigration(DrawConfig draw, DBLotteryData state)
+    {
+        int id = checked((int)draw.Id), type = checked((int)draw.Type);
+        if (id == type || state.PityRecords.ContainsKey(id) || !state.PityRecords.ContainsKey(type)) return false;
+        int count = 0;
+        foreach (var row in _data.Table("DrawConfig").Values)
+            if (new DrawConfig(row).Type == type && ++count > 1) return false;
+        return count == 1;
     }
 
     private int RollDrawOutcomes(JsonElement row, LotteryReq request, int count, DBLotteryData next, DBPetInfo petState,

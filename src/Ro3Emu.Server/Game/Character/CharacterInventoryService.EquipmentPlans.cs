@@ -93,15 +93,8 @@ public sealed partial class CharacterInventoryService
         RecordWorn(session.Profile.EquipmentPlans.EquipPlans[session.Profile.EquipmentPlans.CurrentEquipPlan], Equipped(session));
 
     /// <summary>Consumed/deleted instances leave all plans; a plan never owns a second copy (inferred invariant).</summary>
-    internal static bool PruneEquipmentPlans(GameSession session)
-    {
-        var owned = session.Items.Select(i => i.Guid).ToHashSet();
-        bool changed = false;
-        foreach (var plan in session.Profile.EquipmentPlans.EquipPlans.Values)
-            foreach (var grid in plan.ItemsEquipGrid.Where(p => !owned.Contains(p.Value)).Select(p => p.Key).ToArray())
-                changed |= plan.ItemsEquipGrid.Remove(grid);
-        return changed;
-    }
+    internal static bool PruneEquipmentPlans(GameSession session) =>
+        StagedBag.PruneEquipmentPlans(session.Profile.EquipmentPlans, session.Items);
 
     internal Task SyncEquipmentAsync(GameSession session) => SyncAsync(session, EquipSync, BuildEquip(session));
 

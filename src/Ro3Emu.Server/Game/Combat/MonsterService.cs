@@ -1102,11 +1102,18 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
             if (state.Retired) return;
             if (m.Group.Id < 0) return; // single spawn: no group respawn
             if (state.UsedPoints.TryGetValue(m.Group.Id, out var used)) used.Remove(m.Home.Id);
-            Schedule(state, TimeSpan.FromSeconds(Math.Max(1, m.Group.RespawnSeconds)), async () =>
-            {
-                if (state.Retired || _worldData.Map(m.SceneEntry) is not { } map) return;
-                await SpawnAsync(m.RuntimeMap, state, map, m.Group, m.Template.NpcId, HomeIfFree(state, m));
-            });
+            ScheduleRespawn(state, m.RuntimeMap, m.Group, m.Home, m.Template.NpcId);
+        });
+    }
+
+    // Keep only spawn data for the cooldown. Capturing the removed unit here also kept its
+    // combat, skill and reward graphs alive long after the corpse left the map.
+    private void ScheduleRespawn(SpawnState state, RuntimeMapKey runtime, SpawnGroup group, SpawnPoint home, int npcId)
+    {
+        Schedule(state, TimeSpan.FromSeconds(Math.Max(1, group.RespawnSeconds)), async () =>
+        {
+            if (state.Retired || _worldData.Map(runtime.SceneEntry) is not { } map) return;
+            await SpawnAsync(runtime, state, map, group, npcId, HomeIfFree(state, group, home));
         });
     }
 
@@ -1116,8 +1123,8 @@ public sealed partial class MonsterService : IMonsterBrain, IShardTicker
     /// the rooms a player hunts in emptier with every kill. Another replacement may have taken the point meanwhile:
     /// then any free one.
     /// </summary>
-    private static SpawnPoint? HomeIfFree(SpawnState state, MonsterUnit m) =>
-        state.UsedPoints.TryGetValue(m.Group.Id, out var used) && used.Contains(m.Home.Id) ? null : m.Home;
+    private static SpawnPoint? HomeIfFree(SpawnState state, SpawnGroup group, SpawnPoint home) =>
+        state.UsedPoints.TryGetValue(group.Id, out var used) && used.Contains(home.Id) ? null : home;
 
     public static float Distance(WorldUnit u, GameSession p) => Distance(u.X, u.Z, p.Position.X, p.Position.Z);
 

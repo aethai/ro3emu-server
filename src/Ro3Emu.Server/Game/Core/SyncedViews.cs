@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using Google.Protobuf;
@@ -20,15 +21,42 @@ public sealed class SyncedViews
     /// of the role's activity and quest maps across collections after login.</summary>
     internal static readonly FrozenSet<uint> Packed = FrozenSet.ToFrozenSet([SeasonTalentService.TalentSync,
         SkillService.SkillDataSync, WildAfkService.Sync, ParagonService.Sync, NewActivityService.ActivitySync,
-        TaskService.TaskInfoSync, DailyActivityService.ActivitySync, LotteryService.LotterySync, SeasonRefineService.SeasonRefineSync]);
+        TaskService.TaskInfoSync, DailyActivityService.ActivitySync, LotteryService.LotterySync, SeasonRefineService.SeasonRefineSync,
+        FunctionService.FunctionOpenSync, GenreService.GenreSync, SocialOutfitService.Sync, CharacterService.EquipSync,
+        WardrobeService.WardrobeSync, CardService.StorageHoleSync]);
 
     private const uint BagId = CharacterService.ItemsSync;
 
     private readonly Dictionary<uint, IMessage> _objects = [];
-    private readonly Dictionary<uint, (byte[] Bytes, MessageParser Parser)> _packed = [];
+    private readonly Dictionary<uint, PackedView> _packed = [];
+
+    // Storage is private to the session. Deserialized messages and sent frames never reference this array.
+    private readonly record struct PackedView(byte[] Bytes, int Length, MessageParser Parser)
+    {
+        internal ReadOnlySpan<byte> Data => Bytes.AsSpan(0, Length);
+        internal IMessage Parse() => Parser.ParseFrom(Bytes, 0, Length);
+    }
     private uint _parsedId;
     private IMessage? _parsed;
     private SyncedBag? _bag;
+
+    // Quest flushes check 5056 after every kill. Keep its ordered, all-true keys so this check
+    // needs neither a protobuf map per session nor a parse per kill. Other shapes use the normal diff.
+    private long[]? _openFunctions;
+    internal bool TryOpenFunctions(out ReadOnlySpan<long> ids)
+    {
+        ids = _openFunctions;
+        return _openFunctions != null;
+    }
+
+    private void StorePacked(uint id, PackedView view, IMessage message)
+    {
+        _packed[id] = view;
+        if (id == FunctionService.FunctionOpenSync)
+            _openFunctions = message is FunctionOpenInfo info && info.FunctionOpenInfos.Values.All(static open => open)
+                ? [.. info.FunctionOpenInfos.Keys] : null;
+    }
+
     // The packed 5015 tree stays unchanged between rune edits and level changes.
     // Keep EXP separately so farming does not unpack and rebuild every rune per kill.
     private sealed record ParagonView(ByteString Source, int Level, int ServerDay, long Exp);
@@ -55,7 +83,11 @@ public sealed class SyncedViews
             if (_parsedId == id) _parsed = null;
             if (id == ParagonService.Sync) _paragon = null;
             if (id == BagId && value is DBItemsInfo bag) _bag = SyncedBag.Of(bag);
-            else if (Packed.Contains(id)) _packed[id] = (value.ToByteArray(), value.Descriptor.Parser);
+            else if (Packed.Contains(id))
+            {
+                var bytes = value.ToByteArray();
+                StorePacked(id, new(bytes, bytes.Length, value.Descriptor.Parser), value);
+            }
             else _objects[id] = value;
         }
     }
@@ -67,7 +99,7 @@ public sealed class SyncedViews
         if (_objects.TryGetValue(id, out var message)) return message;
         if (_parsed != null && _parsedId == id) return _parsed;
         if (id == BagId && _bag != null) (_parsedId, _parsed) = (id, _bag.ToMessage());
-        else if (_packed.TryGetValue(id, out var packed)) (_parsedId, _parsed) = (id, packed.Parser.ParseFrom(packed.Bytes));
+        else if (_packed.TryGetValue(id, out var packed)) (_parsedId, _parsed) = (id, packed.Parse());
         else return null;
         if (id == ParagonService.Sync && _paragon != null) ((DBParagonLevel)_parsed).Exp = _paragon.Exp;
         return _parsed;
@@ -79,6 +111,7 @@ public sealed class SyncedViews
     {
         if (_parsedId == id) _parsed = null;
         if (id == ParagonService.Sync) _paragon = null;
+        if (id == FunctionService.FunctionOpenSync) _openFunctions = null;
         bool bag = id == BagId && _bag != null;
         if (bag) _bag = null;
         return _objects.Remove(id) | _packed.Remove(id) | bag;
@@ -88,6 +121,7 @@ public sealed class SyncedViews
     {
         _objects.Clear();
         _packed.Clear();
+        _openFunctions = null;
         _parsed = null;
         _bag = null;
         _paragon = null;
@@ -107,26 +141,87 @@ public sealed class SyncedViews
         // A refresh often projects the same activity or quest data. Serialize once and avoid reconstructing
         // the entire previous tree on a byte match. Map ordering can differ, so a mismatch still uses AutoSync.
         if (id != ParagonService.Sync && _packed.TryGetValue(id, out var previous))
+            return AdvancePacked(id, now, version, previousHint, previous);
+        var increment = GetValueOrDefault(id) is { } before ? AutoSync.Changes(before, now, version) : AutoSync.Full(now, version);
+        this[id] = now;
+        return increment;
+    }
+
+    private IMessage? AdvancePacked(uint id, IMessage now, long version, IMessage? previousHint, PackedView previous)
+    {
+        int length = now.CalculateSize();
+        byte[] scratch = ArrayPool<byte>.Shared.Rent(length);
+        try
         {
-            var bytes = now.ToByteArray();
-            if (bytes.AsSpan().SequenceEqual(previous.Bytes))
+            var bytes = scratch.AsSpan(0, length);
+            now.WriteTo(bytes);
+            if (bytes.SequenceEqual(previous.Data))
             {
                 if (_parsedId == id) _parsed = null;
                 return null;
             }
-            // A hint only saves a parse. The bytes last sent are still authoritative.
-            var old = _parsedId == id && _parsed != null ? _parsed
-                : previousHint != null && previousHint.Descriptor == now.Descriptor &&
-                    previousHint.ToByteArray().AsSpan().SequenceEqual(previous.Bytes) ? previousHint
-                : previous.Parser.ParseFrom(previous.Bytes);
-            var delta = AutoSync.Changes(old, now, version);
-            _packed[id] = (bytes, now.Descriptor.Parser);
+            // Keep the old bytes intact until diffing succeeds. A stale hint falls back to the full parse.
+            var delta = PackedChanges(previous, now, id, version, previousHint, scratch, length);
+            byte[] storage = previous.Bytes;
+            if (length > storage.Length || storage.Length > 4096 && length < storage.Length / 2)
+                storage = new byte[length];
+            bytes.CopyTo(storage);
+            StorePacked(id, new(storage, length, now.Descriptor.Parser), now);
             if (_parsedId == id) _parsed = null;
             return delta;
         }
-        var increment = GetValueOrDefault(id) is { } before ? AutoSync.Changes(before, now, version) : AutoSync.Full(now, version);
-        this[id] = now;
-        return increment;
+        finally { ArrayPool<byte>.Shared.Return(scratch, clearArray: true); }
+    }
+
+    private IMessage? PackedChanges(PackedView previous, IMessage now, uint id, long version,
+        IMessage? hint, byte[] bytes, int length)
+    {
+        if (_parsedId == id && _parsed != null) return AutoSync.Changes(_parsed, now, version);
+        if (hint != null && hint.Descriptor == now.Descriptor && MatchesPrevious(hint, previous.Data))
+            return AutoSync.Changes(hint, now, version);
+
+        // A follow-up during a cast usually changes just the wheel. Skip the large plan maps only
+        // when both messages have the exact same prefix, ending at the same protobuf field boundary.
+        // Changes still handles all fields after the plans, including clears and sync headers.
+        if (now is DBSkillData && previous.Parser == DBSkillData.Parser)
+        {
+            int offset = SkillPlanEnd(previous.Bytes, previous.Length);
+            if (offset > 0 && offset <= length && previous.Data[..offset].SequenceEqual(bytes.AsSpan(0, offset))
+                && SkillPlanEnd(bytes, length) == offset)
+            {
+                var oldTail = DBSkillData.Parser.ParseFrom(previous.Bytes, offset, previous.Length - offset);
+                var newTail = DBSkillData.Parser.ParseFrom(bytes, offset, length - offset);
+                return AutoSync.Changes(oldTail, newTail, version);
+            }
+        }
+        return AutoSync.Changes(previous.Parse(), now, version);
+    }
+
+    private static int SkillPlanEnd(byte[] bytes, int length)
+    {
+        using var input = new CodedInputStream(bytes, 0, length);
+        while (!input.IsAtEnd)
+        {
+            int start = (int)input.Position;
+            uint tag = input.ReadTag();
+            if (WireFormat.GetTagFieldNumber(tag) > DBSkillData.SkillAssignPlansFieldNumber) return start;
+            input.SkipLastField();
+        }
+        return length;
+    }
+
+    // The hint is never retained. Only the exact bytes stored for the client can validate it.
+    private static bool MatchesPrevious(IMessage hint, ReadOnlySpan<byte> previous)
+    {
+        if (hint.CalculateSize() != previous.Length) return false;
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(previous.Length);
+        try
+        {
+            var bytes = buffer.AsSpan(0, previous.Length);
+            hint.WriteTo(bytes);
+            return bytes.SequenceEqual(previous);
+        }
+        finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
     }
 
     /// <summary>5015 depends on the persisted nodes, level, EXP and server day (the catch-up bonus).
@@ -149,11 +244,11 @@ public sealed class SyncedViews
     }
 
     internal bool SamePacked(uint id, ByteString snapshot) =>
-        _packed.TryGetValue(id, out var packed) && snapshot.Span.SequenceEqual(packed.Bytes);
+        _packed.TryGetValue(id, out var packed) && snapshot.Span.SequenceEqual(packed.Data);
 
     /// <summary>Whether <paramref name="live"/> equals what the client was last sent.</summary>
     internal bool Same(uint id, IMessage live) =>
         (id == BagId && _bag != null || id == ParagonService.Sync && _paragon != null) ? live.Equals(GetValueOrDefault(id))
-        : _packed.TryGetValue(id, out var packed) ? live.ToByteString().Span.SequenceEqual(packed.Bytes)
+        : _packed.TryGetValue(id, out var packed) ? MatchesPrevious(live, packed.Data)
             : _objects.TryGetValue(id, out var before) && before.Equals(live);
 }

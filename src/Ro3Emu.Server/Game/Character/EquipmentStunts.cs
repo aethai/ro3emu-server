@@ -167,9 +167,9 @@ internal static class EquipmentStunts
     /// Socketed cards' Attr1CountAddAttr2 (8) operations (CardConfig._kSkillAttribute, e.g. 11000062
     /// [8, 109, 1, 1304, 1, 650]) convert the same way.
     /// </summary>
-    internal static StatSheet ApplyConversions(GameSession session, Dictionary<int, double> raw, GameData data)
+    internal static bool ApplyConversions(GameSession session, Dictionary<int, double> raw,
+        StatCalculator.Calculation before, GameData data)
     {
-        var before = StatCalculator.Compute(raw, data);
         bool changed = false;
         foreach (var (_, op) in Operations(session, data).Concat(CardOperations(session, data)))
         {
@@ -183,7 +183,7 @@ internal static class EquipmentStunts
             raw[(int)target] = raw.GetValueOrDefault((int)target) + value;
             changed = true;
         }
-        return changed ? StatCalculator.Compute(raw, data) : before;
+        return changed;
     }
 
     /// <summary>

@@ -98,6 +98,17 @@ public sealed class PureRulesSyntheticTests : IDisposable
         var ceiled = StatCalculator.Compute(new Dictionary<int, double> { [103] = 22, [1031] = 100 }, data);
         Assert.Equal(23, ceiled[103]);
         Assert.Equal(22, ceiled.Base[103]);
+
+        // Scratch space may be reused across maps. Published sheets must stay independent.
+        Parallel.For(1, 129, i =>
+        {
+            var input = new Dictionary<int, double> { [103] = i, [1032] = 2 * i };
+            var current = StatCalculator.Compute(input, data);
+            Assert.Equal(3 * i, current[103]);
+            Assert.Equal(i, current.Base[103]);
+        });
+        Assert.Equal(145, sheet[103]);
+        Assert.Equal(100, sheet.Base[103]);
     }
 
     [Fact]

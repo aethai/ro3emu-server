@@ -69,7 +69,7 @@ internal static class EquipmentAffixes
     /// </summary>
     internal static bool NeedsLegacyEntries(InvItem item, GameData data)
     {
-        if (item.Attrs?.GetValueOrDefault(3) != 1 || Entries(item).Any() || Config(item.Entry, data) is not { } equipRow)
+        if (item.AttributeOrZero(3) != 1 || Entries(item).Any() || Config(item.Entry, data) is not { } equipRow)
             return false;
         var equip = new EquipConfig(equipRow);
         if (equip.FixedEntries.Length > 0) return true;
@@ -187,13 +187,13 @@ internal static class EquipmentAffixes
 
     internal static IEnumerable<(long Id, double Value)> Entries(InvItem item)
     {
-        for (int i = 0; i < EntrySlots && item.Attrs != null && item.Attrs.TryGetValue(EntryKey + i, out long id)
-            && item.Attrs.TryGetValue(EntryValue + i, out long value); i++) yield return (id, value);
+        for (int i = 0; i < EntrySlots && item.TryAttribute(EntryKey + i, out long id)
+            && item.TryAttribute(EntryValue + i, out long value); i++) yield return (id, value);
     }
 
     internal static IEnumerable<long> Specials(InvItem item)
     {
-        for (int i = 0; i < SpecialSlots && item.Attrs != null && item.Attrs.TryGetValue(SpecialKey + i, out long id); i++)
+        for (int i = 0; i < SpecialSlots && item.TryAttribute(SpecialKey + i, out long id); i++)
             if (id > 0) yield return id;
     }
 }

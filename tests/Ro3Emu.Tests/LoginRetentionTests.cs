@@ -28,6 +28,70 @@ public sealed class LoginRetentionTests
     }
 
     [Fact]
+    public void LoadedBagAttributesStaySharedUntilEditAndTheLastSentViewStaysDetached()
+    {
+        var item = new InvItem { Guid = 7, Stack = 1 };
+        item.LoadAttributes("""{"8":0,"3":1,"35":-100,"4":9223372036854775807}""");
+        var copy = item.Clone();
+        var sent = new ItemInfoCache.Entry(item, 5, static (old, _) => new ItemBaseInfo
+        {
+            ItemGuid = old.Guid, ItemInfos = { [3] = new ItemAttrValue { LongVal = old.AttributeOrZero(3) } },
+        });
+        Assert.True(sent.Matches(item, 5));
+        Assert.False(sent.Matches(item, 6));
+        Assert.True(item.TryAttribute(8, out long zero));
+        Assert.Equal(0, zero);
+        Assert.False(item.TryAttribute(9, out _));
+        Assert.True(InvItem.SamePersistedValue(item, copy));
+        ulong fingerprint = InvItem.PersistedFingerprint(item);
+        Assert.False(item.StoredAttributes.IsDefault);
+        Assert.True(item.StoredAttributes == copy.StoredAttributes);
+
+        var mutable = item.Attrs!;
+        Assert.Same(mutable, item.Attrs);
+        Assert.Equal([8, 3, 35, 4], mutable.Keys);
+        Assert.Equal(long.MaxValue, mutable[4]);
+        Assert.Equal(fingerprint, InvItem.PersistedFingerprint(item));
+        Assert.True(InvItem.SamePersistedValue(item, copy));
+        Assert.True(sent.Matches(item, 5));
+        mutable[3] = 2;
+        Assert.False(InvItem.SamePersistedValue(item, copy));
+        Assert.False(sent.Matches(item, 5));
+        Assert.Equal(1, sent.Read(item.Guid).ItemInfos[3].LongVal);
+        Assert.Equal(1, copy.AttributeOrZero(3));
+        Assert.NotSame(mutable, copy.Attrs);
+        Assert.True(sent.Matches(copy, 5));
+        item.Attrs = null;
+        Assert.Equal(0, item.AttributeCount);
+        Assert.False(sent.Matches(item, 5));
+    }
+
+    [Fact]
+    public void LoadedAttributesPreserveJsonAndNeverReplaceAnExposedDictionary()
+    {
+        var item = new InvItem();
+        item.LoadAttributes("""{"3":1,"4":2,"3":9}""");
+        Assert.Equal(9, item.AttributeOrZero(3));
+        Assert.Equal(2, item.AttributeCount);
+        var replacement = new Dictionary<int, long> { [4] = -9 };
+        item.Attrs = replacement;
+        var clone = item.Clone();
+        replacement[4] = 0;
+        Assert.Same(replacement, item.Attrs);
+        Assert.Equal(-9, clone.AttributeOrZero(4));
+        Assert.Equal(0, item.AttributeOrZero(4));
+
+        var equipped = new InvItem { Grid = 1 };
+        equipped.LoadAttributes("""{"4":1}""");
+        Assert.True(equipped.StoredAttributes.IsDefault);
+        Assert.Equal(1, equipped.Attrs![4]);
+        var empty = new InvItem();
+        empty.LoadAttributes("{}");
+        Assert.Empty(empty.Attrs!);
+        Assert.True(InvItem.SamePersistedValue(empty, new InvItem()));
+    }
+
+    [Fact]
     public void LiveColumnCacheReleasesConsumedAndInvalidatedInventories()
     {
         var snapshots = new RoleSnapshots();
@@ -167,6 +231,41 @@ public sealed class LoginRetentionTests
         Assert.True(views.Remove(id));
         Assert.False(views.ContainsKey(id));
         Assert.Equal(AutoSync.Full(state, ++version).ToByteArray(), views.Advance(id, state, version)?.ToByteArray());
+    }
+
+    [Fact]
+    public void LoginViewsKeepIndependentSnapshotsAndHandleResets()
+    {
+        Compare(FunctionService.FunctionOpenSync, new FunctionOpenInfo { FunctionOpenInfos = { [8] = true } },
+            x => x.FunctionOpenInfos[9] = true, x => x.FunctionOpenInfos[8] = false, x => x.FunctionOpenInfos.Clear());
+        Compare(CardService.StorageHoleSync, new DBStorageHoleInfo { CurrentPlan = 1, Inited = true },
+            x => x.CurrentPlan++, x => x.Inited = false);
+        Compare(SocialOutfitService.Sync, new DBSocialOutfit(),
+            x => x.SocialOutfitEquip[1] = new DBSocialOutfitEquip { CfgId = 3 }, x => x.SocialOutfitEquip.Clear());
+    }
+
+    [Fact]
+    public void FunctionKeysFollowTheLastSendIncludingReplacementAndRemoval()
+    {
+        const uint id = FunctionService.FunctionOpenSync;
+        var views = new SyncedViews();
+        Assert.False(views.TryOpenFunctions(out _));
+        var state = new FunctionOpenInfo { FunctionOpenInfos = { [42] = true, [3] = true } };
+        views[id] = state;
+        state.FunctionOpenInfos[3] = false;
+        Assert.True(views.TryOpenFunctions(out var keys));
+        Assert.True(keys.SequenceEqual([42L, 3L]));
+        views.Advance(id, state, 1);
+        Assert.False(views.TryOpenFunctions(out _));
+        state.FunctionOpenInfos.Clear();
+        views.Advance(id, state, 2);
+        Assert.True(views.TryOpenFunctions(out keys));
+        Assert.True(keys.IsEmpty);
+        views.Remove(id);
+        Assert.False(views.TryOpenFunctions(out _));
+        views[id] = state;
+        views.Clear();
+        Assert.False(views.TryOpenFunctions(out _));
     }
 
     [Fact]

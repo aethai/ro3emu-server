@@ -11,6 +11,45 @@ using Ro3Emu.LoadTest;
 
 namespace Ro3Emu.Tests;
 
+public sealed class PassRuntimeTests
+{
+    [Fact]
+    public void StagingPassProgressCopiesAllPersistedDataWithoutSharingMutableState()
+    {
+        var live = new ActivityRuntimeState
+        {
+            EveSettledCycleStart = 42,
+            AdventureTreasure = new() { PointId = 8, PendingMonsterAward = 101 },
+            Purchases = { ["key"] = new() { Total = 1, Day = 2, DayCount = 3 } },
+            AdventureFragmentAsks = { [4] = new() { Owner = 5, Item = 6, Created = 7, Finished = true } },
+            MonthCards = { [9] = new() { ClaimedDay = 10 } },
+            PassProgress = { [11] = new() { Initialized = true, ActivityInstance = 12, LastBalance = 13 } },
+            PassPlay = new()
+            {
+                Earned = 14, Daily = ["a"], DailyDone = ["b"], WeeklyDone = ["c"], ChaptersPaid = [15],
+                DailyProgress = { ["a"] = 16 }, WeeklyProgress = { ["c"] = 17 }
+            }
+        };
+        string before = System.Text.Json.JsonSerializer.Serialize(live);
+        var next = live.CopyForPass();
+        Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(next));
+        next.AdventureTreasure.PointId++;
+        next.Purchases["key"].Total++;
+        next.AdventureFragmentAsks[4].Owner++;
+        next.MonthCards[9].ClaimedDay++;
+        next.PassProgress[11].LastBalance++;
+        var play = Assert.IsType<PassPlayState>(next.PassPlay);
+        play.Daily.Clear();
+        play.DailyDone.Clear();
+        play.WeeklyDone.Clear();
+        play.ChaptersPaid.Clear();
+        play.DailyProgress.Clear();
+        play.WeeklyProgress.Clear();
+        Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(live));
+        Assert.Null(new ActivityRuntimeState().CopyForPass().PassPlay);
+    }
+}
+
 /// <summary>
 /// Where pass EXP comes from (NewActivityService.PassPlay): challenges, daily activity, monsters, dungeons, MVPs,
 /// story chapters, the party bonus, catching up, the bonus chest past the last level and the free premium track.

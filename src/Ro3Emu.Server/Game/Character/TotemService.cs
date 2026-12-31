@@ -41,7 +41,7 @@ public sealed partial class TotemService
     private static long[][] Rows(JsonElement? v) => v is { ValueKind: JsonValueKind.Array } arr
         ? [.. arr.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Array)
             .Select(x => x.EnumerateArray().Select(y => (long)(GameData.Number(y) ?? 0)).ToArray())] : [];
-    private static long Value(InvItem item, int key) => item.Attrs?.GetValueOrDefault(key) ?? 0;
+    private static long Value(InvItem item, int key) => item.AttributeOrZero(key);
     public static bool IsTotem(GameData data, int entry) => ItemConfig.Get(data, entry) is { Type: 7 };
 
     /// <summary>A committed combine: the session and the made totem's entry (quest target 315004).</summary>
@@ -92,17 +92,21 @@ public sealed partial class TotemService
         }
         if (!s.Profile.Totems.TotemPlans.ContainsKey(s.Profile.Totems.CurrentPlan)) s.Profile.Totems.CurrentPlan = 0;
         s.Profile.TotemSwitchUtc = default;
-        var copies = s.Items.Select(i => i.Clone()).ToList();
-        foreach (var item in copies.Where(i => IsTotem(_data, i.Entry)))
+        var copies = s.Items;
+        List<InvItem> changed = [];
+        if (NeedsLoginMarkers(_data, s.Items, s.Profile.Totems))
         {
-            if (item.Pack != 100) item.Pack = 4; // Merchant cart storage belongs to CharacterService.
-            if (item.Attrs == null || !item.Attrs.ContainsKey(220)) item.Attrs = CreateAttributes(item.Entry);
-            if (resetRefinements && item.Attrs != null) item.Attrs[270] = 0;
+            copies = [.. s.Items.Select(i => i.Clone())];
+            foreach (var item in copies.Where(i => IsTotem(_data, i.Entry)))
+            {
+                if (item.Pack != 100) item.Pack = 4; // Merchant cart storage belongs to CharacterService.
+                if (item.Attrs == null || !item.Attrs.ContainsKey(220)) item.Attrs = CreateAttributes(item.Entry);
+                if (resetRefinements && item.Attrs != null) item.Attrs[270] = 0;
+            }
+            ApplyMarkers(copies, s.Profile.Totems, Now);
+            // Only persist rows changed by normalization.
+            changed = [.. copies.Where((item, i) => IsTotem(_data, item.Entry) && !SameTotemState(s.Items[i], item))];
         }
-        ApplyMarkers(copies, s.Profile.Totems, Now);
-        // Only what this normalization changed is written. A transaction at every login (even with nothing
-        // to change) was a third of a role's initialization in a login storm.
-        var changed = copies.Where((item, i) => IsTotem(_data, item.Entry) && !SameTotemState(s.Items[i], item)).ToList();
         var totems = s.Profile.Totems.ToByteArray();
         bool totemsChanged = saved == null || !saved.AsSpan().SequenceEqual(totems), epochChanged = priorEpoch != RefineEpoch;
         if (changed.Count == 0 && _roles.IsLoginStaging(s.Role.Id))
@@ -138,6 +142,16 @@ public sealed partial class TotemService
             ? new PowerUnit { NormalPower = Power(s, plan) } : new PowerUnit();
 
     /// <summary>Shared with atomic Genre application; these markers are the LC_ItemProtoParse deployment source.</summary>
+    // A login with no totems needs no inventory copy. ApplyMarkers can also touch a selected
+    // GUID or clear an obsolete marker on an ordinary item, so keep those on the staged path.
+    internal static bool NeedsLoginMarkers(GameData data, List<InvItem> items, DBTotemInfo state)
+    {
+        if (state.TotemPlans.GetValueOrDefault(state.CurrentPlan)?.SetUpTotem.Values.Any(id => id != 0) == true) return true;
+        foreach (var item in items)
+            if (Value(item, 10001) == 1 || IsTotem(data, item.Entry)) return true;
+        return false;
+    }
+
     private static bool SameTotemState(InvItem before, InvItem after) => before.Pack == after.Pack
         && (before.Attrs?.Count ?? 0) == (after.Attrs?.Count ?? 0)
         && (before.Attrs == null || before.Attrs.All(kv => after.Attrs!.TryGetValue(kv.Key, out long v) && v == kv.Value));

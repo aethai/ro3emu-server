@@ -25,8 +25,11 @@ public sealed class OwnerContext
             throw new OperationCanceledException("Economic request attachment changed before admission.");
     }
     internal bool CanPresent(GameSession session) => !ReferenceEquals(RequestSession, session) || RequestCurrent?.Invoke() != false;
-    private Dictionary<long, long>? _epochs;
-    private Dictionary<long, RoleOwner>? _pinned;
+    // Most operations pin just the caller. Keep the same epoch check and completion order
+    // without building two dictionaries for every one-role read.
+    private RoleOwner? _first;
+    private long _firstEpoch;
+    private Dictionary<long, (RoleOwner Owner, long Epoch)>? _others;
     private HashSet<long>? _cleanup;
     internal void PermitCleanup(RoleOwner owner, AttachmentLease lease)
     {
@@ -45,8 +48,9 @@ public sealed class OwnerContext
         {
             if (!CanPin(owner))
                 throw new RoleNotAdmittingException($"Role {owner.RoleId} is not admitting new mutations.");
-            (_epochs ??= [])[owner.RoleId] = owner.LifecycleEpoch;
-            if ((_pinned ??= []).TryAdd(owner.RoleId, owner)) owner.Operations.Add(Operation);
+            if (_first == null) (_first, _firstEpoch) = (owner, owner.LifecycleEpoch);
+            else if (_first.RoleId == owner.RoleId || !(_others ??= []).TryAdd(owner.RoleId, (owner, owner.LifecycleEpoch))) return;
+            owner.Operations.Add(Operation);
         }
     }
     /// <summary>Read-only admission probe for multi-role plans that must decide every participant
@@ -57,20 +61,27 @@ public sealed class OwnerContext
         if (RuntimeOnly || owner.State is RoleOwnerState.Deleting or RoleOwnerState.Deleted or RoleOwnerState.RecoveryRequired
             || owner.State == RoleOwnerState.Quiescing && AdmissionSequence > owner.QuiesceAdmission && _cleanup?.Contains(owner.RoleId) != true)
             return false;
-        if (_epochs != null && _epochs.TryGetValue(owner.RoleId, out long epoch) && epoch != owner.LifecycleEpoch)
+        if (PinnedEpoch(owner.RoleId) is long epoch && epoch != owner.LifecycleEpoch)
             throw new InvalidOperationException("An admitted operation cannot change its role epoch.");
         return true;
     }
     internal void UnpinAll()
     {
-        if (_pinned == null) return;
-        foreach (var pair in _pinned) pair.Value.OperationFinished(Operation);
-        _pinned.Clear();
+        _first?.OperationFinished(Operation);
+        _first = null;
+        if (_others == null) return;
+        foreach (var pair in _others) pair.Value.Owner.OperationFinished(Operation);
+        _others.Clear();
+    }
+    private long? PinnedEpoch(long roleId)
+    {
+        if (_first?.RoleId == roleId) return _firstEpoch;
+        return _others != null && _others.TryGetValue(roleId, out var pin) ? pin.Epoch : null;
     }
     internal long? ExpectedRoleEpoch(long roleId)
     {
         Registry.AssertCurrent(this);
-        return _epochs != null && _epochs.TryGetValue(roleId, out long epoch) ? epoch : null;
+        return PinnedEpoch(roleId);
     }
     public void AssertRole(long id)
     {

@@ -327,14 +327,15 @@ public sealed partial class CharacterInventoryService
     internal ItemInfoCache ProjectBag(GameSession session) =>
         new(session.Synced.Bag, seasons.SeasonId, ProjectItem, session.Synced.Bag == null ? session.Items.Count : 0);
 
-    internal DBPackInfo ProjectPack(IEnumerable<InvItem> items, ItemInfoCache projection)
+    internal DBPackInfo ProjectPack(int id, IEnumerable<InvItem> items, ItemInfoCache projection)
     {
         var pack = new DBPackInfo();
+        bool reuse = projection.CheckLayout(id, items);
         InvItem? last = null;
         foreach (var item in items)
         {
             if (projection.NeedsInfo(item)) pack.Items[item.Guid] = ItemInfo(item);
-            pack.SortedIndex[item.Guid] = item.Sort;
+            if (!reuse) pack.SortedIndex[item.Guid] = item.Sort;
             last = item;
         }
         if (last != null) pack.PackCapacity = PackCapacity(last.Pack);
@@ -486,8 +487,10 @@ public sealed partial class CharacterInventoryService
         if (config is { TimeBoundEnum: AcquireTimeBound }) info.ExpireTm = item.BindExpire; // AcquireExpiry
         info.ItemInfos[AttrSetUpSource] = new ItemAttrValue { LongVal = 0 };
         if (equipment) info.ItemInfos[AttrAppraise] = new ItemAttrValue { LongVal = IsAppraised(item) ? 1 : 0 };
-        if (item.Attrs != null)
-            foreach (var (key, value) in item.Attrs) info.ItemInfos[key] = new ItemAttrValue { LongVal = value };
+        if (item.StoredAttributes is { IsDefault: false } stored)
+            foreach (var (key, value) in stored) info.ItemInfos[key] = new ItemAttrValue { LongVal = value };
+        else if (item.Attrs is { } attributes)
+            foreach (var (key, value) in attributes) info.ItemInfos[key] = new ItemAttrValue { LongVal = value };
         if (item.StringAttrs != null)
             foreach (var (key, value) in item.StringAttrs) info.ItemInfos[key] = new ItemAttrValue { StrVal = value };
         if (equipment) info.ItemInfos[EquipmentRating.ScoreKey] = new ItemAttrValue { LongVal = EquipmentRating.Calculate(item, data) };

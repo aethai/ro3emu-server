@@ -109,10 +109,11 @@ internal sealed class FamilyEconomyTransactionPlan(RoleItemPlan child, EconomyMu
             if (owner.ExecuteScalar() is not string account || account != mutation.ActorAccount)
                 throw new EconomyOperationConflictException("Authenticated account does not own the family role.");
         }
-        var before = EconomyRoleAssetRead.Read(db, tx, mutation.ActorRoleId);
+        using var assets = EconomyRoleAssetRead.Rent();
+        var before = assets.Read(db, tx, mutation.ActorRoleId);
         var receipts = (object?[])child.Execute(db, tx);
         ValidateResults(receipts);
-        var after = EconomyRoleAssetRead.Read(db, tx, mutation.ActorRoleId);
+        var after = assets.Read(db, tx, mutation.ActorRoleId);
         var legs = BuildLegs(before, after);
         var expected = ExpectedRevisions?[mutation.ActorRoleId] ?? throw new InvalidOperationException("Missing role vector.");
         var beforeParts = RoleWrites.Select(x => x.Part).Distinct().Order(StringComparer.Ordinal)

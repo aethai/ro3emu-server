@@ -188,8 +188,8 @@ public sealed partial class CharacterService
     /// </summary>
     private void MigrateEquipmentInstances(GameSession session)
     {
-        var oldItems = session.Items.Where(i => IsEquipment(i.Entry) && (i.Stack > 1 || i.Attrs == null
-            || !i.Attrs.ContainsKey(AttrAppraise) || EquipmentAffixes.NeedsLegacyEntries(i, data))).ToList();
+        var oldItems = session.Items.Where(i => IsEquipment(i.Entry) && (i.Stack > 1
+            || !i.TryAttribute(AttrAppraise, out _) || EquipmentAffixes.NeedsLegacyEntries(i, data))).ToList();
         if (oldItems.Count == 0) return;
         var replacements = new Dictionary<long, InvItem>();
         var additions = new List<InvItem>();

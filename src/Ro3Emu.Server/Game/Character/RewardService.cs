@@ -78,13 +78,12 @@ public sealed class RewardService
         internal List<(GameSession Member, long Exp)> Shares = [];
         internal MonsterUnit? Monster; // the kill the shares come from
         internal bool SharesPosted;
-        internal bool Published;
         /// <summary>The bag items the committed kill created (auto-decomposed ones are gone).</summary>
         internal List<InvItem> Granted = [];
     }
     private static readonly UnitSlot<KillOutcome> OutcomeSlot = new();
-    /// <summary>A kill's resolved outcome, on the monster: it lives as long as the monster object (a retry reads it after
-    /// the corpse left its map).</summary>
+    /// <summary>Keep the outcome through retries (even after corpse removal) until presentation takes it.
+    /// The committed settlement continues to guard the source against duplicate payouts.</summary>
     private readonly UnitMap<KillOutcome> _outcomes = new(OutcomeSlot);
     internal Func<GameSession, MonsterUnit, (List<(int Entry, int Count)> Items, long BaseExp, long JobExp)>? ResolveKillForTest { get; set; }
     /// <summary>Tests: the kill's drops and EXP pool (before each recipient's own level gap, field rate and catch-up).</summary>
@@ -383,8 +382,8 @@ public sealed class RewardService
     private async Task KilledAsync(GameSession player, MonsterUnit monster)
     {
         await PrepareKilledAsync(player, monster); // also covers existing service/test callbacks
-        if (!_outcomes.TryGetValue(monster, out var outcome) || outcome.Published) return;
-        outcome.Published = true;
+        if (!_outcomes.Remove(monster, out var outcome)) return;
+        monster.RewardSettlement!.ReleaseCommittedStages();
         var role = outcome.Role;
         if (!ReferenceEquals(player.Role, role) || player.Attachment?.Cancelled == true) return;
         using (await CharacterService.LockAsync(player, flush: false)) // presentation only: no field checkpoint

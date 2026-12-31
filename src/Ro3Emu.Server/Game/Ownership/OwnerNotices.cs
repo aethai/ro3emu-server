@@ -60,9 +60,19 @@ internal sealed class OwnerNotices : IDisposable
     /// </summary>
     internal Task FlushSoFarAsync(Func<Func<Task>, Task>? dispatch = null)
     {
+        if (_notices.Count == 0) return Task.CompletedTask;
+        if (_notices.Count == 1)
+        {
+            var only = _notices[0];
+            _notices.Clear();
+            return dispatch == null ? only() : dispatch(only);
+        }
         var pending = _notices.ToArray();
         _notices.Clear();
-        return Task.WhenAll([.. pending.Select(notice => dispatch == null ? notice() : dispatch(notice))]);
+        var tasks = new Task[pending.Length];
+        for (int i = 0; i < tasks.Length; i++)
+            tasks[i] = dispatch == null ? pending[i]() : dispatch(pending[i]);
+        return Task.WhenAll(tasks);
     }
 
     private bool _flushing;
@@ -73,8 +83,19 @@ internal sealed class OwnerNotices : IDisposable
         _flushing = true;
         // Submit this committed batch in one loop turn so another operation cannot enqueue a
         // newer delta between two frozen packets merely because the first socket is backpressured.
-        var pending = _notices.Select(notice => dispatch == null ? notice() : dispatch(notice)).ToArray();
-        await Task.WhenAll(pending);
+        if (_notices.Count == 0) return;
+        if (_notices.Count == 1)
+        {
+            var only = _notices[0];
+            await (dispatch == null ? only() : dispatch(only));
+        }
+        else
+        {
+            var pending = new Task[_notices.Count];
+            int i = 0;
+            foreach (var notice in _notices) pending[i++] = dispatch == null ? notice() : dispatch(notice);
+            await Task.WhenAll(pending);
+        }
         _notices.Clear();
     }
 }
