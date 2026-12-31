@@ -189,6 +189,9 @@ public class WorldTests
         Assert.False(_world.BothOnMap(scene, b, a));
     }
 
+    private static readonly string[] MovedAcrossViewers = ["C units +[7] -[]", "A units +[] -[7]", "B units +[] -[7]"];
+    private static readonly string[] RefreshAfterFailure = ["A units +[] -[7,8]", "A units +[7] -[]"];
+
     [Fact]
     public async Task UnitMoveNotifiesEachViewerOnceIncludingDistantLeavers()
     {
@@ -202,11 +205,11 @@ public class WorldTests
         await _world.AddUnitAsync(unit);
         _sink.Events.Clear();
         await _world.MoveUnitAsync(unit, new MovementChangeNtf { Uid = 7 }, except: a);
-        Assert.Equal(new[] { "B unit~7" }, _sink.Events);
+        Assert.Equal("B unit~7", Assert.Single(_sink.Events));
         _sink.Events.Clear();
         unit.X = 400;
         await _world.MoveUnitAsync(unit, new MovementChangeNtf { Uid = 7 });
-        Assert.Equal(new[] { "C units +[7] -[]", "A units +[] -[7]", "B units +[] -[7]" }, _sink.Events);
+        Assert.Equal(MovedAcrossViewers, _sink.Events);
         Assert.Same(c, Assert.Single(unit.Viewers));
     }
 
@@ -223,7 +226,7 @@ public class WorldTests
         await _world.JoinAsync(a);
         Assert.Equal([first, second], seen);
         await _world.MoveAsync(a, To(a, 101, 100)).WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal(new[] { "A units +[7,7] -[]" }, _sink.Events);
+        Assert.Equal("A units +[7,7] -[]", Assert.Single(_sink.Events));
     }
 
     [Fact]
@@ -247,7 +250,7 @@ public class WorldTests
         await _world.RemoveUnitAsync(first).WaitAsync(TimeSpan.FromSeconds(5));
         await _world.MoveAsync(a, To(a, 100, 100)).WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal([second, first], earlier);
-        Assert.Equal(new[] { "A units +[] -[7,8]", "A units +[7] -[]" }, _sink.Events);
+        Assert.Equal(RefreshAfterFailure, _sink.Events);
     }
 
     [Fact]
