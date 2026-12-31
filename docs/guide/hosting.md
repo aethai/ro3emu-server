@@ -94,6 +94,30 @@ Open TCP `5380`, `20000` and `33100`, and the voice port if you turn voice on wi
   so it keeps one GC heap per core: fewer and shorter pauses than DATAS's adaptive heaps in 12 h soaks (total pause
   624 s to 109 s), for about 0.1 GB more working set. On a host with many cores `DOTNET_GCHeapCount=<n>` caps the heaps
   and their memory. Per-loop numbers are on `/ro3emu/metrics/shards`.
+- **Spread tick deadlines (opt-in).** With threaded map loops, `Ro3Emu__Loops__StaggerTicks=true`
+  places the first map deadlines at equal intervals within the world's 50 ms tick. With two map lanes,
+  the first deadlines fall at about 16.7 and 33.3 ms, followed by the world at 50 ms. Each lane still
+  ticks every 50 ms. Missed deadlines advance by whole intervals. The default keeps all lanes aligned.
+  Staggering can reduce simultaneous wakeups and skipped ticks when cores are busy. It can also increase
+  CPU use. Compare throughput, CPU, timer lateness and skipped deadlines with the same traffic.
+- **Shorter pauses during login bursts (experimental, .NET 10 Server GC).** Set the process environment
+  before launch. The runtime reads this setting before `appsettings.json`. For example, on an eight-heap
+  server try `DOTNET_GCGen0MaxBudget=1800000` (hexadecimal, 24 MiB per heap). This limits the Gen0
+  allocation budget. The maximum pause can fall while collections become more frequent and total
+  pause time increases. Check both, plus login p99 and working set during play. This is a
+  [runtime implementation setting](https://github.com/dotnet/runtime/blob/v10.0.0/src/coreclr/gc/gcconfig.h).
+  Retest after runtime upgrades. It does not impose a process memory limit.
+  For the Linux service, test one line at a time in a dedicated `ro3emu.service.d/90-latency.conf` drop-in.
+
+  ```ini
+  [Service]
+  Environment=Ro3Emu__Loops__StaggerTicks=true
+  Environment=DOTNET_GCGen0MaxBudget=1800000
+  ```
+
+  Reload systemd and restart the service during maintenance. To roll back, remove only the settings
+  you added, reload systemd and restart. For foreground runs, prefix `./server.sh` with the desired
+  environment variables. Leave other GC settings unchanged during the comparison.
 - **Diagnosing Gen2 pauses.** The loop profile lists Gen2 starts by trigger, including `allocSmall` and
   `allocLarge` for allocation pressure and `inducedLowMemory` for a low-memory notification. `blocking` counts
   blocking starts. A background collection can also pause the process. The pause total covers all generations.

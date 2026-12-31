@@ -302,20 +302,46 @@ public sealed partial class TradeTests : IAsyncLifetime
         await using var buyer = await InWorld("Buyer");
         await Gm("seller", "!lvl 60"); await Gm("buyer", "!lvl 60");
         await Gm("seller", "!quest done 10103020"); // opens appraisal
-        await Gm("seller", "!item 2030550 1"); await Gm("seller", "!item 2 50000");
-        await Gm("buyer", "!item 1 12000");
-        long guid = Items(seller).Single(i => i.Entry == 2030550).Guid;
+        // TradeConfig type 2, same EquipConfig entry group as 2030550. Quality 6 always
+        // draws two entries (EquipEntryRandom), so listing this roll never depends on a stunt.
+        const int entry = 2030560, price = 176000;
+        await Gm("seller", $"!item {entry} 1"); await Gm("seller", "!item 2 50000");
+        await Gm("buyer", $"!item 1 {price * 2}");
+        long guid = Items(seller).Single(i => i.Entry == entry).Guid;
         await seller.SendGameAsync(AppraisalService.Appraise, new EquipAppraiseReq { ItemGuids = { guid } });
         Assert.Equal(0, (await Next(seller, AppraisalService.Appraise, EquipAppraiseResp.Parser)).Result);
         await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
-        { ItemGuid = guid, ItemPrice = 6000, CurrencyType = 1, Quantity = 1 });
+        { ItemGuid = guid, ItemPrice = price, CurrencyType = 1, Quantity = 1 });
         var listed = await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser);
         Assert.Equal(0, listed.Result);
         string sku = listed.BoothInfos.Single().SkuId;
         _clock.Advance(TimeSpan.FromSeconds(1801));
         await buyer.SendGameAsync(TradeService.BuyTop, new TradeBuyItemsReq
-        { ItemId = 2030550, SkuId = sku, Price = 6000, TotalPrice = 6000, TotalQuantity = 1 });
+        { ItemId = entry, SkuId = sku, Price = price, TotalPrice = price, TotalQuantity = 1 });
         Assert.Equal(0, (await Next(buyer, TradeService.BuyTop, TradeBuyItemsResp.Parser)).Result);
+    }
+
+    [ClientDataFact]
+    public async Task SingleEntryAppraisalWithoutAStuntStaysWithTheSeller()
+    {
+        await using var seller = await InWorld("Seller");
+        await Gm("seller", "!lvl 60");
+        await Gm("seller", "!item 2030550 1");
+        await Gm("seller", "!item 2 50000");
+        long guid = Assert.Single(Items(seller), i => i.Entry == 2030550).Guid;
+        await Stage(seller, p =>
+        {
+            var item = p.Items.Single(i => i.Guid == guid);
+            item.BindType = 0;
+            item.Attrs = new() { [3] = 1, [100] = 1, [140] = 10 };
+        });
+        var before = Items(seller).Single(i => i.Guid == guid);
+        await seller.SendGameAsync(TradeService.PutOn, new TradePutOnItemReq
+        { ItemGuid = guid, ItemPrice = 6000, CurrencyType = 1, Quantity = 1 });
+        var refused = await Next(seller, TradeService.PutOn, TradePutOnItemResp.Parser);
+        Assert.Equal(ErrorCodes.TradeAppraised, refused.Result);
+        Assert.Empty(refused.BoothInfos);
+        Assert.True(InvItem.SamePersistedValue(before, Items(seller).Single(i => i.Guid == guid)));
     }
 
     /// <summary>Plain and appraised copies share the entry's SPU: a pool purchase at the same price must leave the older appraised
