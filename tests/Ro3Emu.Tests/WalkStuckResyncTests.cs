@@ -163,13 +163,18 @@ public sealed class WalkStuckResyncTests
             o.WalkCheck = "enforce";
         });
         await using var bot = await host.InWorldAsync("Flyer");
+        await bot.HeartbeatAsync();
         var airborne = new Vec3 { X = 98.5f, Y = FloorY + 12f, Z = 101.5f };
-        await host.Service<GameLoop>().InvokeAsync(() =>
+        await host.Service<GameLoop>().InvokeAsync(async () =>
         {
             var s = Session(host, bot);
+            Assert.False(s.SceneLoading);
+            // Keep flight legal across a heartbeat. Otherwise WorldCoreService lands the player before
+            // the walk arrives whenever the server happens to tick between these two messages.
+            await host.Service<BuffService>().AddAsync(s, NavFixture.FlightBuffId, 60_000, s.Role!.Id);
+            Assert.Contains(s.Buffs, b => b.ConfigId == NavFixture.FlightBuffId);
             s.Position = airborne.Clone();
             s.WorldState.Flying = true;
-            return Task.CompletedTask;
         });
 
         // Ordinary WalkReq (31082) during flight must not move across blocked cells or alter the airborne position.
@@ -178,6 +183,7 @@ public sealed class WalkStuckResyncTests
         Assert.Equal(airborne.X, pos.X, 2);
         Assert.Equal(airborne.Y, pos.Y, 2);
         Assert.Equal(airborne.Z, pos.Z, 2);
+        Assert.True(await OnLoop(host, () => Session(host, bot).WorldState.Flying));
     }
 
     [Fact]
@@ -531,6 +537,8 @@ public sealed class WalkStuckResyncTests
     private sealed class NavFixture : IDisposable
     {
         public const int PetrifyBuffId = 902101;
+        public const int FlightBuffId = 902102;
+        private static readonly int[] FlightCategories = [3100000];
         private static readonly int[] PetrifyForbidden = [3, 5, 12, 13];
         private readonly string _root = Path.Combine(Path.GetTempPath(), "ro3emu-walk-resync-" + Guid.NewGuid().ToString("N"));
         public string Dir => _root;
@@ -546,6 +554,11 @@ public sealed class WalkStuckResyncTests
             });
             WriteMerged("BuffConfig", new Dictionary<string, object>
             {
+                [Key(FlightBuffId)] = new
+                {
+                    _iID = FlightBuffId, _iBuffID = FlightBuffId, _iTime = 60000, _iType = 1,
+                    _iMaxStack = 1, _iStackType = 5, _kBuffCategory = FlightCategories,
+                },
                 [Key(PetrifyBuffId)] = new
                 {
                     _iID = PetrifyBuffId, _iBuffID = BuffService.PetrifyGroup, _iTime = 3000, _iType = 2,
@@ -556,7 +569,7 @@ public sealed class WalkStuckResyncTests
             {
                 [Key(SyntheticData.Town)] = new
                 {
-                    _iID = SyntheticData.Town, _kResSceneEditorName = "synthetic_town", _iMapResourceID = 1990001,
+                    _iID = SyntheticData.Town, _iFly = 1, _kResSceneEditorName = "synthetic_town", _iMapResourceID = 1990001,
                 },
             });
             WriteMerged("MapResource", new Dictionary<string, object>
