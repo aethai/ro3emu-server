@@ -116,12 +116,16 @@ public sealed class EquipmentRefineEconomyTests : IAsyncLifetime
     {
         await using var bot = await Prepared();
         Service<EquipmentService>().RefineRoll = bound => bound - 1; // fails, and does not demote
-        var earlier = bot.Inbox.Snapshot().ToHashSet(ReferenceEqualityComparer.Instance);
-        Assert.Equal((0, 0), (await Refine(bot)) is var reply ? (reply.Result, reply.RefineLv) : default);
+        // Prepared waits for the +5 reply, but its bag update can still be in flight.
+        // Inspect the sequence following this failed roll's own reply.
+        await bot.SendGameAsync(EquipmentService.Refine, new RefineEquipmentReq { EquipPos = (EquipGridType)Grid });
+        var failed = await bot.Inbox.WaitAsync(e => e.IsGame(EquipmentService.Refine), Wait);
+        var reply = RefineEquipmentRsp.Parser.ParseFrom(failed.Body);
+        Assert.Equal((0, 0), (reply.Result, reply.RefineLv));
         BotEvent[] after = [];
         for (var until = DateTime.UtcNow + Wait; DateTime.UtcNow < until; await Task.Delay(20))
         {
-            after = [.. bot.Inbox.Snapshot().Where(e => !earlier.Contains(e))];
+            after = [.. bot.Inbox.Snapshot().SkipWhile(e => !ReferenceEquals(e, failed)).Skip(1)];
             if (after.Any(e => e.IsGame(CharacterService.ItemsSync))) break;
         }
         int level = Array.FindIndex(after, e => e.IsGame(CharacterService.EquipSync)

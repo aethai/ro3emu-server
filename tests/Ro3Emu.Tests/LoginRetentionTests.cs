@@ -1,11 +1,45 @@
 using Google.Protobuf;
 using Romsg;
+using Ro3Emu.Server.Accounts;
+using Ro3Emu.Server.Accounts.Persistence;
 using Ro3Emu.Server.Game;
 
 namespace Ro3Emu.Tests;
 
 public sealed class LoginRetentionTests
 {
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference InstallInventory(RoleSnapshots snapshots, long id, bool committed)
+    {
+        var role = new Role(id, "acct", 1, "Old", 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0);
+        var item = new InvItem { Guid = 17, Stack = 1 };
+        snapshots.Install(new RoleSnapshot
+        {
+            RoleId = id, Identity = role, Items = [item], Blobs = { ["daily"] = [5] },
+        }, snapshots.Sequence);
+        if (committed) snapshots.Committed([new RoleRevisionKey(id, RevisionStore.Inventory)]);
+        else
+        {
+            Assert.True(snapshots.TryItems(id, out var served));
+            Assert.Same(item, Assert.Single(served!));
+        }
+        Assert.False(snapshots.TryItems(id, out _));
+        return new WeakReference(item);
+    }
+
+    [Fact]
+    public void LiveColumnCacheReleasesConsumedAndInvalidatedInventories()
+    {
+        var snapshots = new RoleSnapshots();
+        var consumed = InstallInventory(snapshots, 1, false);
+        var invalidated = InstallInventory(snapshots, 2, true);
+        GC.Collect();
+        Assert.False(consumed.IsAlive);
+        Assert.False(invalidated.IsAlive);
+        Assert.True(snapshots.Unchanged(1, "daily", [5]));
+        Assert.True(snapshots.Unchanged(2, "daily", [5]));
+    }
+
     private static DBSeasonTalent Plans()
     {
         var state = new DBSeasonTalent { CurPlanId = 2 };
@@ -58,7 +92,7 @@ public sealed class LoginRetentionTests
     }
 
     [Fact]
-    public void ActiveOrPurchasedTalentsStayLiveEvenWhenThePurchaseIsOnAnotherPlan()
+    public void ActiveOrPurchasedTalentsStayLiveWithoutAMatchingPublishedSnapshot()
     {
         var season = new SessionSeasonState();
         var saved = Plans();
@@ -81,6 +115,38 @@ public sealed class LoginRetentionTests
         Check();
     }
 
+    [Fact]
+    public void LockedPurchasesReportActiveLevelsAndAllBranchesUntilFirstEdit()
+    {
+        var saved = Plans();
+        var sent = new SyncedViews { [SeasonTalentService.TalentSync] = saved };
+        var season = new SessionSeasonState { SeasonTalent = saved, TalentEffectsEnabled = false };
+        saved.TalentNodes[42].CurrentLevel = 3;
+        saved.Plan[2].TalentNodes[42].CurrentLevel = 3;
+        saved.Plan[2].TalentNodes[7] = new() { TalentId = 7, CurrentLevel = 1 };
+        saved.Plan[4].TalentNodes[80] = new() { TalentId = 80, CurrentLevel = 2 };
+        saved.Plan[4].TalentNodes[42].CurrentLevel = 1;
+        season.CompactUnusedTalents(sent);
+        Assert.Same(saved, season.TalentIdentity);
+        sent[SeasonTalentService.TalentSync] = saved;
+        var expected = saved.ToByteArray();
+        season.CompactUnusedTalents(sent);
+        saved.Plan.Clear();
+        var locked = Assert.IsType<SessionSeasonState.LockedPlans>(season.TalentIdentity);
+        Assert.Equal(4, locked.TaskLevels);
+        Assert.Equal(3, locked.AchievementLevels(7));
+        Assert.Equal([7L, 42L, 80L], locked.Purchased.Order());
+        Assert.Same(locked, season.Locked);
+        Assert.False(season.UnspentSnapshot);
+        season.TalentEffectsEnabled = true;
+        var editable = Assert.IsType<DBSeasonTalent>(season.SeasonTalent);
+        Assert.Equal(expected, editable.ToByteArray());
+        Assert.Null(season.Locked);
+        editable.Plan.Clear();
+        Assert.Same(editable, season.SeasonTalent);
+        Assert.Equal(expected, sent[SeasonTalentService.TalentSync]!.ToByteArray());
+    }
+
     // Compare each increment with a full object snapshot, including edits in place and deletion markers.
     private static void Compare<T>(uint id, T state, params Action<T>[] edits) where T : class, IMessage<T>
     {
@@ -101,6 +167,36 @@ public sealed class LoginRetentionTests
         Assert.True(views.Remove(id));
         Assert.False(views.ContainsKey(id));
         Assert.Equal(AutoSync.Full(state, ++version).ToByteArray(), views.Advance(id, state, version)?.ToByteArray());
+    }
+
+    [Fact]
+    public void PassUpdatesMatchFullDiffEvenWhenAnotherActivityChangedSinceTheLastSend()
+    {
+        const uint id = NewActivityService.ActivitySync;
+        var saved = new DBNewActivityInfo { Ro3DefineSyncVersion = 11 };
+        saved.ActivityInfo[200] = new() { ActivityParam = new() { BattlePass = new() { Level = 3, Exp = 77 } } };
+        saved.ActivityInfo[90] = new() { ActivityKey = "event", StateTimeStamps = { ["start"] = 4 } };
+        saved.ActivityTypeState[5] = new() { ActivityState = { [8] = new() { EnterTime = 31 } } };
+        var views = new SyncedViews { [id] = saved };
+        var expected = saved.Clone();
+        for (int version = 2; version <= 5; version++)
+        {
+            var next = NewActivityService.CopyCalendarIndex(saved);
+            Assert.Equal(saved.ToByteArray(), next.ToByteArray());
+            next.ActivityInfo[200] = saved.ActivityInfo[200].Clone();
+            next.ActivityInfo[200].ActivityParam.BattlePass.Exp = version == 3 ? 0 : version;
+            Assert.NotEqual(saved.ActivityInfo[200].ActivityParam.BattlePass.Exp, next.ActivityInfo[200].ActivityParam.BattlePass.Exp);
+            if (version == 3) next.ActivityInfo.Remove(90);
+            if (version == 4) next.ActivityTypeState[5].ActivityState[8].EnterTime++;
+            var hint = NewActivityService.CopyCalendarIndex(next);
+            hint.ActivityInfo[200] = saved.ActivityInfo[200];
+            var inc = views.Advance(id, next, version, hint);
+            Assert.Equal(AutoSync.Changes(expected, next, version)?.ToByteArray(), inc?.ToByteArray());
+            expected = next.Clone();
+            saved = next;
+        }
+        saved.ActivityInfo.Clear();
+        Assert.Equal(expected, views[id]);
     }
 
     [Fact]

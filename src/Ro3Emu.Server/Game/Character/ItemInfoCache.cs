@@ -1,41 +1,86 @@
+using Google.Protobuf;
 using Romsg;
 using Ro3Emu.Server.Accounts;
 
 namespace Ro3Emu.Server.Game;
 
-/// <summary>
-/// A session's built bag entries: 5009 is rebuilt whole after every bag change (each pickup), but an entry is built again
-/// only when its item's persisted value changed. The entries are shared with the last sent snapshot, which is only read
-/// (diffed), so an unchanged item costs one comparison and no allocation.
-/// </summary>
-internal sealed class ItemInfoCache
+/// <summary>One projection of 5009. SortedIndex lists all live items, even if the body is unchanged.</summary>
+internal sealed class ItemInfoCache(SyncedBag? basis, int season, Func<InvItem, int, ItemBaseInfo>? project = null, int capacity = 0)
 {
-    private static readonly SessionSlot<ItemInfoCache> Slot = new();
-    private readonly Dictionary<long, (InvItem Seen, ItemBaseInfo Info)> _byGuid = [];
-    private int _season;
+    internal SyncedBag? Basis => basis;
+    private readonly Dictionary<(int Pack, long Guid), InvItem> _changed = new(capacity);
 
-    /// <summary>The session's cache, emptied when the season (which an entry may carry) changed.</summary>
-    internal static ItemInfoCache Of(GameSession session, int season)
+    internal bool NeedsInfo(InvItem item)
     {
-        if (session.GetSlot(Slot) is not { } cache) session.SetSlot(Slot, cache = new ItemInfoCache { _season = season });
-        if (cache._season != season) { cache._byGuid.Clear(); cache._season = season; }
-        return cache;
+        if (item.Guid != 0 && basis?.Matches(item, season) == true) return false;
+        _changed[(item.Pack, item.Guid)] = item;
+        return true;
     }
 
-    internal ItemBaseInfo Get(InvItem item, Func<InvItem, ItemBaseInfo> build)
+    internal Entry Freeze(int pack, long guid, ItemBaseInfo info)
     {
-        if (item.Guid == 0) return build(item);
-        if (_byGuid.TryGetValue(item.Guid, out var hit) && InvItem.SamePersistedValue(hit.Seen, item)) return hit.Info;
-        var info = build(item);
-        _byGuid[item.Guid] = (item.Clone(), info);
-        return info;
+        var item = _changed[(pack, guid)];
+        if (project == null || item.Grid != 0 || item.StringAttrs is { Count: > 0 } || item.EnchantmentCount != 0)
+            return new Entry(info.ToByteArray(), item.Clone(), season);
+        return new Entry(item, season, project);
     }
 
-    /// <summary>Drops the entries of items no longer in <paramref name="items"/> once they outnumber them.</summary>
-    internal static void Prune(GameSession session, IReadOnlyCollection<InvItem> items)
+    /// <summary>
+    /// A plain item's wire view depends only on these scalars, the ordered numeric attributes,
+    /// the captured season and the host's immutable config. Store one detached value, not both
+    /// a serialized message and a deep clone. The pack, guid and sort are already in SentPack.
+    /// For arbitrary wire views or richer items retain the exact bytes as before.
+    /// </summary>
+    internal readonly struct Entry
     {
-        if (session.GetSlot(Slot) is not { } cache || cache._byGuid.Count <= items.Count + 64) return;
-        var live = items.Select(i => i.Guid).ToHashSet();
-        foreach (long guid in cache._byGuid.Keys.Where(g => !live.Contains(g)).ToArray()) cache._byGuid.Remove(guid);
+        private readonly Func<InvItem, int, ItemBaseInfo>? _project;
+        private readonly KeyValuePair<int, long>[]? _attrs;
+        private readonly long _expire;
+        private readonly int _entry, _stack, _bind, _season;
+        private readonly bool _locked;
+        private readonly Saved? _saved;
+        private sealed record Saved(byte[] Bytes, InvItem? Seen);
+
+        internal Entry(byte[] bytes, InvItem? seen, int season)
+        {
+            _saved = new(bytes, seen);
+            _season = season;
+        }
+
+        internal Entry(InvItem item, int season, Func<InvItem, int, ItemBaseInfo> project)
+        {
+            _project = project;
+            _season = season;
+            _entry = item.Entry;
+            _stack = item.Stack;
+            _locked = item.IsLocked;
+            _bind = item.BindType;
+            _expire = item.BindExpire;
+            if (item.Attrs is { Count: > 0 } attrs) _attrs = [.. attrs];
+        }
+
+        internal bool Matches(InvItem item, int season)
+        {
+            if (_season != season) return false;
+            if (_saved != null) return _saved.Seen is { } seen && InvItem.SamePersistedValue(seen, item);
+            if (item.Grid != 0 || item.Entry != _entry || item.Stack != _stack || item.IsLocked != _locked
+                || item.BindType != _bind || item.BindExpire != _expire || item.StringAttrs is { Count: > 0 }
+                || item.EnchantmentCount != 0 || (item.Attrs?.Count ?? 0) != (_attrs?.Length ?? 0)) return false;
+            if (_attrs != null && item.Attrs is { } current)
+                foreach (var (key, value) in _attrs)
+                    if (!current.TryGetValue(key, out long now) || now != value) return false;
+            return true;
+        }
+
+        internal ItemBaseInfo Read(long guid)
+        {
+            if (_saved != null) return ItemBaseInfo.Parser.ParseFrom(_saved.Bytes);
+            var project = _project ?? throw new InvalidOperationException("Missing item projection");
+            return project(new InvItem
+            {
+                Guid = guid, Entry = _entry, Stack = _stack, BindExpire = _expire, BindType = _bind, IsLocked = _locked,
+                Attrs = _attrs == null ? null : new Dictionary<int, long>(_attrs),
+            }, _season);
+        }
     }
 }

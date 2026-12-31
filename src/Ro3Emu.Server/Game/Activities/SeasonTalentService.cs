@@ -59,8 +59,8 @@ public sealed partial class SeasonTalentService
     {
         // A friend-count refresh can settle quests just after login. While the tree is still locked
         // this would recreate all six node maps only to find that the client already has them.
-        if (session.Season.TalentIdentity is ByteString snapshot && !session.Season.TalentEffectsEnabled
-            && session.Synced.SamePacked(TalentSync, snapshot) && !Available(session))
+        if (session.Season.Locked is { } snapshot && !session.Season.TalentEffectsEnabled
+            && session.Synced.SamePacked(TalentSync, snapshot.Bytes) && !Available(session))
         {
             CharacterService.NextVersion(session, TalentSync);
             return;

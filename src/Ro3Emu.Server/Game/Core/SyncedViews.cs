@@ -34,6 +34,16 @@ public sealed class SyncedViews
     private sealed record ParagonView(ByteString Source, int Level, int ServerDay, long Exp);
     private ParagonView? _paragon;
 
+    internal IMessage? AdvanceItems(DBItemsInfo items, ItemInfoCache projection, long version)
+    {
+        if (!ReferenceEquals(projection.Basis, _bag)) throw new InvalidOperationException("Stale bag projection");
+        if (_parsedId == BagId) _parsed = null;
+        if (_bag != null) return _bag.Advance(items, version, projection);
+        var full = AutoSync.Full(items, version);
+        _bag = SyncedBag.Of(items, projection);
+        return full;
+    }
+
     /// <summary>The bag (5009) the client has, or null before its first sync.</summary>
     internal SyncedBag? Bag => _bag;
 
@@ -87,7 +97,7 @@ public sealed class SyncedViews
     /// The increment from what the client has of dataset <paramref name="id"/> to <paramref name="now"/> (the whole
     /// dataset with syncAllMark when it has none; null when nothing changed), which becomes what the client has.
     /// </summary>
-    internal IMessage? Advance(uint id, IMessage now, long version)
+    internal IMessage? Advance(uint id, IMessage now, long version, IMessage? previousHint = null)
     {
         if (id == BagId && _bag != null && now is DBItemsInfo bag)
         {
@@ -104,7 +114,11 @@ public sealed class SyncedViews
                 if (_parsedId == id) _parsed = null;
                 return null;
             }
-            var old = _parsedId == id && _parsed != null ? _parsed : previous.Parser.ParseFrom(previous.Bytes);
+            // A hint only saves a parse. The bytes last sent are still authoritative.
+            var old = _parsedId == id && _parsed != null ? _parsed
+                : previousHint != null && previousHint.Descriptor == now.Descriptor &&
+                    previousHint.ToByteArray().AsSpan().SequenceEqual(previous.Bytes) ? previousHint
+                : previous.Parser.ParseFrom(previous.Bytes);
             var delta = AutoSync.Changes(old, now, version);
             _packed[id] = (bytes, now.Descriptor.Parser);
             if (_parsedId == id) _parsed = null;

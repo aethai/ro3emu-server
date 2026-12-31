@@ -73,8 +73,6 @@ public sealed partial class CharacterInventoryService(
     private static long[] EquipInfo(GameSession session) => CharacterStatsService.EquipInfo(session);
     private static RoleBaseInfo BuildBaseInfo(GameSession session) => CharacterService.BuildBaseInfo(session);
     private DBEquipInfo BuildEquip(GameSession session) => character.BuildEquip(session);
-    private DBItemsInfo BuildItems(GameSession session) => character.BuildItems(session);
-    private static bool ResendItemsWholeIfNeeded(GameSession session, DBItemsInfo now) => CharacterService.ResendItemsWholeIfNeeded(session, now);
     private static Task<IDisposable> LockAsync(GameSession session, IReadOnlyList<Ownership.ReservationKey>? additionalKeys = null,
         CancellationToken cancellation = default) => CharacterService.LockAsync(session, additionalKeys, cancellation: cancellation);
     private static Ownership.OwnerContext RequireOwnedRole(GameSession session) => CharacterService.RequireOwnedRole(session);

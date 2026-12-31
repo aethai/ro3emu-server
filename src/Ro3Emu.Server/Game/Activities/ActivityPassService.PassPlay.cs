@@ -1,4 +1,5 @@
 using System.Globalization;
+using Romsg;
 using Ro3Emu.Server.Data;
 
 namespace Ro3Emu.Server.Game;
@@ -373,12 +374,12 @@ public sealed partial class ActivityPassService
     {
         if (_character.FieldCheckpoints is not { } checkpoints || session.FieldGains is not { Dirty: true }) return false;
         bool deferred;
+        DBNewActivityInfo previous;
         using (await CharacterService.LockAsync(session, flush: false))
         {
-            AwardGrant[] grants = [new(PassExpCurrency, exp)];
-            if (session.Progress == null || session.Activities.NewActivities == null || !PassFoldIsPlain(session, grants)) return false;
-            var next = session.Activities.NewActivities.Clone();
-            FoldPassLevels(session, next, runtime, grants);
+            if (session.Progress == null || session.Activities.NewActivities is not { } live) return false;
+            previous = live;
+            if (!TryStageKillPass(session, live, runtime, exp, out var next)) return false;
             deferred = checkpoints.TryDeferPassExp(session, PassExpCurrency, exp, () =>
             {
                 session.Progress.Currency[PassExpCurrency] = checked(session.Progress.Currency.GetValueOrDefault(PassExpCurrency) + exp);
@@ -392,22 +393,33 @@ public sealed partial class ActivityPassService
         var notice = new Romsg.GetRewardNotify { TargetUid = session.Role?.Id ?? 0, RewardType = { 1 } };
         notice.Rewards.Add(_character.ItemInfo(new Accounts.InvItem { Entry = PassExpCurrency, Stack = exp }));
         await session.SendGameAsync(CharacterService.GetRewardNotify, notice);
-        await _activities.SyncAsync(session);
+        await _activities.SyncAfterPassAsync(session, previous);
         return true;
     }
 
-    /// <summary>Whether a grant's pass EXP only moves pass levels in place (FoldPassLevels writes nothing elsewhere).</summary>
-    private bool PassFoldIsPlain(GameSession session, IReadOnlyList<AwardGrant> grants)
+    // Validate all affected passes before changing even the staged runtime. A reset, purchase,
+    // activation or final level still needs the ordinary award transaction.
+    private bool TryStageKillPass(GameSession session, DBNewActivityInfo live, ActivityRuntimeState runtime,
+        int exp, out DBNewActivityInfo next)
     {
+        next = live;
+        List<PassLevelPlan>? changes = null;
         foreach (long activityId in PassIds)
         {
             if (PassConfig(activityId) is not { } config) continue;
             var pass = new Data.Config.BattlePassConfig(config);
-            long granted = grants.Where(g => g.Entry == pass.ExpCurrencyId).Sum(g => (long)g.Count);
-            if (granted <= 0 || PlanPassLevel(session, activityId, granted) is not { } plan) continue;
+            if (pass.ExpCurrencyId != PassExpCurrency || PlanPassLevel(session, activityId, exp) is not { } plan) continue;
             int max = checked((int)pass.MaxLevel);
-            int level = session.Activities.NewActivities!.ActivityInfo[activityId].ActivityParam.BattlePass.Level;
+            int level = live.ActivityInfo[activityId].ActivityParam.BattlePass.Level;
             if (plan.Reset || plan.Activate || plan.Costs.Length > 0 || plan.Level >= max && level < max) return false;
+            (changes ??= []).Add(plan);
+        }
+        if (changes == null) return true;
+        next = NewActivityService.CopyCalendarIndex(live);
+        foreach (var plan in changes)
+        {
+            next.ActivityInfo[plan.ActivityId] = live.ActivityInfo[plan.ActivityId].Clone();
+            Apply(plan, next, runtime);
         }
         return true;
     }
