@@ -143,20 +143,46 @@ internal sealed class MvpReadPlan(MvpReadKind kind, long player = 0) : DbReadPla
                     return rows;
                 }
             case MvpReadKind.Counters:
-                using (var cmd = DbSql.Command(db, tx,
-                    "SELECT first_num,end_num,join_num,team_num,last_time,join_remain,team_remain,first_remain,last_remain"
-                    + " FROM mvp_player WHERE player_id=$p"))
-                {
-                    cmd.Parameters.AddWithValue("$p", player);
-                    using var reader = cmd.ExecuteReader();
-                    if (!reader.Read()) return null;
-                    var counters = new MvpCounterRow(reader.GetInt64(0), reader.GetInt64(1),
-                        reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4));
-                    long Bank(int i) => reader.IsDBNull(i) ? 0 : reader.GetInt64(i);
-                    return new MvpCounterRead(counters, reader.IsDBNull(5) ? null : new MvpBankRow(Bank(5), Bank(6), Bank(7), Bank(8)));
-                }
+                using (var cmd = CountersCommand(db, tx)) return ReadCounters(cmd, player);
             default: throw new InvalidOperationException("Unsupported MVP read kind.");
         }
+    }
+
+    internal static SqliteCommand CountersCommand(SqliteConnection db, SqliteTransaction tx)
+    {
+        var cmd = DbSql.Command(db, tx,
+            "SELECT first_num,end_num,join_num,team_num,last_time,join_remain,team_remain,first_remain,last_remain"
+            + " FROM mvp_player WHERE player_id=$p");
+        cmd.Parameters.Add("$p", SqliteType.Integer);
+        return cmd;
+    }
+
+    internal static MvpCounterRead? ReadCounters(SqliteCommand cmd, long player)
+    {
+        cmd.Parameters[0].Value = player;
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+        var counters = new MvpCounterRow(reader.GetInt64(0), reader.GetInt64(1),
+            reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4));
+        long Bank(int i) => reader.IsDBNull(i) ? 0 : reader.GetInt64(i);
+        return new MvpCounterRead(counters, reader.IsDBNull(5) ? null : new MvpBankRow(Bank(5), Bank(6), Bank(7), Bank(8)));
+    }
+}
+
+/// <summary>One reader job for all participants held by the settlement. Snapshot the role ids on
+/// the loop and reuse the same statement and transaction, including for players without a row.</summary>
+internal sealed class MvpCountersReadPlan(IEnumerable<long> players) : DbReadPlan
+{
+    private readonly long[] _players = [.. players];
+    internal override int Bytes => 128 + _players.Length * sizeof(long);
+    internal override string Label => "mvp/read-participant-counters";
+
+    internal override object Execute(SqliteConnection db, SqliteTransaction tx)
+    {
+        var rows = new Dictionary<long, MvpCounterRead?>(_players.Length);
+        using var cmd = MvpReadPlan.CountersCommand(db, tx);
+        foreach (long player in _players) rows.Add(player, MvpReadPlan.ReadCounters(cmd, player));
+        return rows;
     }
 }
 

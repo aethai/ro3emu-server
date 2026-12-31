@@ -226,6 +226,33 @@ public sealed class RoleRevisionTests : IDisposable
     }
 
     [Fact]
+    public async Task ParticipantCountersMatchIndividualReadsInOneReaderJob()
+    {
+        _accounts.WriteSync<int>(new MvpSchemaPlan());
+        FixtureSql.Execute(_accounts, """
+            INSERT INTO mvp_player(player_id,first_num,end_num,join_num,team_num,last_time,join_remain,team_remain,first_remain,last_remain)
+            VALUES(8,1,2,3,4,5,NULL,NULL,NULL,NULL),(2,6,7,8,9,10,11,NULL,13,14)
+            """);
+        long Reads() => System.Text.Json.JsonSerializer.SerializeToElement(_accounts.AccessMetrics.Snapshot()).GetProperty("readerAdmitted").GetInt64();
+        long before = Reads();
+        var players = Enumerable.Range(1, 14).Select(id => (long)id).ToList();
+        var expected = new Dictionary<long, MvpCounterRead?>();
+        foreach (long player in players)
+            expected.Add(player, await _accounts.ReadAsync<MvpCounterRead?>(new MvpReadPlan(MvpReadKind.Counters, player)));
+        Assert.Equal(14, Reads() - before);
+
+        var plan = new MvpCountersReadPlan(players);
+        players.Clear(); // the plan owns its input, even when execution is deferred
+        before = Reads();
+        var actual = await _accounts.ReadAsync<Dictionary<long, MvpCounterRead?>>(plan);
+        Assert.Equal(1, Reads() - before);
+        Assert.Equal(expected, actual);
+        Assert.Null(actual[1]);
+        Assert.Null(Assert.IsType<MvpCounterRead>(actual[8]).Bank);
+        Assert.Equal(new MvpBankRow(11, 0, 13, 14), Assert.IsType<MvpCounterRead>(actual[2]).Bank);
+    }
+
+    [Fact]
     public async Task MvpBatchPreservesMissingKeysAndRejectsAnOvertakenState()
     {
         _accounts.WriteSync<int>(new MvpSchemaPlan());
