@@ -50,6 +50,12 @@ public sealed record MonsterTemplate(
 /// machines derive from it (TerritoryWarsService.CannonUnit, VehicleUnit): they take damage and die as monsters do.</summary>
 public class MonsterUnit : WorldUnit
 {
+    // Most spawned monsters stay out of combat. Publish each mutable collection once, on first use.
+    private Dictionary<Game.GameSession, ThreatRecord>? _threatTable;
+    private HashSet<Game.GameSession>? _attackers;
+    private Dictionary<int, long>? _bossSkillCds;
+    private List<CustomData>? _customData;
+
     /// <summary>One player's hatred on this monster (MonsterService.Hatred).</summary>
     public sealed class ThreatRecord
     {
@@ -61,9 +67,9 @@ public class MonsterUnit : WorldUnit
     }
     /// <summary>The players who have engaged it since it last left combat, with their hatred: the one source of truth
     /// for whom it fights next when it loses its target (MonsterService.Hatred).</summary>
-    public Dictionary<Game.GameSession, ThreatRecord> ThreatTable { get; } = [];
+    public Dictionary<Game.GameSession, ThreatRecord> ThreatTable => LazyInitializer.EnsureInitialized(ref _threatTable, static () => []);
     /// <summary>The sessions whose auto-attack (GameSession.Attack) targets it, kept by that property's setter.</summary>
-    internal HashSet<Game.GameSession> Attackers { get; } = [];
+    internal HashSet<Game.GameSession> Attackers => LazyInitializer.EnsureInitialized(ref _attackers, static () => []);
     /// <summary>The loop whose surround table holds its slot (MonsterService.Surround), -1 for none: the release goes to
     /// that table without looking the map up (a closed room's map must not be placed again).</summary>
     internal int SurroundShard { get; set; } = -1;
@@ -168,7 +174,7 @@ public class MonsterUnit : WorldUnit
     /// <summary>MvpService paces this boss's specials from its own tick (its plans first, then the generic ones).</summary>
     public bool SpecialsOwnedByMvp { get; set; }
     /// <summary>Live boss skill cooldowns for 31125/31127, keyed by actual cast row.</summary>
-    public Dictionary<int, long> BossSkillCds { get; } = [];
+    public Dictionary<int, long> BossSkillCds => LazyInitializer.EnsureInitialized(ref _bossSkillCds, static () => []);
 
     /// <summary>A destination it walks to between fights instead of roaming at home (MonsterService.March); null: none.</summary>
     public MonsterMarch? March { get; set; }
@@ -183,7 +189,7 @@ public class MonsterUnit : WorldUnit
     public IMonsterBrain? Brain { get; init; }
 
     /// <summary>Unit custom data a gameplay attaches (31018 on change; carried in the AOI entity), e.g. Guild League IsFlag.</summary>
-    public List<CustomData> CustomData { get; } = [];
+    public List<CustomData> CustomData => LazyInitializer.EnsureInitialized(ref _customData, static () => []);
 
     /// <summary>Extra snapshot state an owner adds to the 31037 base (MVP bosses and minions: their live buffs).</summary>
     public Action<EntityBase>? EntityExtras { get; set; }
@@ -239,7 +245,8 @@ public class MonsterUnit : WorldUnit
                      (102, Template.MaxSp), (2001, Template.MaxSp),
                  })
             entity.Property.Add(new AoIProperty { Idx = idx, Data = value, BaseData = value });
-        if (CustomData.Count > 0) entity.CustomDatas.Add(CustomData.Select(c => c.Clone()));
+        if (Volatile.Read(ref _customData) is { Count: > 0 } customData)
+            entity.CustomDatas.Add(customData.Select(c => c.Clone()));
         EntityExtras?.Invoke(entity);
         return entity;
     }

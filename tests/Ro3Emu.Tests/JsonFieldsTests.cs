@@ -10,6 +10,23 @@ public class JsonFieldsTests
     public void TheRuntimeHasTheFieldsTheIndexReads() => Assert.True(JsonFields.Enabled);
 
     [Fact]
+    public void IndexedOffsetsBelongToTheirOwnDocumentAndSkipNestedValues()
+    {
+        string fields = string.Join(',', Enumerable.Range(0, JsonFields.MinProperties)
+            .Select(i => FormattableString.Invariant($"\"f{i}\":0")));
+        using var left = JsonDocument.Parse("[{" + fields + ",\"list\":[[1],null],\"tail\":false}]");
+        using var right = JsonDocument.Parse("[{" + fields + ",\"list\":[[2,3],{}],\"tail\":true}]");
+        JsonFields.Register(left, readsBeforeIndex: 1);
+        JsonFields.Register(right, readsBeforeIndex: 1);
+        foreach (var document in new[] { left, right, left })
+        {
+            var row = document.RootElement[0];
+            AssertSame(row, "list");
+            AssertSame(row, "tail");
+        }
+    }
+
+    [Fact]
     public void AnIndexedRowReadsWhatTryGetPropertyReads()
     {
         // Two rows of one shape, one of another, a duplicate name (the last wins), an escaped name and nested objects.

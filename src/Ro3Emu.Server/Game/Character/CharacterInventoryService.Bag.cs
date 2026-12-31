@@ -483,6 +483,7 @@ public sealed partial class CharacterInventoryService
         if (IsCard(item.Entry))
             foreach (var key in new[] { AttrCardLevel, AttrCardStar, AttrCardType })
                 if (!info.ItemInfos.ContainsKey(key)) info.ItemInfos[key] = new ItemAttrValue { LongVal = 0 };
+        if (item.EnchantmentCount == 0) return info;
         foreach (var (id, enchant) in item.Enchantments)
         {
             var value = new EnchantAttr { GetTime = enchant.GetTime };

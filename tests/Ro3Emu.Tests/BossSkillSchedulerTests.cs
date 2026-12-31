@@ -287,6 +287,8 @@ public sealed class BossSkillSchedulerTests : IAsyncLifetime
         await Gm("alice", "!boss cast 5201301");
         var ring = await Next(alice, CombatService.UseInSkill, UseInSkillInfo.Parser, u => u.SrcID == angeling.Uid && u.SkillID == 5201301);
         await _server.AdvanceAsync(TimeSpan.FromSeconds(12));
+        // Advancing the fake clock runs the waves. Wait for the socket reader to receive all their hits.
+        await alice.HeartbeatAsync();
         long me = Session("alice").Role!.Id;
         var hits = alice.Inbox.Snapshot().Where(e => e.IsGame(CombatService.SkillHit)).Select(e => SkillHitInfo.Parser.ParseFrom(e.Body))
             .Where(h => h.SessionId == ring.SessionId && h.Dsts.Any(d => d.DstID == me)).ToList();

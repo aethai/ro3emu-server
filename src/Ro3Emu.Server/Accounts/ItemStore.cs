@@ -33,8 +33,16 @@ public sealed class InvItem
     /// <summary>Legacy award name for ItemBindInfo.expireTimeStamp.</summary>
     public long ExpireTimeStamp { get => BindExpire; set => BindExpire = value; }
 
-    /// <summary>ItemBaseInfo.enchantment, keyed by Enchantment row id.</summary>
-    public Dictionary<int, ItemEnchantment> Enchantments { get; set; } = [];
+    private Dictionary<int, ItemEnchantment>? _enchantments;
+    internal int EnchantmentCount => _enchantments?.Count ?? 0;
+
+    /// <summary>ItemBaseInfo.enchantment, keyed by Enchantment row id. Plain items and their
+    /// snapshots need no dictionary until a caller actually asks for one.</summary>
+    public Dictionary<int, ItemEnchantment> Enchantments
+    {
+        get => LazyInitializer.EnsureInitialized(ref _enchantments, static () => []);
+        set => _enchantments = value;
+    }
 
     /// <summary>A detached candidate; publish its changed state only after its database transaction commits.</summary>
     internal InvItem Clone() => new()
@@ -42,7 +50,8 @@ public sealed class InvItem
         Guid = Guid, Entry = Entry, Stack = Stack, Pack = Pack, Sort = Sort, Grid = Grid,
         Attrs = Attrs == null ? null : new(Attrs),
         StringAttrs = StringAttrs == null ? null : new(StringAttrs), BindType = BindType, BindExpire = BindExpire, IsLocked = IsLocked,
-        Enchantments = Enchantments.ToDictionary(p => p.Key, p => new ItemEnchantment { Attr = new(p.Value.Attr), GetTime = p.Value.GetTime }),
+        _enchantments = EnchantmentCount == 0 ? null : Enchantments.ToDictionary(p => p.Key,
+            p => new ItemEnchantment { Attr = new(p.Value.Attr), GetTime = p.Value.GetTime }),
     };
 
     /// <summary>Takes <paramref name="source"/>'s values (not its guid), sharing its dictionaries.</summary>
@@ -61,7 +70,8 @@ public sealed class InvItem
             || a.Sort != b.Sort || a.Grid != b.Grid || a.IsLocked != b.IsLocked
             || a.BindType != b.BindType || a.BindExpire != b.BindExpire) return false;
         if (!SameDict(a.Attrs, b.Attrs) || !SameDict(a.StringAttrs, b.StringAttrs)) return false;
-        if (a.Enchantments.Count != b.Enchantments.Count) return false;
+        if (a.EnchantmentCount != b.EnchantmentCount) return false;
+        if (a.EnchantmentCount == 0) return true;
         foreach (var (k, v) in a.Enchantments)
             if (!b.Enchantments.TryGetValue(k, out var ov) || v.GetTime != ov.GetTime || !SameDict(v.Attr, ov.Attr))
                 return false;
@@ -78,15 +88,18 @@ public sealed class InvItem
         ulong attrs = 0, strings = 0, enchants = 0;
         if (item.Attrs != null) foreach (var (k, v) in item.Attrs) attrs += Mix((ulong)k, (ulong)v);
         if (item.StringAttrs != null) foreach (var (k, v) in item.StringAttrs) strings += Mix((ulong)k, (ulong)StringComparer.Ordinal.GetHashCode(v));
-        foreach (var (k, v) in item.Enchantments)
+        if (item._enchantments is { } stored)
         {
-            ulong attr = 0;
-            foreach (var (a, b) in v.Attr) attr += Mix((ulong)a, (ulong)b);
-            enchants += Mix(Mix((ulong)k, (ulong)v.GetTime), Mix(attr, (ulong)v.Attr.Count));
+            foreach (var (k, v) in stored)
+            {
+                ulong attr = 0;
+                foreach (var (a, b) in v.Attr) attr += Mix((ulong)a, (ulong)b);
+                enchants += Mix(Mix((ulong)k, (ulong)v.GetTime), Mix(attr, (ulong)v.Attr.Count));
+            }
         }
         h = Mix(h, Mix(attrs, (ulong)(item.Attrs?.Count ?? 0)));
         h = Mix(h, Mix(strings, (ulong)(item.StringAttrs?.Count ?? 0)));
-        return Mix(h, Mix(enchants, (ulong)item.Enchantments.Count));
+        return Mix(h, Mix(enchants, (ulong)item.EnchantmentCount));
     }
 
     private static ulong Mix(ulong h, ulong v)
@@ -161,15 +174,20 @@ public sealed class ItemStore(AccountStore accounts)
         return items;
     }
 
-    private static InvItem Row(SqliteDataReader r) => new()
+    private static InvItem Row(SqliteDataReader r)
     {
-        Guid = r.GetInt64(0), Entry = r.GetInt32(1), Stack = r.GetInt32(2), Pack = r.GetInt32(3), Sort = r.GetInt64(4), Grid = r.GetInt32(5),
-        Attrs = r.IsDBNull(6) ? null : System.Text.Json.JsonSerializer.Deserialize<Dictionary<int, long>>(r.GetString(6)),
-        IsLocked = r.GetBoolean(7),
-        Enchantments = r.IsDBNull(8) ? [] : System.Text.Json.JsonSerializer.Deserialize<Dictionary<int, ItemEnchantment>>(r.GetString(8)) ?? [],
-        StringAttrs = r.IsDBNull(9) ? null : System.Text.Json.JsonSerializer.Deserialize<Dictionary<int, string>>(r.GetString(9)),
-        BindType = r.GetInt32(10), BindExpire = r.GetInt64(11),
-    };
+        var item = new InvItem
+        {
+            Guid = r.GetInt64(0), Entry = r.GetInt32(1), Stack = r.GetInt32(2), Pack = r.GetInt32(3), Sort = r.GetInt64(4), Grid = r.GetInt32(5),
+            Attrs = r.IsDBNull(6) ? null : System.Text.Json.JsonSerializer.Deserialize<Dictionary<int, long>>(r.GetString(6)),
+            IsLocked = r.GetBoolean(7),
+            StringAttrs = r.IsDBNull(9) ? null : System.Text.Json.JsonSerializer.Deserialize<Dictionary<int, string>>(r.GetString(9)),
+            BindType = r.GetInt32(10), BindExpire = r.GetInt64(11),
+        };
+        if (!r.IsDBNull(8) && System.Text.Json.JsonSerializer.Deserialize<Dictionary<int, ItemEnchantment>>(r.GetString(8)) is { } enchants)
+            item.Enchantments = enchants;
+        return item;
+    }
 
     /// <summary>Stores a new instance and assigns its guid.</summary>
     public void Insert(long roleId, InvItem item, RoleItemPlanBuilder? transaction = null)

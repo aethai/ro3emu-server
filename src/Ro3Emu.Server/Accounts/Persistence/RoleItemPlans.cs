@@ -763,7 +763,7 @@ internal sealed record ItemValue(long Guid, int Entry, int Stack, int Pack, long
 {
     internal static ItemValue Capture(InvItem item) => new(item.Guid, item.Entry, item.Stack, item.Pack, item.Sort,
         item.Grid, item.Attrs is { Count: > 0 } ? JsonSerializer.Serialize(item.Attrs) : null, item.IsLocked,
-        item.Enchantments.Count > 0 ? JsonSerializer.Serialize(item.Enchantments) : null,
+        item.EnchantmentCount > 0 ? JsonSerializer.Serialize(item.Enchantments) : null,
         item.StringAttrs is { Count: > 0 } ? JsonSerializer.Serialize(item.StringAttrs) : null,
         item.BindType, item.BindExpire);
 
